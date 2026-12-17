@@ -10,12 +10,14 @@ import {
   BROWSER_SPANS_MAX,
   type BrowserSpan,
   formatTraceparent,
+  httpMethod,
   MAX_BROWSER_SPAN_AGE_MS,
   MAX_BROWSER_SPAN_DURATION_MS,
   newSpanId,
   newTraceId,
+  TRACEPARENT_HEADER,
 } from './trace-context'
-import { followsNoRedirect, requestMethod, requestUrl, traceHeaders } from './trace-propagation'
+import { mayCarryTraceparent, setTraceparent } from './trace-propagation'
 
 export { TRACEPARENT_HEADER } from './trace-context'
 
@@ -80,23 +82,6 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
 
   function recording(): boolean {
     return state === 'active' && now() >= pausedUntil && recorded < maxPerPage
-  }
-
-  /** The URL `fetch` resolves relative inputs against: the document base URL. */
-  function baseUrl(): string | undefined {
-    // DOM globals; the package also typechecks against Worker types.
-    for (const name of ['document', 'location'] as const) {
-      const holder: unknown = Reflect.get(globalThis, name)
-      const key = name === 'document' ? 'baseURI' : 'href'
-      const value = holder && typeof holder === 'object' ? Reflect.get(holder, key) : undefined
-      if (typeof value === 'string') return value
-    }
-    return undefined
-  }
-
-  function destinationApproved(input: RequestInfo | URL): boolean {
-    const url = requestUrl(input, baseUrl())
-    return url !== null && origins.has(url.origin)
   }
 
   async function sendWithDeadline(body: string): Promise<number> {
@@ -181,13 +166,17 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
 
   return {
     async fetch(input, init) {
-      if (!(recording() && followsNoRedirect(input, init) && destinationApproved(input))) {
-        return transport(input, init)
-      }
-      const method = requestMethod(input, init)
+      if (!recording()) return transport(input, init)
+      // Built once, as `fetch` would (document base URL, referrer policy, redirect mode):
+      // the policy reads the request that is sent.
+      const request = new Request(input, init)
+      if (!mayCarryTraceparent(request, origins)) return transport(request)
       const traceId = newTraceId()
       const spanId = newSpanId()
-      const headers = traceHeaders(input, init, formatTraceparent({ traceId, spanId }, false))
+      setTraceparent(request, formatTraceparent({ traceId, spanId }, false))
+      // A `no-cors` request keeps only safelisted headers: nothing to correlate.
+      if (!request.headers.has(TRACEPARENT_HEADER)) return transport(request)
+      const method = httpMethod(request.method)
       const start = now()
       const finish = (status: number) => {
         const endedAt = now()
@@ -198,7 +187,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
       }
       let response: Response
       try {
-        response = await transport(input, { ...init, headers })
+        response = await transport(request)
       } catch (error) {
         finish(0)
         throw error

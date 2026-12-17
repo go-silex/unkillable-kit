@@ -216,16 +216,28 @@ describe('bounded attributes JSON', () => {
     expect(JSON.parse(merged)).toEqual({ team: 'dev', emoji: '🙂' })
   })
 
-  it('keeps reserved members ahead of the truncation marker and within the cap', () => {
-    const reserved = toAttributeFragments({ id: 'r'.repeat(20) })
-    const others = [toAttributeFragments({ a: 1, b: 'x'.repeat(40) })]
-    for (const cap of [10, 29, 35, 47, 60, 200]) {
+  it('keeps every reserved member that fits, then the marker, within any cap', () => {
+    const reserved = toAttributeFragments({ trace_id: 't'.repeat(32), span_id: 's'.repeat(16) })
+    const others = [toAttributeFragments({ a: 1, b: 'x'.repeat(40), c: 'y'.repeat(7) })]
+    const bytes = (json: string) => new TextEncoder().encode(json).byteLength
+    const reservedOnly = (keys: string[]) =>
+      bytes(
+        JSON.stringify(
+          Object.fromEntries(
+            keys.map((key) => [key, key === 'trace_id' ? 't'.repeat(32) : 's'.repeat(16)]),
+          ),
+        ),
+      )
+    for (let cap = 2; cap <= 200; cap += 1) {
       const json = composeAttributesJson(others, cap, reserved)
-      expect(new TextEncoder().encode(json).byteLength).toBeLessThanOrEqual(cap)
+      expect(bytes(json)).toBeLessThanOrEqual(cap)
       const parsed = JSON.parse(json)
-      if (cap >= 30) expect(parsed.id).toBe('r'.repeat(20))
-      if (parsed.a !== undefined && cap < 200) expect(parsed._truncated).toBe(true)
+      const fullFits = bytes(composeAttributesJson(others, 10_000, reserved)) <= cap
+      if (reservedOnly(['trace_id']) <= cap) expect(parsed.trace_id).toBe('t'.repeat(32))
+      if (reservedOnly(['trace_id', 'span_id']) <= cap) expect(parsed.span_id).toBe('s'.repeat(16))
+      if (!fullFits && Object.keys(parsed).some((key) => !key.endsWith('_id'))) {
+        expect(parsed._truncated).toBe(true)
+      }
     }
-    expect(JSON.parse(composeAttributesJson(others, 35, reserved))).toEqual({ id: 'r'.repeat(20) })
   })
 })

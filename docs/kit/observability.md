@@ -78,11 +78,12 @@ The browser passes `createBrowserTracer(...).fetch` to its API client only.
   without shared state, and a caller cannot choose a trace id that forces or avoids recording.
   Service, version, environment and span times come from server configuration and the server
   clock.
-- **Propagation only to approved origins.** `trace.fetch` owns `traceparent`: it removes a
-  caller's value and adds its own only for an origin in `propagateTo` when the caller sets
-  `redirect: 'manual'` or `'error'`, so the runtime can never follow a redirect with it. The
-  tracer never follows redirects itself: every request is otherwise sent exactly as given, and
-  a redirect-following request still gets a client span, without `traceparent`. The browser
+- **Propagation only to approved origins.** `trace.fetch` builds the `Request` that `fetch`
+  would from its arguments, decides on that request and sends it. It owns `traceparent`: it
+  removes a caller's value and sets its own only for an origin in `propagateTo` when the
+  request's redirect mode is `manual` (or `error` where the runtime supports it), so the runtime
+  can never follow a redirect with it. The tracer never follows redirects itself; a
+  redirect-following request still gets a client span, without `traceparent`. The browser
   tracer applies the same rule and traces only such requests; `example-web`'s API client sends
   its calls with `redirect: 'error'`. No `tracestate` or baggage is read or written.
 - **Spans hold no content.** Fixed names, kind, status, times, HTTP method and status code, and

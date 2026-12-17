@@ -1,11 +1,12 @@
 /**
  * The propagation policy of traced `fetch` calls. The tracer never re-creates redirect
- * handling: it adds `traceparent` only to a request whose caller already disables redirect
- * following (`redirect: 'manual'` or `'error'`) and whose origin is approved, so the runtime can
- * never forward the header elsewhere. Every other request is sent exactly as given.
+ * handling, and it decides on the request it sends: the platform builds one `Request` from the
+ * caller's arguments, the policy reads its URL and redirect mode, and that same `Request` goes
+ * out. `traceparent` is set only on a request to an approved origin whose redirect mode is
+ * `manual` or `error`, so the runtime can never forward the header elsewhere.
  */
 import { isSecureUrl } from './otlp-export'
-import { type HttpMethod, httpMethod, TRACEPARENT_HEADER } from './trace-context'
+import { TRACEPARENT_HEADER } from './trace-context'
 
 export function approvedOrigins(origins: readonly string[]): ReadonlySet<string> {
   const set = new Set<string>()
@@ -19,43 +20,13 @@ export function approvedOrigins(origins: readonly string[]): ReadonlySet<string>
   return set
 }
 
-export function requestUrl(input: RequestInfo | URL, base?: string): URL | null {
-  const raw = input instanceof Request ? input.url : String(input)
-  return URL.canParse(raw, base) ? new URL(raw, base) : null
+/** Whether `request` may carry `traceparent`: approved origin and no redirect following. */
+export function mayCarryTraceparent(request: Request, origins: ReadonlySet<string>): boolean {
+  return request.redirect !== 'follow' && origins.has(new URL(request.url).origin)
 }
 
-export function requestMethod(input: RequestInfo | URL, init: RequestInit | undefined): HttpMethod {
-  return httpMethod(init?.method ?? (input instanceof Request ? input.method : 'GET'))
-}
-
-/** Whether the runtime cannot follow a redirect of this request to another destination. */
-export function followsNoRedirect(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-): boolean {
-  const redirect = init?.redirect ?? (input instanceof Request ? input.redirect : 'follow')
-  return redirect === 'manual' || redirect === 'error'
-}
-
-function headersOf(input: RequestInfo | URL, init: RequestInit | undefined): Headers {
-  return new Headers(init?.headers ?? (input instanceof Request ? input.headers : {}))
-}
-
-export function carriesTraceparent(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-): boolean {
-  return headersOf(input, init).has(TRACEPARENT_HEADER)
-}
-
-/** The request's headers with `traceparent` set to `value`, or removed when `value` is null. */
-export function traceHeaders(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-  value: string | null,
-): Headers {
-  const headers = headersOf(input, init)
-  if (value === null) headers.delete(TRACEPARENT_HEADER)
-  else headers.set(TRACEPARENT_HEADER, value)
-  return headers
+/** Set the tracer's `traceparent` on `request`, or remove any caller value when `value` is null. */
+export function setTraceparent(request: Request, value: string | null): void {
+  if (value === null) request.headers.delete(TRACEPARENT_HEADER)
+  else request.headers.set(TRACEPARENT_HEADER, value)
 }

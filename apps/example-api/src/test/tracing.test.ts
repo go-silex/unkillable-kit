@@ -110,7 +110,8 @@ describe('request tracing round trip', () => {
 
     const browser = createBrowserTracer({
       propagateTo: ['http://api.example.test'],
-      fetch: async (input, init) => app.request(String(input), init, configured),
+      fetch: async (input, init) =>
+        app.request(input instanceof Request ? input : String(input), init, configured),
       send: async (body) =>
         (
           await api.request(

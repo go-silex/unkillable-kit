@@ -293,9 +293,11 @@ describe('trace.fetch propagation', () => {
   it('passes a non-approved destination through untouched with no traceparent', async () => {
     const { tracer, fetchImpl, hops } = harness()
     const trace = await tracer.startRequest(incoming(INCOMING))
-    const init = { headers: { authorization: 'Bearer fixture' } }
+    const init = { headers: { authorization: 'Bearer fixture' }, redirect: 'manual' as const }
     await trace.fetch('https://other.example.test/x', init)
-    expect(fetchImpl).toHaveBeenCalledWith('https://other.example.test/x', init)
+    expect(fetchImpl).toHaveBeenCalledOnce()
+    expect(hops[0]!.url).toBe('https://other.example.test/x')
+    expect(hops[0]!.headers.get('authorization')).toBe('Bearer fixture')
     expect(hops[0]!.headers.has('traceparent')).toBe(false)
   })
 
@@ -317,12 +319,14 @@ describe('trace.fetch propagation', () => {
     const trace = await tracer.startRequest(incoming())
     const form = new FormData()
     form.append('file', new Blob(['chunk']), 'fixture.txt')
-    const init = { method: 'POST', body: form }
-    await trace.fetch(`${API}/upload`, init)
+    await trace.fetch(`${API}/upload`, { method: 'POST', body: form })
     await trace.fetch(`${API}/page`)
     await trace.end({ status: 200 })
-    expect(fetchImpl).toHaveBeenNthCalledWith(1, `${API}/upload`, init)
-    expect(fetchImpl).toHaveBeenNthCalledWith(2, `${API}/page`, undefined)
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+    const boundary = hops[0]!.headers.get('content-type')?.split('boundary=')[1]
+    expect(boundary).toBeTruthy()
+    expect(hops[0]!.body).toContain(`--${boundary}`)
+    expect(hops[0]!.body).toContain('chunk')
     expect(hops.every((hop) => !hop.headers.has('traceparent'))).toBe(true)
     expect(exports[0]!.spans.filter((span) => span.name === 'http.client')).toHaveLength(2)
   })
@@ -376,12 +380,25 @@ describe('trace.fetch redirect modes', () => {
     expect(hops[0]!.headers.get('traceparent')).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
   })
 
-  it('passes the redirect mode to fetch so redirect: error still rejects', async () => {
+  it('sends the request it checked, so the redirect mode and URL cannot differ', async () => {
     const failure = new TypeError('redirect refused')
     const { tracer, fetchImpl } = harness({}, { respond: () => Promise.reject(failure) })
     const trace = await tracer.startRequest(incoming())
-    await expect(trace.fetch(`${API}/start`, { redirect: 'error' })).rejects.toBe(failure)
-    expect(fetchImpl.mock.calls[0]![1]).toMatchObject({ redirect: 'error' })
+    // An options object whose redirect mode comes from its prototype, as RequestInit allows.
+    const init = Object.create({ redirect: 'error' }) as RequestInit
+    await expect(trace.fetch(`${API}/start`, init)).rejects.toBe(failure)
+    const [sent, extra] = fetchImpl.mock.calls[0]!
+    expect(extra).toBeUndefined()
+    expect(sent).toBeInstanceOf(Request)
+    expect((sent as Request).redirect).toBe('error')
+    expect((sent as Request).headers.get('traceparent')).toMatch(/^00-[0-9a-f]{32}-/)
+  })
+
+  it('rejects like fetch for an invalid URL without calling the transport', async () => {
+    const { tracer, fetchImpl } = harness()
+    const trace = await tracer.startRequest(incoming())
+    await expect(trace.fetch('not a url')).rejects.toBeInstanceOf(TypeError)
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 })
 

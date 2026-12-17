@@ -75,8 +75,13 @@ function harness(
   }
 }
 
-function headersOf(call: { init?: RequestInit } | undefined): Headers {
-  return new Headers(call?.init?.headers)
+function headersOf(call: { input: RequestInfo | URL; init?: RequestInit } | undefined): Headers {
+  return call?.input instanceof Request ? call.input.headers : new Headers(call?.init?.headers)
+}
+
+function sent(call: { input: RequestInfo | URL } | undefined): Request {
+  expect(call?.input).toBeInstanceOf(Request)
+  return call!.input as Request
 }
 
 describe('createBrowserTracer defaults', () => {
@@ -119,44 +124,39 @@ describe('createBrowserTracer fetch', () => {
     expect(parseTraceparent(headers.get('traceparent'))).not.toBeNull()
     expect(headers.get('traceparent')).toMatch(/-00$/)
     expect(headers.get('x-extra')).toBe(MARKER)
-    expect(calls[0]!.init!.method).toBe('POST')
-    expect(calls[0]!.init!.body).toBe('b')
+    expect(sent(calls[0]).method).toBe('POST')
+    expect(await sent(calls[0]).text()).toBe('b')
   })
 
-  it('leaves a redirect-following request unchanged and untraced, whatever its method or mode', async () => {
+  it('leaves a redirect-following request untraced, keeping its method, body and headers', async () => {
     const { tracer, calls, batches } = harness()
-    const post = { method: 'POST', body: 'b', headers: { traceparent: MARKER } }
-    const get: RequestInit = { mode: 'no-cors' }
-    await tracer.fetch(`${API}/items`, post)
-    await tracer.fetch(`${API}/items`, get)
-    await tracer.fetch(`${API}/items`)
+    await tracer.fetch(`${API}/items`, {
+      method: 'POST',
+      body: 'b',
+      headers: { traceparent: MARKER, 'x-extra': MARKER },
+    })
     await tracer.fetch(new Request(`${API}/items`))
     await tracer.flush()
-    expect(calls[0]!.init).toBe(post)
-    expect(calls[1]!.init).toBe(get)
-    expect(calls[2]!.init).toBeUndefined()
-    expect(calls[3]!.init).toBeUndefined()
+    expect(sent(calls[0]).method).toBe('POST')
+    expect(await sent(calls[0]).text()).toBe('b')
+    expect(headersOf(calls[0]).get('traceparent')).toBe(MARKER)
+    expect(headersOf(calls[0]).get('x-extra')).toBe(MARKER)
+    expect(sent(calls[1]).redirect).toBe('follow')
+    expect(headersOf(calls[1]).has('traceparent')).toBe(false)
     expect(batches).toHaveLength(0)
   })
 
-  it('passes the caller redirect mode through, so the browser never follows with traceparent', async () => {
+  it('sends the request it checked, keeping the redirect mode and referrer policy', async () => {
     const { tracer, calls } = harness()
-    await tracer.fetch(`${API}/items`, { redirect: 'manual', mode: 'cors' })
-    await tracer.fetch(new Request(`${API}/items`, { redirect: 'error' }))
-    expect(calls.map((call) => call.init!.redirect)).toEqual(['manual', undefined])
+    // An options object whose redirect mode comes from its prototype, as RequestInit allows.
+    await tracer.fetch(`${API}/items`, Object.create({ redirect: 'manual' }) as RequestInit)
+    await tracer.fetch(
+      new Request(`${API}/items`, { redirect: 'error', referrerPolicy: 'no-referrer' }),
+    )
+    expect(calls.map((call) => call.init)).toEqual([undefined, undefined])
+    expect(calls.map((call) => sent(call).redirect)).toEqual(['manual', 'error'])
+    expect(sent(calls[1]).referrerPolicy).toBe('no-referrer')
     expect(calls.every((call) => headersOf(call).has('traceparent'))).toBe(true)
-  })
-
-  it('resolves relative URLs against the document base URL', async () => {
-    vi.stubGlobal('location', { href: `${API}/app/` })
-    vi.stubGlobal('document', { baseURI: 'https://cdn.example.test/' })
-    try {
-      const { tracer, calls } = harness()
-      await tracer.fetch('items', NO_FOLLOW)
-      expect(headersOf(calls[0]).has('traceparent')).toBe(false)
-    } finally {
-      vi.unstubAllGlobals()
-    }
   })
 
   it('uses a fresh trace per request and the sent ids match the relayed span', async () => {
@@ -184,12 +184,14 @@ describe('createBrowserTracer fetch', () => {
 
   it('passes other origins through unchanged without a span', async () => {
     const { tracer, calls, batches } = harness()
-    const init = { headers: { 'x-extra': MARKER } }
-    await tracer.fetch('https://other.example.test/x', { ...init, ...NO_FOLLOW })
-    await tracer.fetch('https://other.example.test/x', init)
+    await tracer.fetch('https://other.example.test/x', {
+      headers: { 'x-extra': MARKER },
+      ...NO_FOLLOW,
+    })
     await tracer.flush()
+    expect(sent(calls[0]).url).toBe('https://other.example.test/x')
+    expect(headersOf(calls[0]).get('x-extra')).toBe(MARKER)
     expect(headersOf(calls[0]).has('traceparent')).toBe(false)
-    expect(calls[1]!.init).toBe(init)
     expect(batches).toHaveLength(0)
   })
 

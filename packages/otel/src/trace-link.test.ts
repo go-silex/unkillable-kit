@@ -100,7 +100,9 @@ describe('persisted trace link of log records', () => {
 
   it.each([
     [80, { trace_id: TRACE, span_id: SPAN }],
+    [76, { trace_id: TRACE, span_id: SPAN }],
     [64, { trace_id: TRACE }],
+    [47, { trace_id: TRACE }],
   ])(
     'keeps the ids that fit ahead of the truncation marker at a %i-byte cap',
     async (cap, kept) => {
