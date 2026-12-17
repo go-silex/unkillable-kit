@@ -1,7 +1,7 @@
 import { INGESTION_DELAY_MINUTES, readConfig, requiredEnv } from './config'
 import { readD1Metric } from './d1'
+import { postSlackMessage } from './slack'
 import { AnalyticsError } from './sql'
-import { record } from './types'
 import { readWorker5xx, readWorkerD1Errors } from './workers'
 
 const MINUTE_MS = 60_000
@@ -9,26 +9,6 @@ const API_TOKEN = /^[\x21-\x7e]+$/
 
 type RunOptions = { now: Date; fetch: typeof fetch; dryRun: boolean }
 type RunResult = { checked: number; signalCount: number; posted: boolean; errors: string[] }
-
-async function postAlert(
-  fetch: typeof globalThis.fetch,
-  token: string,
-  channel: string,
-  text: string,
-) {
-  const response = await fetch('https://slack.com/api/chat.postMessage', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json; charset=utf-8',
-    },
-    body: JSON.stringify({ channel, text, unfurl_links: false, unfurl_media: false }),
-    redirect: 'manual',
-    signal: AbortSignal.timeout(8_000),
-  })
-  if (!response.ok || record(await response.json())?.ok !== true)
-    throw new Error('Slack refused the alert')
-}
 
 export async function runProductionAlerts(
   text: string | undefined,
@@ -101,12 +81,8 @@ export async function runProductionAlerts(
       `${window.start} → ${window.end} (UTC)`,
       ...alerts,
     ].join('\n')
-    try {
-      await postAlert(options.fetch, slack.token, slack.channel, message)
-      posted = true
-    } catch {
-      errors.push('Slack did not confirm delivery; check the bot credentials and channel')
-    }
+    if ((await postSlackMessage(options.fetch, slack, message)) === 'confirmed') posted = true
+    else errors.push('Slack did not confirm delivery; check the bot credentials and channel')
   }
   return { checked: workers.length + databases.length, signalCount: alerts.length, posted, errors }
 }
