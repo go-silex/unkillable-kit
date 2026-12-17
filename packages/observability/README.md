@@ -23,12 +23,14 @@ private content. Contract and configuration: [observability](../../docs/kit/obse
   fingerprint-confirmed allowlist. `createIncidentDiagnoser(undefined)` is disabled. Contract:
   [incident diagnosis](../../docs/kit/observability.md#incident-diagnosis-opt-in).
 - `@kit/observability/server-trace`: `createTracer(options)` returns async `startRequest(request)`,
-  whose trace offers `db(run)`, `fetch(input, init)` and `end({ status })` (never rejects; pass it
-  to `waitUntil`), plus `relayBrowserSpans(request)` for the span relay. `traceparent` is
+  whose trace offers `db(run)`, `fetch(url, { method, headers, body, signal })` (an instrumented
+  call sent with `redirect: 'manual'`, not a `fetch` substitute) and `end({ status })` (never
+  rejects; pass it to `waitUntil`), plus `relayBrowserSpans(request)` for the span relay. `traceparent` is
   validated, sampling is decided by the server and propagation is limited to `propagateTo`
   origins. `capture(error, { trace })` links an exception to the recorded span.
-- `@kit/observability/browser-trace`: `createBrowserTracer({ send, propagateTo })` returns a
-  `fetch` wrapper for the App's API client plus `flush` and `teardown`.
+- `@kit/observability/browser-trace`: `createBrowserTracer({ send, propagateTo })` returns
+  `start(request)`, `flush` and `teardown`; pass it as the `@kit/api-client` `trace` option. It
+  never wraps `fetch`.
 
 Contract, cost controls and activation: [request tracing](../../docs/kit/observability.md#request-tracing).
 

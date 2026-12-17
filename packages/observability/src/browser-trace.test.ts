@@ -22,7 +22,6 @@ function harness(
     maxSpansPerPage?: number
     pauseMs?: number
     sendTimeoutMs?: number
-    baseUrl?: string
   } = {},
 ) {
   let clock = 1000
@@ -42,7 +41,6 @@ function harness(
   const tracer = createBrowserTracer({
     send,
     propagateTo: [API],
-    baseUrl: options.baseUrl,
     now: () => clock,
     target: target as unknown as EventTarget,
     flushDelayMs: 1_000_000,
@@ -87,9 +85,8 @@ function harness(
 }
 
 describe('createBrowserTracer defaults', () => {
-  it('sends queued spans after the flush delay and resolves relative URLs against the document', async () => {
+  it('sends queued spans after the flush delay', async () => {
     vi.useFakeTimers()
-    vi.stubGlobal('document', { baseURI: `${API}/app/` })
     const send = vi.fn(async () => 204)
     const target = { addEventListener: vi.fn(), removeEventListener: vi.fn() }
     try {
@@ -100,7 +97,7 @@ describe('createBrowserTracer defaults', () => {
         flushDelayMs: 500,
       })
       const span = tracer.start({
-        url: '/api/items',
+        url: `${API}/api/items`,
         method: 'GET',
         redirect: 'error',
         mode: undefined,
@@ -145,10 +142,15 @@ describe('createBrowserTracer start', () => {
     expect(batches).toHaveLength(0)
   })
 
-  it('resolves a relative URL against baseUrl', () => {
-    const { call } = harness({ baseUrl: `${API}/app/` })
-    expect(call({ url: '/api/items' })).not.toBeNull()
-    expect(call({ url: 'https://other.example.test/x' })).toBeNull()
+  it('never resolves a relative URL itself, even with a document base on the approved origin', () => {
+    vi.stubGlobal('document', { baseURI: `${API}/app/` })
+    try {
+      const { call } = harness()
+      expect(call({ url: '/api/items' })).toBeNull()
+      expect(call({ url: `${API}/api/items` })).not.toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('uses a fresh trace per request and the returned ids match the relayed span', async () => {

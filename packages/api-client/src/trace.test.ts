@@ -1,23 +1,93 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type ApiRequestSpan, type ApiRequestTracer, createApiClient } from './index'
 
 const BASE = 'https://api.example.test'
 const CALLER = `00-${'c'.repeat(32)}-${'d'.repeat(16)}-01`
 const TRACER = `00-${'a'.repeat(32)}-${'b'.repeat(16)}-00`
 
-function client(span: ApiRequestSpan | null, respond = async () => Response.json({ ok: true })) {
+function client(
+  span: ApiRequestSpan | null,
+  respond = async () => Response.json({ ok: true }),
+  extra: { baseUrl?: string; start?: ApiRequestTracer['start']; onUnauthorized?: () => void } = {},
+) {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => respond())
-  const start = vi.fn<ApiRequestTracer['start']>(() => span)
+  const start = vi.fn<ApiRequestTracer['start']>(extra.start ?? (() => span))
   const { apiFetch } = createApiClient({
-    baseUrl: BASE,
+    baseUrl: extra.baseUrl ?? BASE,
     fetch: fetch as unknown as typeof globalThis.fetch,
     trace: { start },
+    ...(extra.onUnauthorized ? { onUnauthorized: extra.onUnauthorized } : {}),
   })
   const sent = (index = 0) => fetch.mock.calls[index]![1]
-  return { apiFetch, fetch, start, sent }
+  const sentUrl = (index = 0) => fetch.mock.calls[index]![0]
+  return { apiFetch, fetch, start, sent, sentUrl }
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
 describe('createApiClient trace option', () => {
+  it('resolves a relative URL once and checks and sends the same absolute URL', async () => {
+    vi.stubGlobal('document', { baseURI: 'https://app.example.test/app/' })
+    const { apiFetch, start, sentUrl } = client(null, undefined, { baseUrl: '/api' })
+    await apiFetch('/items')
+    expect(start.mock.calls[0]![0].url).toBe('https://app.example.test/api/items')
+    expect(sentUrl()).toBe('https://app.example.test/api/items')
+  })
+
+  it('sends an unresolvable relative URL as given, untraced and without a caller traceparent', async () => {
+    const { apiFetch, start, sent, sentUrl } = client(
+      { traceparent: TRACER, end: vi.fn() },
+      undefined,
+      {
+        baseUrl: '/api',
+      },
+    )
+    await apiFetch('/items', { headers: { traceparent: CALLER } })
+    expect(start).not.toHaveBeenCalled()
+    expect(sentUrl()).toBe('/api/items')
+    expect(new Headers(sent().headers).has('traceparent')).toBe(false)
+  })
+
+  it('leaves the redirect mode of a no-cors call unset', async () => {
+    const { apiFetch, start, sent } = client(null)
+    await apiFetch('/items', { mode: 'no-cors', method: 'POST' })
+    expect(sent().redirect).toBeUndefined()
+    expect(start.mock.calls[0]![0]).toMatchObject({ mode: 'no-cors', redirect: 'follow' })
+  })
+
+  it('sends the call untraced when the tracer start throws', async () => {
+    const { apiFetch, sent } = client(null, undefined, {
+      start: () => {
+        throw new Error('tracer')
+      },
+    })
+    await expect(apiFetch('/items', { headers: { traceparent: CALLER } })).resolves.toEqual({
+      ok: true,
+    })
+    expect(new Headers(sent().headers).has('traceparent')).toBe(false)
+  })
+
+  it('keeps results, rejections and onUnauthorized when the span end throws', async () => {
+    const end = vi.fn(() => {
+      throw new Error('tracer')
+    })
+    const span = { traceparent: TRACER, end }
+    expect(await client(span).apiFetch('/items')).toEqual({ ok: true })
+    const failure = new TypeError('offline')
+    await expect(client(span, () => Promise.reject(failure)).apiFetch('/items')).rejects.toBe(
+      failure,
+    )
+    const onUnauthorized = vi.fn()
+    const unauthorized = client(span, async () => new Response(null, { status: 401 }), {
+      onUnauthorized,
+    })
+    await expect(unauthorized.apiFetch('/items')).rejects.toMatchObject({ status: 401 })
+    expect(onUnauthorized).toHaveBeenCalledOnce()
+    expect(end).toHaveBeenCalledTimes(3)
+  })
+
   it('sets the tracer traceparent over a caller value and records the status', async () => {
     const end = vi.fn()
     const { apiFetch, start, sent } = client({ traceparent: TRACER, end })

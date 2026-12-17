@@ -45,14 +45,13 @@ export interface BrowserTracerOptions {
    */
   send: (body: string, signal: AbortSignal) => Promise<number>
   /**
-   * Origins that receive `traceparent`, e.g. the API origin. Only a request whose redirect
-   * mode is `manual` or `error`, outside `no-cors`, is traced, so the browser can never follow
-   * a redirect with the header. `start` returns null for any other request and while paused,
-   * capped or torn down; the caller then sends no `traceparent`.
+   * Origins that receive `traceparent`, e.g. the API origin. Only a request to an absolute URL
+   * whose redirect mode is `manual` or `error`, outside `no-cors`, is traced, so the browser
+   * can never follow a redirect with the header. `start` returns null for any other request
+   * (relative URLs included: the caller resolves and sends the URL it passes) and while
+   * paused, capped or torn down; the caller then sends no `traceparent`.
    */
   propagateTo: readonly string[]
-  /** Base for relative request URLs. Defaults to `document.baseURI`. */
-  baseUrl?: string
   /** Delay before a queued batch is sent. Default 2000 ms. */
   flushDelayMs?: number
   /** Spans relayed per page lifetime. Default 50. */
@@ -82,8 +81,6 @@ interface QueuedSpan extends Omit<BrowserSpan, 'ageMs'> {
 
 export function createBrowserTracer(options: BrowserTracerOptions): BrowserTracer {
   const now = options.now ?? (() => performance.now())
-  const baseUrl =
-    options.baseUrl ?? (globalThis as { document?: { baseURI?: string } }).document?.baseURI
   const target = options.target ?? (globalThis as unknown as EventTarget)
   const flushDelayMs = options.flushDelayMs ?? 2000
   const maxPerPage = options.maxSpansPerPage ?? 50
@@ -188,7 +185,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
       // request keeps only safelisted headers: nothing to correlate.
       const following = redirect !== 'manual' && redirect !== 'error'
       if (!recording() || following || mode === 'no-cors') return null
-      if (!isApprovedDestination(url, origins, baseUrl)) return null
+      if (!isApprovedDestination(url, origins)) return null
       const traceId = newTraceId()
       const spanId = newSpanId()
       const spanMethod = httpMethod(method)

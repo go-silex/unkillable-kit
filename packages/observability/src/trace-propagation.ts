@@ -17,11 +17,7 @@ export function approvedOrigins(origins: readonly string[]): ReadonlySet<string>
   return set
 }
 
-/** Whether `url`, resolved against `base`, belongs to an approved origin. */
-export function isApprovedDestination(
-  url: string,
-  origins: ReadonlySet<string>,
-  base?: string,
-): boolean {
-  return URL.canParse(url, base) && origins.has(new URL(url, base).origin)
+/** Whether the absolute `url` belongs to an approved origin; a relative URL never does. */
+export function isApprovedDestination(url: string, origins: ReadonlySet<string>): boolean {
+  return URL.canParse(url) && origins.has(new URL(url).origin)
 }

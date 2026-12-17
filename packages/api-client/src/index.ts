@@ -1,4 +1,5 @@
 import type { ApiErrorBody, ErrorCodeName, FieldErrors, ValidationDetails } from '@kit/types'
+import { type ApiRequestTracer, endSpan, startSpan } from './trace'
 
 /** An HTTP response outside the 2xx range, including non-Kit responses. */
 export class HttpError extends Error {
@@ -60,36 +61,15 @@ export function fieldErrorsFirstMessages(
   return out
 }
 
-/** The request the client is about to send, as it will send it. */
-export type ApiTracedRequest = {
-  url: string
-  method: string
-  redirect: string
-  mode: string | undefined
-}
-
-/** One traced call: the `traceparent` value to send and the callback recording the outcome. */
-export type ApiRequestSpan = {
-  readonly traceparent: string
-  end(outcome: { status: number } | { error: unknown }): void
-}
-
-/**
- * Request instrumentation, such as the browser tracer of `@kit/observability/browser-trace`.
- * `start` returns null when the request must not carry trace context.
- */
-export type ApiRequestTracer = {
-  start(request: ApiTracedRequest): ApiRequestSpan | null
-}
-
-const TRACEPARENT = 'traceparent'
+export type { ApiRequestSpan, ApiRequestTracer, ApiTracedRequest } from './trace'
 
 export type ApiClientOptions = {
   baseUrl?: string
   /**
-   * Traces each call. The client then removes any caller `traceparent`, sends calls without an
-   * explicit `redirect` as `redirect: 'error'` so trace context never follows a redirect, and
-   * sets the tracer's `traceparent` only when `start` returns a span.
+   * Traces each call. The client then removes any caller `traceparent`, resolves a relative
+   * URL once against `document.baseURI` and sends that absolute URL, sends calls without an
+   * explicit `redirect` (outside `no-cors`) as `redirect: 'error'` so trace context never
+   * follows a redirect, and sets the tracer's `traceparent` only when `start` returns a span.
    */
   trace?: ApiRequestTracer
   /** Default `'include'` for cookie sessions. */
@@ -185,25 +165,6 @@ async function rejectHttpResponse(
   throw error
 }
 
-/** `request` is the client's own copy of the call options: the values checked are those sent. */
-function startSpan(
-  tracer: ApiRequestTracer,
-  url: string,
-  request: { method?: string; redirect?: string; mode?: string },
-  headers: Headers,
-): ApiRequestSpan | null {
-  headers.delete(TRACEPARENT)
-  request.redirect ??= 'error'
-  const span = tracer.start({
-    url,
-    method: request.method ?? 'GET',
-    redirect: request.redirect,
-    mode: request.mode,
-  })
-  if (span) headers.set(TRACEPARENT, span.traceparent)
-  return span
-}
-
 export function createApiClient(opts: ApiClientOptions = {}): { apiFetch: ApiFetch } {
   const baseUrl = opts.baseUrl ?? ''
   const credentials = opts.credentials ?? 'include'
@@ -220,17 +181,18 @@ export function createApiClient(opts: ApiClientOptions = {}): { apiFetch: ApiFet
       headers.set('content-type', 'application/json')
     }
 
-    const url = `${baseUrl}${path}`
     const request = { ...fetchInit, credentials, headers }
-    const span = opts.trace ? startSpan(opts.trace, url, request, headers) : null
+    const { url, span } = opts.trace
+      ? startSpan(opts.trace, `${baseUrl}${path}`, request, headers)
+      : { url: `${baseUrl}${path}`, span: null }
     let res: Response
     try {
       res = await fetchFn(url, request)
     } catch (error) {
-      span?.end({ error })
+      endSpan(span, { error })
       throw error
     }
-    span?.end({ status: res.status })
+    endSpan(span, { status: res.status })
     if (!res.ok) return rejectHttpResponse(res, opts.onUnauthorized)
     return parseOkBody(parseResponseBody(await res.text()), parse)
   }

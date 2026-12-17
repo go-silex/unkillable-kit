@@ -52,9 +52,11 @@ try {
 
 `trace` takes a request tracer such as `createBrowserTracer` from
 `@kit/observability/browser-trace` ([request tracing](../../docs/kit/observability.md#request-tracing)).
-With it, every call drops any caller `traceparent`, calls without an explicit `redirect` are sent
-with `redirect: 'error'`, and the tracer's `traceparent` is set only when its `start` accepts the
-call; the response status or rejection ends the span. Without `trace`, calls are unchanged.
+With it, every call drops any caller `traceparent`, a relative URL is resolved once against
+`document.baseURI` and sent as that absolute URL, calls without an explicit `redirect` (outside
+`no-cors`) are sent with `redirect: 'error'`, and the tracer's `traceparent` is set only when its
+`start` accepts the call; the response status or rejection ends the span. A throwing tracer never
+changes the call's result. Without `trace`, calls are unchanged.
 
 ## `/api/me` wire contract
 
