@@ -50,6 +50,7 @@ const composition = [
       'notifications',
       'slack',
       'otel',
+      'production-alerts',
     ],
   ],
   ['mcp-example', ['mcp']],

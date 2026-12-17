@@ -53,3 +53,9 @@ PRESIGN_MODE=mock
 # OBSERVABILITY_OTLP_KEY=replace-me
 # Session-guarded browser relay for the Example Web App (also set VITE_OBSERVABILITY_CAPTURE=true there).
 # OBSERVABILITY_BROWSER_INTAKE=true
+# Opt-in scheduled application alerts on the */5 Cron (docs/kit/observability.md). Unset = off.
+# Apply the application_alerts schema set first. Use fictitious targets and a test channel locally.
+# APPLICATION_ALERTS_CONFIG={"evaluator":"example","targets":[{"orgId":"org_example","service":"example-api","environment":"staging","application":"Example App","environmentLabel":"staging"}]}
+# APPLICATION_ALERTS_DRY_RUN=true
+# APPLICATION_ALERTS_SLACK_TOKEN=replace-me
+# APPLICATION_ALERTS_SLACK_CHANNEL=C00000000

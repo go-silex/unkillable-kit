@@ -235,6 +235,12 @@
       "file": "0041_otel_traces.sql",
       "set": "otel_traces",
       "kitSha256": "66e7f6509c59cb298996e7c847137a00357c27bc850386c9ebcd7aee1e35c579"
+    },
+    {
+      "id": "application_alerts",
+      "file": "0042_application_alerts.sql",
+      "set": "application_alerts",
+      "kitSha256": "01dc905a6d854a9d1b69a45346a4d90a7015783b143645eda74b90a708a1c2c1"
     }
   ]
 }

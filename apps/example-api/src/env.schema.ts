@@ -118,6 +118,17 @@ const workerStringEnvSchema = z.object({
   OBSERVABILITY_OTLP_KEY: z.string().optional(),
   /** When `true` and export is configured, the session-guarded browser relay accepts reports. */
   OBSERVABILITY_BROWSER_INTAKE: z.string().optional(),
+  /**
+   * Server-side JSON for the opt-in scheduled application alerts (docs/kit/observability.md
+   * § Scheduled application alerts). Unset: the evaluation does nothing. Not a secret.
+   */
+  APPLICATION_ALERTS_CONFIG: z.string().optional(),
+  /** `true` evaluates and renders without writing state or sending. */
+  APPLICATION_ALERTS_DRY_RUN: z.string().optional(),
+  /** Slack bot token that posts the application alerts. Secret. */
+  APPLICATION_ALERTS_SLACK_TOKEN: z.string().optional(),
+  /** Slack channel ID (`C…` or `G…`) that receives them. */
+  APPLICATION_ALERTS_SLACK_CHANNEL: z.string().optional(),
 })
 
 export type WorkerStringEnv = z.infer<typeof workerStringEnvSchema>

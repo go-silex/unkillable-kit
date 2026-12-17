@@ -27,6 +27,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   never count as recovery. The scheduled Worker and the CLI do not use it yet, so their
   behaviour is unchanged ([incident grouping](docs/kit/observability.md#incident-grouping-policy-opt-in),
   go-silex/unkillable-kit#840).
+- `@kit/production-alerts/application` adds opt-in scheduled application alerts: a Cron
+  evaluation reads `kit.exception` groups and `cloudflare.worker.*` aggregates from the OTLP
+  store, advances the incident policy, compares releases and posts incidents, recoveries,
+  regressions and degraded monitoring to Slack once, with confirmed, refused or ambiguous
+  receipts and no replay. `example-api` runs it only when `APPLICATION_ALERTS_CONFIG` is set; the
+  provider alerts Worker is unchanged. Adopters sync the new `application_alerts` schema set
+  ([scheduled application alerts](docs/kit/observability.md#scheduled-application-alerts-opt-in),
+  go-silex/unkillable-kit#844).
 
 ### Telemetry
 
