@@ -72,13 +72,13 @@ The last two commands print HTML to stdout. The test copies only the manifest an
 into a temporary directory, builds from there in a fresh process, then removes the copy and builds
 without the manifest. Neither build needs the Skin's source repository.
 
-## Apply, compare, update, remove and restore
+## Apply, compare, update and remove
 
 [`skin-sync.ts`](skin-sync.ts) changes the local copy that `resolveLocalSkin` reads; reading stays
 in the resolver. Every change is two explicit steps:
 
 1. `planSkinChange` previews a target without writing: a local release copy (`{ source }`),
-   `'removed'` or `'previous'`. The plan lists added, changed and removed files (tokens, assets,
+   or `'removed'`. The plan lists added, changed and removed files (tokens, assets,
    bindings and guidance files alike), resolved property changes per context with the layer that
    wins, binding changes, unresolved slots and assets, local edits, and both resolved results for
    rendering. A new release and a published copy use the same presentation resolver.
@@ -86,7 +86,8 @@ in the resolver. Every change is two explicit steps:
    binding catalog, Document, overrides or either resolved result invalidate the preview.
    An identical release is a no-op. Keep Product choices in the Document or local overrides.
    If a generation was edited locally, `replaceLocalEdits: true` permits a new generation
-   without deleting or changing the edited one.
+   without deleting or changing the edited one. A missing manifest in the active generation is
+   a conflict: the build fails explicitly, but an approved removal can publish the neutral state.
 
 Sync stages a complete generation in a private `.kit-skin-*` directory beside the Product,
 checks the copy and preview again, then publishes in one exclusive rename to
@@ -97,19 +98,22 @@ or multiple renames, the reader never sees part of a newly published generation.
 does not follow a symlink to the new generation, and Git operations stay with the Product.
 
 Publication requires a writable parent on the same filesystem and a native exclusive directory
-rename (Linux or macOS); there is no fallback to a rename that can replace an existing entry.
-Previewing and building do not need that write capability. Publication does not fetch a source.
+rename. Publication is verified on Linux; the macOS implementation is unverified. There is no
+fallback to a rename that can replace an existing entry. Previewing and building do not need
+that write capability. Publication does not fetch a source.
 
 Use `installedSkinManifest` to select the newest published generation before calling the
 read-only `resolveLocalSkin`. The original manifest, if present, acts as the initial baseline
 and is never changed. Removal publishes a neutral state, so the build still applies the Document
 and local overrides. A missing baseline without a published generation remains an error.
-`'previous'` republishes the preceding local state. Repeating restore twice returns to the
-starting presentation, with both generations retained.
 
-Each adopted Skin keeps another full local copy. Removal records only the neutral state.
-Unpublished scratch and old generations are not cleaned up automatically. Keep the active and
-preceding generation; inspect and prune older copies or abandoned scratch after sync has stopped.
+Commit the active generation (including its state and local files) with the Product changes.
+To return to a committed state, check out that revision in a separate Git worktree so newer
+untracked generations and local edits in the current worktree do not affect selection. The sync
+tool does not commit, reset, restore or run Git for you.
+
+Each adoption publishes a full local copy. Removal records only the neutral state. Sync does
+not clean up unpublished scratch or superseded copies. Inspect them before pruning manually.
 
 The specimen CLI wires the synthetic adapter. Without `--plan`, it prints the preview and writes
 nothing; `--preview <dir>` also writes rendered before and after HTML for each context and refuses
@@ -119,9 +123,8 @@ to overwrite an existing file:
 bun --no-install scripts/kit/skin/sync-specimen.ts diff <manifest> <release-dir> --preview <dir>
 bun --no-install scripts/kit/skin/sync-specimen.ts update <manifest> <release-dir> --plan <id>
 bun --no-install scripts/kit/skin/sync-specimen.ts remove <manifest> --plan <id>
-bun --no-install scripts/kit/skin/sync-specimen.ts restore <manifest> --plan <id>
 ```
 
 `bun run test:skin-adapter` also runs [`skin-sync.test.ts`](skin-sync.test.ts) on two disposable
-releases: preview, adoption, repeat, conflicts, drift, cancellation before publication, restore,
+releases: preview, adoption, repeat, conflicts, drift, cancellation before publication,
 removal, and a fresh-process build after both release copies are deleted.

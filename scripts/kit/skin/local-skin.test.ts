@@ -4,6 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import '../../../apps/example-web/scripts/composition-skin/data.test.ts'
 import { visualIdentityCss } from '../../../packages/ui/src/visual-identity'
 import { buildSpecimen } from './build-specimen'
 import './skin-sync.test.ts'

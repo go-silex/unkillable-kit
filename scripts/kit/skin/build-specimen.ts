@@ -3,7 +3,7 @@ import {
   visualIdentityCss,
 } from '../../../packages/ui/src/visual-identity/index.ts'
 import { type LocalSkinResult, resolveLocalSkin, type SkinBindingCatalog } from './local-skin.ts'
-import { installedSkinManifest } from './skin-sync.ts'
+import { installedSkinManifest } from './skin-state.ts'
 import { syntheticAdapter } from './synthetic-adapter.ts'
 
 /** The caller owns both the neutral implementations and its accepted skin variants. */

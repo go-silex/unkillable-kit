@@ -6,11 +6,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Design
 
-- A pinned local Skin can be installed, compared, updated, removed and restored from local release
-  copies. Each change is previewed first (file, property, binding and unresolved-slot changes,
-  with both presentations to render) and adopted only with the preview's id. Local edits to the
-  copy and changes since the preview are refused, replaced copies are kept as restorable history,
-  and builds never need the source repository (go-silex/unkillable-kit#800).
+- Install, compare, update or remove a pinned local Skin. Adoption requires the preview's ID,
+  detects local changes and publishes the whole copy at once. Builds need no source repository;
+  return to committed versions through Git (go-silex/unkillable-kit#800).
 
 ## unkillable-kit/v0.37.4 — 2026-12-18
 

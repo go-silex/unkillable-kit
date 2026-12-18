@@ -15,8 +15,9 @@ import {
 } from './skin-diff.ts'
 import { publishSkinBundle } from './skin-publish.ts'
 import {
+  activeGeneration,
   readGeneration,
-  revisions,
+  remainingCopy,
   type SkinCopy,
   skinLayout,
   stageGeneration,
@@ -24,15 +25,15 @@ import {
 } from './skin-state.ts'
 import { compareFiles, readSkinTree, sha256, treeDigest } from './skin-tree.ts'
 
-/** A local release to adopt, no Skin, or the preceding published state. */
-export type SkinTarget = { source: string } | 'removed' | 'previous'
+/** A local release to adopt or an explicit removal. */
+export type SkinTarget = { source: string } | 'removed'
 export type SkinChangeInput = Omit<LocalSkinInput, 'manifestPath' | 'context'> & {
   manifestPath: string
   target: SkinTarget
   contexts?: readonly string[]
 }
 
-type SkinChangeKind = 'install' | 'update' | 'remove' | 'restore' | 'unchanged'
+type SkinChangeKind = 'install' | 'update' | 'remove' | 'unchanged'
 export type SkinChangePlan = {
   id: string
   kind: SkinChangeKind
@@ -53,9 +54,9 @@ function render(input: SkinChangeInput, manifestPath?: string) {
   )
 }
 
-function renderCopy(input: SkinChangeInput, source: string, version?: string) {
+function renderCopy(input: SkinChangeInput, source: string) {
   const { adapter, catalog, document, overrides, contexts = [] } = input
-  const first = resolveSkinRelease(source, { adapter, catalog, document, overrides }, version)
+  const first = resolveSkinRelease(source, { adapter, catalog, document, overrides })
   const after = [
     first.result,
     ...contexts.map(
@@ -70,10 +71,7 @@ function renderCopy(input: SkinChangeInput, source: string, version?: string) {
   return { sourceVersion: first.sourceVersion, after }
 }
 
-function targetFor(
-  input: SkinChangeInput,
-  previous: ReturnType<typeof revisions>['previous'],
-): {
+function targetFor(input: SkinChangeInput): {
   copy?: SkinCopy
   after: LocalSkinResult[]
 } {
@@ -84,12 +82,7 @@ function targetFor(
     return { copy: { source, sourceVersion, tree }, after }
   }
   if (input.target === 'removed') return { after: render(input) }
-  if (!previous) throw new Error('Skin sync: no saved revision to restore')
-  const copy = readGeneration(previous)
-  return {
-    copy,
-    after: copy ? renderCopy(input, copy.source, copy.sourceVersion).after : render(input),
-  }
+  throw new Error('Skin sync: expected a local source or explicit removal')
 }
 
 function compareCurrent(input: SkinChangeInput, current: ReturnType<typeof readGeneration>) {
@@ -115,18 +108,33 @@ function compareCurrent(input: SkinChangeInput, current: ReturnType<typeof readG
   }
 }
 
+function inspectActive(input: SkinChangeInput, active: ReturnType<typeof activeGeneration>) {
+  if (
+    active.recorded &&
+    active.manifest &&
+    !lstatSync(active.manifest, { throwIfNoEntry: false })
+  ) {
+    return {
+      current: undefined,
+      remaining: remainingCopy(active.manifest),
+      before: [],
+      conflicts: ['Current Skin is missing its manifest'],
+    }
+  }
+  const current = readGeneration(active)
+  return { current, ...compareCurrent(input, current) }
+}
+
 function changeKind(
-  input: SkinChangeInput,
+  installed: boolean,
   current: ReturnType<typeof readGeneration>,
   copy: SkinCopy | undefined,
   clean: boolean,
 ): SkinChangeKind {
-  if (input.target === 'previous') return 'restore'
-  if (input.target === 'removed') return current ? 'remove' : 'unchanged'
-  if (!current) return 'install'
+  if (!copy) return installed ? 'remove' : 'unchanged'
+  if (!installed) return 'install'
   return clean &&
-    copy &&
-    current.sourceVersion === copy.sourceVersion &&
+    current?.sourceVersion === copy.sourceVersion &&
     treeDigest(current.tree) === treeDigest(copy.tree)
     ? 'unchanged'
     : 'update'
@@ -137,11 +145,10 @@ function inspect(input: SkinChangeInput) {
   const layout = skinLayout(input.manifestPath)
   const root = lstatSync(layout.root, { bigint: true })
   if (!root.isDirectory()) throw new Error('Skin sync: Product root must be a local directory')
-  const { active, previous } = revisions(layout)
-  const current = readGeneration(active)
-  const { before, conflicts } = compareCurrent(input, current)
-  const { copy, after } = targetFor(input, previous)
-  const kind = changeKind(input, current, copy, conflicts.length === 0)
+  const active = activeGeneration(layout)
+  const { current, remaining, before, conflicts } = inspectActive(input, active)
+  const { copy, after } = targetFor(input)
+  const kind = changeKind(active.manifest !== undefined, current, copy, conflicts.length === 0)
   const { document, overrides, contexts, catalog } = input
   const preview = after.map((result, index) => ({
     ...(index === 0 ? {} : { context: contexts?.[index - 1] }),
@@ -155,6 +162,8 @@ function inspect(input: SkinChangeInput) {
       active,
       kind,
       current,
+      remaining,
+      conflicts,
       copy,
       before,
       after,
@@ -169,7 +178,7 @@ function inspect(input: SkinChangeInput) {
     kind,
     ...(current ? { from: current.sourceVersion } : {}),
     ...(copy ? { to: copy.sourceVersion } : {}),
-    files: compareFiles(current?.tree.files ?? {}, copy?.tree.files ?? {}),
+    files: compareFiles(current?.tree.files ?? remaining?.files ?? {}, copy?.tree.files ?? {}),
     identity: identityChanges(preview),
     bindings: bindingChanges(before[0], after[0]!),
     unresolved: after[0]!.gaps,
@@ -204,20 +213,11 @@ export function applySkinChange(
     throw new Error('Skin sync: generation number exhausted')
   const { scratch, bundle, digest } = stageGeneration(layout, copy)
   publishSkinBundle(scratch, layout.root, `${layout.prefix}${active.number + 1}`, () => {
-    input.signal?.throwIfAborted()
-    approved()
     if (treeDigest(readSkinTree(bundle)) !== digest) {
       throw new Error('Skin sync: the staged copy changed; preview again')
     }
     input.signal?.throwIfAborted()
+    approved()
   })
   return plan
-}
-
-/** Select the published local manifest, or neutral after an explicit removal. */
-export function installedSkinManifest(manifestPath: string): string | undefined {
-  const { active } = revisions(skinLayout(manifestPath), 1)
-  if (active.number > 0) return active.manifest
-  if (active.manifest) return active.manifest
-  throw new Error(`Skin: missing manifest ${manifestPath}`)
 }

@@ -13,14 +13,13 @@ import { syntheticAdapter } from './synthetic-adapter.ts'
 const usage = `Usage:
   sync-specimen diff <manifest> <source> [--preview <dir>]
   sync-specimen apply|update <manifest> <source> [--plan <id>] [--replace-local-edits]
-  sync-specimen remove|restore <manifest> [--plan <id>] [--replace-local-edits]
+  sync-specimen remove <manifest> [--plan <id>] [--replace-local-edits]
 Without --plan, a change prints its preview and writes nothing.`
 
 const accepted: Record<string, SkinChangePlan['kind'][]> = {
   apply: ['install'],
   update: ['update'],
   remove: ['remove'],
-  restore: ['restore'],
 }
 
 const show = (value: unknown) => (value === undefined ? '(none)' : JSON.stringify(value))
@@ -60,8 +59,7 @@ if (import.meta.main) {
     throw new Error(usage)
   }
   if (command !== 'diff' && !accepted[command]) throw new Error(usage)
-  const target: SkinTarget =
-    source !== undefined ? { source } : command === 'remove' ? 'removed' : 'previous'
+  const target: SkinTarget = source === undefined ? 'removed' : { source }
   const input: SkinChangeInput = {
     manifestPath,
     target,

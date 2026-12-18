@@ -16,9 +16,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { specimenCatalog } from './build-specimen.ts'
+import { installedSkinManifest } from './skin-state.ts'
 import {
   applySkinChange,
-  installedSkinManifest,
   planSkinChange,
   type SkinChangeInput,
   type SkinTarget,
@@ -155,7 +155,6 @@ try {
   symlinkSync(outside, join(dirname(linked), 'skin.sync'))
   adopt(linked, { source: release })
   adopt(linked, { source: update })
-  adopt(linked, 'previous')
   adopt(linked, 'removed')
   assert.ok(lstatSync(join(dirname(linked), 'skin.sync')).isSymbolicLink())
   assert.equal(readFileSync(join(outside, 'keep.txt'), 'utf8'), 'untouched\n')
@@ -202,24 +201,24 @@ try {
   )
   assert.deepEqual(readdirSync(dirname(permissionProduct)), [])
 
-  // A restrictive source directory remains restrictive on install and restore.
+  // Published wrappers and metadata remain readable under a restrictive umask; payload modes survive.
   const restrictedSource = join(temp, 'restricted-source')
   cpSync(release, restrictedSource, { recursive: true })
   chmodSync(restrictedSource, 0o700)
   const restricted = product()
-  adopt(restricted, { source: restrictedSource })
-  assert.equal(
-    lstatSync(join(dirname(installedSkinManifest(restricted)!), 'copy')).mode & 0o777,
-    0o700,
-  )
-  adopt(restricted, 'removed')
-  adopt(restricted, 'previous')
-  assert.equal(
-    lstatSync(join(dirname(installedSkinManifest(restricted)!), 'copy')).mode & 0o777,
-    0o700,
-  )
+  const oldUmask = process.umask(0o077)
+  try {
+    adopt(restricted, { source: restrictedSource })
+  } finally {
+    process.umask(oldUmask)
+  }
+  const bundle = dirname(installedSkinManifest(restricted)!)
+  assert.equal(lstatSync(bundle).mode & 0o777, 0o755)
+  assert.equal(lstatSync(join(bundle, 'state.json')).mode & 0o777, 0o644)
+  assert.equal(lstatSync(join(bundle, 'manifest.json')).mode & 0o777, 0o644)
+  assert.equal(lstatSync(join(bundle, 'copy')).mode & 0o777, 0o700)
 
-  // Read-only content needs no cleanup to cancel a restore or to retry it.
+  // Read-only content needs no cleanup to cancel an adoption or to retry it.
   const readOnlySource = join(temp, 'read-only-source')
   cpSync(release, readOnlySource, { recursive: true })
   const nested = join(readOnlySource, 'nested')
@@ -229,19 +228,19 @@ try {
   const readOnlyProduct = product()
   adopt(readOnlyProduct, { source: readOnlySource })
   adopt(readOnlyProduct, 'removed')
-  const restoreScratch = new Set(readdirSync(temp))
-  const cancelRestore = {
+  const adoptionScratch = new Set(readdirSync(temp))
+  const cancelAdoption = {
     throwIfAborted() {
-      if (hasNewBundle(restoreScratch)) throw new Error('restore cancelled')
+      if (hasNewBundle(adoptionScratch)) throw new Error('adoption cancelled')
     },
   } as AbortSignal
   try {
     assert.throws(
-      () => adopt(readOnlyProduct, 'previous', { signal: cancelRestore }),
-      /restore cancelled/,
+      () => adopt(readOnlyProduct, { source: readOnlySource }, { signal: cancelAdoption }),
+      /adoption cancelled/,
     )
     assert.equal(installedSkinManifest(readOnlyProduct), undefined)
-    adopt(readOnlyProduct, 'previous')
+    adopt(readOnlyProduct, { source: readOnlySource })
     const restored = dirname(installedSkinManifest(readOnlyProduct)!)
     assert.equal(lstatSync(join(restored, 'copy/nested')).mode & 0o777, 0o555)
   } finally {

@@ -63,13 +63,15 @@ function generation(layout: SkinLayout, number: number): Generation | undefined 
   ) {
     throw new Error(`Skin sync: invalid generation state at ${record}`)
   }
-  const manifest = join(root, manifestName)
-  if (!regularFile(manifest)) throw new Error(`Skin sync: missing manifest ${manifest}`)
-  return { number, manifest, recorded: { digest: value.digest, tree: value.tree } }
+  return {
+    number,
+    manifest: join(root, manifestName),
+    recorded: { digest: value.digest, tree: value.tree },
+  }
 }
 
 /** An occupied but unpublished name is not a generation and still cannot be overwritten. */
-export function revisions(layout: SkinLayout, limit: 1 | 2 = 2) {
+export function activeGeneration(layout: SkinLayout): Generation {
   const numbers = readdirSync(layout.root)
     .filter((name) => name.startsWith(layout.prefix))
     .map((name) => name.slice(layout.prefix.length))
@@ -77,18 +79,28 @@ export function revisions(layout: SkinLayout, limit: 1 | 2 = 2) {
     .map(Number)
     .filter(Number.isSafeInteger)
     .sort((a, b) => b - a)
-  const current: Generation[] = []
   for (const number of numbers) {
     const entry = generation(layout, number)
-    if (entry) current.push(entry)
-    if (current.length === limit) break
+    if (entry) return entry
   }
-  const usesBaseline = !current.length || (limit === 2 && current.length === 1)
-  const baseline = usesBaseline && regularFile(layout.baseline) ? layout.baseline : undefined
-  return {
-    active: current[0] ?? { number: 0, manifest: baseline },
-    previous: current[1] ?? (current.length ? { number: 0, manifest: baseline } : undefined),
+  return { number: 0, manifest: regularFile(layout.baseline) ? layout.baseline : undefined }
+}
+
+function requireManifest(path: string) {
+  const stat = regularFile(path)
+  if (!stat) throw new Error(`Skin sync: missing manifest ${path}`)
+  return stat
+}
+
+/** Read-only selection; a malformed installed state is never mistaken for removal. */
+export function installedSkinManifest(manifestPath: string): string | undefined {
+  const active = activeGeneration(skinLayout(manifestPath))
+  if (active.manifest) {
+    requireManifest(active.manifest)
+    return active.manifest
   }
+  if (active.number > 0) return undefined
+  throw new Error(`Skin sync: missing manifest ${manifestPath}`)
 }
 
 function localDirectory(root: string, directory: string) {
@@ -100,10 +112,16 @@ function localDirectory(root: string, directory: string) {
   return root
 }
 
+/** Fingerprint the remaining payload when the manifest is missing. */
+export function remainingCopy(manifest: string) {
+  const path = join(dirname(manifest), copyName)
+  return lstatSync(path, { throwIfNoEntry: false }) ? readSkinTree(path) : undefined
+}
+
 export function readGeneration(entry: Generation): SkinState | undefined {
   if (!entry.manifest) return undefined
   const manifest = entry.manifest
-  const manifestMode = regularFile(manifest)!.mode & 0o7777
+  const manifestMode = requireManifest(manifest).mode & 0o7777
   const { directory, sourceVersion } = readManifest(manifest)
   // The published record tracks the copy, not a local edit that points to another directory.
   const source = localDirectory(
@@ -128,27 +146,33 @@ export type SkinCopy = {
   source: string
   sourceVersion: string
   tree: SkinTree
-  manifestMode?: number
 }
 
 /** Prepare an unpublished bundle without ever writing into the Product. */
 export function stageGeneration(layout: SkinLayout, copy?: SkinCopy) {
   const scratch = mkdtempSync(join(dirname(layout.root), '.kit-skin-'))
   const bundle = join(scratch, 'bundle')
-  mkdirSync(bundle, { mode: 0o755 })
-  if (!copy) {
-    writeFileSync(join(bundle, stateName), '{"schemaVersion":1,"state":"removed"}\n', {
-      flag: 'wx',
-    })
-    return { scratch, bundle, digest: treeDigest(readSkinTree(bundle)) }
-  }
+  mkdirSync(bundle, { mode: 0o700 })
+  const record = copy ? stageCopy(bundle, copy) : { schemaVersion: 1, state: 'removed' }
+  writeMetadata(join(bundle, stateName), record)
+  // Scratch remains private until rename; the published wrapper must not inherit the adopter's umask.
+  chmodSync(bundle, 0o755)
+  return { scratch, bundle, digest: treeDigest(readSkinTree(bundle)) }
+}
+
+function writeMetadata(path: string, value: unknown) {
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
+  chmodSync(path, 0o644)
+}
+
+function stageCopy(bundle: string, copy: SkinCopy) {
   copySkinTree(copy.source, join(bundle, copyName), copy.tree)
   const manifest = join(bundle, manifestName)
-  const bytes = `${JSON.stringify({ schemaVersion: 1, sourceVersion: copy.sourceVersion, directory: copyName }, null, 2)}\n`
-  writeFileSync(manifest, bytes, { flag: 'wx', mode: 0o600 })
-  chmodSync(manifest, copy.manifestMode ?? 0o644)
+  writeMetadata(manifest, {
+    schemaVersion: 1,
+    sourceVersion: copy.sourceVersion,
+    directory: copyName,
+  })
   const digest = stateDigest(readGeneration({ number: 1, manifest })!)
-  const record = { schemaVersion: 1, state: 'installed', digest, tree: copy.tree }
-  writeFileSync(join(bundle, stateName), `${JSON.stringify(record)}\n`, { flag: 'wx' })
-  return { scratch, bundle, digest: treeDigest(readSkinTree(bundle)) }
+  return { schemaVersion: 1, state: 'installed', digest, tree: copy.tree }
 }

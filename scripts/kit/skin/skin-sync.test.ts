@@ -1,20 +1,27 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildSpecimen, renderSpecimen, specimenCatalog } from './build-specimen.ts'
 import { resolveLocalSkin } from './local-skin.ts'
+import { installedSkinManifest } from './skin-state.ts'
 import {
   applySkinChange,
-  installedSkinManifest,
   planSkinChange,
   type SkinChangeInput,
   type SkinTarget,
 } from './skin-sync.ts'
 import { snapshot } from './skin-tree.ts'
-import { report } from './sync-specimen.ts'
 import { syntheticAdapter } from './synthetic-adapter.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -67,6 +74,28 @@ try {
     for (const [name, text] of Object.entries(productFiles))
       assert.equal(readFileSync(join(product, name), 'utf8'), text)
   }
+  const gitDir = join(temp, 'product.git')
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', [`--git-dir=${gitDir}`, `--work-tree=${product}`, ...args], {
+      cwd: product,
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout.trim()
+  }
+  const init = spawnSync('git', ['init', '-q', '--separate-git-dir', gitDir, product], {
+    cwd: temp,
+    encoding: 'utf8',
+  })
+  assert.equal(init.status, 0, init.stderr)
+  rmSync(join(product, '.git')) // The fixture compares only Product files, not Git metadata.
+  git('config', 'user.email', 'fixture@example.test')
+  git('config', 'user.name', 'Fixture')
+  const commit = () => {
+    git('add', '-A')
+    git('commit', '-qm', 'Snapshot')
+    return git('rev-parse', 'HEAD')
+  }
   const rawBefore = snapshot(manifest)
   const install = planSkinChange(input({ source: v1 }))
   assert.equal(install.kind, 'install')
@@ -75,6 +104,7 @@ try {
   assert.equal(snapshot(manifest), rawBefore)
   assert.equal(version(), '1.2.0')
   const installed = tree()
+  const firstCommit = commit()
 
   // C1: preview keeps Product untouched and reports visual and file changes.
   const update = planSkinChange(input({ source: v2 }))
@@ -141,7 +171,12 @@ try {
   assert.equal(adopt({ source: v2 }).kind, 'unchanged')
   assert.deepEqual(tree(), updated)
 
-  // C3: builds and restores do not require the source releases.
+  const secondCommit = commit()
+  writeFileSync(join(copy(), 'extra.json'), '{}')
+  assert.throws(() => adopt('removed'), /extra\.json/)
+  rmSync(join(copy(), 'extra.json'))
+
+  // C3: committed snapshots build without the source releases.
   rmSync(v1, { recursive: true })
   rmSync(v2, { recursive: true })
   const build = () => {
@@ -178,48 +213,39 @@ try {
   }
   assert.deepEqual(provenance(active()), ['neutral', 'skin', 'document', 'overrides'])
   assert.ok(
-    !planSkinChange(input('previous', layers)).identity.some(
+    !planSkinChange(input('removed', layers)).identity.some(
       ({ path }) => path === 'modes.light.colors.primary',
     ),
   )
-  assert.equal(adopt('previous').kind, 'restore')
-  assert.equal(version(), '1.2.0')
-  assert.match(build(), /class="outline-button"/)
-  adopt('previous')
-  assert.equal(version(), '1.3.0')
-  assert.equal(build(), afterHtml)
+  for (const [revision, expected] of [
+    [firstCommit, /class="outline-button"/],
+    [secondCommit, /class="neutral-button"/],
+  ] as const) {
+    const archive = spawnSync('git', [`--git-dir=${gitDir}`, 'archive', revision], { cwd: product })
+    assert.equal(archive.status, 0, archive.stderr.toString())
+    const checkout = join(temp, `checkout-${revision}`)
+    mkdirSync(checkout)
+    const extract = spawnSync('tar', ['-x', '-C', checkout], { input: archive.stdout })
+    assert.equal(extract.status, 0, extract.stderr.toString())
+    assert.equal(existsSync(v1), false)
+    assert.equal(existsSync(v2), false)
+    const child = spawnSync(
+      process.execPath,
+      [resolve(here, 'build-specimen.ts'), 'workspace', join(checkout, 'skin.json')],
+      { cwd: temp, encoding: 'utf8' },
+    )
+    assert.equal(child.status, 0, child.stderr)
+    assert.match(child.stdout, expected)
+  }
   assert.equal(planSkinChange(input('removed')).kind, 'remove')
   adopt('removed')
   assert.equal(installedSkinManifest(manifest), undefined)
   assert.equal(build(), neutralHtml)
   assert.deepEqual(provenance(undefined), ['neutral', 'neutral', 'document', 'overrides'])
   assert.equal(planSkinChange(input('removed')).kind, 'unchanged')
-  adopt('previous')
-  assert.equal(build(), afterHtml)
-  writeFileSync(join(copy(), 'extra.json'), '{}')
-  assert.throws(() => adopt('removed'), /extra\.json/)
-  adopt('removed', { replaceLocalEdits: true })
   assertProductFiles()
-
-  const sync = (...args: string[]) => {
-    const child = spawnSync(process.execPath, [resolve(here, 'sync-specimen.ts'), ...args], {
-      cwd: temp,
-      encoding: 'utf8',
-    })
-    assert.equal(child.status, 0, child.stderr)
-    return child.stdout
-  }
-  const removed = tree()
-  const restore = planSkinChange(input('previous'))
-  assert.equal(
-    sync('restore', manifest),
-    `${report(restore)}Nothing written. Adopt with --plan ${restore.id}\n`,
-  )
-  assert.deepEqual(tree(), removed)
-  assert.match(sync('restore', manifest, '--plan', restore.id), /restore done\n$/)
-  assert.equal(readFileSync(join(copy(), 'extra.json'), 'utf8'), '{}')
   assert.equal(snapshot(manifest), rawBefore)
-  console.log('Sync: preview, adoption, conflicts, cancellation, rollback and removal')
+  console.log('Sync: preview, adoption, conflicts, cancellation, committed versions and removal')
 } finally {
   rmSync(temp, { recursive: true, force: true })
 }

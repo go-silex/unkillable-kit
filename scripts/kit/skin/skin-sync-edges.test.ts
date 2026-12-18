@@ -11,13 +11,13 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { specimenCatalog } from './build-specimen.ts'
+import { buildSpecimen, specimenCatalog } from './build-specimen.ts'
+import { installedSkinManifest } from './skin-state.ts'
 import {
   applySkinChange,
-  installedSkinManifest,
   planSkinChange,
   type SkinChangeInput,
   type SkinTarget,
@@ -45,15 +45,16 @@ const input = (manifestPath: string, target: SkinTarget, extra: Partial<SkinChan
 const adopt = (
   manifestPath: string,
   target: SkinTarget,
-  extra: Partial<SkinChangeInput> & { signal?: AbortSignal } = {},
+  extra: Partial<SkinChangeInput> & { signal?: AbortSignal; replaceLocalEdits?: boolean } = {},
 ) =>
   applySkinChange({
     ...input(manifestPath, target, extra),
     plan: planSkinChange(input(manifestPath, target, extra)).id,
     ...extra,
   })
+const cliPath = fileURLToPath(import.meta.resolve('./sync-specimen.ts'))
 const cli = (...args: string[]) =>
-  spawnSync(process.execPath, [resolve(here, 'sync-specimen.ts'), ...args], { encoding: 'utf8' })
+  spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8' })
 
 try {
   cpSync(join(here, 'fixture/materialized'), release, { recursive: true })
@@ -119,35 +120,32 @@ try {
     /changed since the preview/,
   )
 
-  // Restore toggles the immediately preceding committed generation, including removal.
-  const toggled = product('record.json')
-  adopt(toggled, { source: release })
-  assert.equal(adopt(toggled, 'previous').kind, 'restore')
-  assert.equal(installedSkinManifest(toggled), undefined)
-  adopt(toggled, 'previous')
-  assert.equal(
-    JSON.parse(readFileSync(installedSkinManifest(toggled)!, 'utf8')).sourceVersion,
-    '1.2.0',
-  )
-  adopt(toggled, { source: update })
-  adopt(toggled, 'previous')
-  assert.equal(
-    JSON.parse(readFileSync(installedSkinManifest(toggled)!, 'utf8')).sourceVersion,
-    '1.2.0',
-  )
-  adopt(toggled, 'previous')
-  assert.equal(
-    JSON.parse(readFileSync(installedSkinManifest(toggled)!, 'utf8')).sourceVersion,
-    '1.3.0',
-  )
-  adopt(toggled, 'removed')
-  assert.equal(adopt(toggled, 'removed').kind, 'unchanged')
-  adopt(toggled, 'previous')
-  assert.equal(
-    JSON.parse(readFileSync(installedSkinManifest(toggled)!, 'utf8')).sourceVersion,
-    '1.3.0',
-  )
-  assert.ok(readdirSync(dirname(toggled)).includes('record.json.skin-1'))
+  // Published generations remain untouched after an update and explicit removal.
+  const retained = product('record.json')
+  adopt(retained, { source: release })
+  const first = join(dirname(retained), 'record.json.skin-1')
+  const firstSnapshot = snapshot(first)
+  adopt(retained, { source: update })
+  const second = join(dirname(retained), 'record.json.skin-2')
+  const secondSnapshot = snapshot(second)
+  adopt(retained, 'removed')
+  assert.equal(adopt(retained, 'removed').kind, 'unchanged')
+  assert.deepEqual(snapshot(first), firstSnapshot)
+  assert.deepEqual(snapshot(second), secondSnapshot)
+  assert.notEqual(cli('restore', retained).status, 0)
+
+  // A missing generated manifest cannot silently turn a broken installation neutral.
+  const broken = product()
+  adopt(broken, { source: release })
+  rmSync(installedSkinManifest(broken)!)
+  assert.throws(() => buildSpecimen(broken, 'workspace'))
+  const removal = planSkinChange(input(broken, 'removed'))
+  assert.equal(removal.kind, 'remove')
+  assert.ok(removal.conflicts.length > 0)
+  assert.throws(() => adopt(broken, 'removed'), /local edits|conflict/i)
+  adopt(broken, 'removed', { replaceLocalEdits: true })
+  assert.equal(installedSkinManifest(broken), undefined)
+  assert.equal(buildSpecimen(broken, 'workspace').html, buildSpecimen(undefined, 'workspace').html)
 
   const previewed = product()
   writeFileSync(join(dirname(previewed), 'default.after.html'), 'product\n')
@@ -162,11 +160,9 @@ try {
     const id = planSkinChange(
       input(interrupted, { source: update }, { contexts: ['workspace', 'handout'] }),
     ).id
-    const child = spawn(
-      process.execPath,
-      [resolve(here, 'sync-specimen.ts'), 'update', interrupted, update, '--plan', id],
-      { stdio: 'ignore' },
-    )
+    const child = spawn(process.execPath, [cliPath, 'update', interrupted, update, '--plan', id], {
+      stdio: 'ignore',
+    })
     const exited = once(child, 'exit')
     await sleep(delay)
     child.kill('SIGINT')
@@ -179,7 +175,7 @@ try {
     assert.deepEqual(planSkinChange(input(interrupted, 'removed')).conflicts, [])
     assert.ok(!readdirSync(dirname(interrupted)).some((name) => name.startsWith('.kit-skin-')))
   }
-  console.log('Sync edges: input preservation, drift, restore and interrupts')
+  console.log('Sync edges: input preservation, drift, retained generations and interrupts')
 } finally {
   rmSync(temp, { recursive: true, force: true })
 }
