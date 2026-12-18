@@ -10,7 +10,7 @@ export default defineConfig({
     maxWorkers: ciMaxWorkers,
     environment: 'happy-dom',
     setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/composition-skin/*.test.ts'],
     // SPA still expanding; low floor, raise with page/component tests.
     coverage: makeCoverage('example-web', {
       statements: 10,
