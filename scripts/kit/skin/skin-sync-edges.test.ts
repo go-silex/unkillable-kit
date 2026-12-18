@@ -106,7 +106,11 @@ try {
       chmodSync(join(dirname(nested), 'nested'), 0o755)
     }
   }
-  assert.deepEqual(snapshot(dirname(nested)), before)
+  // Staged copies are set aside in skin.sync/discarded, never deleted; the rest is unchanged.
+  const unchanged = Object.entries(snapshot(dirname(nested))!).filter(
+    ([path]) => !path.includes('/discarded/'),
+  )
+  assert.deepEqual(Object.fromEntries(unchanged), before)
   assert.throws(() => planSkinChange(input(nested, 'previous')), /no saved revision/)
 
   // A saved revision that cannot build is refused instead of previewed as neutral.

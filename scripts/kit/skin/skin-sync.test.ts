@@ -138,7 +138,9 @@ try {
       },
     } as AbortSignal
     assert.throws(() => adopt({ source: v2 }, { signal }), /cancelled during swap/)
-    assert.deepEqual(tree(), installed, `cancel after ${steps} moves`)
+    // Staged copies are set aside in skin.sync/discarded, never deleted; the rest is unchanged.
+    const kept = Object.entries(tree()!).filter(([path]) => !path.includes('/discarded/'))
+    assert.deepEqual(Object.fromEntries(kept), installed, `cancel after ${steps} moves`)
   }
 
   const adopted = adopt({ source: v2 })

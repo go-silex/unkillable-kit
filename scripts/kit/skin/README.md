@@ -85,14 +85,14 @@ in the resolver. Every change is two explicit steps:
    saved revision's own files and refuses a saved revision that has no manifest to build from.
 2. `applySkinChange` with the plan's `id` adopts it. The comparison runs while holding the sync
    lock. A different `id` means the copy, target, binding catalog, Document, overrides or either
-   side of the resolved presentation (for example a changed adapter) changed since the preview:
+   whole resolved result, assets included (for example a changed adapter), changed since the preview:
    the change is refused. The incoming revision, a release or a saved entry, is copied into staging
    and checked against the preview; then the swap reads the live copy again and refuses it if it
    changed. Adopting a release that is already installed is a no-op.
 
 Sync writes only the manifest, its recorded materialized directory and `<manifest>.sync/` beside
 the manifest. Editing the manifest's `directory` is a local edit; it never redirects sync to other
-files. Every rename, including history saves and rollback, is checked: a path whose existing
+files. Every step, including history saves and rollback, is checked: a path whose existing
 parent below the manifest's directory is a link or a file is refused before anything is written.
 Track `<manifest>.sync/record.json` with the manifest; it records what sync wrote, so
 an edited, added or deleted file in the copy is reported as a local edit and adoption stops.
@@ -100,16 +100,23 @@ Keep Product choices in the Document or local overrides, not in the synchronized
 local edits anyway, pass `replaceLocalEdits: true`: the edited copy is saved, not discarded.
 
 Each change saves the replaced copy as the next `<manifest>.sync/history/N` entry and moves the
-new one in by renames inside the Product tree. Cancellation through `signal`, or any failure
-during the swap, moves completed steps back and leaves no partial history entry. The CLI holds
+new one in inside the Product tree. Sync never replaces or deletes a file: a live file leaves by a
+rename into a directory the change has just created, the manifest and record are created only if
+their name is free, and directories move by rename, which refuses a non-empty destination. The
+Product root, `<manifest>.sync`, its history and staging are pinned when the lock is taken; if
+one is moved or replaced, or a destination is taken, the change stops. Cancellation through
+`signal`, or any failure during the swap, moves completed steps back the same way and leaves no
+partial history entry; if a step cannot move back, every copy stays in staging. The CLI holds
 `SIGINT`, `SIGTERM` and `SIGHUP` until the swap has completed or rolled back, then exits. A concurrent or interrupted change leaves
 `<manifest>.sync/staging`, and later changes stop until it is inspected and removed. `'previous'`
 copies the latest saved entry back and saves the current state as a new entry, so restoring twice
 returns to where you started. Sync never deletes saved entries; prune history yourself.
 
 Disk cost: every change except a no-op adds one entry holding the whole replaced copy, and a
-restore also keeps the entry it copied. History therefore grows by about one Skin copy per change;
-entries are plain directories that can be pruned, oldest first, once no rollback to them is needed.
+restore also keeps the entry it copied. History therefore grows by about one Skin copy per change.
+A change cancelled or refused after staging keeps its staged copies in
+`<manifest>.sync/discarded/N`. Both are plain directories to prune by hand: history oldest first,
+once no rollback to it is needed.
 
 After `'removed'`, the record says so and `installedSkinManifest` returns `undefined`, so the build
 renders neutral bindings with Document and override choices still applied. A missing manifest

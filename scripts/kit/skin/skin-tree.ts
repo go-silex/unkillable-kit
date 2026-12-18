@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /** Relative path → SHA-256 of every regular file below a directory. */
@@ -59,11 +59,20 @@ export function snapshot(root: string): SkinFiles | null {
   return files
 }
 
+/** Copy the listed files with their modes, then give each copied directory its source mode. */
 export function copyFiles(from: string, to: string, files: SkinFiles) {
   mkdirSync(to, { recursive: true })
+  const directories = new Set([''])
   for (const path of Object.keys(files)) {
+    for (let parent = dirname(path); parent !== '.'; parent = dirname(parent)) {
+      directories.add(parent)
+    }
     mkdirSync(dirname(join(to, path)), { recursive: true })
     copyFileSync(join(from, path), join(to, path))
+  }
+  // Deepest first, so a read-only directory is restricted only after its content is copied.
+  for (const path of [...directories].sort((a, b) => b.length - a.length)) {
+    chmodSync(join(to, path), lstatSync(join(from, path)).mode & 0o7777)
   }
 }
 

@@ -10,6 +10,7 @@ import {
   relocateAssets,
   type SkinPreview,
 } from './skin-diff.ts'
+import { withSkinLock } from './skin-lock.ts'
 import {
   entryPlace,
   historyEntries,
@@ -20,7 +21,7 @@ import {
   skinConflicts,
   skinLayout,
 } from './skin-state.ts'
-import { type SkinIncoming, swapSkin, withSkinLock } from './skin-swap.ts'
+import { type SkinIncoming, swapSkin } from './skin-swap.ts'
 import {
   compareFiles,
   copyFiles,
@@ -178,8 +179,9 @@ function inspect(input: SkinChangeInput) {
     catalog,
     document,
     overrides,
-    // Both sides of the resolved preview: an adapter change since the preview is drift.
-    [...before, ...target.after].map((side) => side && [side.identity, side.bindings, side.gaps]),
+    // Both whole resolved results: any adapter change since the preview is drift.
+    before,
+    target.after,
   ]
   const preview = target.after.map((after, index) => ({
     ...(index === 0 ? {} : { context: contexts?.[index - 1] }),
@@ -215,7 +217,7 @@ export function applySkinChange(
   input: SkinChangeInput & { plan: string; replaceLocalEdits?: boolean; signal?: AbortSignal },
 ): SkinChangePlan {
   // Compare with the preview only while holding the lock, so no other change lands in between.
-  return withSkinLock(skinLayout(input.manifestPath), (staging) => {
+  return withSkinLock(skinLayout(input.manifestPath), (lock) => {
     const { plan, layout, current, incoming } = inspect(input)
     if (plan.id !== input.plan) {
       throw new Error('Skin sync: the copy or target changed since the preview; preview again')
@@ -224,7 +226,7 @@ export function applySkinChange(
     if (plan.conflicts.length > 0 && !input.replaceLocalEdits) {
       throw new Error(`Skin sync: local edits would be replaced: ${plan.conflicts.join('; ')}`)
     }
-    swapSkin(layout, current, incoming, staging, input.signal)
+    swapSkin(layout, current, incoming, lock, input.signal)
     return plan
   })
 }
