@@ -1,4 +1,12 @@
-import { lstatSync, mkdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   historyEntries,
@@ -15,28 +23,42 @@ export type SkinIncoming =
   | { kind: 'entry'; entry: number; state: SkinState }
   | { kind: 'removed' }
 
-/** Remove a directory only when nothing is left in it; skin sync never deletes saved files. */
+/** Remove directories that hold no file; skin sync never deletes saved files. */
 function removeEmpty(path: string) {
+  const entry = lstatSync(path, { throwIfNoEntry: false })
+  if (!entry?.isDirectory()) return
+  for (const name of readdirSync(path)) removeEmpty(join(path, name))
   try {
     rmdirSync(path)
   } catch (cause) {
-    const code = (cause as NodeJS.ErrnoException).code
-    if (code !== 'ENOENT' && code !== 'ENOTEMPTY') throw cause
+    if ((cause as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw cause
   }
 }
 
-function lock(sync: string) {
-  const staging = join(sync, 'staging')
-  mkdirSync(sync, { recursive: true })
+/**
+ * Run `change` while holding `<manifest>.sync/staging`, an exclusive directory: concurrent and
+ * interrupted changes are refused, not merged. The directory is removed when `change` ends.
+ */
+export function withSkinLock<T>(layout: SkinLayout, change: (staging: string) => T): T {
+  const staging = join(layout.sync, 'staging')
+  mkdirSync(layout.sync, { recursive: true })
   try {
-    // An exclusive directory: concurrent and interrupted changes are refused, not merged.
     mkdirSync(staging)
   } catch (cause) {
     throw new Error(`Skin sync: another change is in progress or was interrupted (${staging})`, {
       cause,
     })
   }
-  return staging
+  let result: T
+  try {
+    result = change(staging)
+  } catch (cause) {
+    // After an incomplete rollback, staging keeps files to recover and blocks further changes.
+    if (!(cause instanceof AggregateError)) rmSync(staging, { recursive: true, force: true })
+    throw cause
+  }
+  rmSync(staging, { recursive: true, force: true })
+  return result
 }
 
 /** Write the incoming revision into staging; return where its items are and their names. */
@@ -87,10 +109,10 @@ export function swapSkin(
   layout: SkinLayout,
   current: SkinState,
   incoming: SkinIncoming,
+  staging: string,
   signal?: AbortSignal,
 ) {
   const { live, history } = layout
-  const staging = lock(layout.sync)
   const saved = join(history, String((historyEntries(history).at(-1) ?? 0) + 1))
   const livePath = (path: string) => (path === 'record.json' ? live.record : join(live.root, path))
   const done: [string, string][] = []
@@ -119,9 +141,7 @@ export function swapSkin(
       )
     }
     removeEmpty(saved)
-    rmSync(staging, { recursive: true, force: true })
     throw cause
   }
-  rmSync(staging, { recursive: true, force: true })
   if (incoming.kind === 'entry') removeEmpty(join(history, String(incoming.entry)))
 }

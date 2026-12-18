@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { specimenCatalog } from './build-specimen.ts'
+import {
+  applySkinChange,
+  planSkinChange,
+  type SkinChangeInput,
+  type SkinTarget,
+} from './skin-sync.ts'
+import { snapshot } from './skin-tree.ts'
+import { syntheticAdapter } from './synthetic-adapter.ts'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const temp = mkdtempSync(join(tmpdir(), 'kit-skin-edges-'))
+const release = join(temp, 'release')
+let count = 0
+const product = () => {
+  const root = join(temp, `product-${++count}`)
+  mkdirSync(root)
+  return join(root, 'skin.json')
+}
+const input = (manifestPath: string, target: SkinTarget, extra: Partial<SkinChangeInput> = {}) => ({
+  manifestPath,
+  target,
+  adapter: syntheticAdapter,
+  catalog: specimenCatalog,
+  contexts: ['workspace'],
+  ...extra,
+})
+const adopt = (manifestPath: string, target: SkinTarget, extra: object = {}) =>
+  applySkinChange({
+    ...input(manifestPath, target, extra),
+    plan: planSkinChange(input(manifestPath, target, extra)).id,
+    ...extra,
+  })
+const cli = (...args: string[]) =>
+  spawnSync(process.execPath, [resolve(here, 'sync-specimen.ts'), ...args], { encoding: 'utf8' })
+
+try {
+  cpSync(join(here, 'fixture/materialized'), release, { recursive: true })
+  const update = join(temp, 'update')
+  cpSync(release, update, { recursive: true })
+  const design = JSON.parse(readFileSync(join(update, 'design.json'), 'utf8'))
+  writeFileSync(join(update, 'design.json'), JSON.stringify({ ...design, sourceVersion: '1.3.0' }))
+
+  // An edited manifest directory cannot redirect removal to unrelated Product files.
+  const redirected = product()
+  adopt(redirected, { source: release })
+  const assets = join(dirname(redirected), 'product-assets')
+  mkdirSync(assets)
+  writeFileSync(join(assets, 'keep.txt'), 'product\n')
+  const manifest = JSON.parse(readFileSync(redirected, 'utf8'))
+  writeFileSync(redirected, JSON.stringify({ ...manifest, directory: 'product-assets' }))
+  assert.ok(
+    planSkinChange(input(redirected, 'removed')).conflicts.includes('skin.json: edited locally'),
+  )
+  adopt(redirected, 'removed', { replaceLocalEdits: true })
+  assert.equal(readFileSync(join(assets, 'keep.txt'), 'utf8'), 'product\n')
+  assert.equal(snapshot(join(dirname(redirected), 'materialized')), null)
+
+  // A linked parent directory is refused before anything is written through it.
+  const linked = product()
+  const outside = join(temp, 'outside')
+  mkdirSync(outside)
+  symlinkSync(outside, join(dirname(linked), 'shared'))
+  const throughLink = input(linked, { source: release }, { directory: 'shared/materialized' })
+  assert.throws(() => planSkinChange(throughLink), /must be a local directory/)
+  assert.deepEqual(snapshot(outside), {})
+
+  // A drifted catalog invalidates the preview.
+  const catalogued = product()
+  const stale = planSkinChange(input(catalogued, { source: release })).id
+  const catalog = structuredClone(specimenCatalog)
+  catalog.components.input.neutral = 'plain-input'
+  assert.throws(
+    () => applySkinChange({ ...input(catalogued, { source: release }, { catalog }), plan: stale }),
+    /changed since the preview/,
+  )
+
+  // A failed nested swap leaves no history entry that would restore an empty revision.
+  const nested = product()
+  adopt(nested, { source: release }, { directory: 'nested/materialized' })
+  const before = snapshot(dirname(nested))
+  // Permissions do not stop root, so the failing rename cannot be provoked there.
+  if (process.getuid?.() !== 0) chmodSync(join(dirname(nested), 'nested'), 0o555)
+  if (process.getuid?.() !== 0) {
+    try {
+      assert.throws(() => adopt(nested, { source: update }, {}), /EACCES|permission/i)
+    } finally {
+      chmodSync(join(dirname(nested), 'nested'), 0o755)
+    }
+  }
+  assert.deepEqual(snapshot(dirname(nested)), before)
+  assert.throws(() => planSkinChange(input(nested, 'previous')), /no saved revision/)
+
+  // A saved revision that cannot build is refused instead of previewed as neutral.
+  const incomplete = product()
+  adopt(incomplete, { source: release })
+  rmSync(incomplete)
+  adopt(incomplete, 'removed', { replaceLocalEdits: true })
+  assert.throws(() => planSkinChange(input(incomplete, 'previous')), /no manifest/)
+
+  // Restore previews the saved revision's own files.
+  const restored = product()
+  adopt(restored, { source: release })
+  adopt(restored, 'removed')
+  const logo = planSkinChange(input(restored, 'previous')).preview[0]!.after.assets.logo!
+  assert.ok(logo.startsWith(join(dirname(restored), 'skin.sync/history/1/')))
+  assert.equal(readFileSync(logo, 'utf8'), readFileSync(join(release, 'logo.svg'), 'utf8'))
+
+  // A preview never overwrites an existing file.
+  const previewed = product()
+  writeFileSync(join(dirname(previewed), 'default.after.html'), 'product\n')
+  const preview = cli('diff', previewed, release, '--preview', dirname(previewed))
+  assert.notEqual(preview.status, 0)
+  assert.equal(readFileSync(join(dirname(previewed), 'default.after.html'), 'utf8'), 'product\n')
+
+  // An interrupt during CLI adoption ends with one whole revision and no staging left behind.
+  for (const delay of [0, 20, 60]) {
+    const interrupted = product()
+    adopt(interrupted, { source: release })
+    const installed = snapshot(dirname(interrupted))
+    const id = planSkinChange(
+      input(interrupted, { source: update }, { contexts: ['workspace', 'handout'] }),
+    ).id
+    const child = spawn(
+      process.execPath,
+      [resolve(here, 'sync-specimen.ts'), 'update', interrupted, update, '--plan', id],
+      { stdio: 'ignore' },
+    )
+    const exited = once(child, 'exit')
+    // Real delays: the interrupt must land at varied points of a real process; any landing
+    // point must leave one whole revision, so the assertion does not depend on timing.
+    await sleep(delay)
+    child.kill('SIGINT')
+    await exited
+    const after = snapshot(dirname(interrupted))!
+    assert.ok(!Object.keys(after).some((path) => path.includes('staging')))
+    const version = JSON.parse(readFileSync(interrupted, 'utf8')).sourceVersion
+    if (version === '1.2.0') assert.deepEqual(after, installed)
+    else assert.equal(version, '1.3.0')
+    assert.deepEqual(planSkinChange(input(interrupted, 'removed')).conflicts, [])
+  }
+  console.log('Sync edges: redirect, links, catalog drift, failed swap, restore and interrupts')
+} finally {
+  rmSync(temp, { recursive: true, force: true })
+}

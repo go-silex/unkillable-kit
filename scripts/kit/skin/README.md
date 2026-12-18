@@ -81,20 +81,24 @@ in the resolver. Every change is two explicit steps:
    `'removed'` or `'previous'`. The plan lists added, changed and removed files (tokens, assets,
    bindings and guidance files alike), resolved property changes per context with the layer that
    wins, binding changes, unresolved slots and assets, local edits, and both resolved results for
-   rendering. The target is validated exactly as a build would read it.
-2. `applySkinChange` with the plan's `id` adopts it. A different `id` means the copy, target,
-   Document or overrides changed since the preview: the change is refused. Adopting a release
+   rendering. The target is validated exactly as a build would read it. A restore previews the
+   saved revision's own files and refuses a saved revision that has no manifest to build from.
+2. `applySkinChange` with the plan's `id` adopts it. The comparison runs while holding the sync
+   lock. A different `id` means the copy, target, binding catalog, Document or overrides changed
+   since the preview: the change is refused. Adopting a release
    that is already installed is a no-op.
 
-Sync writes only the manifest, its materialized directory and `<manifest>.sync/` beside the
-manifest. Track `<manifest>.sync/record.json` with the manifest; it records what sync wrote, so
+Sync writes only the manifest, its recorded materialized directory and `<manifest>.sync/` beside
+the manifest. Editing the manifest's `directory` is a local edit; it never redirects sync to other
+files. A path whose existing parent is a link or a file is refused before anything is written. Track `<manifest>.sync/record.json` with the manifest; it records what sync wrote, so
 an edited, added or deleted file in the copy is reported as a local edit and adoption stops.
 Keep Product choices in the Document or local overrides, not in the synchronized copy. To replace
 local edits anyway, pass `replaceLocalEdits: true`: the edited copy is saved, not discarded.
 
 Each change saves the replaced copy as the next `<manifest>.sync/history/N` entry and moves the
 new one in by renames inside the Product tree. Cancellation through `signal`, or any failure
-during the swap, moves completed steps back. A concurrent or interrupted change leaves
+during the swap, moves completed steps back and leaves no partial history entry. The CLI holds
+`SIGINT`, `SIGTERM` and `SIGHUP` until the swap has completed or rolled back, then exits. A concurrent or interrupted change leaves
 `<manifest>.sync/staging`, and later changes stop until it is inspected and removed. `'previous'`
 restores the latest saved entry and saves the current state in its place, so restoring twice
 returns to where you started. Sync never deletes saved entries; prune history yourself.
@@ -105,11 +109,12 @@ without a recorded removal remains an error.
 
 Swapping renamed directories was chosen over overwriting files in place, which can leave a mix
 of two releases, and over a symlink to versioned directories, which the reader refuses. Git
-operations are left to the Product's workflow. A crash between two renames is not journaled: the
-staging directory blocks further changes and history keeps every moved file.
+operations are left to the Product's workflow. A forced kill or crash between two renames is not
+journaled: the staging directory blocks further changes and history keeps every moved file.
 
 The specimen CLI wires the synthetic adapter. Without `--plan`, it prints the preview and writes
-nothing; `--preview <dir>` also writes rendered before and after HTML for each context:
+nothing; `--preview <dir>` also writes rendered before and after HTML for each context and refuses
+to overwrite an existing file:
 
 ```sh
 bun --no-install scripts/kit/skin/sync-specimen.ts diff <manifest> <release-dir> --preview <dir>

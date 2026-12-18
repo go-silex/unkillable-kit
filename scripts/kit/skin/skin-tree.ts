@@ -27,6 +27,17 @@ export function relativePath(value: unknown, label: string): string {
   return parts.join('/')
 }
 
+/** Refuse a path whose existing segments below `root` are links or files, before any write. */
+export function plainDirectories(root: string, relative: string) {
+  let path = root
+  for (const part of relative.split('/')) {
+    path = join(path, part)
+    const entry = lstatSync(path, { throwIfNoEntry: false })
+    if (!entry) return
+    if (!entry.isDirectory()) throw new Error(`Skin sync: ${path} must be a local directory`)
+  }
+}
+
 /** Snapshot a local copy, refusing links, special files and names the reader would refuse. */
 export function snapshot(root: string): SkinFiles | null {
   const top = lstatSync(root, { throwIfNoEntry: false })

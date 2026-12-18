@@ -1,6 +1,13 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { compareFiles, fileDigest, relativePath, type SkinFiles, snapshot } from './skin-tree.ts'
+import {
+  compareFiles,
+  fileDigest,
+  plainDirectories,
+  relativePath,
+  type SkinFiles,
+  snapshot,
+} from './skin-tree.ts'
 
 /** Where one revision lives: the live Product tree or a saved history entry. */
 export type SkinPlace = { root: string; manifest: string; record: string }
@@ -69,12 +76,14 @@ export function readPlace(place: SkinPlace): SkinState {
   const recordDigest = fileDigest(place.record)
   const record = recordDigest ? parseRecord(place.record) : null
   let sourceVersion: string | undefined
+  // Sync manages the directory it recorded; an edited manifest cannot redirect it elsewhere.
   let directory = record?.state === 'installed' ? record.directory : undefined
   if (manifest) {
     const value = json(place.manifest, 'manifest')
-    directory = relativePath(value.directory, 'manifest.directory')
+    directory ??= relativePath(value.directory, 'manifest.directory')
     if (typeof value.sourceVersion === 'string') sourceVersion = value.sourceVersion
   }
+  if (directory) plainDirectories(place.root, directory)
   const files = directory ? snapshot(join(place.root, directory)) : null
   return {
     manifest,
@@ -114,6 +123,7 @@ export function skinLayout(manifestPath: string): SkinLayout {
   const manifest = resolve(manifestPath)
   const root = dirname(manifest)
   const sync = join(root, `${basename(manifest, '.json')}.sync`)
+  plainDirectories(root, basename(sync))
   const live: SkinPlace = { root, manifest, record: join(sync, 'record.json') }
   return { name: basename(manifest), live, sync, history: join(sync, 'history') }
 }

@@ -20,8 +20,15 @@ import {
   skinConflicts,
   skinLayout,
 } from './skin-state.ts'
-import { type SkinIncoming, swapSkin } from './skin-swap.ts'
-import { compareFiles, copyFiles, relativePath, sha256, snapshot } from './skin-tree.ts'
+import { type SkinIncoming, swapSkin, withSkinLock } from './skin-swap.ts'
+import {
+  compareFiles,
+  copyFiles,
+  plainDirectories,
+  relativePath,
+  sha256,
+  snapshot,
+} from './skin-tree.ts'
 
 /** A local release copy to install or adopt, no Skin, or the latest saved revision. */
 export type SkinTarget = { source: string } | 'removed' | 'previous'
@@ -74,7 +81,14 @@ function previousTarget(input: SkinChangeInput, layout: SkinLayout): Target {
   const place = entryPlace(layout, entry)
   const state = readPlace(place)
   const manifest = state.manifest ? place.manifest : undefined
-  const after = render(input, manifest, [place.root, layout.live.root])
+  if (!(state.manifest || state.recordDigest)) {
+    throw new Error(`Skin sync: saved revision ${place.root} is empty`)
+  }
+  if (!state.manifest && state.record?.state === 'installed') {
+    throw new Error(`Skin sync: saved revision ${place.root} has no manifest and cannot build`)
+  }
+  // Preview assets where they are now; adoption moves them with the revision.
+  const after = render(input, manifest)
   return { incoming: { kind: 'entry', entry, state }, state, after }
 }
 
@@ -136,6 +150,7 @@ function inspect(input: SkinChangeInput) {
   }
   const directory =
     current.directory ?? relativePath(input.directory ?? 'materialized', 'directory')
+  plainDirectories(live.root, directory)
   const target: Target =
     input.target === 'removed'
       ? { incoming: { kind: 'removed' }, state: noSkin, after: render(input) }
@@ -152,8 +167,17 @@ function inspect(input: SkinChangeInput) {
   }
   const clean = conflicts.length === 0 && before.length > 0
   const kind: SkinChangeKind = changeKind(input, current, target.state, clean)
-  const { document, overrides, contexts } = input
-  const fingerprint = [live.manifest, kind, current, target.state, contexts, document, overrides]
+  const { document, overrides, contexts, catalog } = input
+  const fingerprint = [
+    live.manifest,
+    kind,
+    current,
+    target.state,
+    contexts,
+    catalog,
+    document,
+    overrides,
+  ]
   const preview = target.after.map((after, index) => ({
     ...(index === 0 ? {} : { context: contexts?.[index - 1] }),
     before: before[index],
@@ -187,16 +211,19 @@ export function planSkinChange(input: SkinChangeInput): SkinChangePlan {
 export function applySkinChange(
   input: SkinChangeInput & { plan: string; replaceLocalEdits?: boolean; signal?: AbortSignal },
 ): SkinChangePlan {
-  const { plan, layout, current, incoming } = inspect(input)
-  if (plan.id !== input.plan) {
-    throw new Error('Skin sync: the copy or target changed since the preview; preview again')
-  }
-  if (plan.kind === 'unchanged') return plan
-  if (plan.conflicts.length > 0 && !input.replaceLocalEdits) {
-    throw new Error(`Skin sync: local edits would be replaced: ${plan.conflicts.join('; ')}`)
-  }
-  swapSkin(layout, current, incoming, input.signal)
-  return plan
+  // Compare with the preview only while holding the lock, so no other change lands in between.
+  return withSkinLock(skinLayout(input.manifestPath), (staging) => {
+    const { plan, layout, current, incoming } = inspect(input)
+    if (plan.id !== input.plan) {
+      throw new Error('Skin sync: the copy or target changed since the preview; preview again')
+    }
+    if (plan.kind === 'unchanged') return plan
+    if (plan.conflicts.length > 0 && !input.replaceLocalEdits) {
+      throw new Error(`Skin sync: local edits would be replaced: ${plan.conflicts.join('; ')}`)
+    }
+    swapSkin(layout, current, incoming, staging, input.signal)
+    return plan
+  })
 }
 
 /**
