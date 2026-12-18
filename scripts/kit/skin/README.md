@@ -71,3 +71,53 @@ bun --no-install scripts/kit/skin/build-specimen.ts workspace
 The last two commands print HTML to stdout. The test copies only the manifest and materialized Skin
 into a temporary directory, builds from there in a fresh process, then removes the copy and builds
 without the manifest. Neither build needs the Skin's source repository.
+
+## Apply, compare, update, remove and restore
+
+[`skin-sync.ts`](skin-sync.ts) changes the local copy that `resolveLocalSkin` reads; reading stays
+in the resolver. Every change is two explicit steps:
+
+1. `planSkinChange` previews a target without writing: a local release copy (`{ source }`),
+   `'removed'` or `'previous'`. The plan lists added, changed and removed files (tokens, assets,
+   bindings and guidance files alike), resolved property changes per context with the layer that
+   wins, binding changes, unresolved slots and assets, local edits, and both resolved results for
+   rendering. The target is validated exactly as a build would read it.
+2. `applySkinChange` with the plan's `id` adopts it. A different `id` means the copy, target,
+   Document or overrides changed since the preview: the change is refused. Adopting a release
+   that is already installed is a no-op.
+
+Sync writes only the manifest, its materialized directory and `<manifest>.sync/` beside the
+manifest. Track `<manifest>.sync/record.json` with the manifest; it records what sync wrote, so
+an edited, added or deleted file in the copy is reported as a local edit and adoption stops.
+Keep Product choices in the Document or local overrides, not in the synchronized copy. To replace
+local edits anyway, pass `replaceLocalEdits: true`: the edited copy is saved, not discarded.
+
+Each change saves the replaced copy as the next `<manifest>.sync/history/N` entry and moves the
+new one in by renames inside the Product tree. Cancellation through `signal`, or any failure
+during the swap, moves completed steps back. A concurrent or interrupted change leaves
+`<manifest>.sync/staging`, and later changes stop until it is inspected and removed. `'previous'`
+restores the latest saved entry and saves the current state in its place, so restoring twice
+returns to where you started. Sync never deletes saved entries; prune history yourself.
+
+After `'removed'`, the record says so and `installedSkinManifest` returns `undefined`, so the build
+renders neutral bindings with Document and override choices still applied. A missing manifest
+without a recorded removal remains an error.
+
+Swapping renamed directories was chosen over overwriting files in place, which can leave a mix
+of two releases, and over a symlink to versioned directories, which the reader refuses. Git
+operations are left to the Product's workflow. A crash between two renames is not journaled: the
+staging directory blocks further changes and history keeps every moved file.
+
+The specimen CLI wires the synthetic adapter. Without `--plan`, it prints the preview and writes
+nothing; `--preview <dir>` also writes rendered before and after HTML for each context:
+
+```sh
+bun --no-install scripts/kit/skin/sync-specimen.ts diff <manifest> <release-dir> --preview <dir>
+bun --no-install scripts/kit/skin/sync-specimen.ts update <manifest> <release-dir> --plan <id>
+bun --no-install scripts/kit/skin/sync-specimen.ts remove <manifest> --plan <id>
+bun --no-install scripts/kit/skin/sync-specimen.ts restore <manifest> --plan <id>
+```
+
+`bun run test:skin-adapter` also runs [`skin-sync.test.ts`](skin-sync.test.ts) on two disposable
+releases: preview, adoption, repeat, conflicts, drift, cancellation partway through the swap,
+rollback, removal, and a fresh-process build after both release copies are deleted.

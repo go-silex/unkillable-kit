@@ -27,13 +27,13 @@ export type LocalSkinAdapter = (readJson: (relativePath: string) => unknown) => 
   bindings?: Partial<SkinBindings>
 }
 
-type LocalSkinInput = Omit<VisualIdentityInput, 'skin'> & {
+export type LocalSkinInput = Omit<VisualIdentityInput, 'skin'> & {
   manifestPath?: string
   adapter: LocalSkinAdapter
   catalog: SkinBindingCatalog
 }
 
-type LocalSkinResult = {
+export type LocalSkinResult = {
   identity: ResolvedVisualIdentity
   bindings: SkinBindings
   assets: LocalSkinAssets
