@@ -27,13 +27,13 @@ export type LocalSkinAdapter = (readJson: (relativePath: string) => unknown) => 
   bindings?: Partial<SkinBindings>
 }
 
-type LocalSkinInput = Omit<VisualIdentityInput, 'skin'> & {
+export type LocalSkinInput = Omit<VisualIdentityInput, 'skin'> & {
   manifestPath?: string
   adapter: LocalSkinAdapter
   catalog: SkinBindingCatalog
 }
 
-type LocalSkinResult = {
+export type LocalSkinResult = {
   identity: ResolvedVisualIdentity
   bindings: SkinBindings
   assets: LocalSkinAssets
@@ -48,7 +48,7 @@ function readJson(path: string, label: string): unknown {
   }
 }
 
-function readManifest(path: string) {
+export function readManifest(path: string) {
   const value = readJson(path, 'manifest')
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Skin: manifest must be an object')
@@ -144,6 +144,40 @@ function resolveBindings(
   return bindings
 }
 
+/** Resolve a directory selected by the caller, without a temporary manifest or a write. */
+export function resolveSkinRelease(
+  root: string,
+  { adapter, catalog, ...identityInput }: Omit<LocalSkinInput, 'manifestPath'>,
+  pinnedVersion?: string,
+) {
+  const gaps: string[] = []
+  const source = adapter((relativePath) => {
+    const file = localEntry(root, relativePath, 'source', 'file')
+    if (!file) throw new Error(`Skin: missing source ${relativePath}`)
+    return readJson(file, `source ${relativePath}`)
+  })
+  if (typeof source.sourceVersion !== 'string' || !/^[\w][\w.+-]*$/.test(source.sourceVersion)) {
+    throw new Error('Skin: sourceVersion must be an exact local release identifier')
+  }
+  if (pinnedVersion !== undefined && source.sourceVersion !== pinnedVersion) {
+    throw new Error(
+      `Skin: pinned source version ${pinnedVersion} does not match local copy ${source.sourceVersion}`,
+    )
+  }
+  const { files, references } = resolveAssets(root, source.assets, gaps)
+  const skin: VisualIdentityLayer = { ...source.identity, assets: references }
+  // Validate the default and every declared context before selecting the caller's context.
+  resolveVisualIdentity({ skin })
+  for (const context of Object.keys(skin.contexts ?? {})) resolveVisualIdentity({ skin, context })
+  const result: LocalSkinResult = {
+    identity: resolveVisualIdentity({ ...identityInput, skin }),
+    bindings: resolveBindings(catalog, source.bindings, gaps, true),
+    assets: files,
+    gaps,
+  }
+  return { sourceVersion: source.sourceVersion, result }
+}
+
 /** Read-only preflight. The caller publishes only after this returns successfully. */
 export function resolveLocalSkin({
   manifestPath,
@@ -165,27 +199,6 @@ export function resolveLocalSkin({
   const manifest = readManifest(path)
   const root = localEntry(dirname(path), manifest.directory, 'manifest.directory', 'directory')
   if (!root) throw new Error(`Skin: missing materialized directory ${manifest.directory}`)
-  const source = adapter((relativePath) => {
-    const file = localEntry(root, relativePath, 'source', 'file')
-    if (!file) throw new Error(`Skin: missing source ${relativePath}`)
-    return readJson(file, `source ${relativePath}`)
-  })
-  if (source.sourceVersion !== manifest.sourceVersion) {
-    throw new Error(
-      `Skin: pinned source version ${manifest.sourceVersion} does not match local copy ${source.sourceVersion}`,
-    )
-  }
-
-  const { files, references } = resolveAssets(root, source.assets, gaps)
-  const skin: VisualIdentityLayer = { ...source.identity, assets: references }
-  // Validate the default and every declared context before selecting the caller's context.
-  resolveVisualIdentity({ skin })
-  for (const context of Object.keys(skin.contexts ?? {})) resolveVisualIdentity({ skin, context })
-
-  return {
-    identity: resolveVisualIdentity({ ...identityInput, skin }),
-    bindings: resolveBindings(catalog, source.bindings, gaps, true),
-    assets: files,
-    gaps,
-  }
+  return resolveSkinRelease(root, { adapter, catalog, ...identityInput }, manifest.sourceVersion)
+    .result
 }

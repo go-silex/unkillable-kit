@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Design
+
+- Install, compare, update or remove a pinned local Skin. Adoption requires the preview's ID,
+  detects local changes and publishes the whole copy at once. Builds need no source repository;
+  return to committed versions through Git (go-silex/unkillable-kit#800).
+
 ### CI
 
 - Merge on Green holds a granted pull request that GitHub tracks in a stack instead of reporting

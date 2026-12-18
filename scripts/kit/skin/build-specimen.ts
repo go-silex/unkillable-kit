@@ -2,11 +2,12 @@ import {
   type VisualIdentityLayer,
   visualIdentityCss,
 } from '../../../packages/ui/src/visual-identity/index.ts'
-import { resolveLocalSkin, type SkinBindingCatalog } from './local-skin.ts'
+import { type LocalSkinResult, resolveLocalSkin, type SkinBindingCatalog } from './local-skin.ts'
+import { installedSkinManifest } from './skin-state.ts'
 import { syntheticAdapter } from './synthetic-adapter.ts'
 
 /** The caller owns both the neutral implementations and its accepted skin variants. */
-const specimenCatalog: SkinBindingCatalog = {
+export const specimenCatalog: SkinBindingCatalog = {
   components: {
     button: { neutral: 'neutral-button', skins: ['outline-button'] },
     input: { neutral: 'neutral-input', skins: [] },
@@ -24,12 +25,17 @@ export function buildSpecimen(
   overrides?: VisualIdentityLayer,
 ) {
   const result = resolveLocalSkin({
-    manifestPath,
+    manifestPath: manifestPath === undefined ? undefined : installedSkinManifest(manifestPath),
     adapter: syntheticAdapter,
     catalog: specimenCatalog,
     context,
     overrides,
   })
+  return { ...result, html: renderSpecimen(result) }
+}
+
+/** Render a resolved identity, for example each side of a skin sync preview. */
+export function renderSpecimen(result: LocalSkinResult) {
   const { components, templates } = result.bindings
   // The catalog restricts these choices to local implementations, not arbitrary markup or CSS.
   const { button, input } = components
@@ -69,7 +75,7 @@ summary { cursor: pointer; }
 <details class="${summary}"><summary>About this specimen</summary><p>The same native controls and content work with or without a skin.</p></details>
 </section></main></body>
 </html>\n`
-  return { ...result, html }
+  return html
 }
 
 if (import.meta.main) {

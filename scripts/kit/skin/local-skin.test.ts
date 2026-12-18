@@ -6,6 +6,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { visualIdentityCss } from '../../../packages/ui/src/visual-identity'
 import { buildSpecimen } from './build-specimen'
+import './skin-sync.test.ts'
+import './skin-sync-edges.test.ts'
+import './skin-sync-guards.test.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const temp = mkdtempSync(join(tmpdir(), 'kit-skin-'))
