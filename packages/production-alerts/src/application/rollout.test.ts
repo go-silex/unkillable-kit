@@ -253,12 +253,12 @@ describe('scheduled application alerts: release transitions', () => {
 
   it('never compares past loss markers cut by the read limit', async () => {
     // Markers of old buckets reaching into the first window; past the limit, unread ones could
-    // cover any later window.
+    // cover any later window. Within it, the twelve A windows after the marked one are compared.
     const outcome = async (markers: number) => {
       const db = createDb()
       const s = slack()
-      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
-      for (let index = 13; index <= 24; index++) await failing(C)(db, at(index))
+      for (let index = 1; index <= 13; index++) await healthy(A)(db, at(index))
+      for (let index = 14; index <= 24; index++) await failing(C)(db, at(index))
       for (let marker = 0; marker < markers; marker++)
         await loss(db, ORG_A, at(-marker), at(1) - 60_000, null)
       await tick(db, at(24), s.fetch, { config: SETTINGS })

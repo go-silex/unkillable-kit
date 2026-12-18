@@ -116,13 +116,16 @@ function transition(windows: readonly ObservedWindow[]) {
     candidateFrom: candidate.stop + 1,
     baselineEnd,
     baselineFrom: baseline.stop + 1,
+    /** The baseline zone ends at a cut window: it may reach further back than was read. */
+    baselineCut: windows[baseline.stop]?.unread === true,
   }
 }
 
 /**
  * Picks the latest release change in time-ordered windows (see `transition`): the candidate is
  * the earliest `lengthMs` of comparable windows after the change, the baseline the latest
- * `lengthMs` before it. Overlap windows belong to neither.
+ * `lengthMs` before it. Overlap windows belong to neither. A baseline cut short by a read limit
+ * or receiver losses is never compared: only a full-length one proves the previous release.
  */
 export function releaseWindows(
   windows: readonly ObservedWindow[],
@@ -143,6 +146,8 @@ export function releaseWindows(
     lengthMs,
   )
   if (!(candidate.length && baseline.length)) return undefined
+  const baselineMs = Date.parse(baseline.at(-1)!.end) - Date.parse(baseline[0]!.start)
+  if (change.baselineCut && baselineMs < lengthMs) return undefined
   const candidateMs = Date.parse(candidate.at(-1)!.end) - Date.parse(candidate[0]!.start)
   return { from: change.from, to: change.to, baseline, candidate, full: candidateMs >= lengthMs }
 }

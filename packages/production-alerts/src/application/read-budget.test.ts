@@ -89,6 +89,31 @@ describe('scheduled application alerts: read budgets', () => {
     expect(opened(s.texts)[0]).toContain('Atelier Démo préproduction')
   })
 
+  it('never settles a comparison on a baseline cut by the history read', async () => {
+    // A catch-up tick evaluates A's last window, at B's error rate, and twelve B windows. Re-
+    // deliveries of window 2 cut A's history; once window 2 leaves the lookback, it fits again.
+    const settings = config({ regression: {}, maxCatchUpWindows: 13 })
+    const outcome = async (copies: number) => {
+      const db = createDb()
+      const s = slack()
+      for (let index = 2; index <= 12; index++)
+        await points(db, ORG_A, at(index), { invocations: 1000, release: A })
+      for (let copy = 0; copy < copies; copy++)
+        await points(db, ORG_A, at(2), { invocations: 1000, release: A })
+      await points(db, ORG_A, at(13), { invocations: 1000, http5xx: 50, release: A })
+      for (let index = 14; index <= 26; index++)
+        await points(db, ORG_A, at(index), { invocations: 1000, http5xx: 50, release: B })
+      const regressions = () => s.texts.filter((text) => text.includes('📉'))
+      await tick(db, at(25), s.fetch, { config: settings })
+      const first = regressions().length
+      await tick(db, at(26), s.fetch, { config: settings })
+      return [first, regressions().length]
+    }
+    // Whole history: compared at once. Cut history: nothing compared, then compared once whole.
+    expect(await outcome(0)).toEqual([1, 1])
+    expect(await outcome(150)).toEqual([0, 1])
+  })
+
   it('marks truncated history windows unread, never the evaluated ones', async () => {
     // History (window 0, window 23] holds 115 rows plus five per re-delivery of window 23.
     const read = async (copies: number) => {
