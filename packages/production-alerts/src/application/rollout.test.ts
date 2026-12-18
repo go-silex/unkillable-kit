@@ -284,6 +284,25 @@ describe('scheduled application alerts: release transitions', () => {
     expect(await outcome(true)).toHaveLength(1)
   })
 
+  it('ignores a cut window only when the comparison could not reach it', async () => {
+    // A marker cuts window 1; A serves 2 to 4 (15 minutes), B is slower in window 5. At 16
+    // minutes the cut window is out of reach; at 20 minutes, the bound included, it is within.
+    const outcome = async (minutes: number, lost: boolean) => {
+      const db = createDb()
+      const s = slack()
+      if (lost) await loss(db, ORG_A, at(1) - 60_000)
+      for (let index = 2; index <= 4; index++) await healthy(A)(db, at(index))
+      await points(db, ORG_A, at(5), { invocations: 1000, wallMs: 200, release: B })
+      const settings = config({ regression: {}, regressionWindowMinutes: minutes })
+      await tick(db, at(5), s.fetch, { config: settings })
+      return s.texts.filter((text) => text.includes('📉')).length
+    }
+    expect(await outcome(16, false)).toBe(1)
+    expect(await outcome(16, true)).toBe(1)
+    expect(await outcome(20, false)).toBe(1)
+    expect(await outcome(20, true)).toBe(0)
+  })
+
   it('never compares windows a receiver without loss tracking may have cut', async () => {
     // Release A's window 13, then an untracked write (earlier receiver version: before the
     // set, rollback, old version still serving) that may have dropped points unmarked.
