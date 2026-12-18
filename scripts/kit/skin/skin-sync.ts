@@ -158,6 +158,7 @@ function inspect(input: SkinChangeInput) {
         ? previousTarget(input, layout)
         : sourceTarget(input, layout, directory, input.target.source)
   const incomingDirectory = target.state.directory
+  if (incomingDirectory) plainDirectories(live.root, incomingDirectory)
   if (
     incomingDirectory &&
     incomingDirectory !== current.directory &&
@@ -177,6 +178,8 @@ function inspect(input: SkinChangeInput) {
     catalog,
     document,
     overrides,
+    // The resolved presentation too: an adapter change since the preview is drift.
+    target.after.map(({ identity, bindings, gaps }) => [identity, bindings, gaps]),
   ]
   const preview = target.after.map((after, index) => ({
     ...(index === 0 ? {} : { context: contexts?.[index - 1] }),

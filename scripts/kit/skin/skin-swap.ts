@@ -11,11 +11,19 @@ import { dirname, join } from 'node:path'
 import {
   historyEntries,
   manifestText,
+  readPlace,
   type SkinLayout,
   type SkinRecord,
   type SkinState,
 } from './skin-state.ts'
-import { compareFiles, copyFiles, type SkinFiles, sha256, snapshot } from './skin-tree.ts'
+import {
+  compareFiles,
+  copyFiles,
+  plainDirectories,
+  type SkinFiles,
+  sha256,
+  snapshot,
+} from './skin-tree.ts'
 
 /** What replaces the live copy: a local release copy, a saved history entry, or no Skin. */
 export type SkinIncoming =
@@ -54,7 +62,7 @@ export function withSkinLock<T>(layout: SkinLayout, change: (staging: string) =>
     result = change(staging)
   } catch (cause) {
     // After an incomplete rollback, staging keeps files to recover and blocks further changes.
-    if (!(cause instanceof AggregateError)) rmSync(staging, { recursive: true, force: true })
+    if (!(cause instanceof SkinRollbackError)) rmSync(staging, { recursive: true, force: true })
     throw cause
   }
   rmSync(staging, { recursive: true, force: true })
@@ -101,13 +109,22 @@ function items({ name }: SkinLayout, state: SkinState) {
   ]
 }
 
+/** Only this error means files may be out of place; staging is kept for recovery. */
+class SkinRollbackError extends AggregateError {}
+
+const sameState = (a: SkinState, b: SkinState) =>
+  JSON.stringify([a.manifest, a.recordDigest, a.directory, a.files]) ===
+  JSON.stringify([b.manifest, b.recordDigest, b.directory, b.files])
+
 /**
- * Save the live copy as a new history entry and move the incoming revision in its place. Every
- * step is a rename inside the Product tree; cancellation or a failure moves completed steps back.
+ * Save the live copy as a new history entry and move the incoming revision in its place. This is
+ * the layer that enforces adoption: under the lock and after staging, the live copy must still be
+ * the approved one, and no destination may sit under a link. Every step is a rename inside the
+ * Product tree; cancellation or a failure moves completed steps back.
  */
 export function swapSkin(
   layout: SkinLayout,
-  current: SkinState,
+  approved: SkinState,
   incoming: SkinIncoming,
   staging: string,
   signal?: AbortSignal,
@@ -118,6 +135,15 @@ export function swapSkin(
   const done: [string, string][] = []
   try {
     const { from, items: next } = stage(layout, incoming, staging)
+    signal?.throwIfAborted()
+    const current = readPlace(live)
+    if (!sameState(current, approved)) {
+      throw new Error('Skin sync: the live copy changed since the preview; preview again')
+    }
+    for (const path of next) {
+      if (path !== 'record.json' && dirname(path) !== '.')
+        plainDirectories(live.root, dirname(path))
+    }
     const moves = [
       ...items(layout, current).map((path) => [livePath(path), join(saved, path)] as const),
       ...next.map((path) => [join(from, path), livePath(path)] as const),
@@ -135,7 +161,7 @@ export function swapSkin(
     try {
       for (const [source, destination] of done.reverse()) renameSync(destination, source)
     } catch (rollback) {
-      throw new AggregateError(
+      throw new SkinRollbackError(
         [cause, rollback],
         `Skin sync: rollback incomplete; recover files from ${saved} and ${staging}`,
       )

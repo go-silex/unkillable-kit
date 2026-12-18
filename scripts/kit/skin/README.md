@@ -84,13 +84,15 @@ in the resolver. Every change is two explicit steps:
    rendering. The target is validated exactly as a build would read it. A restore previews the
    saved revision's own files and refuses a saved revision that has no manifest to build from.
 2. `applySkinChange` with the plan's `id` adopts it. The comparison runs while holding the sync
-   lock. A different `id` means the copy, target, binding catalog, Document or overrides changed
-   since the preview: the change is refused. Adopting a release
+   lock. A different `id` means the copy, target, binding catalog, Document, overrides or the
+   resolved presentation (for example a changed adapter) changed since the preview: the change is
+   refused. After staging, the swap reads the live copy again and refuses it if it changed. Adopting a release
    that is already installed is a no-op.
 
 Sync writes only the manifest, its recorded materialized directory and `<manifest>.sync/` beside
 the manifest. Editing the manifest's `directory` is a local edit; it never redirects sync to other
-files. A path whose existing parent is a link or a file is refused before anything is written. Track `<manifest>.sync/record.json` with the manifest; it records what sync wrote, so
+files. A destination whose existing parent is a link or a file is refused before anything is
+written, including when restoring. Track `<manifest>.sync/record.json` with the manifest; it records what sync wrote, so
 an edited, added or deleted file in the copy is reported as a local edit and adoption stops.
 Keep Product choices in the Document or local overrides, not in the synchronized copy. To replace
 local edits anyway, pass `replaceLocalEdits: true`: the edited copy is saved, not discarded.

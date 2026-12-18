@@ -123,6 +123,54 @@ try {
   assert.ok(logo.startsWith(join(dirname(restored), 'skin.sync/history/1/')))
   assert.equal(readFileSync(logo, 'utf8'), readFileSync(join(release, 'logo.svg'), 'utf8'))
 
+  // Restoring into a parent replaced by a link is refused before anything is written.
+  const relinked = product()
+  adopt(relinked, { source: release }, { directory: 'shared/materialized' })
+  adopt(relinked, 'removed')
+  rmSync(join(dirname(relinked), 'shared'), { recursive: true })
+  const elsewhere = join(temp, 'elsewhere')
+  mkdirSync(elsewhere)
+  symlinkSync(elsewhere, join(dirname(relinked), 'shared'))
+  assert.throws(() => planSkinChange(input(relinked, 'previous')), /must be a local directory/)
+  assert.deepEqual(snapshot(elsewhere), {})
+
+  // A live edit landing after the preview, while the release is staged, is refused.
+  const raced = product()
+  adopt(raced, { source: release })
+  const racedDesign = join(dirname(raced), 'materialized/design.json')
+  const editDuringStaging = {
+    throwIfAborted() {
+      if (readFileSync(racedDesign, 'utf8').endsWith(' ')) return
+      writeFileSync(racedDesign, `${readFileSync(racedDesign, 'utf8')} `)
+    },
+  } as AbortSignal
+  assert.throws(
+    () => adopt(raced, { source: update }, { signal: editDuringStaging }),
+    /live copy changed/,
+  )
+  assert.ok(readFileSync(racedDesign, 'utf8').endsWith(' '))
+  assert.equal(JSON.parse(readFileSync(raced, 'utf8')).sourceVersion, '1.2.0')
+
+  // An adapter that maps the same release differently since the preview is drift.
+  const remapped = product()
+  const previewId = planSkinChange(input(remapped, { source: release })).id
+  const adapter: typeof syntheticAdapter = (readJson) => {
+    const source = syntheticAdapter(readJson)
+    return { ...source, identity: { ...source.identity, displayName: 'Renamed' } }
+  }
+  assert.throws(
+    () =>
+      applySkinChange({ ...input(remapped, { source: release }, { adapter }), plan: previewId }),
+    /changed since the preview/,
+  )
+
+  // A clean cancellation releases the lock, whatever its reason.
+  const aggregate = product()
+  const cancel = new AbortController()
+  cancel.abort(new AggregateError([], 'cancelled'))
+  assert.throws(() => adopt(aggregate, { source: release }, { signal: cancel.signal }), /cancelled/)
+  assert.equal(adopt(aggregate, { source: release }).kind, 'install')
+
   // A preview never overwrites an existing file.
   const previewed = product()
   writeFileSync(join(dirname(previewed), 'default.after.html'), 'product\n')
