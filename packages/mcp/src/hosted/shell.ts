@@ -24,7 +24,7 @@ import { type GrantPrincipal, runGrantAdmission, tokenAdmission } from './token-
 /** What the factory fixed when the worker was created; the rest is read from its options. */
 type HostedShellSettings<Env extends HostedMcpEnv, AppEnv extends { Bindings: Env }> = Pick<
   HostedMcpWorkerOptions<Env, AppEnv>,
-  'app' | 'authorization' | 'grantAdmission' | 'register'
+  'app' | 'authorization' | 'grantAdmission' | 'instructions' | 'register'
 > & {
   consent: ConsentPolicy
   consentPresentation: ResolvedConsentPresentation | undefined
@@ -126,6 +126,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
     consent,
     consentPresentation,
     grantAdmission,
+    instructions,
     register,
   } = settings
   const tokenExchangeCallback = tokenAdmission(grantAdmission)
@@ -141,6 +142,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
       name: opts.name,
       version: opts.version ?? '0.0.1',
       mcpPath: MCP_PATH,
+      ...(instructions !== undefined ? { instructions } : {}),
     })
     const dispatch =
       app && authorization
@@ -164,7 +166,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
         env,
         ...(dispatch ? { dispatch: Object.freeze({ fetch: dispatch.fetch }) } : {}),
       })
-      return await server.fetchWithAnnotations(request)
+      return await server.fetchAdapted(request)
     } finally {
       dispatch?.close()
     }
