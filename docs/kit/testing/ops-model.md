@@ -16,8 +16,12 @@ GitHub CI     → same applicable gates    # guardrail only
 merge-on-green (current exact-head authorization receipt + checks)
 ```
 
-Pre-commit checks staged files, never formats. Changes after its last read can escape it;
-pre-push `validate:full` is the guardrail. `test:lefthook-deletes` covers the hook.
+Pre-commit checks the staged snapshot without editing the index or worktree. For formatting
+and safe Biome fixes, run `bun run fix:staged` from the root, review the diff and stage the
+fixes yourself. The command stops before writing if a staged file has unstaged edits or is
+missing, linked or not a regular file. Separate any partial edits before retrying.
+Changes after the hook's last read can escape it; pre-push `validate:full` is the guardrail.
+`test:lefthook-deletes` covers the hook and fix command.
 
 | Layer                               | Role                                                                                                    | Cost expectation                             |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------- |

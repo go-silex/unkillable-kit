@@ -503,7 +503,7 @@ try {
   })
   check('unformatted content is refused with a fix command', () => {
     assert.notEqual(formatted.status, 0)
-    assert.match(formatted.stderr, /bunx biome check --write --/)
+    assert.match(formatted.stderr, /bun run fix:staged/)
   })
   status = git('diff', '--cached', '--name-status', '-M')
   const inIndex = (path: string) => git('show', `:${path}`)

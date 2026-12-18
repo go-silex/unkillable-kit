@@ -12,6 +12,7 @@
     "build": "turbo build",
     "lint": "biome check --error-on-warnings . && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/check-vitest-workers.ts",
     "lint:fix": "biome check --write .",
+    "fix:staged": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/lefthook-biome-staged.ts --fix",
     "typecheck": "turbo typecheck",
     "typecheck:tooling": "bun check --no-script --no-pretty -p tsconfig.json",
     "typecheck:reference": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/typecheck-reference.ts",
