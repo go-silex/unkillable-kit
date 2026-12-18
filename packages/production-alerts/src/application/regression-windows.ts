@@ -1,4 +1,5 @@
 import type { ReleaseSample } from '../regression-types'
+import { WINDOW_MS } from './config'
 import type { ObservedWindow } from './measure'
 
 export type ReleaseWindows = {
@@ -146,8 +147,13 @@ export function releaseWindows(
     lengthMs,
   )
   if (!(candidate.length && baseline.length)) return undefined
-  const baselineMs = Date.parse(baseline.at(-1)!.end) - Date.parse(baseline[0]!.start)
-  if (change.baselineCut && baselineMs < lengthMs) return undefined
+  if (change.baselineCut) {
+    // `collect` reaches back `lengthMs` from the zone's newest sample; a zone shorter than that,
+    // quiet windows included, may have lost older baseline windows to the cut.
+    let newest = change.baselineEnd
+    while (!windows[newest]!.sample) newest--
+    if ((newest - change.baselineFrom + 1) * WINDOW_MS < lengthMs) return undefined
+  }
   const candidateMs = Date.parse(candidate.at(-1)!.end) - Date.parse(candidate[0]!.start)
   return { from: change.from, to: change.to, baseline, candidate, full: candidateMs >= lengthMs }
 }

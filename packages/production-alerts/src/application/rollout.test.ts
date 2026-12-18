@@ -268,6 +268,22 @@ describe('scheduled application alerts: release transitions', () => {
     expect(await outcome(721)).toEqual([])
   })
 
+  it('compares a full-length baseline read up to a cut window, quiet edges included', async () => {
+    // A marker cuts window 1; window 2 is fully observed without traffic; A serves 3 to 13.
+    const outcome = async (lost: boolean) => {
+      const db = createDb()
+      const s = slack()
+      if (lost) await loss(db, ORG_A, at(1) - 60_000)
+      await points(db, ORG_A, at(2), { invocations: 0, release: A })
+      for (let index = 3; index <= 13; index++) await healthy(A)(db, at(index))
+      await points(db, ORG_A, at(14), { invocations: 1000, wallMs: 200, release: B })
+      await tick(db, at(14), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    expect(await outcome(false)).toHaveLength(1)
+    expect(await outcome(true)).toHaveLength(1)
+  })
+
   it('never compares windows a receiver without loss tracking may have cut', async () => {
     // Release A's window 13, then an untracked write (earlier receiver version: before the
     // set, rollback, old version still serving) that may have dropped points unmarked.
