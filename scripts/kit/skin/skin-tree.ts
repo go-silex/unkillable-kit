@@ -52,6 +52,16 @@ export function readSkinTree(root: string): SkinTree {
 
 export const treeDigest = (tree: SkinTree) => sha256(JSON.stringify(tree))
 
+/** Git records only the owner execute bit for a regular file. */
+export const gitFileIdentity = (digest: string, mode: number) =>
+  `${mode & 0o100 ? '100755' : '100644'}:${digest}`
+
+export function gitFiles({ files, modes }: SkinTree): SkinTree['files'] {
+  return Object.fromEntries(
+    Object.entries(files).map(([path, digest]) => [path, gitFileIdentity(digest, modes[path]!)]),
+  )
+}
+
 /** The fixture assertion surface compares bytes; adoption also compares modes. */
 export const snapshot = (root: string) =>
   lstatSync(root, { throwIfNoEntry: false }) ? readSkinTree(root).files : null

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -50,7 +51,9 @@ try {
   const v1 = join(temp, 'release-1.2.0')
   const v2 = join(temp, 'release-1.3.0')
   cpSync(join(here, 'fixture/materialized'), v1, { recursive: true })
+  chmodSync(v1, 0o700)
   cpSync(v1, v2, { recursive: true })
+  chmodSync(v2, 0o700)
   const design = JSON.parse(readFileSync(join(v2, 'design.json'), 'utf8'))
   design.sourceVersion = '1.3.0'
   design.entries[0].modes.light.primary = '#0b5d3b'
@@ -177,6 +180,10 @@ try {
   rmSync(join(copy(), 'extra.json'))
 
   // C3: committed snapshots build without the source releases.
+  const savedReleases = join(temp, 'saved-releases')
+  mkdirSync(savedReleases)
+  cpSync(v1, join(savedReleases, 'v1'), { recursive: true })
+  cpSync(v2, join(savedReleases, 'v2'), { recursive: true })
   rmSync(v1, { recursive: true })
   rmSync(v2, { recursive: true })
   const build = () => {
@@ -217,25 +224,59 @@ try {
       ({ path }) => path === 'modes.light.colors.primary',
     ),
   )
-  for (const [revision, expected] of [
-    [firstCommit, /class="outline-button"/],
-    [secondCommit, /class="neutral-button"/],
+  for (const [revision, expected, saved] of [
+    [firstCommit, /class="outline-button"/, 'v1'],
+    [secondCommit, /class="neutral-button"/, 'v2'],
   ] as const) {
-    const archive = spawnSync('git', [`--git-dir=${gitDir}`, 'archive', revision], { cwd: product })
-    assert.equal(archive.status, 0, archive.stderr.toString())
-    const checkout = join(temp, `checkout-${revision}`)
-    mkdirSync(checkout)
-    const extract = spawnSync('tar', ['-x', '-C', checkout], { input: archive.stdout })
-    assert.equal(extract.status, 0, extract.stderr.toString())
-    assert.equal(existsSync(v1), false)
-    assert.equal(existsSync(v2), false)
-    const child = spawnSync(
-      process.execPath,
-      [resolve(here, 'build-specimen.ts'), 'workspace', join(checkout, 'skin.json')],
-      { cwd: temp, encoding: 'utf8' },
-    )
-    assert.equal(child.status, 0, child.stderr)
-    assert.match(child.stdout, expected)
+    for (const mask of [0o022, 0o077]) {
+      const checkout = join(temp, `checkout-${revision}-${mask}`)
+      const previousMask = process.umask(mask)
+      try {
+        const clone = spawnSync(
+          'git',
+          ['clone', '-q', '--no-hardlinks', '--no-checkout', gitDir, checkout],
+          { cwd: temp, encoding: 'utf8' },
+        )
+        assert.equal(clone.status, 0, clone.stderr)
+        const checkoutResult = spawnSync('git', ['checkout', '-q', '--detach', revision], {
+          cwd: checkout,
+          encoding: 'utf8',
+        })
+        assert.equal(checkoutResult.status, 0, checkoutResult.stderr)
+      } finally {
+        process.umask(previousMask)
+      }
+      assert.equal(existsSync(v1), false)
+      assert.equal(existsSync(v2), false)
+      const checkoutManifest = join(checkout, 'skin.json')
+      const child = spawnSync(
+        process.execPath,
+        [resolve(here, 'build-specimen.ts'), 'workspace', checkoutManifest],
+        { cwd: temp, encoding: 'utf8' },
+      )
+      assert.equal(child.status, 0, child.stderr)
+      assert.match(child.stdout, expected)
+      const disposable = join(temp, `disposable-${revision}-${mask}`)
+      cpSync(join(savedReleases, saved), disposable, { recursive: true })
+      const checkoutInput = (target: SkinTarget) => ({
+        ...input(target),
+        manifestPath: checkoutManifest,
+      })
+      const activeManifest = installedSkinManifest(checkoutManifest)!
+      const beforeUpdate = snapshot(dirname(activeManifest))
+      const same = checkoutInput({ source: disposable })
+      const plan = planSkinChange(same)
+      assert.equal(plan.kind, 'unchanged')
+      assert.equal(applySkinChange({ ...same, plan: plan.id }).kind, 'unchanged')
+      assert.equal(installedSkinManifest(checkoutManifest), activeManifest)
+      assert.deepEqual(snapshot(dirname(activeManifest)), beforeUpdate)
+      const remove = checkoutInput('removed')
+      assert.equal(applySkinChange({ ...remove, plan: planSkinChange(remove).id }).kind, 'remove')
+      assert.equal(installedSkinManifest(checkoutManifest), undefined)
+      for (const [name, text] of Object.entries(productFiles))
+        assert.equal(readFileSync(join(checkout, name), 'utf8'), text)
+      rmSync(disposable, { recursive: true })
+    }
   }
   assert.equal(planSkinChange(input('removed')).kind, 'remove')
   adopt('removed')

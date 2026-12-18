@@ -11,6 +11,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { readManifest } from './local-skin.ts'
 import {
   copySkinTree,
+  gitFileIdentity,
+  gitFiles,
   readSkinTree,
   relativePath,
   type SkinTree,
@@ -32,8 +34,13 @@ type SkinState = {
   recorded?: Recorded
 }
 
-type Recorded = { digest: string; tree: SkinTree }
-type Generation = { number: number; manifest?: string; recorded?: Recorded }
+type Recorded = { manifest: string; files: SkinTree['files'] }
+type Generation = {
+  number: number
+  manifest?: string
+  recorded?: Recorded
+  localRecord?: { rootMode: number; recordMode: number; digest: string }
+}
 export type SkinLayout = { root: string; prefix: string; baseline: string }
 
 export function skinLayout(manifestPath: string): SkinLayout {
@@ -49,25 +56,40 @@ function regularFile(path: string) {
 
 function generation(layout: SkinLayout, number: number): Generation | undefined {
   const root = join(layout.root, `${layout.prefix}${number}`)
-  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return undefined
+  const directory = lstatSync(root, { throwIfNoEntry: false })
+  if (!directory?.isDirectory()) return undefined
   const record = join(root, stateName)
-  if (!regularFile(record)) return undefined
-  const value = JSON.parse(readFileSync(record, 'utf8'))
-  if (value?.schemaVersion === 1 && value.state === 'removed') return { number }
+  const stat = regularFile(record)
+  if (!stat) return undefined
+  const bytes = readFileSync(record)
+  const value = JSON.parse(bytes.toString('utf8'))
+  const localRecord = {
+    rootMode: directory.mode & 0o7777,
+    recordMode: stat.mode & 0o7777,
+    digest: sha256(bytes),
+  }
+  if (value?.schemaVersion === 1 && value.state === 'removed') return { number, localRecord }
   if (
     value?.schemaVersion !== 1 ||
     value.state !== 'installed' ||
-    typeof value.digest !== 'string' ||
-    !value.tree?.files ||
-    !value.tree?.modes
+    !isGitFileIdentity(value.manifest) ||
+    !value.files ||
+    typeof value.files !== 'object' ||
+    Array.isArray(value.files) ||
+    !Object.values(value.files).every(isGitFileIdentity)
   ) {
     throw new Error(`Skin sync: invalid generation state at ${record}`)
   }
   return {
     number,
     manifest: join(root, manifestName),
-    recorded: { digest: value.digest, tree: value.tree },
+    recorded: { manifest: value.manifest, files: value.files },
+    localRecord,
   }
+}
+
+function isGitFileIdentity(value: unknown): value is string {
+  return typeof value === 'string' && /^100(?:644|755):[a-f0-9]{64}$/.test(value)
 }
 
 /** An occupied but unpublished name is not a generation and still cannot be overwritten. */
@@ -139,9 +161,6 @@ export function readGeneration(entry: Generation): SkinState | undefined {
   }
 }
 
-export const stateDigest = (state: SkinState) =>
-  sha256(JSON.stringify([state.manifestDigest, state.manifestMode, treeDigest(state.tree)]))
-
 export type SkinCopy = {
   source: string
   sourceVersion: string
@@ -173,6 +192,10 @@ function stageCopy(bundle: string, copy: SkinCopy) {
     sourceVersion: copy.sourceVersion,
     directory: copyName,
   })
-  const digest = stateDigest(readGeneration({ number: 1, manifest })!)
-  return { schemaVersion: 1, state: 'installed', digest, tree: copy.tree }
+  return {
+    schemaVersion: 1,
+    state: 'installed',
+    manifest: gitFileIdentity(sha256(readFileSync(manifest)), 0o644),
+    files: gitFiles(copy.tree),
+  }
 }

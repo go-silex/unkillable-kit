@@ -84,7 +84,8 @@ in the resolver. Every change is two explicit steps:
    rendering. A new release and a published copy use the same presentation resolver.
 2. `applySkinChange` with the plan's `id` adopts it. Changes to content, permissions, the
    binding catalog, Document, overrides or either resolved result invalidate the preview.
-   An identical release is a no-op. Keep Product choices in the Document or local overrides.
+   Repeating a release with identical file paths, contents and executable bits is a no-op.
+   Keep Product choices in the Document or local overrides.
    If a generation was edited locally, `replaceLocalEdits: true` permits a new generation
    without deleting or changing the edited one. A missing manifest in the active generation is
    a conflict: the build fails explicitly, but an approved removal can publish the neutral state.
@@ -111,6 +112,12 @@ Commit the active generation (including its state and local files) with the Prod
 To return to a committed state, check out that revision in a separate Git worktree so newer
 untracked generations and local edits in the current worktree do not affect selection. The sync
 tool does not commit, reset, restore or run Git for you.
+
+The state record tracks file paths, contents, and executable bits, which Git preserves.
+Sync preserves exact payload modes when publishing and refuses mode changes after preview.
+A manual checkout uses the Product's Git and filesystem permissions: Git does not preserve
+exact POSIX modes or empty directories. Do not rely on a committed mode to restrict access
+after checkout.
 
 Each adoption publishes a full local copy. Removal records only the neutral state. Sync does
 not clean up unpublished scratch or superseded copies. Inspect them before pruning manually.

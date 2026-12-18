@@ -21,9 +21,15 @@ import {
   type SkinCopy,
   skinLayout,
   stageGeneration,
-  stateDigest,
 } from './skin-state.ts'
-import { compareFiles, readSkinTree, sha256, treeDigest } from './skin-tree.ts'
+import {
+  compareFiles,
+  gitFileIdentity,
+  gitFiles,
+  readSkinTree,
+  sha256,
+  treeDigest,
+} from './skin-tree.ts'
 
 /** A local release to adopt or an explicit removal. */
 export type SkinTarget = { source: string } | 'removed'
@@ -87,24 +93,19 @@ function targetFor(input: SkinChangeInput): {
 
 function compareCurrent(input: SkinChangeInput, current: ReturnType<typeof readGeneration>) {
   const conflicts: string[] = []
-  if (current?.recorded && current.recorded.digest !== stateDigest(current)) {
-    const { tree } = current.recorded
-    const paths = new Set([...Object.keys(tree.modes), ...Object.keys(current.tree.modes)])
-    for (const path of paths) {
-      if (
-        tree.modes[path] !== current.tree.modes[path] ||
-        tree.files[path] !== current.tree.files[path]
-      ) {
-        conflicts.push(`${path || 'copy'}: edited locally (contents or permissions)`)
-      }
-    }
-    if (!conflicts.length) conflicts.push('Current manifest edited locally')
+  const files = current ? gitFiles(current.tree) : {}
+  if (current?.recorded) {
+    const { added, changed, removed } = compareFiles(current.recorded.files, files)
+    for (const path of [...added, ...changed, ...removed])
+      conflicts.push(`${path}: edited locally (contents or executable bit)`)
+    if (current.recorded.manifest !== gitFileIdentity(current.manifestDigest, current.manifestMode))
+      conflicts.push('Current manifest edited locally')
   }
   try {
-    return { before: render(input, current?.manifest), conflicts }
+    return { files, before: render(input, current?.manifest), conflicts }
   } catch (cause) {
     conflicts.push(`Current Skin does not resolve: ${(cause as Error).message}`)
-    return { before: [] as LocalSkinResult[], conflicts }
+    return { files, before: [] as LocalSkinResult[], conflicts }
   }
 }
 
@@ -114,9 +115,11 @@ function inspectActive(input: SkinChangeInput, active: ReturnType<typeof activeG
     active.manifest &&
     !lstatSync(active.manifest, { throwIfNoEntry: false })
   ) {
+    const remaining = remainingCopy(active.manifest)
     return {
       current: undefined,
-      remaining: remainingCopy(active.manifest),
+      remaining,
+      files: remaining ? gitFiles(remaining) : {},
       before: [],
       conflicts: ['Current Skin is missing its manifest'],
     }
@@ -129,15 +132,11 @@ function changeKind(
   installed: boolean,
   current: ReturnType<typeof readGeneration>,
   copy: SkinCopy | undefined,
-  clean: boolean,
+  identical: boolean,
 ): SkinChangeKind {
   if (!copy) return installed ? 'remove' : 'unchanged'
   if (!installed) return 'install'
-  return clean &&
-    current?.sourceVersion === copy.sourceVersion &&
-    treeDigest(current.tree) === treeDigest(copy.tree)
-    ? 'unchanged'
-    : 'update'
+  return identical && current?.sourceVersion === copy.sourceVersion ? 'unchanged' : 'update'
 }
 
 /** Compare the active copy and target, with no writes even for an unpublished release. */
@@ -146,9 +145,22 @@ function inspect(input: SkinChangeInput) {
   const root = lstatSync(layout.root, { bigint: true })
   if (!root.isDirectory()) throw new Error('Skin sync: Product root must be a local directory')
   const active = activeGeneration(layout)
-  const { current, remaining, before, conflicts } = inspectActive(input, active)
+  const {
+    current,
+    remaining,
+    files: currentFiles,
+    before,
+    conflicts,
+  } = inspectActive(input, active)
   const { copy, after } = targetFor(input)
-  const kind = changeKind(active.manifest !== undefined, current, copy, conflicts.length === 0)
+  const files = compareFiles(currentFiles, copy ? gitFiles(copy.tree) : {})
+  const identical = !(
+    conflicts.length ||
+    files.added.length ||
+    files.changed.length ||
+    files.removed.length
+  )
+  const kind = changeKind(active.manifest !== undefined, current, copy, identical)
   const { document, overrides, contexts, catalog } = input
   const preview = after.map((result, index) => ({
     ...(index === 0 ? {} : { context: contexts?.[index - 1] }),
@@ -178,7 +190,7 @@ function inspect(input: SkinChangeInput) {
     kind,
     ...(current ? { from: current.sourceVersion } : {}),
     ...(copy ? { to: copy.sourceVersion } : {}),
-    files: compareFiles(current?.tree.files ?? remaining?.files ?? {}, copy?.tree.files ?? {}),
+    files,
     identity: identityChanges(preview),
     bindings: bindingChanges(before[0], after[0]!),
     unresolved: after[0]!.gaps,

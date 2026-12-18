@@ -91,7 +91,6 @@ try {
   assert.equal(version(cancelled), '1.2.0')
   assert.equal(adopt(cancelled, { source: update }).kind, 'update')
   assert.equal(version(cancelled), '1.3.0')
-
   // Reserve the next generation only at the publish checkpoint, after final inspection.
   const reserved = product()
   adopt(reserved, { source: release })
@@ -115,7 +114,6 @@ try {
   assert.equal(claimed, true)
   assert.equal(readFileSync(join(destination, 'third-party.txt'), 'utf8'), 'do not replace\n')
   assert.equal(JSON.parse(readFileSync(originalManifest, 'utf8')).sourceVersion, '1.2.0')
-
   // An empty directory still belongs to whoever reserved the generation number.
   const empty = product()
   const emptyPath = join(dirname(empty), 'skin.json.skin-1')
@@ -124,7 +122,6 @@ try {
   assert.throws(() => adopt(empty, { source: release }), /publication/)
   assert.equal(lstatSync(emptyPath).ino, reservedInode)
   assert.deepEqual(readdirSync(emptyPath), [])
-
   // A second adopter can win publication, but cannot leave a mixed or duplicate generation.
   const competing = product()
   adopt(competing, { source: release })
@@ -146,7 +143,6 @@ try {
   )
   assert.equal(version(competing), '1.3.0')
   assert.deepEqual(readdirSync(dirname(competing)).sort(), ['skin.json.skin-1', 'skin.json.skin-2'])
-
   // Legacy .sync paths are unrelated Product data, including links.
   const linked = product()
   const outside = join(temp, 'outside')
@@ -158,7 +154,6 @@ try {
   adopt(linked, 'removed')
   assert.ok(lstatSync(join(dirname(linked), 'skin.sync')).isSymbolicLink())
   assert.equal(readFileSync(join(outside, 'keep.txt'), 'utf8'), 'untouched\n')
-
   if (process.getuid?.() !== 0) {
     // A writable Product alone is insufficient when private sibling staging is unavailable.
     const parent = join(temp, 'sealed-parent')
@@ -172,8 +167,7 @@ try {
       chmodSync(parent, 0o755)
     }
   }
-
-  // Permission-only edits count as local drift and are not silently replaced.
+  // Owner-executable edits count as local drift and are not silently replaced.
   const drift = product()
   adopt(drift, { source: release })
   const file = join(dirname(installedSkinManifest(drift)!), 'copy/design.json')
@@ -186,7 +180,6 @@ try {
   )
   assert.throws(() => adopt(drift, { source: update }), /local edits/)
   assert.equal(lstatSync(file).mode & 0o777, originalMode ^ 0o100)
-
   // Permissions are part of approval even when the source bytes and presentation do not change.
   const permissionSource = join(temp, 'permission-source')
   cpSync(release, permissionSource, { recursive: true })
@@ -200,7 +193,28 @@ try {
     /changed since the preview/,
   )
   assert.deepEqual(readdirSync(dirname(permissionProduct)), [])
-
+  // An installed mode change during staging invalidates the approval too.
+  const liveProduct = product()
+  adopt(liveProduct, { source: release })
+  const liveFile = join(dirname(installedSkinManifest(liveProduct)!), 'copy/design.json')
+  const liveInput = input(liveProduct, { source: update })
+  const liveId = planSkinChange(liveInput).id
+  const liveScratch = new Set(readdirSync(temp))
+  let changed = false
+  const changeBeforePublish = {
+    throwIfAborted() {
+      if (!changed && hasNewBundle(liveScratch)) {
+        changed = true
+        chmodSync(liveFile, (lstatSync(liveFile).mode & 0o777) ^ 0o040)
+      }
+    },
+  } as AbortSignal
+  assert.throws(
+    () => applySkinChange({ ...liveInput, plan: liveId, signal: changeBeforePublish }),
+    /changed since the preview/,
+  )
+  assert.equal(changed, true)
+  assert.equal(version(liveProduct), '1.2.0')
   // Published wrappers and metadata remain readable under a restrictive umask; payload modes survive.
   const restrictedSource = join(temp, 'restricted-source')
   cpSync(release, restrictedSource, { recursive: true })
@@ -217,7 +231,6 @@ try {
   assert.equal(lstatSync(join(bundle, 'state.json')).mode & 0o777, 0o644)
   assert.equal(lstatSync(join(bundle, 'manifest.json')).mode & 0o777, 0o644)
   assert.equal(lstatSync(join(bundle, 'copy')).mode & 0o777, 0o700)
-
   // Read-only content needs no cleanup to cancel an adoption or to retry it.
   const readOnlySource = join(temp, 'read-only-source')
   cpSync(release, readOnlySource, { recursive: true })
@@ -255,7 +268,6 @@ try {
       if (existsSync(retained)) chmodSync(retained, 0o755)
     }
   }
-
   // An adapter remapping only the installed revision's asset is preview drift.
   const remapped = product()
   const font =
