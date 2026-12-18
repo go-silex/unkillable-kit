@@ -14,6 +14,27 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   ([merge residual](docs/kit/testing/ops-model.md#merge-residual-github-free-private),
   go-silex/unkillable-kit#541).
 
+### Observability
+
+- Scheduled application alerts read the evaluated windows with their own budget, newest first,
+  apart from the regression history: points of several releases during a gradual rollout can no
+  longer leave the current window incomplete and unalerted. A truncated history still makes its
+  windows incomplete, so no release comparison is drawn across it
+  (go-silex/unkillable-kit#858).
+
+### MCP
+
+- `createHostedMcpWorker` accepts an optional `instructions` string that the hosted MCP
+  endpoint returns as `result.instructions` on `initialize`, in JSON and SSE responses alike.
+  Guidance for the client model only, never authorization. Omitted, `initialize` is unchanged
+  byte for byte; every other reply is unchanged either way (go-silex/unkillable-kit#863).
+
+### Dependencies
+
+- Refresh the Kit Bun dependency group: oxc-parser 0.163.0, Lucide React 1.92.0, React
+  types 19.3.4, Vite 8.4.3, FastMCP 4.30.35 and Cloudflare Workers types 5.20261211.1
+  (replaces go-silex/unkillable-kit#862).
+
 ## unkillable-kit/v0.37.4 — 2026-12-18
 
 ### Observability

@@ -80,6 +80,8 @@ import { createHostedMcpWorker } from '@kit/mcp/hosted'
 const hosted = createHostedMcpWorker({
   name: 'product-mcp',
   version: '0.0.1',
+  // Optional: returned as `result.instructions` on `initialize`.
+  instructions: 'Server-level usage guidance for the client model.',
   identityPort: (env) => createProductIdentityPort(env),
   apiBaseUrl: (env) => env.API_BASE_URL,
   app, // Optional: the composed Hono App and its Kit authorization instance.
@@ -112,6 +114,13 @@ const hosted = createHostedMcpWorker({
 // A dedicated Worker with no product handlers exports `hosted` itself.
 export default { ...productWorker, fetch: hosted.fetch }
 ```
+
+`instructions` is plain text the hosted `/mcp` and `/mcp-key` endpoints add as
+`result.instructions` to the `initialize` reply, in both JSON and SSE responses. It is
+guidance for the client model only: it never grants, narrows or admits anything, and it is
+not read from the request. Omitted, the `initialize` reply is FastMCP Edge's own, byte for byte;
+every other reply is unchanged either way. A stdio server sets `instructions` on `FastMCP`
+directly.
 
 `consentPresentation` controls Kit-owned OAuth documents. Omission gives English,
 neutral pages with no images. The browser selects light or dark mode with its system

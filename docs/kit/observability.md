@@ -768,10 +768,11 @@ read `application_alert_deliveries` and decide by hand. Delivery is at most once
 exactly once.
 
 **Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, one batch of
-four bounded reads per target (at most 720 points, 720 loss markers, the Organization's latest
-untracked write and `maxOccurrencesPerWindow` × windows records; markers past the limit make
-every later window incomplete), one commit batch and one update per message, with at most three
-messages per target (incidents, monitoring, regression). A batch counts as one query against the
+six bounded reads per target (720 points and 720 loss markers for the evaluated windows, newest
+first, and as many for the history; the Organization's latest untracked write;
+`maxOccurrencesPerWindow` × windows records); a cut read leaves only its windows incomplete.
+One commit batch and one update per message, with at most three messages per target (incidents,
+monitoring, regression). A batch counts as one query against the
 [per-invocation limit](https://developers.cloudflare.com/d1/platform/limits/), so that is at
 most 3 + 4 × targets D1 queries and 3 × targets Slack calls: 43 and 30 for 10 targets. The
 per-invocation D1 query limit is shared with the other work of the same Cron:

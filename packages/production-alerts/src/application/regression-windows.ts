@@ -1,4 +1,5 @@
 import type { ReleaseSample } from '../regression-types'
+import { WINDOW_MS } from './config'
 import type { ObservedWindow } from './measure'
 
 export type ReleaseWindows = {
@@ -40,28 +41,33 @@ function zoneStart(
 
 /**
  * Comparable samples of `windows[from..to]` (inclusive, in time order) spanning at most
- * `lengthMs` from the end nearest the change (`step` 1: from `from` on; -1: from `to` back),
- * without windows without traffic at either end.
+ * `lengthMs` from the sample nearest the change (`step` 1: from `from` on; -1: from `to` back),
+ * without windows without traffic at either end. `cut` is the window just past the range that
+ * a read limit or receiver losses cut: when it is within that same reach, it may hold samples
+ * that were not read, and there is no comparison (`undefined`).
  */
 function collect(
   windows: readonly ObservedWindow[],
   range: { from: number; to: number },
   step: 1 | -1,
   lengthMs: number,
-): ReleaseSample[] {
+  cut?: number,
+): ReleaseSample[] | undefined {
   const picked: ReleaseSample[] = []
+  let anchor: number | undefined
+  // A window is within reach when it and the anchor, both included, span at most `lengthMs`.
+  const reaches = (index: number) =>
+    anchor === undefined || (Math.abs(index - anchor) + 1) * WINDOW_MS <= lengthMs
   const first = step === 1 ? range.from : range.to
   for (let index = first; index >= range.from && index <= range.to; index += step) {
     const sample = windows[index]!.sample
     if (!sample) continue
-    const span =
-      step === 1
-        ? Date.parse(sample.end) - Date.parse((picked[0] ?? sample).start)
-        : Date.parse((picked.at(-1) ?? sample).end) - Date.parse(sample.start)
-    if (span > lengthMs) break
+    if (!reaches(index)) break
+    anchor ??= index
     if (step === 1) picked.push(sample)
     else picked.unshift(sample)
   }
+  if (cut !== undefined && anchor !== undefined && reaches(cut)) return undefined
   return trimQuiet(picked)
 }
 
@@ -116,13 +122,16 @@ function transition(windows: readonly ObservedWindow[]) {
     candidateFrom: candidate.stop + 1,
     baselineEnd,
     baselineFrom: baseline.stop + 1,
+    /** The cut window that ends the baseline zone, if any: older rows may lie beyond it. */
+    baselineCut: windows[baseline.stop]?.unread ? baseline.stop : undefined,
   }
 }
 
 /**
  * Picks the latest release change in time-ordered windows (see `transition`): the candidate is
  * the earliest `lengthMs` of comparable windows after the change, the baseline the latest
- * `lengthMs` before it. Overlap windows belong to neither.
+ * `lengthMs` before it. Overlap windows belong to neither. A baseline that a read limit or
+ * receiver losses may have cut short is never compared (see `collect`).
  */
 export function releaseWindows(
   windows: readonly ObservedWindow[],
@@ -141,8 +150,9 @@ export function releaseWindows(
     { from: change.baselineFrom, to: change.baselineEnd },
     -1,
     lengthMs,
+    change.baselineCut,
   )
-  if (!(candidate.length && baseline.length)) return undefined
+  if (!(candidate?.length && baseline?.length)) return undefined
   const candidateMs = Date.parse(candidate.at(-1)!.end) - Date.parse(candidate[0]!.start)
   return { from: change.from, to: change.to, baseline, candidate, full: candidateMs >= lengthMs }
 }
