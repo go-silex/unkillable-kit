@@ -195,12 +195,6 @@ none. Neither wakeup nor mint proves admission.
 
 - Inspect the current PR, head, scope, issuer configuration, comment stream and API errors. Repair missing permissions or invalid variables; a failed withdrawal is not a confirmed disarm. After a confirmed withdrawal, perform fresh source admission and explicit reissue for the current head. Do not delete a denial to restore authority.
 - Assess [API capacity](./testing/ops-model.md#merge-wakeup-contract) per repository before admission or rollout. A rate-limit error or budget overrun calls for holding new admissions and an operator-approved containment or rollback decision. Disabling automation or limiting wakeups is separately authorized mitigation with manual recovery, not a correction; a rollback must retain admission, revocation and required-check success.
-- GitHub's synchronous merge endpoint refuses a PR in a GitHub stack, which starts once another
-  PR targets its head branch. After the fresh head, base, check and receipt reads, the gate holds
-  it as `held, GitHub stack (stack #N)` and fails the run, not as unreadable. It never unstacks or
-  merges asynchronously: unstacking changes every PR in the stack, so the operator decides.
-  Retargeting does not dissolve a stack. Run `gh stack unstack N`, then dispatch Merge on Green on
-  the default branch; an unchanged head keeps its receipt, other PRs need their own.
 - Append-only is a publisher contract, not immutable GitHub storage: trusted deletion or editing away of history can remove evidence of a withdrawal. The reviewed lane also relies on the lifecycle history returned by GitHub.
 - The [merge residual](./testing/ops-model.md#merge-residual-github-free-private) covers writes outside the gate after its final base read, older definitions and GitHub Free private limits.
 
