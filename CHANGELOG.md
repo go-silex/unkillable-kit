@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.37.4 — 2026-12-18
+
 ### Observability
 
 - New opt-in `@kit/observability` package exports handled server exceptions and browser errors
