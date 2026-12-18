@@ -55,6 +55,7 @@ jobs:
             /scripts/kit/merge-gate-cli.ts
             /scripts/kit/lib/dependabot-run.ts
             /scripts/kit/lib/merge-gate.ts
+            /scripts/kit/lib/merge-gate-stack.ts
             /scripts/kit/lib/merge-gate-github.ts
             /scripts/kit/lib/merge-gate-guard.ts
             /scripts/kit/lib/head-authorization.ts
@@ -137,6 +138,7 @@ jobs:
             /config/kit/bunfig.gates.toml
             /scripts/kit/merge-gate-cli.ts
             /scripts/kit/lib/merge-gate.ts
+            /scripts/kit/lib/merge-gate-stack.ts
             /scripts/kit/lib/merge-gate-github.ts
             /scripts/kit/lib/merge-gate-guard.ts
             /scripts/kit/lib/head-authorization.ts
