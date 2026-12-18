@@ -59,6 +59,7 @@ type PullSummary = {
   labels?: { name: string }[] | null
   user?: { login: string } | null
   head?: PullHead
+  stack?: { number: number } | null
 }
 export type PullRequest = PullSummary &
   AuthorizationPull & {
@@ -162,6 +163,8 @@ const MERGEABLE_READS = 6
 const MERGEABLE_WAIT_MS = 3000
 const SHA = /^[0-9a-f]{40}$/i
 const REVIEW_LIFECYCLE_HOLD = 'review authorization predates PR lifecycle change'
+// GitHub's synchronous merge endpoint refuses a PR that belongs to a stack.
+const STACKED_REFUSAL = /stacked PRs/i
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const httpStatus = (error: unknown) =>
@@ -998,7 +1001,7 @@ async function landCandidate(
   { number, sha, receipt }: { number: number; sha?: string; receipt?: AuthorizationReceipt },
   core: Core,
   policy: AuthorizationPolicy,
-  stale: string[],
+  { stale, stacked }: { stale: string[]; stacked: string[] },
 ) {
   const tag = `PR #${number}`
   const expectedSha = validSha(sha, `${tag} queued head`)
@@ -1034,16 +1037,68 @@ async function landCandidate(
     core.warning(`${tag}: landing scope changed after authorization — merge refused.`)
     return
   }
-  // GitHub checks the head on write. The target read is not atomic with the merge.
-  await merger.rest.pulls.merge({
-    ...repo,
-    pull_number: number,
-    merge_method: 'merge',
-    sha: result.sha,
-  })
-  core.notice(
-    `${tag}: merged ${result.sha} (merge commit) — authorization + checks green (kit-ci).`,
+  if (await mergeUnlessStacked(github, merger, repo, pr, result.sha, core, stacked))
+    core.notice(
+      `${tag}: merged ${result.sha} (merge commit) — authorization + checks green (kit-ci).`,
+    )
+}
+
+/**
+ * Merges the PR pinned to `sha`, or holds it when GitHub tracks it in a stack. The hold never
+ * unstacks, retargets or merges asynchronously: the operator dissolves the stack. Any other merge
+ * error, including 409, propagates unchanged.
+ */
+async function mergeUnlessStacked(
+  github: GitHubPort,
+  merger: MergerPort,
+  repo: Repo,
+  pr: PullRequest,
+  sha: string,
+  core: Core,
+  stacked: string[],
+) {
+  if (!pr.stack) {
+    try {
+      // GitHub checks the head on write. The target read is not atomic with the merge.
+      await merger.rest.pulls.merge({ ...repo, pull_number: pr.number, merge_method: 'merge', sha })
+      return true
+    } catch (error) {
+      if (httpStatus(error) === 409 || !STACKED_REFUSAL.test(errorText(error))) throw error
+    }
+  }
+  const tag = `PR #${pr.number}`
+  const then = 'then re-dispatch Merge on Green on the default branch'
+  let stack: string
+  let steps: string
+  try {
+    const number = await stackNumber(github, repo, pr)
+    stack = `stack #${number}`
+    steps = `run \`gh stack unstack ${number}\`, ${then}`
+  } catch (error) {
+    stack = `stack number unreadable: ${errorText(error)}`
+    steps = `find the stack with \`gh api 'repos/${repo.owner}/${repo.repo}/stacks?pull_request=${pr.number}'\`, run \`gh stack unstack <stack-number>\`, ${then}`
+  }
+  stacked.push(`${tag} (${stack})`)
+  core.warning(
+    `${tag}: held, GitHub stack (${stack}) — the merge endpoint refuses stacked PRs. Retargeting does not dissolve a stack: ${steps}. The receipt stays valid if the head does not change.`,
   )
+  return false
+}
+
+// The single-PR read can omit `stack`; the open-PR list for the head branch still carries it.
+async function stackNumber(github: GitHubPort, repo: Repo, pr: PullRequest) {
+  if (pr.stack) return pr.stack.number
+  const owner = pr.head.repo?.owner?.login
+  if (!(owner && pr.head.ref)) throw new Error('head branch unknown')
+  const pulls = await github.paginate(github.rest.pulls.list, {
+    ...repo,
+    state: 'open',
+    head: `${owner}:${pr.head.ref}`,
+    per_page: 100,
+  })
+  const number = pulls.find((pull) => pull.number === pr.number)?.stack?.number
+  if (!Number.isSafeInteger(number)) throw new Error('stack absent from the open PR list')
+  return number as number
 }
 
 async function land({
@@ -1064,12 +1119,13 @@ async function land({
   const core = lineSafe(log)
   const gate = fromGitHub(github, repo)
   const stale: string[] = []
+  const stacked: string[] = []
   const unreadable: string[] = []
   for (const candidate of queue) {
     const { number, sha } = candidate
     const tag = `PR #${number}`
     try {
-      await landCandidate(github, merger, repo, gate, candidate, core, policy, stale)
+      await landCandidate(github, merger, repo, gate, candidate, core, policy, { stale, stacked })
     } catch (error) {
       if (httpStatus(error) === 409) {
         stale.push(`${tag} (evaluated ${sha})`)
@@ -1080,7 +1136,7 @@ async function land({
       }
     }
   }
-  return { stale, unreadable }
+  return { stale, stacked, unreadable }
 }
 
 export { evaluate, isStaleReviewed, land, productHold }

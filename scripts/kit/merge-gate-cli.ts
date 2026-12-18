@@ -395,7 +395,7 @@ async function dispatchAuthorizedCommand(
     }
     case 'land': {
       const { land } = await import('./lib/merge-gate.ts')
-      const { stale, unreadable } = await land({
+      const { stale, stacked, unreadable } = await land({
         github,
         merger: required(deps.merger, 'merge client'),
         repo,
@@ -408,6 +408,7 @@ async function dispatchAuthorizedCommand(
         core.setFailed(
           `Merge refused: evaluated revision is no longer the head — ${stale.join(', ')}. Other candidates may have merged.`,
         )
+      if (stacked.length) core.setFailed(`Merge held, GitHub stack: ${stacked.join(', ')}.`)
       break
     }
     case 'deps-withdraw-failed': {

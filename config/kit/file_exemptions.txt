@@ -31,7 +31,7 @@ scripts/kit/test-lock-ranges.ts  # 1168 lines — scripts over default; split wh
 scripts/kit/test-trufflehog-pin.ts  # 1156 lines — scripts over default; split when practical
 scripts/kit/test-migrations-contract.ts  # 1146 lines — scripts over default; split when practical
 scripts/kit/lib/dogfood-policy-cases.ts  # 1088 lines — scripts over default; split when practical
-scripts/kit/lib/merge-gate.ts  # 1086 lines — scripts over default; split when practical
+scripts/kit/lib/merge-gate.ts  # 1142 lines — scripts over default; split when practical
 scripts/kit/test-deps-guard.ts  # 1085 lines — scripts over default; split when practical
 scripts/kit/check-zero-edit-zones.ts  # 1005 lines — scripts over default; split when practical
 scripts/kit/test-lock-provenance.ts  # 858 lines — scripts over default; split when practical
@@ -54,7 +54,7 @@ scripts/kit/test-actions-pin.ts  # 626 lines — scripts over default; split whe
 scripts/kit/test-lefthook-deletes.ts  # 617 lines — scripts over default; split when practical
 scripts/kit/lib/kit-apps.ts  # 593 lines — scripts over default; split when practical
 scripts/kit/test-hermetic-git.ts  # 601 lines — scripts over default; split when practical
-scripts/kit/merge-gate-cli.ts  # 590 lines — scripts over default; split when practical
+scripts/kit/merge-gate-cli.ts  # 591 lines — scripts over default; split when practical
 scripts/kit/test-stack-contract.ts  # 503 lines — scripts over default; split when practical
 scripts/kit/test-file-length.ts  # 650 lines — scripts over default; split when practical
 scripts/kit/lib/deploy-gate-check.ts  # 634 lines — scripts over default; split when practical

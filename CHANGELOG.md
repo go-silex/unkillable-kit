@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### CI
+
+- Merge on Green holds a granted pull request that GitHub tracks in a stack instead of reporting
+  it as unreadable. The diagnostic names the stack number and the operator procedure: run
+  `gh stack unstack <number>`, then dispatch Merge on Green on the default branch. The gate never
+  unstacks or merges asynchronously, and exact-head receipts are unchanged
+  ([holds](docs/kit/ci-app-setup.md#holds-repair-and-residual-risk), go-silex/unkillable-kit#541).
+
 ## unkillable-kit/v0.37.4 — 2026-12-18
 
 ### Observability
