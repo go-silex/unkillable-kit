@@ -121,10 +121,10 @@ function windowEvidence(telemetry: TargetTelemetry, end: number) {
   const coverageValues = byRelease.get('coverage')
   const coverage = coverageValues ? Math.min(...coverageValues.values()) : undefined
   const { invocations, http5xx, failures, unsafe } = totals(byRelease)
-  // Points cut by the read limit or rejected by the receiver: the window may hold any release.
-  const cut =
-    (telemetry.pointsUntil !== null && end >= telemetry.pointsUntil) ||
-    telemetry.lostWindows.some((lost) => end >= lost.from && end <= lost.to)
+  // Points cut by a read limit or rejected by the receiver: the window may hold any release.
+  const cut = [...telemetry.unreadWindows, ...telemetry.lostWindows].some(
+    (range) => end >= range.from && end <= range.to,
+  )
   const missing = conflict || contradictory || unsafe || !coverage || invocations === undefined
   const measured = !missing && coverage >= 1 && covered && !unnamed && rejected.length === 0 && !cut
   let state: Coverage | 'missing' = 'partial'

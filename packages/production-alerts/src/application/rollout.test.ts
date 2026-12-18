@@ -14,6 +14,8 @@ import {
 import type { AlertsD1Database, AlertsD1Statement } from './telemetry'
 
 const SETTINGS = config({ regression: {} })
+/** Each tick evaluates its newest window only: every older one is regression history. */
+const NEWEST_ONLY = config({ regression: {}, maxCatchUpWindows: 1 })
 const A = '1.0.0'
 const B = '1.1.0'
 const C = '1.2.0'
@@ -225,22 +227,28 @@ describe('scheduled application alerts: release transitions', () => {
       ).toEqual([])
   })
 
-  it('never compares past rows cut by the read limit', async () => {
-    // Retried exports fill the read limit before the newest window, where B also served.
-    const outcome = async (padded: boolean, withB: boolean) => {
+  it('never compares past history rows cut by the read limit', async () => {
+    // Retried exports of window 23 fill the history read (720 rows exactly with 121 copies);
+    // the newest window, where B may also serve, is read on its own and still alerts.
+    const outcome = async (copies: number, withB: boolean) => {
       const db = createDb()
       const s = slack()
       for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
       for (let index = 13; index <= 23; index++) await failing(C)(db, at(index))
-      for (let copy = 0; padded && copy < 121; copy++) await failing(C)(db, at(23))
+      for (let copy = 0; copy < copies; copy++) await failing(C)(db, at(23))
       await failing(C)(db, at(24))
       if (withB) await metric(db, ORG_A, 'invocations', at(24), 500, B, true)
-      await tick(db, at(24), s.fetch, { config: SETTINGS })
+      const result = await tick(db, at(24), s.fetch, { config: NEWEST_ONLY })
+      expect(result.windows).toHaveLength(1)
+      expect(s.texts.filter((text) => text.includes('🔴 Ouvert : réponses HTTP 5xx'))).toHaveLength(
+        1,
+      )
       return s.texts.filter((text) => text.includes('📉'))
     }
-    expect(await outcome(true, true)).toEqual([])
-    expect(await outcome(true, false)).toEqual([])
-    expect(await outcome(false, false)).toHaveLength(1)
+    expect(await outcome(122, true)).toEqual([])
+    expect(await outcome(122, false)).toEqual([])
+    expect(await outcome(121, false)).toHaveLength(1)
+    expect(await outcome(0, false)).toHaveLength(1)
   })
 
   it('never compares past loss markers cut by the read limit', async () => {

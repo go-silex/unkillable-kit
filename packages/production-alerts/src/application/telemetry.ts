@@ -1,5 +1,6 @@
-import type { ExceptionOccurrence, Runtime } from '../incident-groups'
+import type { ExceptionOccurrence } from '../incident-groups'
 import { type ApplicationTarget, WINDOW_MS } from './config'
+import { acceptOccurrences, type EventRow, RELEASE } from './occurrences'
 
 /** The part of a D1 binding this module uses. */
 export type AlertsD1Statement = {
@@ -25,10 +26,11 @@ const METRIC_KEYS = Object.fromEntries(
   Object.entries(METRICS).map(([key, name]) => [name, key as MetricKey]),
 ) as Record<string, MetricKey>
 const COUNTERS: readonly MetricKey[] = ['invocations', 'http5xx', 'failures']
-const RELEASE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/
-const FINGERPRINT = /^[0-9a-f]{32}$/
-const ERROR_TYPE = /^[A-Za-z_$][A-Za-z0-9_$.]{0,63}$/
-/** Five metrics per window over the longest lookback (2 × 180 minutes), plus duplicates. */
+/**
+ * Rows per read: five metrics per window over the longest lookback (2 × 180 minutes), plus
+ * duplicates. The evaluated windows and the regression history before them are read separately,
+ * each with this budget, so no history volume can cut a window being evaluated.
+ */
 const MAX_POINTS = 5 * 72 * 2
 
 const POINTS_SQL = `SELECT metric_name AS name, metric_type AS type, temporality, value, start_at,
@@ -36,8 +38,13 @@ const POINTS_SQL = `SELECT metric_name AS name, metric_type AS type, temporality
   FROM otel_metrics
   WHERE org_id = ? AND metric_name IN (?, ?, ?, ?, ?)
     AND recorded_at > ? AND recorded_at <= ? AND service_name = ?
-    AND json_extract(attributes_json, '$."deployment.environment.name"') = ?
+    AND json_extract(attributes_json, '$."deployment.environment.name"') = ?`
+/** History oldest first: a cut leaves its newest windows unread, next to the evaluated ones. */
+const HISTORY_POINTS_SQL = `${POINTS_SQL}
   ORDER BY recorded_at, id LIMIT ?`
+/** Evaluated windows newest first: a cut leaves the oldest catch-up windows unread, never the newest. */
+const CURRENT_POINTS_SQL = `${POINTS_SQL}
+  ORDER BY recorded_at DESC, id DESC LIMIT ?`
 
 /** Loss markers (`otel_metric_losses`) of the target's metrics or its whole Organization. */
 const LOSSES_SQL = `SELECT first_at, last_at
@@ -78,14 +85,9 @@ type PointRow = {
   loss_tracked: number
 }
 type LossRow = { first_at: number; last_at: number }
+/** Ends of windows, inclusive. */
+type WindowRange = { from: number; to: number }
 type UntrackedRow = { received_at: number | null }
-type EventRow = {
-  observed_at: number
-  release: string | null
-  error_type: string | null
-  fingerprint: unknown
-  runtime: unknown
-}
 
 /**
  * One accepted metric point. `release` is the raw resource `service.version`, kept distinct per
@@ -103,15 +105,17 @@ type RejectedPoint = { end: number | null; release: string | undefined; signal: 
 export type TargetTelemetry = {
   points: Point[]
   /**
-   * Set when the point or loss read was truncated: windows ending at or after it are incomplete.
+   * Ends of the windows, as inclusive ranges, that a truncated point or loss read may have left
+   * incomplete. The evaluated windows and the history have separate reads: a cut history read
+   * never covers an evaluated window.
    */
-  pointsUntil: number | null
+  unreadWindows: WindowRange[]
   /**
    * Ends of the windows, as inclusive ranges, in which the receiver rejected points of the target
    * (or of every scope of its Organization), or may have without a marker (every window up to
    * one bucket after an untracked write): their stored points may not be all of them.
    */
-  lostWindows: { from: number; to: number }[]
+  lostWindows: WindowRange[]
   occurrences: ExceptionOccurrence[]
   /** Set when the record read was truncated: windows ending after it are incomplete. */
   occurrencesUntil: number | null
@@ -128,31 +132,33 @@ function rows<T>(result: unknown): T[] {
 }
 
 /**
- * Reads one target's points and loss markers for `(metricsFrom, to]` and its `kit.exception`
- * records for `[exceptionsFrom, to)`. Every read is bound to the target's Organization, service
- * and environment and capped, except the Organization's latest untracked write. One D1 batch runs
+ * Reads one target's points and loss markers for the evaluated windows `(from, to]` and the
+ * regression history `(metricsFrom, from]`, each with its own budget, and its `kit.exception`
+ * records for `[from, to)`. Every read is bound to the target's Organization, service and
+ * environment and capped, except the Organization's latest untracked write. One D1 batch runs
  * them as one transaction, so stored points are never read without the markers the receiver
  * committed with them, nor without the untracked writes committed before.
  */
 export async function readTargetTelemetry(
   db: AlertsD1Database,
   target: ApplicationTarget,
-  range: { metricsFrom: number; exceptionsFrom: number; to: number },
+  range: { metricsFrom: number; from: number; to: number },
   maxOccurrences: number,
 ): Promise<TargetTelemetry> {
   if (!db.batch) throw new Error('Application alerts need a D1 binding with batch')
-  const [pointResult, lossResult, untrackedResult, eventResult] = (await db.batch([
+  const pointRead = (sql: string, from: number, to: number) =>
     db
-      .prepare(POINTS_SQL)
+      .prepare(sql)
       .bind(
         target.orgId,
         ...Object.values(METRICS),
-        range.metricsFrom,
-        range.to,
+        from,
+        to,
         target.service,
         target.environment,
         MAX_POINTS + 1,
-      ),
+      )
+  const lossRead = (from: number, to: number) =>
     db
       .prepare(LOSSES_SQL)
       .bind(
@@ -160,38 +166,51 @@ export async function readTargetTelemetry(
         target.service,
         target.environment,
         ...Object.values(METRICS),
-        range.metricsFrom,
-        range.to,
+        from,
+        to,
         MAX_POINTS + 1,
-      ),
+      )
+  const results = (await db.batch([
+    pointRead(HISTORY_POINTS_SQL, range.metricsFrom, range.from),
+    pointRead(CURRENT_POINTS_SQL, range.from, range.to),
+    lossRead(range.metricsFrom, range.from),
+    lossRead(range.from, range.to),
     db.prepare(UNTRACKED_SQL).bind(target.orgId),
     db
       .prepare(EVENTS_SQL)
       .bind(
         target.orgId,
-        range.exceptionsFrom,
+        range.from,
         range.to,
         target.service,
         target.environment,
         maxOccurrences + 1,
       ),
   ])) as unknown[]
-  const pointRows = rows<PointRow>(pointResult)
-  const lossRows = rows<LossRow>(lossResult)
-  const eventRows = rows<EventRow>(eventResult)
-  const untrackedAt = rows<UntrackedRow>(untrackedResult)[0]?.received_at ?? null
-  const pointsTruncated = pointRows.length > MAX_POINTS
-  const lossesTruncated = lossRows.length > MAX_POINTS
-  const eventsTruncated = eventRows.length > maxOccurrences
-  if (pointsTruncated) pointRows.length = MAX_POINTS
-  if (lossesTruncated) lossRows.length = MAX_POINTS
-  if (eventsTruncated) eventRows.length = maxOccurrences
-  // Unread markers start at or after the last read one, so only windows ending there or later
-  // can hold them.
-  const until = [
-    pointsTruncated ? pointRows.at(-1)?.recorded_at : undefined,
-    lossesTruncated ? lossRows.at(-1)?.first_at : undefined,
-  ].filter((time): time is number => time !== undefined)
+  const historyPoints = capped(rows<PointRow>(results[0]), MAX_POINTS)
+  const currentPoints = capped(rows<PointRow>(results[1]), MAX_POINTS)
+  const historyLosses = capped(rows<LossRow>(results[2]), MAX_POINTS)
+  const currentLosses = capped(rows<LossRow>(results[3]), MAX_POINTS)
+  const untrackedAt = rows<UntrackedRow>(results[4])[0]?.received_at ?? null
+  const events = capped(rows<EventRow>(results[5]), maxOccurrences)
+  const eventRows = events.rows
+  const pointRows = [...historyPoints.rows, ...currentPoints.rows]
+  const lossRows = [...historyLosses.rows, ...currentLosses.rows]
+
+  const unreadWindows: WindowRange[] = []
+  // History oldest first: unread rows lie at or after the last read one, up to `from`.
+  if (historyPoints.cut) unreadWindows.push({ from: historyPoints.cut.recorded_at, to: range.from })
+  // Evaluated windows newest first: unread rows lie after `from`, at or before the last read one.
+  if (currentPoints.cut)
+    unreadWindows.push({
+      from: windowEnd(range.from + 1),
+      to: windowEnd(currentPoints.cut.recorded_at),
+    })
+  // Unread markers start at or after the last read one. A history marker reaching past `from`
+  // also matches the evaluated windows' read, so a cut history read stops at `from`.
+  if (historyLosses.cut) unreadWindows.push({ from: historyLosses.cut.first_at, to: range.from })
+  if (currentLosses.cut)
+    unreadWindows.push({ from: currentLosses.cut.first_at, to: Number.POSITIVE_INFINITY })
 
   const points: Point[] = []
   const rejectedPoints: RejectedPoint[] = []
@@ -203,13 +222,20 @@ export async function readTargetTelemetry(
   const { occurrences, rejectedAt } = acceptOccurrences(eventRows, target)
   return {
     points,
-    pointsUntil: until.length > 0 ? Math.min(...until) : null,
+    unreadWindows,
     lostWindows: lostWindows(lossRows, pointRows, untrackedAt),
     occurrences,
-    occurrencesUntil: eventsTruncated ? (eventRows.at(-1)?.observed_at ?? null) : null,
+    occurrencesUntil: events.cut ? events.cut.observed_at : null,
     rejectedPoints,
     rejectedAt,
   }
+}
+
+/** The first `limit` rows; `cut` is the last kept row when the read returned more. */
+function capped<T>(read: T[], limit: number): { rows: T[]; cut: T | undefined } {
+  if (read.length <= limit) return { rows: read, cut: undefined }
+  read.length = limit
+  return { rows: read, cut: read.at(-1) }
 }
 
 /**
@@ -217,7 +243,10 @@ export async function readTargetTelemetry(
  * and a bucket after the latest untracked receipt; each holding an untracked target point.
  */
 function lostWindows(losses: LossRow[], points: PointRow[], untrackedAt: number | null) {
-  const lost = losses.map((row) => ({ from: windowEnd(row.first_at), to: windowEnd(row.last_at) }))
+  const lost: WindowRange[] = losses.map((row) => ({
+    from: windowEnd(row.first_at),
+    to: windowEnd(row.last_at),
+  }))
   if (untrackedAt !== null) {
     const to = windowEnd(untrackedAt + EXPORTER_CLOCK_TOLERANCE_MS + WINDOW_MS)
     lost.push({ from: Number.NEGATIVE_INFINITY, to })
@@ -263,38 +292,5 @@ function rejectedPoint(row: PointRow): RejectedPoint {
     end: Number.isSafeInteger(time) ? windowEnd(time) : null,
     release: release !== null && RELEASE.test(release) ? release : undefined,
     signal: counter && typeof value === 'number' && value > 0,
-  }
-}
-
-function acceptOccurrences(eventRows: EventRow[], target: ApplicationTarget) {
-  const occurrences: ExceptionOccurrence[] = []
-  const rejectedAt: (number | null)[] = []
-  for (const row of eventRows) {
-    const occurrence = acceptOccurrence(row, target)
-    if (occurrence) occurrences.push(occurrence)
-    else rejectedAt.push(Number.isSafeInteger(row.observed_at) ? row.observed_at : null)
-  }
-  return { occurrences, rejectedAt }
-}
-
-function acceptOccurrence(
-  row: EventRow,
-  target: ApplicationTarget,
-): ExceptionOccurrence | undefined {
-  const { fingerprint, runtime } = row
-  if (typeof fingerprint !== 'string' || !FINGERPRINT.test(fingerprint)) return undefined
-  if (runtime !== 'browser' && runtime !== 'server') return undefined
-  if (row.error_type === null || !ERROR_TYPE.test(row.error_type)) return undefined
-  if (row.release === null || !RELEASE.test(row.release)) return undefined
-  if (!Number.isSafeInteger(row.observed_at)) return undefined
-  return {
-    orgId: target.orgId,
-    service: target.service,
-    environment: target.environment,
-    observedAt: new Date(row.observed_at).toISOString(),
-    fingerprint,
-    errorType: row.error_type,
-    runtime: runtime as Runtime,
-    release: row.release,
   }
 }
