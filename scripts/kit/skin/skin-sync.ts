@@ -148,9 +148,9 @@ function inspect(input: SkinChangeInput) {
   } catch (cause) {
     conflicts.push(`${name}: current copy does not resolve (${(cause as Error).message})`)
   }
+  // The default directory matters only for a release; the swap checks every real destination.
   const directory =
     current.directory ?? relativePath(input.directory ?? 'materialized', 'directory')
-  plainDirectories(live.root, directory)
   const target: Target =
     input.target === 'removed'
       ? { incoming: { kind: 'removed' }, state: noSkin, after: render(input) }
@@ -178,8 +178,8 @@ function inspect(input: SkinChangeInput) {
     catalog,
     document,
     overrides,
-    // The resolved presentation too: an adapter change since the preview is drift.
-    target.after.map(({ identity, bindings, gaps }) => [identity, bindings, gaps]),
+    // Both sides of the resolved preview: an adapter change since the preview is drift.
+    [...before, ...target.after].map((side) => side && [side.identity, side.bindings, side.gaps]),
   ]
   const preview = target.after.map((after, index) => ({
     ...(index === 0 ? {} : { context: contexts?.[index - 1] }),

@@ -6,6 +6,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -170,6 +171,83 @@ try {
   cancel.abort(new AggregateError([], 'cancelled'))
   assert.throws(() => adopt(aggregate, { source: release }, { signal: cancel.signal }), /cancelled/)
   assert.equal(adopt(aggregate, { source: release }).kind, 'install')
+
+  // A history directory moved behind a link is refused before any write, outside or inside.
+  const linkedHistory = product()
+  adopt(linkedHistory, { source: release })
+  adopt(linkedHistory, { source: update })
+  const historyDir = join(dirname(linkedHistory), 'skin.sync/history')
+  const outsideHistory = join(temp, 'outside-history')
+  cpSync(historyDir, outsideHistory, { recursive: true })
+  rmSync(historyDir, { recursive: true })
+  symlinkSync(outsideHistory, historyDir)
+  const outsideBefore = snapshot(outsideHistory)
+  const liveBefore = snapshot(join(dirname(linkedHistory), 'materialized'))
+  for (const target of [{ source: release }, 'removed', 'previous'] as const) {
+    assert.throws(() => adopt(linkedHistory, target), /must be a local directory/)
+  }
+  assert.deepEqual(snapshot(outsideHistory), outsideBefore)
+  assert.deepEqual(snapshot(join(dirname(linkedHistory), 'materialized')), liveBefore)
+
+  // A saved revision edited after the preview is refused; the entry and live copy are kept.
+  const savedEdit = product()
+  adopt(savedEdit, { source: release })
+  adopt(savedEdit, { source: update })
+  const savedDesign = join(dirname(savedEdit), 'skin.sync/history/1/materialized/design.json')
+  const editSaved = {
+    throwIfAborted() {
+      if (!readFileSync(savedDesign, 'utf8').endsWith(' ')) {
+        writeFileSync(savedDesign, `${readFileSync(savedDesign, 'utf8')} `)
+      }
+    },
+  } as AbortSignal
+  assert.throws(() => adopt(savedEdit, 'previous', { signal: editSaved }), /saved revision changed/)
+  assert.ok(readFileSync(savedDesign, 'utf8').endsWith(' '))
+  assert.equal(JSON.parse(readFileSync(savedEdit, 'utf8')).sourceVersion, '1.3.0')
+
+  // An adapter remapping only the installed side changes the preview: drift is refused.
+  const beforeSide = product()
+  adopt(beforeSide, { source: release })
+  const approvedId = planSkinChange(input(beforeSide, { source: update })).id
+  const installedOnly: typeof syntheticAdapter = (readJson) => {
+    const source = syntheticAdapter(readJson)
+    if (source.sourceVersion !== '1.2.0') return source
+    return { ...source, identity: { ...source.identity, displayName: 'Renamed' } }
+  }
+  assert.throws(
+    () =>
+      applySkinChange({
+        ...input(beforeSide, { source: update }, { adapter: installedOnly }),
+        plan: approvedId,
+      }),
+    /changed since the preview/,
+  )
+
+  // Restore uses the saved destination, whatever sits at the default directory name.
+  const restoredNested = product()
+  adopt(restoredNested, { source: release }, { directory: 'shared/materialized' })
+  adopt(restoredNested, 'removed')
+  writeFileSync(join(dirname(restoredNested), 'materialized'), 'unrelated\n')
+  assert.equal(adopt(restoredNested, 'previous').kind, 'restore')
+  assert.equal(readFileSync(join(dirname(restoredNested), 'materialized'), 'utf8'), 'unrelated\n')
+  assert.ok(snapshot(join(dirname(restoredNested), 'shared/materialized')))
+
+  // Repeated restores alternate revisions and keep every saved entry; cancelling changes nothing.
+  const toggled = product()
+  adopt(toggled, { source: release })
+  adopt(toggled, { source: update })
+  const entries = () => readdirSync(join(dirname(toggled), 'skin.sync/history')).sort()
+  const version = () => JSON.parse(readFileSync(toggled, 'utf8')).sourceVersion
+  const keptTree = snapshot(dirname(toggled))
+  const stop = new AbortController()
+  stop.abort()
+  assert.throws(() => adopt(toggled, 'previous', { signal: stop.signal }))
+  assert.deepEqual(snapshot(dirname(toggled)), keptTree)
+  assert.equal(adopt(toggled, 'previous').kind, 'restore')
+  assert.equal(version(), '1.2.0')
+  assert.equal(adopt(toggled, 'previous').kind, 'restore')
+  assert.equal(version(), '1.3.0')
+  assert.deepEqual(entries(), ['1', '2', '3'])
 
   // A preview never overwrites an existing file.
   const previewed = product()

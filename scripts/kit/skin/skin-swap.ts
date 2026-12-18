@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -7,8 +8,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import {
+  entryPlace,
   historyEntries,
   manifestText,
   readPlace,
@@ -32,6 +34,13 @@ export type SkinIncoming =
   | { kind: 'removed' }
 
 /** Remove directories that hold no file; skin sync never deletes saved files. */
+/** Only this error means files may be out of place; staging is kept for recovery. */
+class SkinRollbackError extends AggregateError {}
+
+const sameState = (a: SkinState, b: SkinState) =>
+  JSON.stringify([a.manifest, a.recordDigest, a.directory, a.files]) ===
+  JSON.stringify([b.manifest, b.recordDigest, b.directory, b.files])
+
 function removeEmpty(path: string) {
   const entry = lstatSync(path, { throwIfNoEntry: false })
   if (!entry?.isDirectory()) return
@@ -69,17 +78,31 @@ export function withSkinLock<T>(layout: SkinLayout, change: (staging: string) =>
   return result
 }
 
-/** Write the incoming revision into staging; return where its items are and their names. */
+/**
+ * Copy the incoming revision into staging and verify the copy against what was previewed. A saved
+ * entry is copied, never moved: history only grows, and the swap moves only verified copies.
+ */
 function stage(layout: SkinLayout, incoming: SkinIncoming, staging: string) {
   if (incoming.kind === 'entry') {
-    return {
-      from: join(layout.history, String(incoming.entry)),
-      items: items(layout, incoming.state),
+    const { state } = incoming
+    const { root } = entryPlace(layout, incoming.entry)
+    for (const path of items(layout, state)) {
+      if (path === state.directory) copyFiles(join(root, path), join(staging, path), state.files!)
+      else copyFileSync(join(root, path), join(staging, path))
     }
+    const copied = readPlace({
+      root: staging,
+      manifest: join(staging, layout.name),
+      record: join(staging, 'record.json'),
+    })
+    if (!sameState(copied, state)) {
+      throw new Error('Skin sync: the saved revision changed since the preview; preview again')
+    }
+    return
   }
   if (incoming.kind === 'removed') {
     writeFileSync(join(staging, 'record.json'), '{ "schemaVersion": 1, "state": "removed" }\n')
-    return { from: staging, items: ['record.json'] }
+    return
   }
   const { directory, files, sourceVersion } = incoming
   copyFiles(incoming.source, join(staging, directory), files)
@@ -98,7 +121,13 @@ function stage(layout: SkinLayout, incoming: SkinIncoming, staging: string) {
   }
   writeFileSync(join(staging, layout.name), manifest)
   writeFileSync(join(staging, 'record.json'), `${JSON.stringify(record, null, 2)}\n`)
-  return { from: staging, items: [layout.name, directory, 'record.json'] }
+}
+
+/** Names of the items staging holds once `stage` succeeds. */
+function incomingItems(layout: SkinLayout, incoming: SkinIncoming) {
+  if (incoming.kind === 'entry') return items(layout, incoming.state)
+  if (incoming.kind === 'removed') return ['record.json']
+  return [layout.name, incoming.directory, 'record.json']
 }
 
 function items({ name }: SkinLayout, state: SkinState) {
@@ -109,18 +138,12 @@ function items({ name }: SkinLayout, state: SkinState) {
   ]
 }
 
-/** Only this error means files may be out of place; staging is kept for recovery. */
-class SkinRollbackError extends AggregateError {}
-
-const sameState = (a: SkinState, b: SkinState) =>
-  JSON.stringify([a.manifest, a.recordDigest, a.directory, a.files]) ===
-  JSON.stringify([b.manifest, b.recordDigest, b.directory, b.files])
-
 /**
- * Save the live copy as a new history entry and move the incoming revision in its place. This is
- * the layer that enforces adoption: under the lock and after staging, the live copy must still be
- * the approved one, and no destination may sit under a link. Every step is a rename inside the
- * Product tree; cancellation or a failure moves completed steps back.
+ * Save the live copy as a new history entry and move the staged revision in its place. This is
+ * the layer that enforces adoption: every rename, including rollback, starts and ends below the
+ * Product root without crossing a link; the staged copy must match the preview and, after
+ * staging, the live copy must still be the approved one. Cancellation or a failure moves completed
+ * steps back. Saved entries are never deleted.
  */
 export function swapSkin(
   layout: SkinLayout,
@@ -132,42 +155,49 @@ export function swapSkin(
   const { live, history } = layout
   const saved = join(history, String((historyEntries(history).at(-1) ?? 0) + 1))
   const livePath = (path: string) => (path === 'record.json' ? live.record : join(live.root, path))
-  const done: [string, string][] = []
+  const local = (path: string) => plainDirectories(live.root, relative(live.root, dirname(path)))
+  const moves = [
+    ...items(layout, approved).map((path) => [livePath(path), join(saved, path)] as const),
+    ...incomingItems(layout, incoming).map(
+      (path) => [join(staging, path), livePath(path)] as const,
+    ),
+  ]
+  const done: (typeof moves)[number][] = []
+  let checked = false
   try {
-    const { from, items: next } = stage(layout, incoming, staging)
+    for (const move of moves) move.forEach(local)
+    checked = true
     signal?.throwIfAborted()
-    const current = readPlace(live)
-    if (!sameState(current, approved)) {
+    stage(layout, incoming, staging)
+    signal?.throwIfAborted()
+    if (!sameState(readPlace(live), approved)) {
       throw new Error('Skin sync: the live copy changed since the preview; preview again')
     }
-    for (const path of next) {
-      if (path !== 'record.json' && dirname(path) !== '.')
-        plainDirectories(live.root, dirname(path))
-    }
-    const moves = [
-      ...items(layout, current).map((path) => [livePath(path), join(saved, path)] as const),
-      ...next.map((path) => [join(from, path), livePath(path)] as const),
-    ]
-    for (const [source, destination] of moves) {
+    for (const move of moves) {
+      const [source, destination] = move
       signal?.throwIfAborted()
+      move.forEach(local)
       mkdirSync(dirname(destination), { recursive: true })
       if (lstatSync(destination, { throwIfNoEntry: false })) {
         throw new Error(`Skin sync: refusing to replace ${destination}`)
       }
       renameSync(source, destination)
-      done.push([source, destination])
+      done.push(move)
     }
   } catch (cause) {
     try {
-      for (const [source, destination] of done.reverse()) renameSync(destination, source)
+      for (const [source, destination] of done.reverse()) {
+        local(source)
+        renameSync(destination, source)
+      }
     } catch (rollback) {
       throw new SkinRollbackError(
         [cause, rollback],
         `Skin sync: rollback incomplete; recover files from ${saved} and ${staging}`,
       )
     }
-    removeEmpty(saved)
+    // Only directories this swap could have created, below checked paths, are pruned.
+    if (checked) removeEmpty(saved)
     throw cause
   }
-  if (incoming.kind === 'entry') removeEmpty(join(history, String(incoming.entry)))
 }
