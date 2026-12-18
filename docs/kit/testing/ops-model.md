@@ -2,11 +2,9 @@
 
 ## Ops model — local first, CI guardrail
 
-CI minutes and red loops on GitHub are costly (Free private, agents, merge-on-green). **Policy:**
-
 ```text
 Developer / agent workstation
-  pre-commit  → Biome (staged)           # fast
+  pre-commit  → Biome (staged, read-only)
   pre-push    → Kit scripts in .lefthook/pre-push/ (run on each push)
          ↓
   push only when green locally
@@ -16,8 +14,9 @@ GitHub CI     → same applicable gates    # guardrail only
 merge-on-green (current exact-head authorization receipt + checks)
 ```
 
-Pre-commit checks staged files, never formats. Changes after its last read can escape it;
-pre-push `validate:full` is the guardrail. `test:lefthook-deletes` covers the hook.
+Run `bun run fix:staged` for safe Biome fixes, then review and stage them. Partially
+staged files stop the command. `test:lefthook-deletes` covers the hook and command.
+Pre-push guards against edits after the hook's last read.
 
 | Layer                               | Role                                                                                                    | Cost expectation                             |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------- |

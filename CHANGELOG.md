@@ -80,6 +80,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Tooling
 
+- `bun run fix:staged` applies safe Biome fixes to fully staged files without staging the
+  results. It refuses partial edits before writing. Pre-commit still only checks the snapshot
+  and now cleans up even if setup fails (go-silex/unkillable-kit#718).
 - Product builds can use a [DESIGN.md](docs/kit/playbooks/design-document.md) as the editable
   source of Visual Identity tokens and export a portable snapshot. An invalid Document applies
   nothing and names the failing path (go-silex/unkillable-kit#792).

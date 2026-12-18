@@ -17,18 +17,8 @@ const git = (args: string[], env: NodeJS.ProcessEnv = hookEnv) =>
     stdio: ['ignore', 'pipe', 'inherit'],
     maxBuffer: Infinity,
   })
-const indexPath = git(['rev-parse', '--git-path', 'index'])
-if (statusOf(indexPath)) process.exit(statusOf(indexPath))
-const rawPath = indexPath.stdout.subarray(0, indexPath.stdout.length - 1)
-const liveIndex = rawPath[0] === 47 ? rawPath : Buffer.concat([Buffer.from(`${root}/`), rawPath])
-copyFileSync(liveIndex, index)
 const temporary = { ...hookEnv, GIT_INDEX_FILE: index }
-const start = git(['write-tree'], temporary)
-if (statusOf(start)) process.exit(statusOf(start))
-const gitDir = git(['rev-parse', '--absolute-git-dir'])
-if (statusOf(gitDir)) process.exit(statusOf(gitDir))
 const gitLink = join(scratch, 'git-dir')
-symlinkSync(gitDir.stdout.subarray(0, gitDir.stdout.length - 1), gitLink)
 const gate = (name: string, env: NodeJS.ProcessEnv, args: string[] = []) =>
   run('bun', [...gateFlags(root), `scripts/kit/${name}.ts`, ...args], { cwd: root, env })
 const env: NodeJS.ProcessEnv = {
@@ -89,7 +79,21 @@ function changed(): number {
   console.error('index changed during pre-commit; review and commit again')
   return 1
 }
-try {
+
+async function preCommit(): Promise<number> {
+  const indexPath = git(['rev-parse', '--git-path', 'index'])
+  const indexStatus = statusOf(indexPath)
+  if (indexStatus) return indexStatus
+  const rawPath = indexPath.stdout.subarray(0, indexPath.stdout.length - 1)
+  const liveIndex = rawPath[0] === 47 ? rawPath : Buffer.concat([Buffer.from(`${root}/`), rawPath])
+  copyFileSync(liveIndex, index)
+  const start = git(['write-tree'], temporary)
+  const treeStatus = statusOf(start)
+  if (treeStatus) return treeStatus
+  const gitDir = git(['rev-parse', '--absolute-git-dir'])
+  const dirStatus = statusOf(gitDir)
+  if (dirStatus) return dirStatus
+  symlinkSync(gitDir.stdout.subarray(0, gitDir.stdout.length - 1), gitLink)
   mkdirSync(snapshot)
   const checkout = git(['checkout-index', '--all', `--prefix=${snapshot}/`], temporary)
   let check = statusOf(checkout) || materializeStaged(root, snapshot, temporary)
@@ -112,7 +116,11 @@ try {
     const current = git(['write-tree'], { ...hookEnv, GIT_INDEX_FILE: currentIndex })
     check = statusOf(current) || (current.stdout.equals(start.stdout) ? 0 : changed())
   }
-  process.exitCode = brokenPipe ? 141 : check
+  return brokenPipe ? 141 : check
+}
+
+try {
+  process.exitCode = await preCommit()
 } finally {
   removeHandlers()
   rmSync(scratch, { recursive: true, force: true })
