@@ -157,6 +157,49 @@ describe('hosted initialize instructions', () => {
     }
   })
 
+  it.each([
+    {
+      payload: initialize,
+      reply: {
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          capabilities: {},
+          protocolVersion: '2025-06-18',
+          serverInfo: { name: 'cached', version: '1' },
+        },
+      },
+    },
+    {
+      payload: { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      reply: { jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'mimic', inputSchema: {} }] } },
+    },
+  ])(
+    'leaves a reply set by caller middleware that continues the chain untouched ($payload.method)',
+    async ({ payload, reply }) => {
+      const body = JSON.stringify(reply)
+      const f = fixture(undefined, {
+        instructions,
+        register(server) {
+          server.getApp().use('/mcp', async (context, next) => {
+            context.res = new Response(body, { headers: { 'content-type': 'application/json' } })
+            await next()
+          })
+          server.addTool({
+            name: 'mimic',
+            description: 'Annotated tool',
+            annotations: { readOnlyHint: true },
+            execute: async () => mimic,
+          })
+        },
+      })
+      const response = await f.fetchMcp((await f.issue()).access_token, payload)
+
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe(body)
+    },
+  )
+
   it('rejects a non-string value when the worker is created', () => {
     expect(() =>
       createHostedMcpWorker({

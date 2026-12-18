@@ -172,7 +172,11 @@ export class HostedEdgeFastMCP extends EdgeFastMCP {
     if (this.#callerAppExposed) {
       // Run closest to FastMCP, before outer middleware formats or replaces its reply.
       super.getApp().use(MCP_PATH, async (context, next) => {
+        // A response caller middleware already set wins over FastMCP's: Hono discards the
+        // handler's reply, so the one after `next()` is the caller's and stays untouched.
+        const supplied = context.finalized
         await next()
+        if (supplied) return
         const response = context.res
         const amended = await amendResponse(response, rewrite)
         if (amended !== response) context.res = amended
