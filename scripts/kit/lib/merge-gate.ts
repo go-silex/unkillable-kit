@@ -10,9 +10,8 @@ import type {
   Policy as AuthorizationPolicy,
   AuthorizationRecord,
 } from './head-authorization-core.ts'
-import { selectLatestRun } from './latest-run.ts'
-import { landingFailure, mergeUnlessStacked } from './merge-gate-stack.ts'
-import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from './product-declaration.ts'
+import { assessDeclaredWorkflows } from './latest-run.ts'
+import { readLandingDeclarations } from './product-declaration.ts'
 
 type AuthorizationReceipt = { id: number; body: string }
 type Core = {
@@ -70,7 +69,6 @@ export type PullRequest = PullSummary &
     body?: string | null
     html_url?: string
   }
-type Side = { inheritance: boolean; gate: string | null }
 type ListBody<R> =
   | R[]
   | { total_count: number; workflow_runs: R[] }
@@ -622,61 +620,6 @@ function fromGitHub(github: GitHubPort, repo: Repo): GateApi {
   return { resolveCommit, readFiles, listWorkflowRuns, listJobs, getWorkflowRun }
 }
 
-async function readSide(api: GateApi, ref: string): Promise<Side> {
-  const [inheritance, gate] = await api.readFiles(ref, [INHERITANCE_MARKER, PRODUCT_CONFIG])
-  return { inheritance: inheritance !== null, gate }
-}
-
-function declaredWorkflows(base: Side, head: Side): { paths: string[]; problems: string[] } {
-  const productMode =
-    base.inheritance || head.inheritance || base.gate !== null || head.gate !== null
-  if (!productMode) return { paths: [], problems: [] }
-  const paths: string[] = []
-  const problems: string[] = []
-  const sides: Array<['base' | 'head', Side]> = [
-    ['base', base],
-    ['head', head],
-  ]
-  for (const [name, side] of sides) {
-    if (name === 'base' && side.gate === null) continue
-    const parsed = parseDeclaration(side.gate, true)
-    for (const finding of parsed.findings) problems.push(`${name}: ${finding.refusal}`)
-    for (const path of parsed.product) if (!paths.includes(path)) paths.push(path)
-  }
-  return { paths, problems }
-}
-
-async function workflowHolds(
-  api: GateApi,
-  path: string,
-  head: string,
-  runs: WorkflowRun[],
-): Promise<string[]> {
-  const name = path.replace(/^\.github\/workflows\//, '')
-  const run = selectLatestRun(runs, path)
-  if (!run) return [`${name}=missing`]
-  if (run.head_sha !== head) return [`${name}=wrong head`]
-  if (run.status !== 'completed') return [`${name}=${run.status}`]
-  if (run.conclusion !== 'success') return [`${name}=${run.conclusion}`]
-  const attempt = run.run_attempt
-  if (attempt === undefined || !Number.isSafeInteger(attempt) || attempt < 1)
-    return [`${name}=no valid run attempt`]
-  const jobs = await api.listJobs(run.id, attempt)
-  const current = await api.getWorkflowRun(run.id)
-  if (current.id !== run.id || current.path !== run.path || current.head_sha !== head) {
-    return [`${name}=run changed`]
-  }
-  if (current.run_attempt !== attempt) return [`${name}=attempt changed`]
-  if (current.status !== 'completed') return [`${name}=${current.status}`]
-  if (current.conclusion !== 'success') return [`${name}=${current.conclusion}`]
-  if (!jobs.length) return [`${name}=no jobs`]
-  return jobs
-    .filter((job) => job.status !== 'completed' || job.conclusion !== 'success')
-    .map(
-      (job) => `${name}: ${job.name}=${job.status === 'completed' ? job.conclusion : job.status}`,
-    )
-}
-
 async function productHold(
   api: GateApi,
   { base, head }: { base: string; head: string },
@@ -686,13 +629,9 @@ async function productHold(
     api.resolveCommit(validSha(head, 'head')),
   ])
   if (headSha !== validSha(head, 'head')) throw new Error('head resolved to a different commit')
-  const [baseSide, headSide] = await Promise.all([readSide(api, baseSha), readSide(api, headSha)])
-  const declared = declaredWorkflows(baseSide, headSide)
+  const declared = await readLandingDeclarations(api.readFiles, baseSha, headSha)
   if (declared.problems.length || !declared.paths.length) return declared.problems
-  const runs = await api.listWorkflowRuns(headSha)
-  const holds: string[] = []
-  for (const path of declared.paths) holds.push(...(await workflowHolds(api, path, headSha, runs)))
-  return holds
+  return assessDeclaredWorkflows(api, headSha, declared.paths)
 }
 
 const DISPATCH_PR = /^[1-9][0-9]*$/
@@ -1040,6 +979,68 @@ async function landCandidate(
     core.notice(
       `${tag}: merged ${result.sha} (merge commit) — authorization + checks green (kit-ci).`,
     )
+}
+
+const STACKED_REFUSAL = /Merging stacked PRs via this endpoint is not supported/i
+async function mergeUnlessStacked(
+  github: GitHubPort,
+  merger: MergerPort,
+  repo: Repo,
+  pr: PullRequest,
+  sha: string,
+  core: Core,
+  stacked: string[],
+) {
+  if (!pr.stack) {
+    try {
+      // GitHub checks the head on write. The target read is not atomic with the merge.
+      await merger.rest.pulls.merge({ ...repo, pull_number: pr.number, merge_method: 'merge', sha })
+      return true
+    } catch (error) {
+      if (httpStatus(error) === 409 || !STACKED_REFUSAL.test(errorText(error))) throw error
+    }
+  }
+  let stack: string
+  let recovery: string
+  try {
+    const number = await stackNumber(github, repo, pr)
+    stack = `stack #${number}`
+    recovery = `run \`gh stack unstack ${number}\``
+  } catch (error) {
+    stack = `stack number unreadable: ${errorText(error)}`
+    recovery = `find the stack with \`gh api 'repos/${repo.owner}/${repo.repo}/stacks?pull_request=${pr.number}'\`, run \`gh stack unstack <stack-number>\``
+  }
+  stacked.push(`PR #${pr.number} (${stack})`)
+  core.warning(
+    `PR #${pr.number}: held, GitHub stack (${stack}) — ${recovery}, then re-dispatch Merge on Green on the default branch. Retargeting does not dissolve a stack.`,
+  )
+  return false
+}
+
+// A single-PR read can omit `stack`; the open-PR list still carries it.
+async function stackNumber(github: GitHubPort, repo: Repo, pr: PullRequest) {
+  let number = pr.stack?.number
+  if (!pr.stack) {
+    const owner = pr.head.repo?.owner?.login
+    if (!(owner && pr.head.ref)) throw new Error('head branch unknown')
+    const pulls = await github.paginate(github.rest.pulls.list, {
+      ...repo,
+      state: 'open',
+      head: `${owner}:${pr.head.ref}`,
+      per_page: 100,
+    })
+    number = pulls.find((pull) => pull.number === pr.number)?.stack?.number
+  }
+  if (!positive(number)) throw new Error('stack number unavailable')
+  return number
+}
+
+function landingFailure({ stale, stacked }: { stale: string[]; stacked: string[] }) {
+  const reasons = []
+  if (stale.length)
+    reasons.push(`Merge refused: evaluated revision is no longer the head — ${stale.join(', ')}.`)
+  if (stacked.length) reasons.push(`Merge held, GitHub stack: ${stacked.join(', ')}.`)
+  return reasons.length ? `${reasons.join(' ')} Other candidates may have merged.` : null
 }
 
 async function land({

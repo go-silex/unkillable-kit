@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { type GitHubPort, productHold } from './lib/merge-gate'
@@ -1526,7 +1526,7 @@ test('a granted PR in a GitHub stack is held with its stack number and unstack s
           new Error(
             'Merging stacked PRs via this endpoint is not supported. Use the asynchronous merge endpoint instead.',
           ),
-          { status: 405 },
+          { status: 403 },
         )
       return merge(params)
     }
@@ -5542,6 +5542,78 @@ test('runner file command preserves an explicitly empty output and leaves omitte
   }
 })
 
+function copySparseFiles(paths: readonly string[], directory: string) {
+  for (const path of paths) {
+    assert.match(path, /^(?:\/[\w.-]+)+$/)
+    assert.ok(path.split('/').every((part) => part !== '.' && part !== '..'))
+    const target = join(directory, path)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(join(active.root, path), target)
+  }
+}
+
+test('published v0.37.4 sparse checkout can judge and land with newer gate code', async () => {
+  // A queued workflow retains its published list at the same time that its checkout pulls
+  // newer gate code. This list is shared by three jobs; Dependabot capture also lists dependabot-run.ts.
+  const paths = [
+    '/package.json',
+    '/config/kit/bunfig.gates.toml',
+    '/scripts/kit/merge-gate-cli.ts',
+    '/scripts/kit/lib/merge-gate.ts',
+    '/scripts/kit/lib/merge-gate-github.ts',
+    '/scripts/kit/lib/merge-gate-guard.ts',
+    '/scripts/kit/lib/head-authorization.ts',
+    '/scripts/kit/lib/head-authorization-core.ts',
+    '/scripts/kit/lib/product-declaration.ts',
+    '/scripts/kit/lib/latest-run.ts',
+  ]
+  const sparse = temporaryDirectory('merge-gate-published-sparse-')
+  try {
+    copySparseFiles(paths, sparse.path)
+    const gate: typeof current.gate = await import(
+      join(sparse.path, 'scripts/kit/lib/merge-gate.ts')
+    )
+    const fake = pair([CI])
+    fake.prs[7].stack = { number: 50 }
+    fake.runs[HEAD] = [run(1)]
+    fake.runs[OTHER] = [{ ...run(2), head_sha: OTHER }]
+    fake.jobs[1] = { 1: [job()] }
+    fake.jobs[2] = { 1: [job()] }
+    const selected = await gate.evaluate({
+      github: fake.github,
+      repo,
+      payload: { inputs: { pr: '7' } },
+      core: core(),
+      policy,
+    })
+    const log = core()
+    const landing = { github: fake.github, merger: fake.merger, repo, core: log, policy }
+    const landed = await gate.land({ ...landing, queue: selected.toMerge })
+    assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }])
+    assert.deepEqual(landed.unreadable, [])
+    assert.deepEqual(landed.stale, [])
+    assert.ok(log.warnings.some((warning) => warning.includes('gh stack unstack 50')))
+    assert.match(gate.landingFailure(landed) ?? '', /Merge held, GitHub stack/)
+
+    const queued = selected.toMerge.find(({ number }) => number === 7)
+    assert.ok(queued)
+    delete fake.prs[7].stack
+    fake.merger.rest.pulls.merge = async () => {
+      throw Object.assign(new Error('Merging stacked PRs via this endpoint is not supported'), {
+        status: 409,
+      })
+    }
+    const conflict = await gate.land({ ...landing, queue: [queued] })
+    assert.equal(conflict.stale.length, 1)
+    assert.deepEqual(conflict.stacked, [])
+    const noReceipt = await gate.land({ ...landing, queue: [{ number: 7, sha: HEAD }] })
+    assert.deepEqual(noReceipt, { stale: [], stacked: [], unreadable: [] })
+    assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }])
+  } finally {
+    sparse.dispose()
+  }
+})
+
 test('literal Merge on Green commands preserve file outputs and stale failure from sparse checkout', async () => {
   const mergeJobs = workflowJobs(WORKFLOW)
   const depsJobs = workflowJobs(DEPS_WORKFLOW)
@@ -5592,17 +5664,7 @@ test('literal Merge on Green commands preserve file outputs and stale failure fr
   })
   const sparse = temporaryDirectory('merge-gate-sparse-')
   try {
-    for (const path of paths) {
-      assert.match(path, /^(?:\/[\w.-]+)+$/)
-      assert.ok(path.split('/').every((part) => part !== '.' && part !== '..'))
-      const source = join(active.root, path)
-      // Like git sparse-checkout, a listed path absent from the ref checks out nothing: a list can
-      // name a gate file before the code that imports it lands.
-      if (!existsSync(source)) continue
-      const target = join(sparse.path, path)
-      mkdirSync(dirname(target), { recursive: true })
-      copyFileSync(source, target)
-    }
+    copySparseFiles(paths, sparse.path)
     const secrets = { GITHUB_TOKEN: readCredential }
     const job = workflowJobs(WORKFLOW)['merge-on-green']
     const context = completionContext({ ...VALID_POLICY, CI_APP_ID: 'fixture-app' })
