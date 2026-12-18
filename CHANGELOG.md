@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Dependencies
+
+- Refresh the Kit Bun dependency group: oxc-parser 0.163.0, Lucide React 1.92.0, React
+  types 19.3.4, Vite 8.4.3, FastMCP 4.30.35 and Cloudflare Workers types 5.20261211.1
+  (replaces go-silex/unkillable-kit#862).
+
 ## unkillable-kit/v0.37.4 — 2026-12-18
 
 ### Observability
