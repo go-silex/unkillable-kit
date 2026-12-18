@@ -74,7 +74,7 @@ export async function runApplicationAlerts(
       readTargetTelemetry(
         db,
         target,
-        { metricsFrom, exceptionsFrom: from, to: closedEnd },
+        { metricsFrom, from, to: closedEnd },
         config.maxOccurrencesPerWindow * windowCount,
       ),
     ),

@@ -11,7 +11,7 @@ const SERVICE = 'atelier-api'
 const ENV = 'staging'
 const TRACE = '4bf92f3577b34da6a3ce929d0e0e4736'
 const SPAN = '00f067aa0ba902b7'
-const RANGE = { metricsFrom: T0, exceptionsFrom: T0, to: T0 + WINDOW_MS }
+const RANGE = { metricsFrom: T0, from: T0, to: T0 + WINDOW_MS }
 
 const str = (key: string, value: string) => ({ key, value: { stringValue: value } })
 const target = (orgId: string, environment = ENV) => ({

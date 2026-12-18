@@ -14,6 +14,8 @@ import {
 import type { AlertsD1Database, AlertsD1Statement } from './telemetry'
 
 const SETTINGS = config({ regression: {} })
+/** Each tick evaluates its newest window only: every older one is regression history. */
+const NEWEST_ONLY = config({ regression: {}, maxCatchUpWindows: 1 })
 const A = '1.0.0'
 const B = '1.1.0'
 const C = '1.2.0'
@@ -225,32 +227,38 @@ describe('scheduled application alerts: release transitions', () => {
       ).toEqual([])
   })
 
-  it('never compares past rows cut by the read limit', async () => {
-    // Retried exports fill the read limit before the newest window, where B also served.
-    const outcome = async (padded: boolean, withB: boolean) => {
+  it('never compares past history rows cut by the read limit', async () => {
+    // Retried exports of window 23 fill the history read (720 rows exactly with 121 copies);
+    // the newest window, where B may also serve, is read on its own and still alerts.
+    const outcome = async (copies: number, withB: boolean) => {
       const db = createDb()
       const s = slack()
       for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
       for (let index = 13; index <= 23; index++) await failing(C)(db, at(index))
-      for (let copy = 0; padded && copy < 121; copy++) await failing(C)(db, at(23))
+      for (let copy = 0; copy < copies; copy++) await failing(C)(db, at(23))
       await failing(C)(db, at(24))
       if (withB) await metric(db, ORG_A, 'invocations', at(24), 500, B, true)
-      await tick(db, at(24), s.fetch, { config: SETTINGS })
+      const result = await tick(db, at(24), s.fetch, { config: NEWEST_ONLY })
+      expect(result.windows).toHaveLength(1)
+      expect(s.texts.filter((text) => text.includes('🔴 Ouvert : réponses HTTP 5xx'))).toHaveLength(
+        1,
+      )
       return s.texts.filter((text) => text.includes('📉'))
     }
-    expect(await outcome(true, true)).toEqual([])
-    expect(await outcome(true, false)).toEqual([])
-    expect(await outcome(false, false)).toHaveLength(1)
+    expect(await outcome(122, true)).toEqual([])
+    expect(await outcome(122, false)).toEqual([])
+    expect(await outcome(121, false)).toHaveLength(1)
+    expect(await outcome(0, false)).toHaveLength(1)
   })
 
   it('never compares past loss markers cut by the read limit', async () => {
     // Markers of old buckets reaching into the first window; past the limit, unread ones could
-    // cover any later window.
+    // cover any later window. Within it, the twelve A windows after the marked one are compared.
     const outcome = async (markers: number) => {
       const db = createDb()
       const s = slack()
-      for (let index = 1; index <= 12; index++) await healthy(A)(db, at(index))
-      for (let index = 13; index <= 24; index++) await failing(C)(db, at(index))
+      for (let index = 1; index <= 13; index++) await healthy(A)(db, at(index))
+      for (let index = 14; index <= 24; index++) await failing(C)(db, at(index))
       for (let marker = 0; marker < markers; marker++)
         await loss(db, ORG_A, at(-marker), at(1) - 60_000, null)
       await tick(db, at(24), s.fetch, { config: SETTINGS })
@@ -258,6 +266,41 @@ describe('scheduled application alerts: release transitions', () => {
     }
     expect(await outcome(720)).toHaveLength(1)
     expect(await outcome(721)).toEqual([])
+  })
+
+  it('compares a full-length baseline read up to a cut window, quiet edges included', async () => {
+    // A marker cuts window 1; window 2 is fully observed without traffic; A serves 3 to 13.
+    const outcome = async (lost: boolean) => {
+      const db = createDb()
+      const s = slack()
+      if (lost) await loss(db, ORG_A, at(1) - 60_000)
+      await points(db, ORG_A, at(2), { invocations: 0, release: A })
+      for (let index = 3; index <= 13; index++) await healthy(A)(db, at(index))
+      await points(db, ORG_A, at(14), { invocations: 1000, wallMs: 200, release: B })
+      await tick(db, at(14), s.fetch, { config: SETTINGS })
+      return s.texts.filter((text) => text.includes('📉'))
+    }
+    expect(await outcome(false)).toHaveLength(1)
+    expect(await outcome(true)).toHaveLength(1)
+  })
+
+  it('ignores a cut window only when the comparison could not reach it', async () => {
+    // A marker cuts window 1; A serves 2 to 4 (15 minutes), B is slower in window 5. At 16
+    // minutes the cut window is out of reach; at 20 minutes, the bound included, it is within.
+    const outcome = async (minutes: number, lost: boolean) => {
+      const db = createDb()
+      const s = slack()
+      if (lost) await loss(db, ORG_A, at(1) - 60_000)
+      for (let index = 2; index <= 4; index++) await healthy(A)(db, at(index))
+      await points(db, ORG_A, at(5), { invocations: 1000, wallMs: 200, release: B })
+      const settings = config({ regression: {}, regressionWindowMinutes: minutes })
+      await tick(db, at(5), s.fetch, { config: settings })
+      return s.texts.filter((text) => text.includes('📉')).length
+    }
+    expect(await outcome(16, false)).toBe(1)
+    expect(await outcome(16, true)).toBe(1)
+    expect(await outcome(20, false)).toBe(1)
+    expect(await outcome(20, true)).toBe(0)
   })
 
   it('never compares windows a receiver without loss tracking may have cut', async () => {

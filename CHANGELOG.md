@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Observability
+
+- Scheduled application alerts read the evaluated windows with their own budget, newest first,
+  apart from the regression history: points of several releases during a gradual rollout can no
+  longer leave the current window incomplete and unalerted. A truncated history still makes its
+  windows incomplete, so no release comparison is drawn across it
+  (go-silex/unkillable-kit#858).
+
 ### MCP
 
 - `createHostedMcpWorker` accepts an optional `instructions` string that the hosted MCP
