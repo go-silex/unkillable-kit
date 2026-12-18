@@ -133,7 +133,7 @@ The separate **Product** rule resolves the live base, reads Product declarations
 
 Landing rechecks quality and the exact receipt, then rereads the PR immediately before the head-pinned merge. Reviewed checks the timeline before that PR read; Dependabot also resolves the live base. `merge-on-green-repository` serializes merges. Reads use `GITHUB_TOKEN`; a scoped App token merges.
 
-A `409` merge response is a stale hold for that candidate and the sequential loop continues to other candidates; any other merge-write error enters the `unreadable` bucket and makes the run red, despite that bucket's name.
+A merge `409` is a stale hold; a PR in a GitHub stack is held, never unstacked, and its warning names the stack and the recovery steps. Other merge errors are `unreadable`. Each turns the run red; the loop continues.
 
 The final read shortens the interval but is not atomic. GitHub conditions merge on the head, not the target. An outside writer can still retarget the PR or advance the base before merge. Older workflows may omit guards. GitHub stores comments, not an immutable ledger. The reviewed lane relies on the timeline and explicit withdrawal. Local tests do not prove hosted delivery or configuration.
 

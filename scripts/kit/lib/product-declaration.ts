@@ -80,4 +80,35 @@ function parseDeclaration(
   return parseWorkflows(workflows)
 }
 
-export { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration }
+type Side = { inheritance: boolean; gate: string | null }
+type ReadFiles = (ref: string, paths: string[]) => Promise<Array<string | null>>
+
+async function readSide(readFiles: ReadFiles, ref: string): Promise<Side> {
+  const [inheritance, gate] = await readFiles(ref, [INHERITANCE_MARKER, PRODUCT_CONFIG])
+  return { inheritance: inheritance !== null, gate }
+}
+
+async function readLandingDeclarations(readFiles: ReadFiles, baseSha: string, headSha: string) {
+  const [base, head] = await Promise.all([
+    readSide(readFiles, baseSha),
+    readSide(readFiles, headSha),
+  ])
+  const productMode =
+    base.inheritance || head.inheritance || base.gate !== null || head.gate !== null
+  if (!productMode) return { paths: [], problems: [] }
+  const paths: string[] = []
+  const problems: string[] = []
+  const sides: Array<['base' | 'head', Side]> = [
+    ['base', base],
+    ['head', head],
+  ]
+  for (const [name, side] of sides) {
+    if (name === 'base' && side.gate === null) continue
+    const parsed = parseDeclaration(side.gate, true)
+    for (const finding of parsed.findings) problems.push(`${name}: ${finding.refusal}`)
+    for (const path of parsed.product) if (!paths.includes(path)) paths.push(path)
+  }
+  return { paths, problems }
+}
+
+export { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration, readLandingDeclarations }
