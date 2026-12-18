@@ -81,7 +81,10 @@ export async function authorizeUrl(clientId: string): Promise<URL> {
 
 export function fixture(
   admission?: Admission,
-  composition?: Pick<Options, 'app' | 'authorization' | 'register' | 'apiKeyBearer'>,
+  composition?: Pick<
+    Options,
+    'app' | 'authorization' | 'register' | 'apiKeyBearer' | 'instructions'
+  >,
   user = USER,
 ) {
   const kv = new MemoryKv()

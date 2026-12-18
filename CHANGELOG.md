@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### MCP
+
+- `createHostedMcpWorker` accepts an optional `instructions` string that the hosted MCP
+  endpoint returns as `result.instructions` on `initialize`, in JSON and SSE responses alike.
+  Guidance for the client model only, never authorization. Omitted, `initialize` is unchanged
+  byte for byte; every other reply is unchanged either way (go-silex/unkillable-kit#863).
+
 ### Dependencies
 
 - Refresh the Kit Bun dependency group: oxc-parser 0.163.0, Lucide React 1.92.0, React
