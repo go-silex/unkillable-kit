@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { type GitHubPort, productHold } from './lib/merge-gate'
@@ -5531,6 +5531,9 @@ test('literal Merge on Green commands preserve file outputs and stale failure fr
       assert.match(path, /^(?:\/[\w.-]+)+$/)
       assert.ok(path.split('/').every((part) => part !== '.' && part !== '..'))
       const source = join(active.root, path)
+      // Like git sparse-checkout, a listed path absent from the ref checks out nothing: a list can
+      // name a gate file before the code that imports it lands.
+      if (!existsSync(source)) continue
       const target = join(sparse.path, path)
       mkdirSync(dirname(target), { recursive: true })
       copyFileSync(source, target)
