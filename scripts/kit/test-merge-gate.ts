@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { type GitHubPort, productHold } from './lib/merge-gate'
@@ -75,6 +75,7 @@ type Pull = {
   head: { sha: string; ref: string; repo: { id: number; owner: { login: string } } }
   labels: Array<{ name: string }>
   user: { login: string; id: number }
+  stack?: { number: number } | null
 }
 
 const HEAD = 'a'.repeat(40)
@@ -1501,6 +1502,66 @@ test('a pinned merge 409 is stale evidence for that candidate and does not starv
   const landed = await landFake(fake, selected.toMerge)
   assert.equal(landed.stale.length, 1)
   assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }])
+})
+test('a granted PR in a GitHub stack is held with its stack number and unstack step, never merged or unreadable', async () => {
+  for (const variant of ['stack on PR read', 'stack only on list', 'stack unreadable'] as const) {
+    const fake = pair()
+    const selected = await evaluateFake(fake)
+    assert.equal(selected.toMerge.length, 2, variant)
+    if (variant !== 'stack unreadable') fake.prs[7].stack = { number: 50 }
+    const get = fake.github.rest.pulls.get
+    const merge = fake.merger.rest.pulls.merge
+    const merged: number[] = []
+    if (variant !== 'stack on PR read') {
+      fake.github.rest.pulls.get = async (params: Parameters<typeof get>[0]) => {
+        const { data } = await get(params)
+        delete data.stack
+        return { data }
+      }
+    }
+    fake.merger.rest.pulls.merge = async (params: Parameters<typeof merge>[0]) => {
+      merged.push(params.pull_number)
+      if (params.pull_number === 7)
+        throw Object.assign(
+          new Error(
+            'Merging stacked PRs via this endpoint is not supported. Use the asynchronous merge endpoint instead.',
+          ),
+          { status: 403 },
+        )
+      return merge(params)
+    }
+    const { outputs, failures, warnings } = await runMergeWrapper(fake, selected.toMerge)
+    assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }], variant)
+    assert.deepEqual(merged, variant === 'stack on PR read' ? [8] : [7, 8], variant)
+    assert.deepEqual(JSON.parse(outputs.unreadable ?? '[]'), [], variant)
+    assert.deepEqual(selected.unreadable, [], variant)
+    assert.equal(failures?.length, 1, variant)
+    const [warning] = warnings.filter((line) => line.startsWith('PR #7: held, GitHub stack')) // qualified-refs:ignore
+    assert.ok(warning, variant)
+    assert.ok(failures?.[0].includes('PR #7'), variant) // qualified-refs:ignore
+    if (variant === 'stack unreadable') {
+      assert.ok(warning.includes('stack number unreadable'), variant)
+      assert.ok(warning.includes('stacks?pull_request=7'), variant)
+      assert.ok(warning.includes('gh stack unstack <stack-number>'), variant)
+    } else {
+      assert.ok(failures?.[0].includes('stack #50'), variant) // qualified-refs:ignore
+      assert.ok(warning.includes('gh stack unstack 50'), variant)
+    }
+    assert.ok(warning.includes('re-dispatch Merge on Green on the default branch'), variant)
+  }
+})
+test('a stacked PR whose head moved is still refused as stale before the stack hold', async () => {
+  const fake = new Fake()
+  const selected = await evaluateFake(fake)
+  fake.prs[7].stack = { number: 50 }
+  fake.prs[7].head.sha = OTHER
+  fake.trees[OTHER] = tree()
+  fake.checks[OTHER] = fake.greenChecks()
+  fake.statuses[OTHER] = { total_count: 0, state: 'success' }
+  const landed = await landFake(fake, selected.toMerge)
+  assert.equal(landed.stale.length, 1)
+  assert.deepEqual(landed.stacked, [])
+  assert.equal(fake.merges.length, 0)
 })
 test('Product Actions run, exact-attempt job, and post-job reads remain candidate-isolated at landing', async () => {
   for (const [name, fault] of [
@@ -5359,12 +5420,33 @@ test('reviewed landing rechecks the PR after lifecycle history without reading t
       'read.rest.pulls.get:settle',
       ...(retarget ? [] : ['merger.rest.pulls.merge:invoke', 'merger.rest.pulls.merge:settle']),
     ])
-    assert.deepEqual(result, { stale: [], unreadable: [] })
+    assert.deepEqual(result, { stale: [], stacked: [], unreadable: [] })
     assert.deepEqual(fake.merges, retarget ? [] : [{ number: 7, sha: HEAD }])
     assert.deepEqual(
       log.warnings,
       retarget ? [`${prTag(7)}: landing scope changed after authorization — merge refused.`] : [],
     )
+  }
+})
+
+test('landing uses the validated PR when the stack is dissolved or replaced', async () => {
+  for (const stack of [null, { number: 51 }]) {
+    const fake = new Fake()
+    fake.prs[7].stack = { number: 50 }
+    const { toMerge } = await evaluateFake(fake)
+    const graphql = fake.github.graphql
+    fake.github.graphql = (async (...args: Parameters<typeof graphql>) => {
+      const response = await graphql(...args)
+      if (/\bquery MergeGateReviewedHistory\b/.test(args[0])) fake.prs[7].stack = stack
+      return response
+    }) as typeof graphql
+
+    const { outputs, failures, warnings } = await runMergeWrapper(fake, toMerge)
+    assert.deepEqual(fake.merges, stack ? [] : [{ number: 7, sha: HEAD }])
+    assert.equal(outputs.unreadable, '[]')
+    assert.equal(failures.length, stack ? 1 : 0)
+    const commands = warnings.flatMap((line) => line.match(/gh stack unstack \d+/g) ?? [])
+    assert.deepEqual(commands, stack ? ['gh stack unstack 51'] : [])
   }
 })
 
@@ -5374,7 +5456,11 @@ test('a same-head lifecycle change between evaluate and land refuses the queued 
   assert.equal(selected.toMerge.length, 1)
   assert.equal('staleReviewed' in selected, false)
   fake.reviewedHistory = [fake.comments[7][0].created_at]
-  assert.deepEqual(await landFake(fake, selected.toMerge), { stale: [], unreadable: [] })
+  assert.deepEqual(await landFake(fake, selected.toMerge), {
+    stale: [],
+    stacked: [],
+    unreadable: [],
+  })
   assert.deepEqual(fake.merges, [])
   assert.deepEqual(await evaluateFake(fake), { toMerge: [], unreadable: [], staleReviewed: [7] })
 })
@@ -5477,6 +5563,78 @@ test('runner file command preserves an explicitly empty output and leaves omitte
   }
 })
 
+function copySparseFiles(paths: readonly string[], directory: string) {
+  for (const path of paths) {
+    assert.match(path, /^(?:\/[\w.-]+)+$/)
+    assert.ok(path.split('/').every((part) => part !== '.' && part !== '..'))
+    const target = join(directory, path)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(join(active.root, path), target)
+  }
+}
+
+test('published v0.37.4 sparse checkout can judge and land with newer gate code', async () => {
+  // A queued workflow retains its published list at the same time that its checkout pulls
+  // newer gate code. This list is shared by three jobs; Dependabot capture also lists dependabot-run.ts.
+  const paths = [
+    '/package.json',
+    '/config/kit/bunfig.gates.toml',
+    '/scripts/kit/merge-gate-cli.ts',
+    '/scripts/kit/lib/merge-gate.ts',
+    '/scripts/kit/lib/merge-gate-github.ts',
+    '/scripts/kit/lib/merge-gate-guard.ts',
+    '/scripts/kit/lib/head-authorization.ts',
+    '/scripts/kit/lib/head-authorization-core.ts',
+    '/scripts/kit/lib/product-declaration.ts',
+    '/scripts/kit/lib/latest-run.ts',
+  ]
+  const sparse = temporaryDirectory('merge-gate-published-sparse-')
+  try {
+    copySparseFiles(paths, sparse.path)
+    const gate: typeof current.gate = await import(
+      join(sparse.path, 'scripts/kit/lib/merge-gate.ts')
+    )
+    const fake = pair([CI])
+    fake.prs[7].stack = { number: 50 }
+    fake.runs[HEAD] = [run(1)]
+    fake.runs[OTHER] = [{ ...run(2), head_sha: OTHER }]
+    fake.jobs[1] = { 1: [job()] }
+    fake.jobs[2] = { 1: [job()] }
+    const selected = await gate.evaluate({
+      github: fake.github,
+      repo,
+      payload: { inputs: { pr: '7' } },
+      core: core(),
+      policy,
+    })
+    const log = core()
+    const landing = { github: fake.github, merger: fake.merger, repo, core: log, policy }
+    const landed = await gate.land({ ...landing, queue: selected.toMerge })
+    assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }])
+    assert.deepEqual(landed.unreadable, [])
+    assert.deepEqual(landed.stale, [])
+    assert.ok(log.warnings.some((warning) => warning.includes('gh stack unstack 50')))
+    assert.match(gate.landingFailure(landed) ?? '', /Merge held, GitHub stack/)
+
+    const queued = selected.toMerge.find(({ number }) => number === 7)
+    assert.ok(queued)
+    delete fake.prs[7].stack
+    fake.merger.rest.pulls.merge = async () => {
+      throw Object.assign(new Error('Merging stacked PRs via this endpoint is not supported'), {
+        status: 409,
+      })
+    }
+    const conflict = await gate.land({ ...landing, queue: [queued] })
+    assert.equal(conflict.stale.length, 1)
+    assert.deepEqual(conflict.stacked, [])
+    const noReceipt = await gate.land({ ...landing, queue: [{ number: 7, sha: HEAD }] })
+    assert.deepEqual(noReceipt, { stale: [], stacked: [], unreadable: [] })
+    assert.deepEqual(fake.merges, [{ number: 8, sha: OTHER }])
+  } finally {
+    sparse.dispose()
+  }
+})
+
 test('literal Merge on Green commands preserve file outputs and stale failure from sparse checkout', async () => {
   const mergeJobs = workflowJobs(WORKFLOW)
   const depsJobs = workflowJobs(DEPS_WORKFLOW)
@@ -5527,17 +5685,7 @@ test('literal Merge on Green commands preserve file outputs and stale failure fr
   })
   const sparse = temporaryDirectory('merge-gate-sparse-')
   try {
-    for (const path of paths) {
-      assert.match(path, /^(?:\/[\w.-]+)+$/)
-      assert.ok(path.split('/').every((part) => part !== '.' && part !== '..'))
-      const source = join(active.root, path)
-      // Like git sparse-checkout, a listed path absent from the ref checks out nothing: a list can
-      // name a gate file before the code that imports it lands.
-      if (!existsSync(source)) continue
-      const target = join(sparse.path, path)
-      mkdirSync(dirname(target), { recursive: true })
-      copyFileSync(source, target)
-    }
+    copySparseFiles(paths, sparse.path)
     const secrets = { GITHUB_TOKEN: readCredential }
     const job = workflowJobs(WORKFLOW)['merge-on-green']
     const context = completionContext({ ...VALID_POLICY, CI_APP_ID: 'fixture-app' })
@@ -6101,7 +6249,11 @@ test('a green staging-base PR without a grant is held and never merges', async (
     assert.ok(!fake.calls.includes(`checks:${HEAD}`), event)
     // A queue entry carrying no receipt cannot land the green head either.
     const queued = [{ number: 7, sha: HEAD }]
-    assert.deepEqual(await landFake(fake, queued), { stale: [], unreadable: [] }, event)
+    assert.deepEqual(
+      await landFake(fake, queued),
+      { stale: [], stacked: [], unreadable: [] },
+      event,
+    )
     assert.deepEqual(fake.merges, [], event)
   }
 })
@@ -6127,7 +6279,11 @@ test('a green staging-base PR with an exact-head grant merges pinned to that hea
       ),
       event,
     )
-    assert.deepEqual(await landFake(fake, selected.toMerge), { stale: [], unreadable: [] }, event)
+    assert.deepEqual(
+      await landFake(fake, selected.toMerge),
+      { stale: [], stacked: [], unreadable: [] },
+      event,
+    )
     assert.deepEqual(fake.merges, [{ number: 7, sha: HEAD }], event)
   }
 })
@@ -6150,7 +6306,11 @@ test('a staging-base PR whose grant names another head is held at evaluation and
     assert.ok(!fake.calls.includes(`checks:${OTHER}`), event)
     // A queue entry forged with the HEAD receipt cannot land OTHER either.
     const forged = [{ number: 7, sha: OTHER, receipt: { id: receipt.id, body: receipt.body } }]
-    assert.deepEqual(await landFake(fake, forged), { stale: [], unreadable: [] }, event)
+    assert.deepEqual(
+      await landFake(fake, forged),
+      { stale: [], stacked: [], unreadable: [] },
+      event,
+    )
     assert.deepEqual(fake.merges, [], event)
     // Back on HEAD, the same grant admits the PR: only the head held it.
     fake.prs[7].head.sha = HEAD

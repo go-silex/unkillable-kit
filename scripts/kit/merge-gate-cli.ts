@@ -394,8 +394,8 @@ async function dispatchAuthorizedCommand(
       break
     }
     case 'land': {
-      const { land } = await import('./lib/merge-gate.ts')
-      const { stale, unreadable } = await land({
+      const { land, landingFailure } = await import('./lib/merge-gate.ts')
+      const { stale, stacked, unreadable } = await land({
         github,
         merger: required(deps.merger, 'merge client'),
         repo,
@@ -404,10 +404,8 @@ async function dispatchAuthorizedCommand(
         queue: parseJson(env.TO_MERGE || '[]', 'TO_MERGE') as Parameters<typeof land>[0]['queue'],
       })
       core.setOutput('unreadable', JSON.stringify(unreadable))
-      if (stale.length)
-        core.setFailed(
-          `Merge refused: evaluated revision is no longer the head — ${stale.join(', ')}. Other candidates may have merged.`,
-        )
+      const failure = landingFailure({ stale, stacked })
+      if (failure) core.setFailed(failure)
       break
     }
     case 'deps-withdraw-failed': {
