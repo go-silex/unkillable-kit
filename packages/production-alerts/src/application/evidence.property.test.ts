@@ -126,30 +126,31 @@ const WINDOW = 5 * 60_000
 const METRIC_WALL = 'cloudflare.worker.wall_ms'
 
 describe('scheduled application alerts: evidence properties', () => {
-  it('never compares across a release still seen after points are removed or rejected', async () => {
-    const { next, some } = random(844)
-    for (let trial = 0; trial < 24; trial++) {
-      const neighbour = NEIGHBOURS[Math.floor(next() * NEIGHBOURS.length)]!
-      const between = all([...some(B_SIGNALS), ...B_CONTEXT.filter(() => next() < 0.5), neighbour])
-      // B shows up right after A, or after healthy C windows that leave A to C unsettled; any
-      // window after B fails, A ones included, so A to C can only be reported from A windows
-      // older than B. With a plain window instead, the same sequence reports A to C.
-      const early = next() < 0.5 ? 0 : 1 + Math.floor(next() * 6)
-      const late = early === 0 ? Math.floor(next() * 3) : 0
-      const sequence = (middle: Write) => [
-        ...repeat(healthy(A), 12),
-        ...repeat(healthy(C), early),
-        middle,
-        ...repeat(failing(A), late),
-        ...repeat(failing(C), 12 - early),
-      ]
+  // Draw at collection so filtering by test name preserves the seed sequence.
+  const { next, some } = random(844)
+  for (let trial = 1; trial <= 24; trial++) {
+    const neighbour = NEIGHBOURS[Math.floor(next() * NEIGHBOURS.length)]!
+    const between = all([...some(B_SIGNALS), ...B_CONTEXT.filter(() => next() < 0.5), neighbour])
+    // B shows up right after A, or after healthy C windows that leave A to C unsettled; any
+    // window after B fails, A ones included, so A to C can only be reported from A windows
+    // older than B. With a plain window instead, the same sequence reports A to C.
+    const early = next() < 0.5 ? 0 : 1 + Math.floor(next() * 6)
+    const late = early === 0 ? Math.floor(next() * 3) : 0
+    const sequence = (middle: Write) => [
+      ...repeat(healthy(A), 12),
+      ...repeat(healthy(C), early),
+      middle,
+      ...repeat(failing(A), late),
+      ...repeat(failing(C), 12 - early),
+    ]
+    it(`never compares across a release still seen after points are removed or rejected (trial ${trial}/24)`, async () => {
       expect((await regressions(sequence(between))).filter((t) => t.includes(A_TO_C))).toEqual([])
       if (late === 0) {
         const control = await regressions(sequence(healthy(early === 0 ? A : C)))
         expect(control.filter((text) => text.includes(A_TO_C))).toHaveLength(1)
       }
-    }
-  })
+    })
+  }
 
   it('lets only a loss marker of the target, or of its whole Organization, block a comparison', async () => {
     const sequence = (middle: Write) => [
