@@ -1,7 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { constants } from 'node:os'
 import { join } from 'node:path'
-import { setImmediate as nextTurn } from 'node:timers/promises'
 import { renderSpecimen, specimenCatalog } from './build-specimen.ts'
 import {
   applySkinChange,
@@ -94,21 +92,8 @@ if (import.meta.main) {
     if (plan === undefined) {
       process.stdout.write(`Nothing written. Adopt with --plan ${preview.id}\n`)
     } else {
-      // Hold termination signals until the swap has completed or rolled back.
-      const deferred: NodeJS.Signals[] = []
-      const defer = (signal: NodeJS.Signals) => deferred.push(signal)
-      const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
-      for (const signal of signals) process.on(signal, defer)
-      try {
-        applySkinChange({ ...input, plan, replaceLocalEdits })
-        process.stdout.write(`${preview.kind} done\n`)
-      } finally {
-        // Let a signal received during the swap reach its handler before restoring defaults.
-        await nextTurn()
-        for (const signal of signals) process.off(signal, defer)
-      }
-      // Exit as the deferred signal would have, once the copy is whole again.
-      if (deferred[0]) process.exit(128 + constants.signals[deferred[0]])
+      applySkinChange({ ...input, plan, replaceLocalEdits })
+      process.stdout.write(`${preview.kind} done\n`)
     }
   }
 }

@@ -6,8 +6,8 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { specimenCatalog } from './build-specimen.ts'
 import {
   applySkinChange,
+  installedSkinManifest,
   planSkinChange,
   type SkinChangeInput,
   type SkinTarget,
@@ -42,24 +43,25 @@ const input = (manifestPath: string, target: SkinTarget, extra: Partial<SkinChan
   contexts: ['workspace'],
   ...extra,
 })
-const adopt = (manifestPath: string, target: SkinTarget, extra: object = {}) =>
+const adopt = (
+  manifestPath: string,
+  target: SkinTarget,
+  extra: Partial<SkinChangeInput> & { signal?: AbortSignal } = {},
+) =>
   applySkinChange({
     ...input(manifestPath, target, extra),
     plan: planSkinChange(input(manifestPath, target, extra)).id,
     ...extra,
   })
-/** A test signal that runs `act` once, at the first step where `when` holds. */
-const hook = (when: () => boolean, act: () => void) => {
-  let done = false
-  return {
-    throwIfAborted() {
-      if (done || !when()) return
-      done = true
-      act()
-    },
-  } as AbortSignal
-}
-const version = (manifest: string) => JSON.parse(readFileSync(manifest, 'utf8')).sourceVersion
+const version = (manifest: string) =>
+  JSON.parse(readFileSync(installedSkinManifest(manifest)!, 'utf8')).sourceVersion
+const hasNewBundle = (existing: Set<string>) =>
+  readdirSync(temp).some(
+    (name) =>
+      name.startsWith('.kit-skin-') &&
+      !existing.has(name) &&
+      existsSync(join(temp, name, 'bundle', 'state.json')),
+  )
 
 try {
   cpSync(join(here, 'fixture/materialized'), release, { recursive: true })
@@ -68,74 +70,194 @@ try {
   const design = JSON.parse(readFileSync(join(update, 'design.json'), 'utf8'))
   writeFileSync(join(update, 'design.json'), JSON.stringify({ ...design, sourceVersion: '1.3.0' }))
 
-  // A file reoccupying a rollback destination is never replaced; the swap stops and keeps copies.
-  const reoccupied = product()
-  adopt(reoccupied, { source: release })
-  const original = readFileSync(reoccupied, 'utf8')
-  const takeOver = hook(
-    () => !existsSync(reoccupied),
-    () => {
-      writeFileSync(reoccupied, 'third party\n')
-      throw new Error('cancelled')
-    },
-  )
-  assert.throws(
-    () => adopt(reoccupied, { source: update }, { signal: takeOver }),
-    /rollback incomplete/,
-  )
-  assert.equal(readFileSync(reoccupied, 'utf8'), 'third party\n')
-  const kept = snapshot(join(dirname(reoccupied), 'skin.sync/staging'))!
-  assert.ok(Object.keys(kept).includes('outgoing/skin.json'))
-  assert.equal(
-    readFileSync(join(dirname(reoccupied), 'skin.sync/staging/outgoing/skin.json'), 'utf8'),
-    original,
-  )
-
-  // History replaced by a link while the release is staged: the swap stops, nothing moves outside.
-  const relocated = product()
-  adopt(relocated, { source: release })
-  adopt(relocated, { source: update })
-  const history = join(dirname(relocated), 'skin.sync/history')
-  const outside = join(temp, 'relocated-history')
-  let outsideBefore: ReturnType<typeof snapshot> = null
-  const relocate = hook(
-    () => existsSync(join(dirname(relocated), 'skin.sync/staging/incoming')),
-    () => {
-      renameSync(history, outside)
-      symlinkSync(outside, history)
-      outsideBefore = snapshot(outside)
-    },
-  )
-  const liveBefore = snapshot(join(dirname(relocated), 'materialized'))
-  assert.throws(() => adopt(relocated, 'previous', { signal: relocate }), /moved during/)
-  assert.deepEqual(snapshot(outside), outsideBefore)
-  assert.deepEqual(snapshot(join(dirname(relocated), 'materialized')), liveBefore)
-  assert.equal(version(relocated), '1.3.0')
-
-  // Cancelling after staging restores the live copy, keeps staged files aside and frees the lock.
+  // A real abort at the last publication checkpoint leaves the active generation intact.
   const cancelled = product()
   adopt(cancelled, { source: release })
-  const stop = hook(
-    () => existsSync(join(dirname(cancelled), 'materialized')) === false,
-    () => {
-      throw new Error('cancelled')
+  const before = snapshot(dirname(cancelled))
+  const controller = new AbortController()
+  const beforeScratch = new Set(readdirSync(temp))
+  const stop = {
+    throwIfAborted() {
+      if (hasNewBundle(beforeScratch)) controller.abort(new Error('cancelled before commit'))
+      controller.signal.throwIfAborted()
     },
+  } as AbortSignal
+  assert.throws(
+    () => adopt(cancelled, { source: update }, { signal: stop }),
+    /cancelled before commit/,
   )
-  assert.throws(() => adopt(cancelled, { source: update }, { signal: stop }), /cancelled/)
+  assert.equal(controller.signal.aborted, true)
+  assert.deepEqual(snapshot(dirname(cancelled)), before)
   assert.equal(version(cancelled), '1.2.0')
-  assert.ok(!existsSync(join(dirname(cancelled), 'skin.sync/staging')))
-  assert.ok(existsSync(join(dirname(cancelled), 'skin.sync/discarded/1')))
   assert.equal(adopt(cancelled, { source: update }).kind, 'update')
+  assert.equal(version(cancelled), '1.3.0')
 
-  // A restore keeps the saved directory's permissions.
+  // Reserve the next generation only at the publish checkpoint, after final inspection.
+  const reserved = product()
+  adopt(reserved, { source: release })
+  const destination = join(dirname(reserved), 'skin.json.skin-2')
+  const originalManifest = installedSkinManifest(reserved)!
+  const reservationScratch = new Set(readdirSync(temp))
+  let claimed = false
+  const reserve = {
+    throwIfAborted() {
+      if (!claimed && hasNewBundle(reservationScratch)) {
+        claimed = true
+        mkdirSync(destination)
+        writeFileSync(join(destination, 'third-party.txt'), 'do not replace\n')
+      }
+    },
+  } as AbortSignal
+  assert.throws(
+    () => adopt(reserved, { source: update }, { signal: reserve }),
+    /exist|publication|changed/i,
+  )
+  assert.equal(claimed, true)
+  assert.equal(readFileSync(join(destination, 'third-party.txt'), 'utf8'), 'do not replace\n')
+  assert.equal(JSON.parse(readFileSync(originalManifest, 'utf8')).sourceVersion, '1.2.0')
+
+  // An empty directory still belongs to whoever reserved the generation number.
+  const empty = product()
+  const emptyPath = join(dirname(empty), 'skin.json.skin-1')
+  mkdirSync(emptyPath)
+  const reservedInode = lstatSync(emptyPath).ino
+  assert.throws(() => adopt(empty, { source: release }), /publication/)
+  assert.equal(lstatSync(emptyPath).ino, reservedInode)
+  assert.deepEqual(readdirSync(emptyPath), [])
+
+  // A second adopter can win publication, but cannot leave a mixed or duplicate generation.
+  const competing = product()
+  adopt(competing, { source: release })
+  const raceInput = input(competing, { source: update })
+  const raceId = planSkinChange(raceInput).id
+  const raceScratch = new Set(readdirSync(temp))
+  let published = false
+  const competitor = {
+    throwIfAborted() {
+      if (!published && hasNewBundle(raceScratch)) {
+        published = true
+        applySkinChange({ ...raceInput, plan: raceId })
+      }
+    },
+  } as AbortSignal
+  assert.throws(
+    () => applySkinChange({ ...raceInput, plan: raceId, signal: competitor }),
+    /changed since the preview/,
+  )
+  assert.equal(version(competing), '1.3.0')
+  assert.deepEqual(readdirSync(dirname(competing)).sort(), ['skin.json.skin-1', 'skin.json.skin-2'])
+
+  // Legacy .sync paths are unrelated Product data, including links.
+  const linked = product()
+  const outside = join(temp, 'outside')
+  mkdirSync(outside)
+  writeFileSync(join(outside, 'keep.txt'), 'untouched\n')
+  symlinkSync(outside, join(dirname(linked), 'skin.sync'))
+  adopt(linked, { source: release })
+  adopt(linked, { source: update })
+  adopt(linked, 'previous')
+  adopt(linked, 'removed')
+  assert.ok(lstatSync(join(dirname(linked), 'skin.sync')).isSymbolicLink())
+  assert.equal(readFileSync(join(outside, 'keep.txt'), 'utf8'), 'untouched\n')
+
+  if (process.getuid?.() !== 0) {
+    // A writable Product alone is insufficient when private sibling staging is unavailable.
+    const parent = join(temp, 'sealed-parent')
+    const root = join(parent, 'product')
+    mkdirSync(root, { recursive: true })
+    chmodSync(parent, 0o555)
+    try {
+      assert.throws(() => adopt(join(root, 'skin.json'), { source: release }), /EACCES|permission/i)
+      assert.deepEqual(readdirSync(root), [])
+    } finally {
+      chmodSync(parent, 0o755)
+    }
+  }
+
+  // Permission-only edits count as local drift and are not silently replaced.
+  const drift = product()
+  adopt(drift, { source: release })
+  const file = join(dirname(installedSkinManifest(drift)!), 'copy/design.json')
+  const originalMode = lstatSync(file).mode & 0o777
+  chmodSync(file, originalMode ^ 0o100)
+  assert.ok(
+    planSkinChange(input(drift, { source: update })).conflicts.some((conflict) =>
+      conflict.includes('design.json'),
+    ),
+  )
+  assert.throws(() => adopt(drift, { source: update }), /local edits/)
+  assert.equal(lstatSync(file).mode & 0o777, originalMode ^ 0o100)
+
+  // Permissions are part of approval even when the source bytes and presentation do not change.
+  const permissionSource = join(temp, 'permission-source')
+  cpSync(release, permissionSource, { recursive: true })
+  chmodSync(permissionSource, 0o700)
+  const permissionProduct = product()
+  const permissionInput = input(permissionProduct, { source: permissionSource })
+  const permissionId = planSkinChange(permissionInput).id
+  chmodSync(permissionSource, 0o755)
+  assert.throws(
+    () => applySkinChange({ ...permissionInput, plan: permissionId }),
+    /changed since the preview/,
+  )
+  assert.deepEqual(readdirSync(dirname(permissionProduct)), [])
+
+  // A restrictive source directory remains restrictive on install and restore.
+  const restrictedSource = join(temp, 'restricted-source')
+  cpSync(release, restrictedSource, { recursive: true })
+  chmodSync(restrictedSource, 0o700)
   const restricted = product()
-  adopt(restricted, { source: release })
-  chmodSync(join(dirname(restricted), 'materialized'), 0o700)
+  adopt(restricted, { source: restrictedSource })
+  assert.equal(
+    lstatSync(join(dirname(installedSkinManifest(restricted)!), 'copy')).mode & 0o777,
+    0o700,
+  )
   adopt(restricted, 'removed')
   adopt(restricted, 'previous')
-  assert.equal(lstatSync(join(dirname(restricted), 'materialized')).mode & 0o777, 0o700)
+  assert.equal(
+    lstatSync(join(dirname(installedSkinManifest(restricted)!), 'copy')).mode & 0o777,
+    0o700,
+  )
 
-  // An adapter that maps only the installed revision's font file differently is drift.
+  // Read-only content needs no cleanup to cancel a restore or to retry it.
+  const readOnlySource = join(temp, 'read-only-source')
+  cpSync(release, readOnlySource, { recursive: true })
+  const nested = join(readOnlySource, 'nested')
+  mkdirSync(nested)
+  writeFileSync(join(nested, 'keep.txt'), 'read only')
+  chmodSync(nested, 0o555)
+  const readOnlyProduct = product()
+  adopt(readOnlyProduct, { source: readOnlySource })
+  adopt(readOnlyProduct, 'removed')
+  const restoreScratch = new Set(readdirSync(temp))
+  const cancelRestore = {
+    throwIfAborted() {
+      if (hasNewBundle(restoreScratch)) throw new Error('restore cancelled')
+    },
+  } as AbortSignal
+  try {
+    assert.throws(
+      () => adopt(readOnlyProduct, 'previous', { signal: cancelRestore }),
+      /restore cancelled/,
+    )
+    assert.equal(installedSkinManifest(readOnlyProduct), undefined)
+    adopt(readOnlyProduct, 'previous')
+    const restored = dirname(installedSkinManifest(readOnlyProduct)!)
+    assert.equal(lstatSync(join(restored, 'copy/nested')).mode & 0o777, 0o555)
+  } finally {
+    // Fixture cleanup (not sync) makes its intentionally read-only directories writable.
+    chmodSync(nested, 0o755)
+    for (const name of readdirSync(temp).filter((entry) => entry.startsWith('.kit-skin-'))) {
+      const staged = join(temp, name, 'bundle/copy/nested')
+      if (existsSync(staged)) chmodSync(staged, 0o755)
+    }
+    for (const name of ['skin.json.skin-1', 'skin.json.skin-3']) {
+      const retained = join(dirname(readOnlyProduct), name, 'copy/nested')
+      if (existsSync(retained)) chmodSync(retained, 0o755)
+    }
+  }
+
+  // An adapter remapping only the installed revision's asset is preview drift.
   const remapped = product()
   const font =
     (file: (version: string) => string): typeof syntheticAdapter =>
@@ -160,7 +282,7 @@ try {
       }),
     /changed since the preview/,
   )
-  console.log('Sync guards: no replacement, pinned directories, aside copies, modes and assets')
+  console.log('Sync guards: atomic reservation, cancellation, modes and assets')
 } finally {
   rmSync(temp, { recursive: true, force: true })
 }

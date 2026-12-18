@@ -81,51 +81,35 @@ in the resolver. Every change is two explicit steps:
    `'removed'` or `'previous'`. The plan lists added, changed and removed files (tokens, assets,
    bindings and guidance files alike), resolved property changes per context with the layer that
    wins, binding changes, unresolved slots and assets, local edits, and both resolved results for
-   rendering. The target is validated exactly as a build would read it. A restore previews the
-   saved revision's own files and refuses a saved revision that has no manifest to build from.
-2. `applySkinChange` with the plan's `id` adopts it. The comparison runs while holding the sync
-   lock. A different `id` means the copy, target, binding catalog, Document, overrides or either
-   whole resolved result, assets included (for example a changed adapter), changed since the preview:
-   the change is refused. The incoming revision, a release or a saved entry, is copied into staging
-   and checked against the preview; then the swap reads the live copy again and refuses it if it
-   changed. Adopting a release that is already installed is a no-op.
+   rendering. A new release and a published copy use the same presentation resolver.
+2. `applySkinChange` with the plan's `id` adopts it. Changes to content, permissions, the
+   binding catalog, Document, overrides or either resolved result invalidate the preview.
+   An identical release is a no-op. Keep Product choices in the Document or local overrides.
+   If a generation was edited locally, `replaceLocalEdits: true` permits a new generation
+   without deleting or changing the edited one.
 
-Sync writes only the manifest, its recorded materialized directory and `<manifest>.sync/` beside
-the manifest. Editing the manifest's `directory` is a local edit; it never redirects sync to other
-files. Every step, including history saves and rollback, is checked: a path whose existing
-parent below the manifest's directory is a link or a file is refused before anything is written.
-Track `<manifest>.sync/record.json` with the manifest; it records what sync wrote, so
-an edited, added or deleted file in the copy is reported as a local edit and adoption stops.
-Keep Product choices in the Document or local overrides, not in the synchronized copy. To replace
-local edits anyway, pass `replaceLocalEdits: true`: the edited copy is saved, not discarded.
+Sync stages a complete generation in a private `.kit-skin-*` directory beside the Product,
+checks the copy and preview again, then publishes in one exclusive rename to
+`<manifest>.skin-N` in the Product directory. Existing files are never replaced. Cancellation
+before publication leaves the previous generation active, without a lock to clear. Concurrent
+adoptions of the same preview cannot both claim the next number. Unlike in-place replacement
+or multiple renames, the reader never sees part of a newly published generation. The reader
+does not follow a symlink to the new generation, and Git operations stay with the Product.
 
-Each change saves the replaced copy as the next `<manifest>.sync/history/N` entry and moves the
-new one in inside the Product tree. Sync never replaces or deletes a file: a live file leaves by a
-rename into a directory the change has just created, the manifest and record are created only if
-their name is free, and directories move by rename, which refuses a non-empty destination. The
-Product root, `<manifest>.sync`, its history and staging are pinned when the lock is taken; if
-one is moved or replaced, or a destination is taken, the change stops. Cancellation through
-`signal`, or any failure during the swap, moves completed steps back the same way and leaves no
-partial history entry; if a step cannot move back, every copy stays in staging. The CLI holds
-`SIGINT`, `SIGTERM` and `SIGHUP` until the swap has completed or rolled back, then exits. A concurrent or interrupted change leaves
-`<manifest>.sync/staging`, and later changes stop until it is inspected and removed. `'previous'`
-copies the latest saved entry back and saves the current state as a new entry, so restoring twice
-returns to where you started. Sync never deletes saved entries; prune history yourself.
+Publication requires a writable parent on the same filesystem and a native exclusive directory
+rename (Linux or macOS); there is no fallback to a rename that can replace an existing entry.
+Previewing and building do not need that write capability. Publication does not fetch a source.
 
-Disk cost: every change except a no-op adds one entry holding the whole replaced copy, and a
-restore also keeps the entry it copied. History therefore grows by about one Skin copy per change.
-A change cancelled or refused after staging keeps its staged copies in
-`<manifest>.sync/discarded/N`. Both are plain directories to prune by hand: history oldest first,
-once no rollback to it is needed.
+Use `installedSkinManifest` to select the newest published generation before calling the
+read-only `resolveLocalSkin`. The original manifest, if present, acts as the initial baseline
+and is never changed. Removal publishes a neutral state, so the build still applies the Document
+and local overrides. A missing baseline without a published generation remains an error.
+`'previous'` republishes the preceding local state. Repeating restore twice returns to the
+starting presentation, with both generations retained.
 
-After `'removed'`, the record says so and `installedSkinManifest` returns `undefined`, so the build
-renders neutral bindings with Document and override choices still applied. A missing manifest
-without a recorded removal remains an error.
-
-Swapping renamed directories was chosen over overwriting files in place, which can leave a mix
-of two releases, and over a symlink to versioned directories, which the reader refuses. Git
-operations are left to the Product's workflow. A forced kill or crash between two renames is not
-journaled: the staging directory blocks further changes and history keeps every moved file.
+Each adopted Skin keeps another full local copy. Removal records only the neutral state.
+Unpublished scratch and old generations are not cleaned up automatically. Keep the active and
+preceding generation; inspect and prune older copies or abandoned scratch after sync has stopped.
 
 The specimen CLI wires the synthetic adapter. Without `--plan`, it prints the preview and writes
 nothing; `--preview <dir>` also writes rendered before and after HTML for each context and refuses
@@ -139,5 +123,5 @@ bun --no-install scripts/kit/skin/sync-specimen.ts restore <manifest> --plan <id
 ```
 
 `bun run test:skin-adapter` also runs [`skin-sync.test.ts`](skin-sync.test.ts) on two disposable
-releases: preview, adoption, repeat, conflicts, drift, cancellation partway through the swap,
-rollback, removal, and a fresh-process build after both release copies are deleted.
+releases: preview, adoption, repeat, conflicts, drift, cancellation before publication, restore,
+removal, and a fresh-process build after both release copies are deleted.

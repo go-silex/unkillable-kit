@@ -1,82 +1,78 @@
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import {
+  chmodSync,
+  constants,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+} from 'node:fs'
+import { join } from 'node:path'
 
-/** Relative path → SHA-256 of every regular file below a directory. */
-export type SkinFiles = Record<string, string>
+export type SkinTree = {
+  files: Record<string, string>
+  modes: Record<string, number>
+}
 
 const segment = /^[\w@-][\w@.-]*$/
-
 export const sha256 = (bytes: string | Uint8Array) =>
   createHash('sha256').update(bytes).digest('hex')
 
-/** A file's digest, or null when the path does not exist. Links and directories are refused. */
-export function fileDigest(path: string): string | null {
-  const entry = lstatSync(path, { throwIfNoEntry: false })
-  if (!entry) return null
-  if (!entry.isFile()) throw new Error(`Skin sync: ${path} must be a regular file`)
-  return sha256(readFileSync(path))
-}
-
-/** Same segment rule as the reader: no hidden, parent, absolute or empty segments. */
 export function relativePath(value: unknown, label: string): string {
   const parts = typeof value === 'string' ? value.replace(/^\.\//, '').split('/') : []
-  if (parts.length === 0 || !parts.every((part) => segment.test(part))) {
+  if (!parts.every((part) => segment.test(part)) || parts.length === 0) {
     throw new Error(`Skin sync: ${label} must be a relative path inside the local copy`)
   }
   return parts.join('/')
 }
 
-/** Refuse a path whose existing segments below `root` are links or files, before any write. */
-export function plainDirectories(root: string, relative: string) {
-  let path = root
-  for (const part of relative.split('/')) {
-    path = join(path, part)
-    const entry = lstatSync(path, { throwIfNoEntry: false })
-    if (!entry) return
-    if (!entry.isDirectory()) throw new Error(`Skin sync: ${path} must be a local directory`)
-  }
-}
-
-/** Snapshot a local copy, refusing links, special files and names the reader would refuse. */
-export function snapshot(root: string): SkinFiles | null {
-  const top = lstatSync(root, { throwIfNoEntry: false })
-  if (!top) return null
-  if (!top.isDirectory()) throw new Error(`Skin sync: ${root} must be a local directory`)
-  const files: SkinFiles = {}
-  const walk = (relative: string) => {
-    for (const name of readdirSync(join(root, relative)).sort()) {
-      const path = relative ? `${relative}/${name}` : name
-      const entry = lstatSync(join(root, path))
-      if (!(segment.test(name) && (entry.isDirectory() || entry.isFile()))) {
-        throw new Error(`Skin sync: ${path} must be a regular file or directory with a plain name`)
-      }
-      if (entry.isDirectory()) walk(path)
-      else files[path] = sha256(readFileSync(join(root, path)))
+/** Snapshot content and modes (including the root and empty directories), without following links. */
+export function readSkinTree(root: string): SkinTree {
+  const files: [string, string][] = []
+  const modes: [string, number][] = []
+  const walk = (path: string) => {
+    const absolute = join(root, path)
+    const entry = lstatSync(absolute)
+    modes.push([path, entry.mode & 0o7777])
+    if (path && entry.isFile()) {
+      files.push([path, sha256(readFileSync(absolute))])
+      return
+    }
+    if (!entry.isDirectory())
+      throw new Error(`Skin sync: ${absolute} must be a local directory or regular file`)
+    for (const name of readdirSync(absolute).sort()) {
+      relativePath(name, 'file name')
+      walk(path ? `${path}/${name}` : name)
     }
   }
   walk('')
-  return files
+  return { files: Object.fromEntries(files), modes: Object.fromEntries(modes) }
 }
 
-/** Copy the listed files with their modes, then give each copied directory its source mode. */
-export function copyFiles(from: string, to: string, files: SkinFiles) {
-  mkdirSync(to, { recursive: true })
-  const directories = new Set([''])
-  for (const path of Object.keys(files)) {
-    for (let parent = dirname(path); parent !== '.'; parent = dirname(parent)) {
-      directories.add(parent)
-    }
-    mkdirSync(dirname(join(to, path)), { recursive: true })
-    copyFileSync(join(from, path), join(to, path))
+export const treeDigest = (tree: SkinTree) => sha256(JSON.stringify(tree))
+
+/** The fixture assertion surface compares bytes; adoption also compares modes. */
+export const snapshot = (root: string) =>
+  lstatSync(root, { throwIfNoEntry: false }) ? readSkinTree(root).files : null
+
+/** The destination is inside private scratch, and no existing target file is replaced. */
+export function copySkinTree(from: string, to: string, tree: SkinTree) {
+  const directories = Object.entries(tree.modes)
+    .filter(([path]) => !Object.hasOwn(tree.files, path))
+    .sort(([a], [b]) => a.length - b.length)
+  for (const [path] of directories) mkdirSync(join(to, path), { mode: 0o700 })
+  for (const path of Object.keys(tree.files)) {
+    copyFileSync(join(from, path), join(to, path), constants.COPYFILE_EXCL)
+    chmodSync(join(to, path), tree.modes[path]!)
   }
-  // Deepest first, so a read-only directory is restricted only after its content is copied.
-  for (const path of [...directories].sort((a, b) => b.length - a.length)) {
-    chmodSync(join(to, path), lstatSync(join(from, path)).mode & 0o7777)
+  for (const [path, mode] of directories.reverse()) chmodSync(join(to, path), mode)
+  if (treeDigest(readSkinTree(to)) !== treeDigest(tree)) {
+    throw new Error('Skin sync: the source changed while it was copied; preview again')
   }
 }
 
-export function compareFiles(before: SkinFiles, after: SkinFiles) {
+export function compareFiles(before: SkinTree['files'], after: SkinTree['files']) {
   const paths = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
   return {
     added: paths.filter((path) => !Object.hasOwn(before, path)),

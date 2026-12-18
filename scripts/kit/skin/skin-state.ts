@@ -1,142 +1,154 @@
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
 import {
-  compareFiles,
-  fileDigest,
-  plainDirectories,
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { readManifest } from './local-skin.ts'
+import {
+  copySkinTree,
+  readSkinTree,
   relativePath,
-  type SkinFiles,
-  snapshot,
+  type SkinTree,
+  sha256,
+  treeDigest,
 } from './skin-tree.ts'
 
-/** Where one revision lives: the live Product tree or a saved history entry. */
-export type SkinPlace = { root: string; manifest: string; record: string }
+const manifestName = 'manifest.json'
+const stateName = 'state.json'
+const copyName = 'copy'
 
-/** What skin sync last wrote; tracked next to the manifest to tell Product edits apart. */
-export type SkinRecord =
-  | { schemaVersion: 1; state: 'removed' }
-  | {
-      schemaVersion: 1
-      state: 'installed'
-      sourceVersion: string
-      directory: string
-      manifest: string
-      files: SkinFiles
-    }
-
-export type SkinState = {
-  manifest: string | null
-  record: SkinRecord | null
-  recordDigest: string | null
-  sourceVersion?: string
-  directory?: string
-  files: SkinFiles | null
+type SkinState = {
+  manifest: string
+  manifestDigest: string
+  manifestMode: number
+  sourceVersion: string
+  source: string
+  tree: SkinTree
+  recorded?: Recorded
 }
 
-function json(path: string, label: string): Record<string, unknown> {
-  let value: unknown
-  try {
-    value = JSON.parse(readFileSync(path, 'utf8'))
-  } catch (cause) {
-    throw new Error(`Skin sync: cannot read ${label} as JSON`, { cause })
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`Skin sync: ${label} must be an object`)
-  }
-  return value as Record<string, unknown>
-}
+type Recorded = { digest: string; tree: SkinTree }
+type Generation = { number: number; manifest?: string; recorded?: Recorded }
+export type SkinLayout = { root: string; prefix: string; baseline: string }
 
-function parseRecord(path: string): SkinRecord {
-  const value = json(path, 'record')
-  if (value.schemaVersion !== 1) throw new Error('Skin sync: record.schemaVersion must be 1')
-  if (value.state === 'removed') return { schemaVersion: 1, state: 'removed' }
-  const { sourceVersion, directory, manifest, files } = value
-  const digests = files && typeof files === 'object' ? Object.values(files) : []
-  if (
-    value.state !== 'installed' ||
-    typeof sourceVersion !== 'string' ||
-    typeof manifest !== 'string' ||
-    Array.isArray(files) ||
-    !digests.every((digest) => typeof digest === 'string')
-  ) {
-    throw new Error('Skin sync: record must describe an installed or removed Skin')
-  }
-  return {
-    schemaVersion: 1,
-    state: 'installed',
-    sourceVersion,
-    directory: relativePath(directory, 'record.directory'),
-    manifest,
-    files: files as SkinFiles,
-  }
-}
-
-export function readPlace(place: SkinPlace): SkinState {
-  const manifest = fileDigest(place.manifest)
-  const recordDigest = fileDigest(place.record)
-  const record = recordDigest ? parseRecord(place.record) : null
-  let sourceVersion: string | undefined
-  // Sync manages the directory it recorded; an edited manifest cannot redirect it elsewhere.
-  let directory = record?.state === 'installed' ? record.directory : undefined
-  if (manifest) {
-    const value = json(place.manifest, 'manifest')
-    directory ??= relativePath(value.directory, 'manifest.directory')
-    if (typeof value.sourceVersion === 'string') sourceVersion = value.sourceVersion
-  }
-  if (directory) plainDirectories(place.root, directory)
-  const files = directory ? snapshot(join(place.root, directory)) : null
-  return {
-    manifest,
-    record,
-    recordDigest,
-    ...(sourceVersion === undefined ? {} : { sourceVersion }),
-    ...(directory === undefined ? {} : { directory }),
-    files,
-  }
-}
-
-/** Differences between the live copy and what skin sync last wrote there. */
-export function skinConflicts(state: SkinState, name: string): string[] {
-  const { record } = state
-  if (record?.state !== 'installed') {
-    return state.manifest ? [`${name}: not recorded by skin sync`] : []
-  }
-  const conflicts: string[] = []
-  if (state.manifest !== record.manifest) {
-    conflicts.push(`${name}: ${state.manifest ? 'edited' : 'missing'} locally`)
-  }
-  const { added, changed, removed } = compareFiles(record.files, state.files ?? {})
-  const prefix = `${state.directory ?? record.directory}/`
-  for (const path of added) conflicts.push(`${prefix}${path}: added locally`)
-  for (const path of changed) conflicts.push(`${prefix}${path}: edited locally`)
-  for (const path of removed) conflicts.push(`${prefix}${path}: deleted locally`)
-  return conflicts
-}
-
-export const manifestText = (sourceVersion: string, directory: string) =>
-  `${JSON.stringify({ schemaVersion: 1, sourceVersion, directory }, null, 2)}\n`
-
-export type SkinLayout = { name: string; live: SkinPlace; sync: string; history: string }
-
-/** Sync state sits beside the manifest: `<name>.sync/record.json` and `<name>.sync/history/N`. */
 export function skinLayout(manifestPath: string): SkinLayout {
-  const manifest = resolve(manifestPath)
-  const root = dirname(manifest)
-  const sync = join(root, `${basename(manifest, '.json')}.sync`)
-  plainDirectories(root, basename(sync))
-  const live: SkinPlace = { root, manifest, record: join(sync, 'record.json') }
-  return { name: basename(manifest), live, sync, history: join(sync, 'history') }
+  const baseline = resolve(manifestPath)
+  return { root: dirname(baseline), prefix: `${basename(baseline)}.skin-`, baseline }
 }
 
-export function historyEntries(history: string): number[] {
-  if (!lstatSync(history, { throwIfNoEntry: false })) return []
-  return readdirSync(history)
+function regularFile(path: string) {
+  const stats = lstatSync(path, { throwIfNoEntry: false })
+  if (stats && !stats.isFile()) throw new Error(`Skin sync: ${path} must be a regular file`)
+  return stats
+}
+
+function generation(layout: SkinLayout, number: number): Generation | undefined {
+  const root = join(layout.root, `${layout.prefix}${number}`)
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return undefined
+  const record = join(root, stateName)
+  if (!regularFile(record)) return undefined
+  const value = JSON.parse(readFileSync(record, 'utf8'))
+  if (value?.schemaVersion === 1 && value.state === 'removed') return { number }
+  if (
+    value?.schemaVersion !== 1 ||
+    value.state !== 'installed' ||
+    typeof value.digest !== 'string' ||
+    !value.tree?.files ||
+    !value.tree?.modes
+  ) {
+    throw new Error(`Skin sync: invalid generation state at ${record}`)
+  }
+  const manifest = join(root, manifestName)
+  if (!regularFile(manifest)) throw new Error(`Skin sync: missing manifest ${manifest}`)
+  return { number, manifest, recorded: { digest: value.digest, tree: value.tree } }
+}
+
+/** An occupied but unpublished name is not a generation and still cannot be overwritten. */
+export function revisions(layout: SkinLayout, limit: 1 | 2 = 2) {
+  const numbers = readdirSync(layout.root)
+    .filter((name) => name.startsWith(layout.prefix))
+    .map((name) => name.slice(layout.prefix.length))
     .filter((name) => /^[1-9]\d*$/.test(name))
     .map(Number)
-    .sort((a, b) => a - b)
+    .filter(Number.isSafeInteger)
+    .sort((a, b) => b - a)
+  const current: Generation[] = []
+  for (const number of numbers) {
+    const entry = generation(layout, number)
+    if (entry) current.push(entry)
+    if (current.length === limit) break
+  }
+  const usesBaseline = !current.length || (limit === 2 && current.length === 1)
+  const baseline = usesBaseline && regularFile(layout.baseline) ? layout.baseline : undefined
+  return {
+    active: current[0] ?? { number: 0, manifest: baseline },
+    previous: current[1] ?? (current.length ? { number: 0, manifest: baseline } : undefined),
+  }
 }
 
-export function entryPlace({ name, history }: SkinLayout, entry: number): SkinPlace {
-  const root = join(history, String(entry))
-  return { root, manifest: join(root, name), record: join(root, 'record.json') }
+function localDirectory(root: string, directory: string) {
+  for (const part of directory.split('/')) {
+    root = join(root, part)
+    if (!lstatSync(root).isDirectory())
+      throw new Error(`Skin sync: ${root} must be a local directory`)
+  }
+  return root
+}
+
+export function readGeneration(entry: Generation): SkinState | undefined {
+  if (!entry.manifest) return undefined
+  const manifest = entry.manifest
+  const manifestMode = regularFile(manifest)!.mode & 0o7777
+  const { directory, sourceVersion } = readManifest(manifest)
+  // The published record tracks the copy, not a local edit that points to another directory.
+  const source = localDirectory(
+    dirname(manifest),
+    entry.number > 0 ? copyName : relativePath(directory, 'directory'),
+  )
+  return {
+    manifest,
+    manifestDigest: sha256(readFileSync(manifest)),
+    manifestMode,
+    sourceVersion,
+    source,
+    tree: readSkinTree(source),
+    recorded: entry.recorded,
+  }
+}
+
+export const stateDigest = (state: SkinState) =>
+  sha256(JSON.stringify([state.manifestDigest, state.manifestMode, treeDigest(state.tree)]))
+
+export type SkinCopy = {
+  source: string
+  sourceVersion: string
+  tree: SkinTree
+  manifestMode?: number
+}
+
+/** Prepare an unpublished bundle without ever writing into the Product. */
+export function stageGeneration(layout: SkinLayout, copy?: SkinCopy) {
+  const scratch = mkdtempSync(join(dirname(layout.root), '.kit-skin-'))
+  const bundle = join(scratch, 'bundle')
+  mkdirSync(bundle, { mode: 0o755 })
+  if (!copy) {
+    writeFileSync(join(bundle, stateName), '{"schemaVersion":1,"state":"removed"}\n', {
+      flag: 'wx',
+    })
+    return { scratch, bundle, digest: treeDigest(readSkinTree(bundle)) }
+  }
+  copySkinTree(copy.source, join(bundle, copyName), copy.tree)
+  const manifest = join(bundle, manifestName)
+  const bytes = `${JSON.stringify({ schemaVersion: 1, sourceVersion: copy.sourceVersion, directory: copyName }, null, 2)}\n`
+  writeFileSync(manifest, bytes, { flag: 'wx', mode: 0o600 })
+  chmodSync(manifest, copy.manifestMode ?? 0o644)
+  const digest = stateDigest(readGeneration({ number: 1, manifest })!)
+  const record = { schemaVersion: 1, state: 'installed', digest, tree: copy.tree }
+  writeFileSync(join(bundle, stateName), `${JSON.stringify(record)}\n`, { flag: 'wx' })
+  return { scratch, bundle, digest: treeDigest(readSkinTree(bundle)) }
 }

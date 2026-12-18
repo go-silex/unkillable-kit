@@ -57,15 +57,3 @@ export function bindingChanges(before: LocalSkinResult | undefined, after: Local
   }
   return changes
 }
-
-/** Point a result's asset inventory at the directory that will hold it after adoption. */
-export function relocateAssets(result: LocalSkinResult, from: string, to: string) {
-  const move = (path: string) => (path.startsWith(from) ? to + path.slice(from.length) : path)
-  const { logo, icon, fonts } = result.assets
-  result.assets = {
-    ...(logo === undefined ? {} : { logo: move(logo) }),
-    ...(icon === undefined ? {} : { icon: move(icon) }),
-    fonts: Object.fromEntries(Object.entries(fonts).map(([family, path]) => [family, move(path)])),
-  }
-  return result
-}
