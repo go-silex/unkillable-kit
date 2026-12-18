@@ -5429,6 +5429,27 @@ test('reviewed landing rechecks the PR after lifecycle history without reading t
   }
 })
 
+test('landing uses the validated PR when the stack is dissolved or replaced', async () => {
+  for (const stack of [null, { number: 51 }]) {
+    const fake = new Fake()
+    fake.prs[7].stack = { number: 50 }
+    const { toMerge } = await evaluateFake(fake)
+    const graphql = fake.github.graphql
+    fake.github.graphql = (async (...args: Parameters<typeof graphql>) => {
+      const response = await graphql(...args)
+      if (/\bquery MergeGateReviewedHistory\b/.test(args[0])) fake.prs[7].stack = stack
+      return response
+    }) as typeof graphql
+
+    const { outputs, failures, warnings } = await runMergeWrapper(fake, toMerge)
+    assert.deepEqual(fake.merges, stack ? [] : [{ number: 7, sha: HEAD }])
+    assert.equal(outputs.unreadable, '[]')
+    assert.equal(failures.length, stack ? 1 : 0)
+    const commands = warnings.flatMap((line) => line.match(/gh stack unstack \d+/g) ?? [])
+    assert.deepEqual(commands, stack ? ['gh stack unstack 51'] : [])
+  }
+})
+
 test('a same-head lifecycle change between evaluate and land refuses the queued reviewed receipt', async () => {
   const fake = new Fake()
   const selected = await evaluateFake(fake)

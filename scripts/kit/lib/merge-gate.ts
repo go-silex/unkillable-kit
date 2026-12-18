@@ -926,9 +926,9 @@ async function currentLandingScope(
     pr.head.sha !== record.headSha ||
     pr.base.ref !== record.baseRef
   )
-    return false
-  if (record.lane === 'reviewed') return true
-  return (await gate.resolveCommit(`refs/heads/${record.baseRef}`)) === record.baseSha
+    return null
+  if (record.lane === 'reviewed') return pr
+  return (await gate.resolveCommit(`refs/heads/${record.baseRef}`)) === record.baseSha ? pr : null
 }
 
 async function landCandidate(
@@ -971,11 +971,12 @@ async function landCandidate(
     return
   }
   const { record } = authority.receipt
-  if (!(await currentLandingScope(github, repo, gate, record, authority.scope.authorId))) {
+  const current = await currentLandingScope(github, repo, gate, record, authority.scope.authorId)
+  if (!current) {
     core.warning(`${tag}: landing scope changed after authorization — merge refused.`)
     return
   }
-  if (await mergeUnlessStacked(github, merger, repo, pr, result.sha, core, stacked))
+  if (await mergeUnlessStacked(github, merger, repo, current, result.sha, core, stacked))
     core.notice(
       `${tag}: merged ${result.sha} (merge commit) — authorization + checks green (kit-ci).`,
     )
