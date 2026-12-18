@@ -36,6 +36,11 @@ export type HostedMcpWorkerOptions<
 > = {
   name: string
   version?: string
+  /**
+   * Server-level usage guidance returned as `result.instructions` on `initialize`. Guidance for
+   * the client model only: it never grants, narrows or admits anything. Omitted: no member.
+   */
+  instructions?: string
   /** Called after grant admission; `env` excludes OAUTH_PROVIDER. */
   register: (
     server: HostedRegistrationServer,
@@ -91,6 +96,10 @@ export function createHostedMcpWorker<
     throw new TypeError('apiKeyBearer must be a boolean')
   }
   if (apiKeyBearer && !app) throw new TypeError('apiKeyBearer requires app and authorization')
+  const instructions = opts.instructions
+  if (instructions !== undefined && typeof instructions !== 'string') {
+    throw new TypeError('instructions must be a string')
+  }
   const ttl = opts.refreshTokenTTL
   // The provider checks this when built, per request, where a bad value would fail every route.
   if (ttl !== undefined && ttl !== 0 && !(Number.isInteger(ttl) && ttl >= KV_MIN_TTL_SECONDS)) {
@@ -104,6 +113,7 @@ export function createHostedMcpWorker<
     consent,
     consentPresentation,
     grantAdmission,
+    instructions,
     register,
     apiKeyBearer: apiKeyBearer === true,
   }

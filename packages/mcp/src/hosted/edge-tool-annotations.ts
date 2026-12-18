@@ -1,16 +1,24 @@
-import { EdgeFastMCP, type EdgeTool } from 'fastmcp/edge'
+import { EdgeFastMCP, type EdgeFastMCPOptions, type EdgeTool } from 'fastmcp/edge'
 import { catalogueToolAnnotations, type ToolDef } from '../catalogue'
 import { MCP_PATH } from './host-policy'
 
 type Annotations = NonNullable<ToolDef['annotations']>
 export type HostedEdgeTool<T> = EdgeTool<T> & { annotations?: Annotations }
 type AnnotationMap = ReadonlyMap<string, Annotations>
+export type HostedEdgeFastMCPOptions = EdgeFastMCPOptions & { instructions?: string }
 
 // The only part of FastMCP's serialized JSON-RPC envelope this adapter reads.
 type EdgeReply = {
   jsonrpc?: string
-  result?: { tools?: { name: string; annotations?: Annotations }[] }
+  result?: {
+    tools?: { name: string; annotations?: Annotations }[]
+    protocolVersion?: unknown
+    serverInfo?: unknown
+    capabilities?: unknown
+    instructions?: string
+  }
 }
+type Amend = (reply: EdgeReply | null) => boolean
 
 function annotate(reply: EdgeReply | null, annotations: AnnotationMap): boolean {
   // FastMCP Edge emits `result.tools` only for tools/list. Do not recurse into tool results.
@@ -29,9 +37,30 @@ function annotate(reply: EdgeReply | null, annotations: AnnotationMap): boolean 
   return changed
 }
 
-function annotateJson(text: string, annotations: AnnotationMap): string {
-  // FastMCP uses compact JSON. Avoid parsing calls, refusals, and other non-list replies.
-  if (!text.includes('"tools":[')) return text
+function instruct(reply: EdgeReply | null, instructions: string): boolean {
+  // Only Edge's initialize result carries these three members: it rebuilds tool, prompt and
+  // resource results from fixed keys, so a tool's own output stays nested and is never matched.
+  const result = reply?.result
+  if (
+    reply?.jsonrpc !== '2.0' ||
+    typeof result !== 'object' ||
+    result === null ||
+    typeof result.protocolVersion !== 'string' ||
+    typeof result.serverInfo !== 'object' ||
+    result.serverInfo === null ||
+    typeof result.capabilities !== 'object' ||
+    result.capabilities === null ||
+    Object.hasOwn(result, 'instructions')
+  ) {
+    return false
+  }
+  result.instructions = instructions
+  return true
+}
+
+function amendJson(text: string, marker: string, amend: Amend): string {
+  // FastMCP uses compact JSON. Avoid parsing replies that cannot carry the amended member.
+  if (!text.includes(marker)) return text
   let reply: EdgeReply | EdgeReply[] | null
   try {
     reply = JSON.parse(text) as typeof reply
@@ -40,12 +69,15 @@ function annotateJson(text: string, annotations: AnnotationMap): string {
   }
   let changed = false
   for (const item of Array.isArray(reply) ? reply : [reply]) {
-    if (annotate(item, annotations)) changed = true
+    if (amend(item)) changed = true
   }
   return changed ? JSON.stringify(reply) : text
 }
 
-async function annotateResponse(response: Response, annotations: AnnotationMap): Promise<Response> {
+async function amendResponse(
+  response: Response,
+  rewrite: (json: string) => string,
+): Promise<Response> {
   const mediaType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
   if (
     response.status !== 200 ||
@@ -59,10 +91,10 @@ async function annotateResponse(response: Response, annotations: AnnotationMap):
   const original = await response.clone().text()
   const body =
     mediaType === 'application/json'
-      ? annotateJson(original, annotations)
+      ? rewrite(original)
       : original.replace(/^data: ([^\r\n]+)(?=\n\n)/gm, (line, json: string) => {
-          const annotated = annotateJson(json, annotations)
-          return annotated === json ? line : `data: ${annotated}`
+          const amended = rewrite(json)
+          return amended === json ? line : `data: ${amended}`
         })
   if (body === original) return response
   await response.body.cancel()
@@ -71,11 +103,20 @@ async function annotateResponse(response: Response, annotations: AnnotationMap):
   return outgoing
 }
 
-/** FastMCP Edge compatibility adapter; remove when the supported peer emits annotations itself. */
+/**
+ * FastMCP Edge compatibility adapter; remove when the supported peer emits tool annotations and
+ * initialize instructions itself.
+ */
 export class HostedEdgeFastMCP extends EdgeFastMCP {
   #annotations?: Map<string, Annotations>
+  readonly #instructions: string | undefined
   #callerAppExposed = false
   #middlewareReached = false
+
+  constructor({ instructions, ...options }: HostedEdgeFastMCPOptions) {
+    super(options)
+    this.#instructions = instructions
+  }
 
   override getApp() {
     const app = super.getApp()
@@ -105,15 +146,27 @@ export class HostedEdgeFastMCP extends EdgeFastMCP {
     return this
   }
 
-  async fetchWithAnnotations(request: Request): Promise<Response> {
+  async fetchAdapted(request: Request): Promise<Response> {
     this.#middlewareReached = false
-    const annotations = this.#annotations
+    const annotations = this.#annotations?.size ? this.#annotations : undefined
+    const instructions = this.#instructions
     if (
-      !annotations?.size ||
+      (annotations === undefined && instructions === undefined) ||
       request.method !== 'POST' ||
       new URL(request.url).pathname !== MCP_PATH
     ) {
       return this.fetch(request)
+    }
+    const rewrite = (json: string) => {
+      let amended = json
+      if (annotations) {
+        // FastMCP Edge emits `result.tools` only for tools/list.
+        amended = amendJson(amended, '"tools":[', (reply) => annotate(reply, annotations))
+      }
+      if (instructions !== undefined) {
+        amended = amendJson(amended, '"serverInfo":', (reply) => instruct(reply, instructions))
+      }
+      return amended
     }
 
     if (this.#callerAppExposed) {
@@ -121,12 +174,12 @@ export class HostedEdgeFastMCP extends EdgeFastMCP {
       super.getApp().use(MCP_PATH, async (context, next) => {
         await next()
         const response = context.res
-        const amended = await annotateResponse(response, annotations)
+        const amended = await amendResponse(response, rewrite)
         if (amended !== response) context.res = amended
       })
     }
     const response = await this.fetch(request)
     // Older Edge peers skip Hono middleware on /mcp, so here their response is still native.
-    return this.#middlewareReached ? response : annotateResponse(response, annotations)
+    return this.#middlewareReached ? response : amendResponse(response, rewrite)
   }
 }
