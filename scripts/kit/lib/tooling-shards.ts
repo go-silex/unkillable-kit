@@ -12,10 +12,12 @@ export const productCompatToolConfigFiles: readonly string[] = [
 
 /**
  * Product-compatibility subset of `validate:tooling` (ADR-0024 D5).
- * Runs on eligible hosted Product pull requests whose diff leaves live lock, Dependabot,
- * coverage config, and App manifest inputs unchanged. Keeps all root tool-config checks
- * (`biome.json`, `knip.ts`, `turbo.jsonc`), live gallery preview checks (`test:gallery`),
- * live lock/build/hook guards, and all Better Auth probes mandated by
+ * Runs on eligible hosted Product pull requests whose diff touches only eligible D4
+ * Product-owned non-manifest paths (never lock, Dependabot, coverage/lock config, App
+ * manifests, `.gitattributes`/`.gitmodules`, or root tool configs). Keeps all root
+ * tool-config checks (`biome.json`, `knip.ts`, `turbo.jsonc`), live gallery previews
+ * (`test:gallery`), live tracked-tree stack checks (`test:stack-contract`), live
+ * lock/build/hook guards, and all Better Auth probes mandated by
  * ADR-0027 § Supporting rules / ADR-0025 D4.
  */
 export const productCompatToolingTasks: readonly string[] = [
@@ -36,6 +38,7 @@ export const productCompatToolingTasks: readonly string[] = [
   'test:deps-guard',
   'test:release-age-excludes',
   'test:gallery',
+  'test:stack-contract',
 ]
 
 export function allowedToolingScopes(role: 'kit' | 'product'): readonly ToolingScope[] {

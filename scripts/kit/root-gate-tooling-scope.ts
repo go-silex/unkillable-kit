@@ -1,6 +1,5 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parsePackageManifest } from './lib/jsonc-strict'
 import {
   productCompatToolConfigFiles,
   productCompatToolingTasks,
@@ -48,9 +47,9 @@ function fullScope(
   }
 }
 
-function readStrictObject(path: string): Record<string, unknown> | undefined {
+function readStrictJsonObject(path: string): Record<string, unknown> | undefined {
   if (!lstatSync(path).isFile()) return undefined
-  const value = parsePackageManifest(readFileSync(path, 'utf8'))
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   return value as Record<string, unknown>
 }
@@ -65,14 +64,11 @@ function isRelativePath(value: unknown): value is string {
   )
 }
 
-type ExceptionsFileResult = { ok: true; exceptionsFile: string } | { ok: false; reason: string }
-type ExceptionsCheck =
-  | { ok: true; exceptionsFile: string; activeExceptions: ReadonlySet<string> }
-  | { ok: false; reason: string }
+type ExceptionsCheck = { ok: true; exceptionsFile: string } | { ok: false; reason: string }
 
-function resolveExceptionsFile(root: string): ExceptionsFileResult {
+function resolveExceptionsFile(root: string): ExceptionsCheck {
   try {
-    const zones = readStrictObject(join(root, 'config/kit/zero-edit-zones.json'))
+    const zones = readStrictJsonObject(join(root, 'config/kit/zero-edit-zones.json'))
     if (!zones) return { ok: false, reason: 'invalid zero-edit zones' }
     if (zones.exceptions_file === undefined)
       return { ok: true, exceptionsFile: defaultExceptionsFile }
@@ -84,94 +80,39 @@ function resolveExceptionsFile(root: string): ExceptionsFileResult {
   }
 }
 
-const requiredExceptionStrings = [
-  'path',
-  'reason',
-  'owner',
-  'expires',
-  'ticket',
-  'why_not_alternative',
-] as const
-
-function parseCalendarDay(iso: string): number | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
-  if (!match) return undefined
-  const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])]
-  const date = new Date(Date.UTC(y, m - 1, d))
-  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d)
-    return undefined
-  return date.getTime()
-}
-
-function todayCutoffMs(): number {
-  const now = new Date()
-  const localMidnight = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
-  const utcMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  return Math.max(localMidnight, utcMidnight)
-}
-
-function validateExceptionMetadata(entry: Record<string, unknown>): string | undefined {
-  for (const key of requiredExceptionStrings) {
-    if (typeof entry[key] !== 'string' || entry[key].trim().length === 0)
-      return `invalid zero-edit exception field: ${key}`
-  }
-  if ((entry.reason as string).trim().length < 10) return 'zero-edit exception reason too short'
-  if ((entry.why_not_alternative as string).trim().length < 10)
-    return 'zero-edit exception why_not_alternative too short'
-  const alts = entry.alternatives_considered
-  if (
-    !Array.isArray(alts) ||
-    alts.length === 0 ||
-    !alts.every((item) => typeof item === 'string' && item.trim().length > 0)
-  )
-    return 'invalid zero-edit exception alternatives'
-  return undefined
-}
-
-function validateCompatException(
-  raw: unknown,
-  seen: Set<string>,
-  cutoffMs: number,
-): { ok: true; path: string } | { ok: false; reason: string } {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    return { ok: false, reason: 'invalid zero-edit exception entry' }
-  const entry = raw as Record<string, unknown>
-  const metaErr = validateExceptionMetadata(entry)
-  if (metaErr) return { ok: false, reason: metaErr }
-  const entryPath = entry.path as string
-  if (!isRelativePath(entryPath)) return { ok: false, reason: 'invalid zero-edit exception path' }
-  if (seen.has(entryPath))
-    return { ok: false, reason: `duplicate zero-edit exception: ${entryPath}` }
-  if (!compatConfigFiles.has(entryPath))
-    return { ok: false, reason: `zero-edit exception outside compat scope: ${entryPath}` }
-  const expiresMs = parseCalendarDay(entry.expires as string)
-  if (expiresMs === undefined)
-    return { ok: false, reason: `invalid zero-edit exception expiry: ${entryPath}` }
-  if (expiresMs < cutoffMs)
-    return { ok: false, reason: `expired zero-edit exception: ${entryPath}` }
-  return { ok: true, path: entryPath }
-}
-
-function checkCompatExceptions(root: string): ExceptionsCheck {
+/**
+ * Verifies that any carried unchanged zero-edit exceptions file is strict JSON whose declared
+ * exception paths stay inside `productCompatToolConfigFiles` (`biome.json`, `knip.ts`,
+ * `turbo.jsonc`). No wall-clock checks run here so plan, shard, and join stay deterministic;
+ * `Root core` `zero-edit` remains the sole authoritative validator of expiry, 90-day history
+ * caps, and metadata, and edits to those config files always retain `full`.
+ */
+function checkCarriedCompatExceptions(root: string): ExceptionsCheck {
   const resolved = resolveExceptionsFile(root)
   if (!resolved.ok) return resolved
-  const activeExceptions = new Set<string>()
   const fullPath = join(root, resolved.exceptionsFile)
-  if (!existsSync(fullPath)) return { ...resolved, activeExceptions }
+  if (!existsSync(fullPath)) return resolved
   try {
-    const doc = readStrictObject(fullPath)
+    const doc = readStrictJsonObject(fullPath)
     if (doc?.version !== 1 || !Array.isArray(doc.exceptions))
       return { ok: false, reason: 'invalid zero-edit exceptions file' }
-    const cutoffMs = todayCutoffMs()
+    const seen = new Set<string>()
     for (const raw of doc.exceptions as unknown[]) {
-      const checked = validateCompatException(raw, activeExceptions, cutoffMs)
-      if (!checked.ok) return checked
-      activeExceptions.add(checked.path)
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('path' in raw))
+        return { ok: false, reason: 'invalid zero-edit exception entry' }
+      const entryPath = raw.path
+      if (!isRelativePath(entryPath))
+        return { ok: false, reason: 'invalid zero-edit exception path' }
+      if (seen.has(entryPath))
+        return { ok: false, reason: `duplicate zero-edit exception: ${entryPath}` }
+      if (!compatConfigFiles.has(entryPath))
+        return { ok: false, reason: `zero-edit exception outside compat scope: ${entryPath}` }
+      seen.add(entryPath)
     }
   } catch {
     return { ok: false, reason: 'unreadable zero-edit exceptions file' }
   }
-  return { ...resolved, activeExceptions }
+  return resolved
 }
 
 function firstFullBarPath(
@@ -179,7 +120,6 @@ function firstFullBarPath(
   paths: string[],
   revisions: readonly string[],
   exceptionsFile: string,
-  activeExceptions: ReadonlySet<string>,
 ): string | undefined {
   const kitApps = kitAppPrefixes(root)
   const apps = new Map<string, boolean>()
@@ -191,7 +131,6 @@ function firstFullBarPath(
     return owned
   }
   for (const path of paths) {
-    if (activeExceptions.has(path)) continue
     if (
       path === exceptionsFile ||
       fullBarProductFiles.has(path) ||
@@ -242,7 +181,7 @@ export function resolveToolingScope(
   if (process.env.GITHUB_EVENT_NAME !== 'pull_request')
     return fullScope('product', fullTasks, `event ${process.env.GITHUB_EVENT_NAME || 'unset'}`)
 
-  const exceptions = checkCompatExceptions(root)
+  const exceptions = checkCarriedCompatExceptions(root)
   if (!exceptions.ok) return fullScope('product', fullTasks, exceptions.reason)
 
   let fullPath: string | undefined
@@ -251,13 +190,7 @@ export function resolveToolingScope(
     if (!pr) return fullScope('product', fullTasks, 'missing pull-request checkout')
     const diff = collectPullRequestDiff(root, pr)
     if (!diff.ok) return fullScope('product', fullTasks, diff.reason)
-    fullPath = firstFullBarPath(
-      root,
-      diff.paths,
-      diff.revisions,
-      exceptions.exceptionsFile,
-      exceptions.activeExceptions,
-    )
+    fullPath = firstFullBarPath(root, diff.paths, diff.revisions, exceptions.exceptionsFile)
   } catch {
     return fullScope('product', fullTasks, 'unverifiable pull-request checkout')
   }

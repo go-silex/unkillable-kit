@@ -41,26 +41,16 @@ const zones = `${JSON.stringify({
 const extraKitTasks = ['kit:only-a', 'kit:only-b', 'kit:only-c', 'kit:only-d']
 const fixtureTasks = [...productCompatToolingTasks, ...extraKitTasks]
 
-function makeExceptionEntry(
-  path: string,
-  expires: string,
-  overrides: Record<string, unknown> = {},
-) {
+function makeExceptionEntry(path: string) {
   return {
     path,
     reason: 'Product-specific rule override documented for this workspace',
     owner: '@team-product',
-    expires,
+    expires: '2027-06-01',
     ticket: 'example/product#42',
     alternatives_considered: ['Use per-app override configuration'],
     why_not_alternative: 'Root tool configuration requires repository-level entry here',
-    ...overrides,
   }
-}
-
-function futureIsoDate(daysAhead: number): string {
-  const date = new Date(Date.now() + daysAhead * 86_400_000)
-  return date.toISOString().slice(0, 10)
 }
 
 function runGit(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
@@ -407,46 +397,31 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
     }
   }
 
-  const activeBiome = makeExceptionEntry('biome.json', futureIsoDate(30))
-  const validBiomeDoc = `${JSON.stringify({ version: 1, exceptions: [activeBiome] })}\n`
-  const expiredBiomeDoc = `${JSON.stringify({
-    version: 1,
-    exceptions: [makeExceptionEntry('biome.json', futureIsoDate(-2))],
-  })}\n`
-  const pathOnlyDoc = `${JSON.stringify({ version: 1, exceptions: [{ path: 'biome.json' }] })}\n`
+  const carriedBiome = makeExceptionEntry('biome.json')
+  const validBiomeDoc = `${JSON.stringify({ version: 1, exceptions: [carriedBiome] })}\n`
+  const trailingCommaDoc = `{"version":1,"exceptions":[${JSON.stringify(carriedBiome)},]}\n`
   const duplicateBiomeDoc = `${JSON.stringify({
     version: 1,
-    exceptions: [activeBiome, activeBiome],
-  })}\n`
-  const invalidDateDoc = `${JSON.stringify({
-    version: 1,
-    exceptions: [makeExceptionEntry('biome.json', '2026-02-31')],
+    exceptions: [carriedBiome, carriedBiome],
   })}\n`
 
   check(
     validBiomeDoc,
     [['apps/scope-fixture-web/src/d.ts', 'export const d = 1\n']],
     'product-compat',
-    'valid unexpired biome.json exception on Product code PR',
+    'carried unchanged biome.json exception on Product code PR stays product-compat',
   )
   check(
     validBiomeDoc,
     [['biome.json', '{"linter":{"enabled":true}}\n']],
-    'product-compat',
-    'authorized edit to biome.json under valid unexpired exception',
+    'full',
+    'editing biome.json always retains full even with carried exception',
   )
   check(
-    expiredBiomeDoc,
-    [['biome.json', '{}\n']],
+    trailingCommaDoc,
+    [['apps/scope-fixture-web/src/d.ts', 'export const d = 1\n']],
     'full',
-    'expired biome.json exception forces full even on restoration',
-    [['biome.json', '{"linter":{"enabled":true}}\n']],
-  )
-  check(
-    pathOnlyDoc,
-    [['biome.json', '{"linter":{"enabled":true}}\n']],
-    'full',
-    'path-only exception missing zero-edit metadata forces full',
+    'trailing comma in zero-edit-exceptions.json fails strict JSON check to full',
   )
   check(
     duplicateBiomeDoc,
@@ -455,19 +430,13 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
     'duplicate exception path forces full',
   )
   check(
-    invalidDateDoc,
-    [['apps/scope-fixture-web/src/d.ts', 'export const d = 1\n']],
-    'full',
-    'impossible calendar expiry date forces full',
-  )
-  check(
     `${JSON.stringify({
       version: 1,
-      exceptions: [makeExceptionEntry('scripts/kit/root-gate.ts', futureIsoDate(30))],
+      exceptions: [makeExceptionEntry('scripts/kit/root-gate.ts')],
     })}\n`,
     [['apps/scope-fixture-web/src/d.ts', 'export const d = 1\n']],
     'full',
-    'pre-existing scripts/kit exception forces full',
+    'carried scripts/kit exception forces full',
   )
   check(
     '{not valid json',
@@ -475,6 +444,61 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
     'full',
     'corrupt exceptions file forces full',
   )
+}
+
+function testIgnoredGitlinkFallback(dir: string, env: NodeJS.ProcessEnv) {
+  const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-gitlink-'))
+  try {
+    cpSync(dir, sub, { recursive: true })
+    rmSync(join(sub, '.git'), { recursive: true, force: true })
+    runGit(sub, env, 'init', '-q')
+    writeEntry(
+      sub,
+      '.gitmodules',
+      '[submodule "vendor/sub"]\n\tpath = vendor/sub\n\turl = https://example.com/sub.git\n\tignore = all\n',
+    )
+    mkdirSync(join(sub, 'vendor/sub'), { recursive: true })
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'initial')
+    const commit1 = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, 'apps/scope-fixture-web/src/sub-seed.ts', 'export const s = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'second')
+    const commit2 = runGit(sub, env, 'rev-parse', 'HEAD')
+
+    runGit(sub, env, 'update-index', '--add', '--cacheinfo', `160000,${commit1},vendor/sub`)
+    runGit(sub, env, 'commit', '-qm', 'base with ignored gitlink')
+    const base = runGit(sub, env, 'rev-parse', 'HEAD')
+
+    runGit(sub, env, 'update-index', '--cacheinfo', `160000,${commit2},vendor/sub`)
+    writeEntry(sub, 'apps/scope-fixture-web/src/g.ts', 'export const g = 1\n')
+    runGit(sub, env, 'add', 'apps/scope-fixture-web/src/g.ts')
+    runGit(sub, env, 'commit', '-qm', 'pr updates ignored non-product gitlink and product file')
+    const head = runGit(sub, env, 'rev-parse', 'HEAD')
+
+    runGit(sub, env, 'checkout', '-q', '--detach', base)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', head)
+    const checkout = runGit(sub, env, 'rev-parse', 'HEAD')
+    const ev = join(sub, '.git/ev.json')
+    writeFileSync(
+      ev,
+      JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
+    )
+
+    const resolved = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: ev,
+        GITHUB_SHA: checkout,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(resolved.scope, 'full', 'ignored non-Product gitlink update must select full')
+    assert.match(resolved.reason, /vendor\/sub/)
+  } finally {
+    rmSync(sub, { recursive: true, force: true })
+  }
 }
 
 function testAdvancedBaseDeletionFallback(fixture: ReturnType<typeof buildFixture>) {
@@ -632,6 +656,7 @@ function testToolingScopeCases() {
 
     testUnverifiableContextFallbacks(fixture, compatEnv)
     testPreExistingExceptions(dir, env)
+    testIgnoredGitlinkFallback(dir, env)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -643,11 +668,38 @@ function isExistingFile(path: string): boolean {
 
 function resolveLocalKitImport(abs: string, spec: string): string | undefined {
   const base = resolve(dirname(abs), spec)
-  const candidates = [base, `${base}.ts`, `${base}.mts`, `${base}.js`, join(base, 'index.ts')]
+  const candidates = [
+    base,
+    `${base}.ts`,
+    `${base}.mts`,
+    `${base}.mjs`,
+    `${base}.js`,
+    `${base}.sh`,
+    join(base, 'index.ts'),
+  ]
   const hit = candidates.find(isExistingFile)
   if (!hit) return undefined
   const next = relative(repoRoot, hit)
   return next.startsWith('scripts/kit/') ? next : undefined
+}
+
+function collectReferencedKitPaths(abs: string, text: string): string[] {
+  const refs: string[] = []
+  for (const [, spec] of text.matchAll(
+    /(?:from\s+|import\s*\(|require\s*\()\s*['"](\.[^'"]+)['"]/g,
+  )) {
+    const next = resolveLocalKitImport(abs, spec)
+    if (next) refs.push(next)
+  }
+  for (const [scriptRef] of text.matchAll(/scripts\/kit\/[A-Za-z0-9_./-]+\.(?:ts|mts|mjs|js|sh)/g))
+    refs.push(scriptRef)
+  for (const [, shName] of text.matchAll(/['"]([A-Za-z0-9._-]+\.sh)['"]/g)) {
+    for (const baseDir of [dirname(abs), join(repoRoot, 'scripts/kit')]) {
+      const cand = join(baseDir, shName)
+      if (isExistingFile(cand)) refs.push(relative(repoRoot, cand))
+    }
+  }
+  return refs
 }
 
 function collectTransitiveKitFiles(entryRel: string): string[] {
@@ -659,12 +711,7 @@ function collectTransitiveKitFiles(entryRel: string): string[] {
     if (seen.has(rel) || !isExistingFile(abs)) continue
     seen.add(rel)
     const text = readFileSync(abs, 'utf8')
-    for (const [, spec] of text.matchAll(/(?:from|import|require\()\s*['"](\.[^'"]+)['"]/g)) {
-      const next = resolveLocalKitImport(abs, spec)
-      if (next) stack.push(next)
-    }
-    for (const [scriptRef] of text.matchAll(/scripts\/kit\/[A-Za-z0-9_./-]+\.ts/g))
-      stack.push(scriptRef)
+    for (const next of collectReferencedKitPaths(abs, text)) stack.push(next)
   }
   return [...seen]
 }
@@ -676,25 +723,104 @@ function taskKitFiles(scripts: Record<string, string>, task: string): string[] {
   return [...new Set(entries.flatMap(collectTransitiveKitFiles))]
 }
 
-// Transitive files in omitted tasks whose `apps/` directory scans are accounted for:
-// - root-gate-enrollment.ts reads apps/*/package.json (excluded from product-compat diffs)
-// - lib/wrangler-d1.ts is only invoked on synthetic tmp fixtures by omitted migration tests
-// - select-tooling.test.ts contains synthetic string fixtures referencing apps/demo/migrations
-// - worktree-setup.ts is tested only on synthetic worktree fixtures by test:worktree-hooks
-// - test-create-product-templates.ts inspects only its synthetic tmp fixture apps/fixture-api
-const accountedAppsWalkFiles = new Set([
-  'scripts/kit/root-gate-enrollment.ts',
-  'scripts/kit/lib/wrangler-d1.ts',
+// Audited files reachable from omitted validate:tooling tasks that invoke `git ls-files` or
+// `Bun.Glob` exclusively on synthetic tmp fixtures, Kit-owned paths (`packages/`, `scripts/kit/`),
+// or manifest/config inputs already excluded from `product-compat` diffs. Any new file added to an
+// omitted task's transitive graph using `ls-files` or `Bun.Glob` fails this audit immediately.
+const accountedOmittedEnumFiles = new Set([
+  'scripts/kit/check-banned-strings.ts',
+  'scripts/kit/check-qualified-refs.ts',
+  'scripts/kit/check-tsconfig-orphans.ts',
+  'scripts/kit/check-zero-edit-zones.ts',
+  'scripts/kit/check_file_length.ts',
+  'scripts/kit/ci-join-no-node.test.ts',
+  'scripts/kit/configure-product-dependabot.ts',
+  'scripts/kit/dogfood-zero-edit.ts',
+  'scripts/kit/lib/checkout-ls-files.ts',
+  'scripts/kit/lib/deploy-gate-check.ts',
+  'scripts/kit/lib/gate-launch.ts',
+  'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/kit-upgrade-omissions.ts',
+  'scripts/kit/lib/omission-fixture.ts',
+  'scripts/kit/lib/product-dependabot.ts',
+  'scripts/kit/lib/tsconfig-records-selftest.ts',
+  'scripts/kit/product-root-gate.test.ts',
+  'scripts/kit/root-gate-env.test.ts',
+  'scripts/kit/root-gate-local-selection.ts',
+  'scripts/kit/root-gate.test.ts',
+  'scripts/kit/root-gate.ts',
   'scripts/kit/select-tooling.test.ts',
-  'scripts/kit/worktree-setup.ts',
+  'scripts/kit/select-tooling.ts',
+  'scripts/kit/test-checkout-inventory.ts',
+  'scripts/kit/test-coverage-order.ts',
+  'scripts/kit/test-kit-upgrade.ts',
+  'scripts/kit/test-product-dependabot.ts',
+  'scripts/kit/test-qualified-refs.ts',
+  'scripts/kit/test-tsconfig-orphans.ts',
+])
+
+// Audited files reachable from omitted validate:tooling tasks that call `readdirSync(`.
+// Every listed file scans only tmp fixtures, Kit-owned paths, or excluded `apps/*/package.json`
+// manifests (`test-coverage.ts:68`, `root-gate-enrollment.ts`, `root-gate-recipe.ts`, `kit-apps.ts`).
+// Any newly introduced `readdirSync(` helper (such as a live `apps/` walker) fails this audit.
+const accountedOmittedReaddirFiles = new Set([
+  'scripts/kit/check-adr-frontmatter.ts',
+  'scripts/kit/check-bar-ssot.ts',
+  'scripts/kit/check-debt.ts',
+  'scripts/kit/check-doc-hygiene.ts',
+  'scripts/kit/check-migrations-contract.ts',
+  'scripts/kit/check-typescript-major.ts',
+  'scripts/kit/check_lib.ts',
+  'scripts/kit/ci-preflight.test.ts',
+  'scripts/kit/create-product-templates.ts',
+  'scripts/kit/extract-compose-proof.ts',
+  'scripts/kit/extract-dry-run.ts',
+  'scripts/kit/extract-residency.ts',
+  'scripts/kit/kit-schema-sync.ts',
+  'scripts/kit/lib/create-product-preflight-snapshot.ts',
+  'scripts/kit/lib/fixture-modules.ts',
+  'scripts/kit/lib/gate-launch.ts',
+  'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/kit-schema-self-test.ts',
+  'scripts/kit/lib/outer-proof-receipts.ts',
+  'scripts/kit/lib/root-gate-receipt.ts',
+  'scripts/kit/lib/tsconfig-compiler-records.ts',
+  'scripts/kit/lib/workflow-sources.ts',
+  'scripts/kit/lib/wrangler-d1.ts',
+  'scripts/kit/lock-provenance/policy.ts',
+  'scripts/kit/product-root-gate.test.ts',
+  'scripts/kit/root-gate-ci-context.test.ts',
+  'scripts/kit/root-gate-coverage-measure.ts',
+  'scripts/kit/root-gate-enrollment.ts',
+  'scripts/kit/root-gate-env.test.ts',
+  'scripts/kit/root-gate-parts.ts',
+  'scripts/kit/root-gate-recipe.ts',
+  'scripts/kit/root-gate-tooling.ts',
+  'scripts/kit/root-gate.test.ts',
+  'scripts/kit/root-gate.ts',
+  'scripts/kit/select-tooling.test.ts',
+  'scripts/kit/select-tooling.ts',
+  'scripts/kit/skin/skin-state.ts',
+  'scripts/kit/skin/skin-tree.ts',
+  'scripts/kit/test-check-bar-ssot.ts',
+  'scripts/kit/test-coverage.ts',
   'scripts/kit/test-create-product-templates.ts',
+  'scripts/kit/test-dogfood-zero-edit.ts',
+  'scripts/kit/test-hermetic-git.ts',
+  'scripts/kit/test-kit-schema-sync.ts',
+  'scripts/kit/test-kit-upgrade.ts',
+  'scripts/kit/test-pin-staging.ts',
+  'scripts/kit/test-promote-deploy.ts',
+  'scripts/kit/test-self-test-runner.ts',
+  'scripts/kit/test-trufflehog-pin.ts',
+  'scripts/kit/test-worktree-hooks.ts',
+  'scripts/kit/worktree-setup.ts',
 ])
 
 function assertOmittedTaskIndependent(
   scripts: Record<string, string>,
   task: string,
   compatCfgRe: RegExp,
-  appsWalkRe: RegExp,
 ) {
   for (const rel of taskKitFiles(scripts, task)) {
     const text = readFileSync(join(repoRoot, rel), 'utf8')
@@ -703,11 +829,25 @@ function assertOmittedTaskIndependent(
       compatCfgRe,
       `${task} (${rel}) reads live compat root config outside productCompatToolingTasks`,
     )
-    if (!accountedAppsWalkFiles.has(rel)) {
+    if (rel !== 'scripts/kit/lib/gate-launch.ts') {
       assert.doesNotMatch(
         text,
-        appsWalkRe,
-        `${task} (${rel}) walks apps/ directory outside accounted files — add to productCompatToolingTasks or exclude its inputs`,
+        /\bassertYamlDependency\(/,
+        `${task} (${rel}) copies live tracked checkout via assertYamlDependency — add to productCompatToolingTasks`,
+      )
+    }
+    if (!accountedOmittedEnumFiles.has(rel)) {
+      assert.doesNotMatch(
+        text,
+        /\bls-files\b|\bBun\.Glob\b/,
+        `${task} (${rel}) invokes ls-files/Bun.Glob outside audited omitted files — add to productCompatToolingTasks or audit inputs`,
+      )
+    }
+    if (!accountedOmittedReaddirFiles.has(rel)) {
+      assert.doesNotMatch(
+        text,
+        /\breaddirSync\(/,
+        `${task} (${rel}) calls readdirSync outside audited omitted files — add to productCompatToolingTasks or audit inputs`,
       )
     }
   }
@@ -732,6 +872,14 @@ function testCompatStaticIndependence() {
     compatSet.has('test:gallery'),
     'test:gallery walks live apps/ previews and must stay in productCompatToolingTasks',
   )
+  assert.ok(
+    compatSet.has('test:stack-contract'),
+    'test:stack-contract copies live tracked files and must stay in productCompatToolingTasks',
+  )
+  assert.ok(
+    taskKitFiles(pkg.scripts, 'test:promote-deploy').includes('scripts/kit/actionlint-check.sh'),
+    'transitive collector must follow referenced shell helpers',
+  )
 
   const compatSources = productCompatToolingTasks
     .flatMap((task) => taskKitFiles(pkg.scripts, task))
@@ -748,9 +896,8 @@ function testCompatStaticIndependence() {
   const compatCfgRe = new RegExp(
     `(?:join|resolve)\\([^)]*${rootVar.source}[^)]*['"](?:${productCompatToolConfigFiles.map((f) => f.replace('.', '\\.')).join('|')})['"]`,
   )
-  const appsWalkRe = /readdirSync\([^)]*(?:appsDir|['"]apps['"]|\bapps\b)/
   for (const task of full.filter((t) => !compatSet.has(t)))
-    assertOmittedTaskIndependent(pkg.scripts, task, compatCfgRe, appsWalkRe)
+    assertOmittedTaskIndependent(pkg.scripts, task, compatCfgRe)
 }
 
 testToolingScopeCases()

@@ -140,24 +140,28 @@ adding file-level routing to `scripts/kit/select-tooling.ts`:
 - **`product-compat` (two shards):** the compatibility subset of `validate:tooling`
   (`productCompatToolingTasks` in `scripts/kit/lib/tooling-shards.ts`), covering the three
   root tool configs (`biome.json`, `knip.ts`, `turbo.jsonc`), live App gallery previews
-  (`test:gallery`), live lock/build/hook guards, and every Better Auth self-test required by
+  (`test:gallery`), live tracked-tree stack checks (`test:stack-contract`), live lock/build/hook
+  guards, and every Better Auth self-test required by
   [ADR-0027](./0027-product-omits-kit-apps.md#supporting-rules). It applies only when the
-  verified merge checkout (`event.base..HEAD`, plus `HEAD^1..HEAD` when the base advanced;
-  both non-empty) changes only D4 Product-owned paths — excluding the inheritance marker,
-  omission file, exceptions file, `coverage-order.txt`, `coverage-partitions.txt`,
-  `coverage-file-weights.json`, `lock-policy.json`, `apps/*/package.json`, and
-  `.gitattributes`/`.gitmodules` — or a valid, unexpired zero-edit exception in
-  `{biome.json, knip.ts, turbo.jsonc}`, has no Kit upgrade or symlink, and carries no expired,
-  invalid, unreadable, or out-of-scope zero-edit exception.
+  verified merge diff (`event.base..HEAD`, plus `HEAD^1..HEAD` when the base advanced, with
+  `--ignore-submodules=none`; both non-empty) changes solely eligible D4 Product-owned paths —
+  excluding the inheritance marker, omission file, exceptions file, `coverage-order.txt`,
+  `coverage-partitions.txt`, `coverage-file-weights.json`, `lock-policy.json`,
+  `apps/*/package.json`, `.gitattributes`/`.gitmodules`, and all root configs (`biome.json`,
+  `knip.ts`, `turbo.jsonc`) — has no Kit upgrade or symlink, and any carried unchanged
+  `zero-edit-exceptions.json` parses as strict JSON with unique paths restricted to
+  `{biome.json, knip.ts, turbo.jsonc}` (`Root core` `zero-edit` remains the sole authoritative
+  validator of exception expiry, history cap, and metadata).
 - **`full` (four Product shards, three Kit shards):** Kit mode always runs `full`, including
   the all-omitted Product outer proof (`push`). Product mode fails closed to `full` on
-  `workflow_dispatch`, local direct runs, `bun.lock`, `.github/dependabot.yml`, App manifest,
-  `.gitattributes`/`.gitmodules`, or coverage/lock config edits, Kit upgrades, symlinks,
-  omission or exception file edits, expired/invalid/out-of-scope or unauthorized root config
-  edits, Kit path edits, empty diffs, or missing/unprovable context.
+  `workflow_dispatch`, local direct runs, `bun.lock`, `.github/dependabot.yml`, root tool config,
+  App manifest, `.gitattributes`/`.gitmodules`, or coverage/lock config edits, Kit upgrades,
+  symlinks, omission or exception file edits, invalid/duplicate/out-of-scope carried exceptions,
+  Kit path edits, empty diffs, or missing/unprovable context.
 
-Plan, shard, and join independently recompute the scope from the trusted checkout and event
-payload; a two-shard `product-compat` receipt cannot satisfy a four-shard `full` join.
+Plan, shard, and join independently recompute the scope purely from the trusted checkout and
+event payload (no wall-clock reads); a two-shard `product-compat` receipt cannot satisfy a
+four-shard `full` join. Lane selection (`scripts/kit/select-tooling.ts`) is unchanged.
 
 In Kit mode, changes to `docs/kit/`, `config/kit/doc-hygiene-baseline.json`, and the root `README.md`
 do not select Tooling. Root core still runs `doc:check` and validates the executable Product CI

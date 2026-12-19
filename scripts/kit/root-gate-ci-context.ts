@@ -49,8 +49,19 @@ export function pullRequestCheckout(root: string) {
 }
 
 export function committedPaths(root: string, base: string, head: string): string[] {
-  // With renames disabled, both ownership zones of a cross-zone move are examined.
-  return git(root, 'diff', '--no-renames', '--name-only', '-z', base, head, '--')
+  // With renames disabled and submodule ignore policy overridden, cross-zone moves
+  // and ignored gitlink updates remain visible.
+  return git(
+    root,
+    'diff',
+    '--ignore-submodules=none',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    base,
+    head,
+    '--',
+  )
     .split('\0')
     .filter(Boolean)
 }
