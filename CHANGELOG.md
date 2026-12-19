@@ -12,6 +12,21 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- When `scripts/kit/select-tooling.ts` selects the Tooling lane, eligible hosted Product pull
+  requests run the `product-compat` subset of `validate:tooling` (21 tasks, including root
+  tool-config checks, live gallery previews, live preflight tests, live launch-tested scanners
+  `test:stack-contract`/`test:doc-hygiene`/`test:bun-version`, and all five Better Auth probes
+  under ADR-0027) across two shards instead of all 58 tasks across four shards (skipped Tooling
+  runs zero shards; `select-tooling.ts` is not modified; working-tree Coverage enrollment now
+  enforces fatal UTF-8 and the 64 MiB cap on App manifests while committed-blob `hasAppManifestAt`
+  requires an exact regular UTF-8 blob within 64 MiB). Kit mode,
+  synthetic Product-mode outer proof, `workflow_dispatch`, `bun.lock`, `.github/dependabot.yml`,
+  root tool configs, App manifests, `.gitattributes`/`.gitmodules`, coverage/lock configs, Kit
+  upgrades, symlinks, omission or exception edits, and invalid or out-of-scope carried exceptions
+  plan the full recipe
+  ([ADR-0024 D5](docs/kit/architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023),
+  go-silex/unkillable-kit#584).
+
 - Merge on Green holds a granted pull request that GitHub tracks in a stack instead of reporting
   it as unreadable. The diagnostic names the stack number and the operator procedure: run
   `gh stack unstack <number>`, then dispatch Merge on Green on the default branch; retargeting

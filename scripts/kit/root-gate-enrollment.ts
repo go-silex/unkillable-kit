@@ -11,8 +11,20 @@ export function isProductApp(workspace: string, kitApps: Set<string>): boolean {
   return /^apps\/[^/]+$/.test(workspace) && !kitApps.has(`${workspace}/`)
 }
 
+const utf8Strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const maxManifestBytes = 64 * 1024 * 1024
+
 function requireAppScripts(manifest: string, workspace: string) {
-  const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as {
+  const raw = readFileSync(manifest)
+  if (raw.byteLength > maxManifestBytes)
+    throw new Error(`${workspace} package.json exceeds ${maxManifestBytes} bytes`)
+  let text: string
+  try {
+    text = utf8Strict.decode(raw)
+  } catch {
+    throw new Error(`${workspace} package.json must be valid UTF-8`)
+  }
+  const pkg = JSON.parse(text) as {
     scripts?: Record<string, unknown>
   }
   for (const script of ['typecheck', 'test:coverage']) {

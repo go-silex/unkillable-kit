@@ -1,0 +1,1366 @@
+import assert from 'node:assert/strict'
+import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
+import { OMISSION_FILE } from './lib/kit-apps'
+import {
+  productCompatToolConfigFiles,
+  productCompatToolingTasks,
+  toolingShardCount,
+} from './lib/tooling-shards.ts'
+import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
+import { resolveToolingScope } from './root-gate-tooling-scope'
+
+const repoRoot = join(import.meta.dirname, '../..')
+// Construct synthetic Product fixture paths via segments so select-tooling.ts testReferences
+// never sees literal Product-path substrings in this test source.
+const p = (...parts: string[]) => parts.join('/')
+const fixtureApp = p('apps', 'scope-fixture-web')
+const fixtureAppManifest = p(fixtureApp, 'package.json')
+const marker = p('config', 'product', 'inheritance.json')
+const exceptionsPath = p('config', 'product', 'zero-edit-exceptions.json')
+const lock = '{"lockfileVersion":1,"workspaces":{"":{}},"packages":{}}\n'
+const pin = (sha: string) => `${JSON.stringify({ upstreamCommit: sha })}\n`
+const zones = `${JSON.stringify({
+  version: 1,
+  protected_prefixes: ['apps/example-api/', 'packages/', 'scripts/kit/', 'config/kit/'],
+  protected_files: ['package.json', 'biome.json', 'knip.ts', 'turbo.jsonc', 'bunfig.toml'],
+  kit_origin_allowlist: ['go-silex/unkillable-kit'],
+  omittable_apps: ['example-api'],
+  exceptions_file: exceptionsPath,
+})}\n`
+
+const extraKitTasks = ['kit:only-a', 'kit:only-b', 'kit:only-c', 'kit:only-d']
+const fixtureTasks = [...productCompatToolingTasks, ...extraKitTasks]
+
+function makeExceptionEntry(path: string) {
+  return {
+    path,
+    reason: 'Product-specific rule override documented for this workspace',
+    owner: '@team-product',
+    expires: '2027-06-01',
+    ticket: 'example/product#42',
+    alternatives_considered: ['Use per-app override configuration'],
+    why_not_alternative: 'Root tool configuration requires repository-level entry here',
+  }
+}
+
+function runGit(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
+  const res = spawnSync('git', args, { cwd, env, encoding: 'utf8' })
+  assert.equal(res.status, 0, res.stderr)
+  return res.stdout.trim()
+}
+
+function writeEntry(root: string, path: string, content: string | { link: string }) {
+  const target = join(root, path)
+  mkdirSync(dirname(target), { recursive: true })
+  if (typeof content === 'string') writeFileSync(target, content)
+  else symlinkSync(content.link, target)
+}
+
+function buildFixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'tooling-scope-'))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([k]) => !/^(GIT_|GITHUB_|COVERAGE_|TURBO_|BUN_OPTIONS)/.test(k),
+    ),
+  )
+  Object.assign(env, {
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_AUTHOR_NAME: 'Scope Fixture',
+    GIT_AUTHOR_EMAIL: 'scope@example.invalid',
+    GIT_COMMITTER_NAME: 'Scope Fixture',
+    GIT_COMMITTER_EMAIL: 'scope@example.invalid',
+    GITHUB_ACTIONS: 'true',
+    GITHUB_REPOSITORY: 'example/product-scope-fixture',
+    GITHUB_RUN_ID: '777',
+    GITHUB_RUN_ATTEMPT: '1',
+  })
+  const git = (...args: string[]) => runGit(dir, env, ...args)
+  const put = (path: string, content: string | { link: string }) => writeEntry(dir, path, content)
+
+  git('init', '-q')
+  const scripts: Record<string, string> = {
+    'validate:tooling': `${rootGateLaunch} ${fixtureTasks.join(' ')}`,
+  }
+  for (const task of fixtureTasks) scripts[task] = 'bun -e "process.exit(0)"'
+  put(
+    'package.json',
+    JSON.stringify({ workspaces: ['apps/*', 'packages/*'], trustedDependencies: [], scripts }),
+  )
+  put('config/kit/zero-edit-zones.json', zones)
+  put('bun.lock', lock)
+  put('biome.json', '{}\n')
+  for (const cfg of ['bunfig.gates.toml', 'lock-policy.json'])
+    put(`config/kit/${cfg}`, readFileSync(join(repoRoot, 'config/kit', cfg), 'utf8'))
+  put('apps/example-api/package.json', '{"name":"@kit/example-api"}\n')
+  put(
+    fixtureAppManifest,
+    '{"name":"@product/scope-fixture-web","scripts":{"typecheck":"tsc","test:coverage":"vitest"}}\n',
+  )
+  mkdirSync(join(dir, 'scripts/kit'), { recursive: true })
+  for (const name of readdirSync(import.meta.dirname)) {
+    if (
+      /^(?:root-gate(?:-.+)?|resolve-tree-identity|check-lock-provenance|check-release-age-excludes)\.ts$/.test(
+        name,
+      ) &&
+      !name.endsWith('.test.ts')
+    )
+      copyFileSync(join(import.meta.dirname, name), join(dir, 'scripts/kit', name))
+  }
+  for (const sub of ['lib', 'lock-provenance'])
+    cpSync(join(import.meta.dirname, sub), join(dir, 'scripts/kit', sub), { recursive: true })
+  git('add', '--all')
+  git('commit', '-qm', 'inherited Kit')
+  const inherited = git('rev-parse', 'HEAD')
+  put(marker, pin(inherited))
+  git('add', '--all')
+  git('commit', '-qm', 'base')
+  const base = git('rev-parse', 'HEAD')
+  const eventFile = join(dir, '.git/pr-event.json')
+
+  function makePr(
+    changes: [string, string | { link: string }][],
+    mainChanges?: [string, string | { link: string }][],
+    removals: string[] = [],
+  ) {
+    git('checkout', '-q', '--detach', base)
+    let baseParent = base
+    if (mainChanges) {
+      for (const [p, c] of mainChanges) put(p, c)
+      git('add', '--all')
+      git('commit', '-qm', 'advance main')
+      baseParent = git('rev-parse', 'HEAD')
+    }
+    git('checkout', '-q', '--detach', base)
+    for (const [p, c] of changes) put(p, c)
+    for (const p of removals) rmSync(join(dir, p), { recursive: true, force: true })
+    git('add', '--all')
+    git('commit', '-qm', 'pr change', '--allow-empty')
+    const head = git('rev-parse', 'HEAD')
+    git('checkout', '-q', '--detach', baseParent)
+    git('merge', '--no-ff', '--no-edit', head)
+    const checkout = git('rev-parse', 'HEAD')
+    writeFileSync(
+      eventFile,
+      JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
+    )
+    return {
+      ...env,
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_EVENT_PATH: eventFile,
+      GITHUB_SHA: checkout,
+    }
+  }
+
+  function runGate(runEnv: NodeJS.ProcessEnv, ...args: string[]) {
+    return spawnSync(process.execPath, [...gateFlags, 'run', 'validate:tooling', '--', ...args], {
+      cwd: dir,
+      env: runEnv,
+      encoding: 'utf8',
+    })
+  }
+
+  return { dir, base, eventFile, env, git, put, makePr, runGate }
+}
+
+function assertPlanScope(
+  runGate: (e: NodeJS.ProcessEnv, ...a: string[]) => SpawnSyncReturns<string>,
+  runEnv: NodeJS.ProcessEnv,
+  expectedScope: 'full' | 'product-compat',
+  label: string,
+) {
+  const res = runGate(runEnv, '--plan')
+  assert.equal(res.status, 0, `${label}: ${res.stderr}`)
+  const plan = JSON.parse(res.stdout)
+  assert.equal(plan.toolingScope, expectedScope, `${label}: scope`)
+  const expectedCount = toolingShardCount('product', expectedScope)
+  assert.equal(plan.toolingShards.length, expectedCount, `${label}: shard count`)
+  assert.deepEqual(
+    plan.toolingTasks,
+    expectedScope === 'product-compat' ? [...productCompatToolingTasks] : fixtureTasks,
+    `${label}: tasks`,
+  )
+}
+
+function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T): T {
+  const prev: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(overrides)) {
+    prev[k] = process.env[k]
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
+  try {
+    return fn()
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+}
+
+function testSameCheckoutDowngradeRefusal(
+  dir: string,
+  runGate: ReturnType<typeof buildFixture>['runGate'],
+  compatEnv: NodeJS.ProcessEnv,
+  compatReceipts: string,
+) {
+  // Keep the exact same checkout SHA and receipt identity, but force full scope via event type
+  // so every refusal comes from shard count / inventory / metadata rather than SHA or basename.
+  const fullSameCheckoutEnv = { ...compatEnv, GITHUB_EVENT_NAME: 'workflow_dispatch' }
+  const shardOut = join(dir, '.git/downgrade-shard')
+  mkdirSync(shardOut, { recursive: true })
+  const downgradeShard = runGate(
+    fullSameCheckoutEnv,
+    '--ci-tooling-shard',
+    '1/2',
+    '--receipt',
+    join(shardOut, 'tooling-1.json'),
+  )
+  assert.notEqual(downgradeShard.status, 0, 'full-bar checkout must refuse 2-shard compat spec')
+  assert.match(downgradeShard.stderr, /invalid tooling shard/)
+
+  const downgradeJoin = runGate(
+    fullSameCheckoutEnv,
+    '--ci-tooling-join',
+    compatReceipts,
+    '--producers-result',
+    'success',
+  )
+  assert.notEqual(downgradeJoin.status, 0, 'full-bar join must refuse 2-shard compat inventory')
+  assert.match(downgradeJoin.stderr, /tooling receipt inventory mismatch/)
+
+  // Even duplicating valid same-checkout 2-shard receipts into 4 folders must fail on count/tasks.
+  const forged = join(dir, '.git/forged-four-shards')
+  cpSync(compatReceipts, forged, { recursive: true })
+  for (const idx of [3, 4]) {
+    const folder = join(forged, `tooling-777-1-${idx}`)
+    mkdirSync(folder, { recursive: true })
+    copyFileSync(
+      join(compatReceipts, 'tooling-777-1-1', 'tooling-1.json'),
+      join(folder, `tooling-${idx}.json`),
+    )
+  }
+  const forgedJoin = runGate(
+    fullSameCheckoutEnv,
+    '--ci-tooling-join',
+    forged,
+    '--producers-result',
+    'success',
+  )
+  assert.notEqual(forgedJoin.status, 0, 'forged 4-folder compat receipts must fail full join')
+  assert.match(forgedJoin.stderr, /tooling receipt/)
+}
+
+function testUnverifiableContextFallbacks(
+  fixture: ReturnType<typeof buildFixture>,
+  compatEnv: NodeJS.ProcessEnv,
+) {
+  const { dir, base, eventFile, env, git, put, runGate } = fixture
+
+  assertPlanScope(
+    runGate,
+    { ...compatEnv, GITHUB_EVENT_PATH: join(dir, '.git/does-not-exist.json') },
+    'full',
+    'missing GITHUB_EVENT_PATH falls back to full',
+  )
+  const badEvent = join(dir, '.git/bad-event.json')
+  writeFileSync(badEvent, '{not json')
+  assertPlanScope(
+    runGate,
+    { ...compatEnv, GITHUB_EVENT_PATH: badEvent },
+    'full',
+    'malformed event payload falls back to full',
+  )
+  assertPlanScope(
+    runGate,
+    { ...compatEnv, GITHUB_SHA: '0'.repeat(40) },
+    'full',
+    'checkout SHA mismatch falls back to full',
+  )
+
+  git('checkout', '-q', '--detach', base)
+  put(p(fixtureApp, 'src', 'non-merge.ts'), 'export const nm = 1\n')
+  git('add', '--all')
+  git('commit', '-qm', 'single parent commit')
+  const singleSha = git('rev-parse', 'HEAD')
+  writeFileSync(
+    eventFile,
+    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: singleSha } } }),
+  )
+  assertPlanScope(
+    runGate,
+    {
+      ...env,
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_EVENT_PATH: eventFile,
+      GITHUB_SHA: singleSha,
+    },
+    'full',
+    'non-merge PR checkout falls back to full',
+  )
+
+  git('checkout', '-q', '--detach', base)
+  put(p(fixtureApp, 'src', 'oct1.ts'), 'export const o1 = 1\n')
+  git('add', '--all')
+  git('commit', '-qm', 'oct1')
+  const p2 = git('rev-parse', 'HEAD')
+  git('checkout', '-q', '--detach', base)
+  put(p(fixtureApp, 'src', 'oct2.ts'), 'export const o2 = 2\n')
+  git('add', '--all')
+  git('commit', '-qm', 'oct2')
+  const p3 = git('rev-parse', 'HEAD')
+  git('checkout', '-q', '--detach', base)
+  git('merge', '--no-ff', '--no-edit', p2, p3)
+  const octSha = git('rev-parse', 'HEAD')
+  writeFileSync(
+    eventFile,
+    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: p2 } } }),
+  )
+  assertPlanScope(
+    runGate,
+    {
+      ...env,
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_EVENT_PATH: eventFile,
+      GITHUB_SHA: octSha,
+    },
+    'full',
+    'octopus merge falls back to full',
+  )
+
+  const nonGit = mkdtempSync(join(tmpdir(), 'tooling-scope-nongit-'))
+  try {
+    writeEntry(nonGit, 'config/kit/zero-edit-zones.json', zones)
+    const resolved = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: eventFile,
+        GITHUB_SHA: octSha,
+      },
+      () => resolveToolingScope(nonGit, 'product', fixtureTasks),
+    )
+    assert.equal(resolved.scope, 'full', 'non-git hosted PR fixture must fall back to full')
+    assert.equal(resolved.count, 4)
+  } finally {
+    rmSync(nonGit, { recursive: true, force: true })
+  }
+}
+
+function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
+  const check = (
+    content: string,
+    prChanges: [string, string][],
+    expected: 'full' | 'product-compat',
+    label: string,
+    baseChanges: [string, string][] = [],
+  ) => {
+    const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-exc-'))
+    try {
+      cpSync(dir, sub, { recursive: true })
+      rmSync(join(sub, '.git'), { recursive: true, force: true })
+      runGit(sub, env, 'init', '-q')
+      writeEntry(sub, exceptionsPath, content)
+      for (const [p, c] of baseChanges) writeEntry(sub, p, c)
+      runGit(sub, env, 'add', '--all')
+      runGit(sub, env, 'commit', '-qm', 'base with exception')
+      const b = runGit(sub, env, 'rev-parse', 'HEAD')
+      for (const [p, c] of prChanges) writeEntry(sub, p, c)
+      runGit(sub, env, 'add', '--all')
+      runGit(sub, env, 'commit', '-qm', 'pr')
+      const h = runGit(sub, env, 'rev-parse', 'HEAD')
+      runGit(sub, env, 'checkout', '-q', '--detach', b)
+      runGit(sub, env, 'merge', '--no-ff', '--no-edit', h)
+      const c = runGit(sub, env, 'rev-parse', 'HEAD')
+      const ev = join(sub, '.git/ev.json')
+      writeFileSync(ev, JSON.stringify({ pull_request: { base: { sha: b }, head: { sha: h } } }))
+      const resolved = withEnv(
+        {
+          GITHUB_ACTIONS: 'true',
+          GITHUB_EVENT_NAME: 'pull_request',
+          GITHUB_EVENT_PATH: ev,
+          GITHUB_SHA: c,
+        },
+        () => resolveToolingScope(sub, 'product', fixtureTasks),
+      )
+      assert.equal(resolved.scope, expected, label)
+    } finally {
+      rmSync(sub, { recursive: true, force: true })
+    }
+  }
+
+  const carriedBiome = makeExceptionEntry('biome.json')
+  const validBiomeDoc = `${JSON.stringify({ version: 1, exceptions: [carriedBiome] })}\n`
+  const trailingCommaDoc = `{"version":1,"exceptions":[${JSON.stringify(carriedBiome)},]}\n`
+  const duplicateBiomeDoc = `${JSON.stringify({
+    version: 1,
+    exceptions: [carriedBiome, carriedBiome],
+  })}\n`
+
+  const sampleChange: [string, string] = [p(fixtureApp, 'src', 'd.ts'), 'export const d = 1\n']
+  check(
+    validBiomeDoc,
+    [sampleChange],
+    'product-compat',
+    'carried unchanged biome.json exception on Product code PR stays product-compat',
+  )
+  check(
+    validBiomeDoc,
+    [['biome.json', '{"linter":{"enabled":true}}\n']],
+    'full',
+    'editing biome.json always retains full even with carried exception',
+  )
+  check(
+    trailingCommaDoc,
+    [sampleChange],
+    'full',
+    'trailing comma in zero-edit-exceptions.json fails strict JSON check to full',
+  )
+  check(duplicateBiomeDoc, [sampleChange], 'full', 'duplicate exception path forces full')
+  check(
+    `${JSON.stringify({
+      version: 1,
+      exceptions: [makeExceptionEntry('scripts/kit/root-gate.ts')],
+    })}\n`,
+    [sampleChange],
+    'full',
+    'carried scripts/kit exception forces full',
+  )
+  check('{not valid json', [sampleChange], 'full', 'corrupt exceptions file forces full')
+}
+
+function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessEnv) {
+  const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-wt-'))
+  try {
+    cpSync(dir, sub, { recursive: true })
+    rmSync(join(sub, '.git'), { recursive: true, force: true })
+    runGit(sub, env, 'init', '-q')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'base clean')
+    const base = runGit(sub, env, 'rev-parse', 'HEAD')
+
+    // Case A: clean committed PR + dirty working tree (out-of-scope exceptions + corrupt zones)
+    writeEntry(sub, p(fixtureApp, 'src', 'wt-a.ts'), 'export const wtA = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'pr clean product edit')
+    const headA = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'checkout', '-q', '--detach', base)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headA)
+    const checkoutA = runGit(sub, env, 'rev-parse', 'HEAD')
+    const evA = join(sub, '.git/ev-a.json')
+    writeFileSync(
+      evA,
+      JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: headA } } }),
+    )
+    writeEntry(
+      sub,
+      exceptionsPath,
+      `${JSON.stringify({
+        version: 1,
+        exceptions: [makeExceptionEntry('scripts/kit/root-gate.ts')],
+      })}\n`,
+    )
+    writeEntry(sub, 'config/kit/zero-edit-zones.json', '{corrupt working tree')
+    const resolvedA = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: evA,
+        GITHUB_SHA: checkoutA,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(
+      resolvedA.scope,
+      'product-compat',
+      'dirty working tree must not override clean committed pr.checkout policy',
+    )
+
+    // Case B: committed out-of-scope exception deleted from working tree still forces full
+    runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
+    rmSync(join(sub, exceptionsPath), { force: true })
+    writeEntry(
+      sub,
+      exceptionsPath,
+      `${JSON.stringify({
+        version: 1,
+        exceptions: [makeExceptionEntry('scripts/kit/root-gate.ts')],
+      })}\n`,
+    )
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'base with out-of-scope committed exception')
+    const baseB = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, p(fixtureApp, 'src', 'wt-b.ts'), 'export const wtB = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'pr under committed out-of-scope exception')
+    const headB = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'checkout', '-q', '--detach', baseB)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headB)
+    const checkoutB = runGit(sub, env, 'rev-parse', 'HEAD')
+    const evB = join(sub, '.git/ev-b.json')
+    writeFileSync(
+      evB,
+      JSON.stringify({ pull_request: { base: { sha: baseB }, head: { sha: headB } } }),
+    )
+    rmSync(join(sub, exceptionsPath), { force: true })
+    const resolvedB = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: evB,
+        GITHUB_SHA: checkoutB,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(
+      resolvedB.scope,
+      'full',
+      'deleting committed out-of-scope exception from working tree must still force full',
+    )
+
+    // Case C: committed directory at exceptionsPath holding valid child JSON must force full
+    runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
+    rmSync(join(sub, exceptionsPath), { recursive: true, force: true })
+    writeEntry(sub, `${exceptionsPath}/valid.json`, '{"version":1,"exceptions":[]}\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'base with directory at exceptions path')
+    const baseC = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, p(fixtureApp, 'src', 'wt-c.ts'), 'export const wtC = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'pr under directory exceptions path')
+    const headC = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'checkout', '-q', '--detach', baseC)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headC)
+    const checkoutC = runGit(sub, env, 'rev-parse', 'HEAD')
+    const evC = join(sub, '.git/ev-c.json')
+    writeFileSync(
+      evC,
+      JSON.stringify({ pull_request: { base: { sha: baseC }, head: { sha: headC } } }),
+    )
+    const resolvedC = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: evC,
+        GITHUB_SHA: checkoutC,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(
+      resolvedC.scope,
+      'full',
+      'committed directory at exceptionsPath holding a valid child blob must force full',
+    )
+
+    // Case D: committed invalid UTF-8 byte inside quoted metadata of exceptionsPath must force full
+    runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
+    rmSync(join(sub, exceptionsPath), { recursive: true, force: true })
+    mkdirSync(dirname(join(sub, exceptionsPath)), { recursive: true })
+    writeFileSync(
+      join(sub, exceptionsPath),
+      Buffer.concat([
+        Buffer.from('{"version":1,"exceptions":[{"path":"biome.json","reason":"bad '),
+        Buffer.from([0xff]),
+        Buffer.from(
+          '","owner":"@team","expires":"2027-06-01","ticket":"example/product#1","alternatives_considered":["a"],"why_not_alternative":"b"}]}\n',
+        ),
+      ]),
+    )
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'base with invalid UTF-8 exceptions blob')
+    const baseD = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, p(fixtureApp, 'src', 'wt-d.ts'), 'export const wtD = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'pr under invalid UTF-8 exceptions blob')
+    const headD = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'checkout', '-q', '--detach', baseD)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headD)
+    const checkoutD = runGit(sub, env, 'rev-parse', 'HEAD')
+    const evD = join(sub, '.git/ev-d.json')
+    writeFileSync(
+      evD,
+      JSON.stringify({ pull_request: { base: { sha: baseD }, head: { sha: headD } } }),
+    )
+    const resolvedD = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: evD,
+        GITHUB_SHA: checkoutD,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(
+      resolvedD.scope,
+      'full',
+      'invalid UTF-8 byte in committed exceptions blob must force full',
+    )
+
+    // Case E: unchanged App package.json containing invalid UTF-8 cannot authorize product-compat
+    runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
+    rmSync(join(sub, exceptionsPath), { recursive: true, force: true })
+    writeFileSync(
+      join(sub, fixtureAppManifest),
+      Buffer.concat([
+        Buffer.from('{"name":"@product/scope-fixture-web","note":"'),
+        Buffer.from([0xff]),
+        Buffer.from('"}\n'),
+      ]),
+    )
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'base with invalid UTF-8 app manifest')
+    const baseE = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, p(fixtureApp, 'src', 'wt-e.ts'), 'export const wtE = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'pr edits app source under invalid UTF-8 manifest')
+    const headE = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'checkout', '-q', '--detach', baseE)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headE)
+    const checkoutE = runGit(sub, env, 'rev-parse', 'HEAD')
+    const evE = join(sub, '.git/ev-e.json')
+    writeFileSync(
+      evE,
+      JSON.stringify({ pull_request: { base: { sha: baseE }, head: { sha: headE } } }),
+    )
+    const resolvedE = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: evE,
+        GITHUB_SHA: checkoutE,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(
+      resolvedE.scope,
+      'full',
+      'unchanged invalid UTF-8 App manifest must not qualify as Product App ownership',
+    )
+  } finally {
+    rmSync(sub, { recursive: true, force: true })
+  }
+}
+
+function testIgnoredGitlinkFallback(dir: string, env: NodeJS.ProcessEnv) {
+  const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-gitlink-'))
+  const subPath = p('vendor', 'sub')
+  try {
+    cpSync(dir, sub, { recursive: true })
+    rmSync(join(sub, '.git'), { recursive: true, force: true })
+    runGit(sub, env, 'init', '-q')
+    writeEntry(
+      sub,
+      '.gitmodules',
+      `[submodule "${subPath}"]\n\tpath = ${subPath}\n\turl = https://example.com/sub.git\n\tignore = all\n`,
+    )
+    mkdirSync(join(sub, subPath), { recursive: true })
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'initial')
+    const commit1 = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, p(fixtureApp, 'src', 'sub-seed.ts'), 'export const s = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'second')
+    const commit2 = runGit(sub, env, 'rev-parse', 'HEAD')
+
+    runGit(sub, env, 'update-index', '--add', '--cacheinfo', `160000,${commit1},${subPath}`)
+    runGit(sub, env, 'commit', '-qm', 'base with ignored gitlink')
+    const base = runGit(sub, env, 'rev-parse', 'HEAD')
+
+    runGit(sub, env, 'update-index', '--cacheinfo', `160000,${commit2},${subPath}`)
+    const gPath = p(fixtureApp, 'src', 'g.ts')
+    writeEntry(sub, gPath, 'export const g = 1\n')
+    runGit(sub, env, 'add', gPath)
+    runGit(sub, env, 'commit', '-qm', 'pr updates ignored non-product gitlink and product file')
+    const head = runGit(sub, env, 'rev-parse', 'HEAD')
+
+    runGit(sub, env, 'checkout', '-q', '--detach', base)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', head)
+    const checkout = runGit(sub, env, 'rev-parse', 'HEAD')
+    const ev = join(sub, '.git/ev.json')
+    writeFileSync(
+      ev,
+      JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
+    )
+
+    const resolved = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: ev,
+        GITHUB_SHA: checkout,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(resolved.scope, 'full', 'ignored non-Product gitlink update must select full')
+    assert.ok(resolved.reason.includes(subPath))
+  } finally {
+    rmSync(sub, { recursive: true, force: true })
+  }
+}
+
+function testOversizedBasePinFallback(dir: string, env: NodeJS.ProcessEnv) {
+  const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-oversized-'))
+  try {
+    cpSync(dir, sub, { recursive: true })
+    rmSync(join(sub, '.git'), { recursive: true, force: true })
+    runGit(sub, env, 'init', '-q')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'seed tree')
+    const seed = runGit(sub, env, 'rev-parse', 'HEAD')
+    const inheritedSha: string = JSON.parse(readFileSync(join(sub, marker), 'utf8')).upstreamCommit
+    const hugeRes = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: sub,
+      env,
+      input: Buffer.concat([
+        Buffer.from(`{"upstreamCommit":"${inheritedSha}","pad":"`),
+        Buffer.alloc(65 * 1024 * 1024, 0x61),
+        Buffer.from('"}\n'),
+      ]),
+      encoding: 'utf8',
+    })
+    assert.equal(hugeRes.status, 0, hugeRes.stderr)
+    const idxEnv = { ...env, GIT_INDEX_FILE: join(sub, '.git/oversized-index') }
+    runGit(sub, idxEnv, 'read-tree', `${seed}^{tree}`)
+    runGit(sub, idxEnv, 'update-index', '--cacheinfo', `100644,${hugeRes.stdout.trim()},${marker}`)
+    const oversizedBase = runGit(
+      sub,
+      env,
+      'commit-tree',
+      runGit(sub, idxEnv, 'write-tree'),
+      '-m',
+      'oversized >64 MiB base pin',
+    )
+    // Keep the exact same 65 MiB marker unchanged and edit only one Product App source file
+    // so only the >64 MiB blob cap fallback (not marker path diff or pin change) triggers full.
+    const srcBlob = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: sub,
+      env,
+      input: 'export const oversizedCheck = 1\n',
+      encoding: 'utf8',
+    })
+    assert.equal(srcBlob.status, 0, srcBlob.stderr)
+    runGit(
+      sub,
+      idxEnv,
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `100644,${srcBlob.stdout.trim()},${p(fixtureApp, 'src', 'oversized.ts')}`,
+    )
+    const headTree = runGit(sub, idxEnv, 'write-tree')
+    const prHead = runGit(
+      sub,
+      env,
+      'commit-tree',
+      headTree,
+      '-p',
+      oversizedBase,
+      '-m',
+      'product source edit under unchanged 65 MiB marker',
+    )
+    const mergeCheckout = runGit(
+      sub,
+      env,
+      'commit-tree',
+      headTree,
+      '-p',
+      oversizedBase,
+      '-p',
+      prHead,
+      '-m',
+      'merge product source edit',
+    )
+    runGit(sub, env, 'update-ref', '--no-deref', 'HEAD', mergeCheckout)
+    const ev = join(sub, '.git/ev-oversized.json')
+    writeFileSync(
+      ev,
+      JSON.stringify({
+        pull_request: { base: { sha: oversizedBase }, head: { sha: prHead } },
+      }),
+    )
+    const resolved = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: ev,
+        GITHUB_SHA: mergeCheckout,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(
+      resolved.scope,
+      'full',
+      'unchanged >64 MiB inheritance pin must fall back to full without aborting',
+    )
+    assert.equal(
+      resolved.reason,
+      'Kit upgrade or symlink',
+      'fallback must come from keepsFullSelection (>64 MiB pin cap), not path diff or catch',
+    )
+  } finally {
+    rmSync(sub, { recursive: true, force: true })
+  }
+}
+
+function testNoSelectToolingFixtureLeak(dir: string, env: NodeJS.ProcessEnv) {
+  const samplePaths = [
+    p('scripts', 'product', 'helper.ts'),
+    p('docs', 'product', 'guide.md'),
+    p('.github', 'workflows', 'product-deploy.yml'),
+  ]
+  const selfText = readFileSync(join(repoRoot, selfRel), 'utf8')
+  for (const sample of [...samplePaths, fixtureApp]) {
+    assert.equal(
+      selfText.includes(sample),
+      false,
+      `${selfRel} must not contain literal Product path ${sample} (triggers select-tooling.ts testReferences)`,
+    )
+  }
+
+  const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-selector-'))
+  try {
+    cpSync(dir, sub, { recursive: true })
+    rmSync(join(sub, '.git'), { recursive: true, force: true })
+    copyFileSync(
+      join(import.meta.dirname, 'select-tooling.ts'),
+      join(sub, 'scripts/kit', 'select-tooling.ts'),
+    )
+    copyFileSync(
+      join(import.meta.dirname, 'root-gate-tooling-scope.test.ts'),
+      join(sub, 'scripts/kit', 'root-gate-tooling-scope.test.ts'),
+    )
+    runGit(sub, env, 'init', '-q')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'base')
+    const base = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, samplePaths[0], 'export const helper = 1\n')
+    writeEntry(sub, samplePaths[1], '# Guide\n')
+    writeEntry(sub, samplePaths[2], 'name: Product\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'product-only files')
+    const head = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'checkout', '-q', '--detach', base)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', head)
+    const checkout = runGit(sub, env, 'rev-parse', 'HEAD')
+    const ev = join(sub, '.git/ev-select.json')
+    writeFileSync(
+      ev,
+      JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
+    )
+    const selected = spawnSync(
+      process.execPath,
+      [join(sub, 'scripts/kit', 'select-tooling.ts'), '--base', base, '--head', checkout],
+      {
+        cwd: sub,
+        env: {
+          ...env,
+          GITHUB_EVENT_NAME: 'pull_request',
+          GITHUB_EVENT_PATH: ev,
+          GITHUB_SHA: checkout,
+        },
+        encoding: 'utf8',
+      },
+    )
+    assert.equal(
+      selected.status,
+      3,
+      `select-tooling.ts must skip Product-only PR (got status ${selected.status}): ${selected.stderr}`,
+    )
+  } finally {
+    rmSync(sub, { recursive: true, force: true })
+  }
+}
+
+function testAdvancedBaseDeletionFallback(fixture: ReturnType<typeof buildFixture>) {
+  const { dir, base, eventFile, env, git, put, runGate } = fixture
+  git('checkout', '-q', '--detach', base)
+  put(exceptionsPath, '{"version":1,"exceptions":[]}\n')
+  git('add', '--all')
+  git('commit', '-qm', 'main adds zero-edit-exceptions')
+  const baseParent = git('rev-parse', 'HEAD')
+
+  git('checkout', '-q', '--detach', base)
+  put(p(fixtureApp, 'src', 'adv.ts'), 'export const adv = 1\n')
+  git('add', '--all')
+  git('commit', '-qm', 'pr edits product app only')
+  const head = git('rev-parse', 'HEAD')
+
+  git('checkout', '-q', '--detach', baseParent)
+  git('merge', '--no-ff', '--no-commit', head)
+  rmSync(join(dir, exceptionsPath))
+  git('add', '--all')
+  git('commit', '-qm', 'merge dropping exceptions file')
+  const checkout = git('rev-parse', 'HEAD')
+  writeFileSync(
+    eventFile,
+    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
+  )
+  assertPlanScope(
+    runGate,
+    {
+      ...env,
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_EVENT_PATH: eventFile,
+      GITHUB_SHA: checkout,
+    },
+    'full',
+    'advanced-base merge removing zero-edit-exceptions.json must select full',
+  )
+}
+
+function testToolingScopeCases() {
+  assert.throws(() => toolingShardCount('kit', 'product-compat'), /Kit mode only supports full/)
+  const fixture = buildFixture()
+  const { dir, env, makePr, runGate } = fixture
+  try {
+    const compatEnv = makePr([
+      [p(fixtureApp, 'src', 'a.ts'), 'export const a = 1\n'],
+      [p('docs', 'product', 'guide.md'), '# Guide\n'],
+      [p('scripts', 'product', 'helper.ts'), 'export const ok = true\n'],
+      [p('.github', 'workflows', 'product-deploy.yml'), 'name: Product\n'],
+    ])
+    assertPlanScope(runGate, compatEnv, 'product-compat', 'eligible product-owned non-manifest PR')
+
+    const receipts = join(dir, '.git/compat-receipts')
+    mkdirSync(receipts)
+    for (const index of [1, 2]) {
+      const shardDir = join(receipts, `tooling-777-1-${index}`)
+      mkdirSync(shardDir)
+      const shard = runGate(
+        compatEnv,
+        '--ci-tooling-shard',
+        `${index}/2`,
+        '--receipt',
+        join(shardDir, `tooling-${index}.json`),
+      )
+      assert.equal(shard.status, 0, `compat shard ${index}: ${shard.stderr}`)
+    }
+    const joined = runGate(
+      compatEnv,
+      '--ci-tooling-join',
+      receipts,
+      '--producers-result',
+      'success',
+    )
+    assert.equal(joined.status, 0, `compat join: ${joined.stderr}`)
+    assert.match(joined.stdout, /product-compat/)
+
+    // Anti-downgrade refusal on the exact same checkout SHA and receipt identity
+    testSameCheckoutDowngradeRefusal(dir, runGate, compatEnv, receipts)
+
+    assertPlanScope(
+      runGate,
+      makePr(
+        [[p(fixtureApp, 'src', 'a.ts'), 'export const a = 2\n']],
+        [[p(fixtureApp, 'src', 'other.ts'), 'export const other = 1\n']],
+      ),
+      'product-compat',
+      'baseAdvanced eligible product change',
+    )
+
+    const fullInputs: [string, string, string][] = [
+      ['bun.lock', `${lock}\n`, 'bun.lock'],
+      ['.github/dependabot.yml', 'version: 2\n', 'dependabot config'],
+      [p('config', 'product', 'coverage-order.txt'), `${fixtureApp}\n`, 'coverage-order'],
+      [
+        p('config', 'product', 'coverage-partitions.txt'),
+        `${fixtureApp} 2\n`,
+        'coverage-partitions',
+      ],
+      [p('config', 'product', 'coverage-file-weights.json'), '{}\n', 'coverage-file-weights'],
+      [
+        p('config', 'product', 'lock-policy.json'),
+        '{"sources":[],"scopes":{},"trustedDependencies":[]}\n',
+        'lock-policy',
+      ],
+      [
+        fixtureAppManifest,
+        '{"name":"@product/scope-fixture-web","scripts":{"typecheck":"tsc"}}\n',
+        'product app manifest',
+      ],
+      [p(fixtureApp, '.gitattributes'), '*.json eol=crlf\n', 'app-local .gitattributes'],
+      ['biome.json', '{"linter":{"enabled":true}}\n', 'unauthorized biome.json edit'],
+    ]
+    for (const [path, content, label] of fullInputs)
+      assertPlanScope(runGate, makePr([[path, content]]), 'full', `${label} stays full`)
+
+    assertPlanScope(
+      runGate,
+      makePr(
+        [[p(fixtureApp, 'src', 'c.ts'), 'export const c = 1\n']],
+        [[marker, pin('b'.repeat(40))]],
+      ),
+      'full',
+      'baseAdvanced Kit upgrade',
+    )
+    testAdvancedBaseDeletionFallback(fixture)
+    assertPlanScope(runGate, makePr([[marker, pin('c'.repeat(40))]]), 'full', 'direct Kit upgrade')
+    assertPlanScope(
+      runGate,
+      makePr([[OMISSION_FILE, '{"version":1,"apps":["example-api"]}\n']], undefined, [
+        'apps/example-api',
+      ]),
+      'full',
+      'omission file',
+    )
+    assertPlanScope(
+      runGate,
+      makePr([[p(fixtureApp, 'link'), { link: 'package.json' }]]),
+      'full',
+      'symlink in PR',
+    )
+    assertPlanScope(
+      runGate,
+      makePr([['scripts/kit/touched.ts', '// x\n']]),
+      'full',
+      'Kit script touched',
+    )
+    assertPlanScope(runGate, makePr([]), 'full', 'empty PR diff')
+    assertPlanScope(
+      runGate,
+      { ...env, GITHUB_EVENT_NAME: 'push', GITHUB_SHA: runGit(dir, env, 'rev-parse', 'HEAD') },
+      'full',
+      'Product push (outer-proof shape)',
+    )
+    assertPlanScope(runGate, { ...env, GITHUB_ACTIONS: '' }, 'full', 'outside hosted CI')
+
+    testUnverifiableContextFallbacks(fixture, compatEnv)
+    testPreExistingExceptions(dir, env)
+    testCommittedPolicyIgnoresWorkingTree(dir, env)
+    testIgnoredGitlinkFallback(dir, env)
+    testOversizedBasePinFallback(dir, env)
+    testNoSelectToolingFixtureLeak(dir, env)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function isExistingFile(path: string): boolean {
+  return existsSync(path) && statSync(path).isFile()
+}
+
+function resolveLocalKitImport(abs: string, spec: string): string | undefined {
+  const base = resolve(dirname(abs), spec)
+  const candidates = [
+    base,
+    `${base}.ts`,
+    `${base}.mts`,
+    `${base}.mjs`,
+    `${base}.js`,
+    `${base}.sh`,
+    join(base, 'index.ts'),
+  ]
+  const hit = candidates.find(isExistingFile)
+  if (!hit) return undefined
+  const next = relative(repoRoot, hit)
+  return next.startsWith('scripts/kit/') ? next : undefined
+}
+
+const selfRel = 'scripts/kit/root-gate-tooling-scope.test.ts'
+
+function collectReferencedKitPaths(rel: string, abs: string, text: string): string[] {
+  const refs: string[] = []
+  for (const [, spec] of text.matchAll(
+    /(?:(?:from|import)\s+|(?:import|require)\s*\()\s*['"](\.[^'"]+)['"]/g,
+  )) {
+    const next = resolveLocalKitImport(abs, spec)
+    if (next) refs.push(next)
+  }
+  if (rel === selfRel) return refs
+  for (const [scriptRef] of text.matchAll(/scripts\/kit\/[A-Za-z0-9_./-]+\.(?:ts|mts|mjs|js|sh)/g))
+    refs.push(scriptRef)
+  for (const [, shName] of text.matchAll(/['"]([A-Za-z0-9._-]+\.sh)['"]/g)) {
+    for (const baseDir of [dirname(abs), join(repoRoot, 'scripts/kit')]) {
+      const cand = join(baseDir, shName)
+      if (isExistingFile(cand)) refs.push(relative(repoRoot, cand))
+    }
+  }
+  return refs
+}
+
+function collectTransitiveKitFiles(entryRel: string): string[] {
+  const seen = new Set<string>()
+  const stack = [entryRel]
+  while (stack.length) {
+    const rel = stack.pop()!
+    const abs = join(repoRoot, rel)
+    if (seen.has(rel) || !isExistingFile(abs)) continue
+    seen.add(rel)
+    const text = readFileSync(abs, 'utf8')
+    for (const next of collectReferencedKitPaths(rel, abs, text)) stack.push(next)
+  }
+  return [...seen]
+}
+
+function taskKitFiles(scripts: Record<string, string>, task: string): string[] {
+  const entries = [...(scripts[task] ?? '').matchAll(/scripts\/kit\/[A-Za-z0-9_./-]+\.ts/g)]
+    .map(([m]) => m)
+    .filter((rel) => !rel.includes('hermetic-git-preload'))
+  return [...new Set(entries.flatMap(collectTransitiveKitFiles))]
+}
+
+// Audited files reachable from omitted validate:tooling tasks that invoke `git ls-files` or
+// `Bun.Glob` exclusively on synthetic tmp fixtures, Kit-owned paths (`packages/`, `scripts/kit/`),
+// or manifest/config inputs already excluded from `product-compat` diffs. Any new file added to an
+// omitted task's transitive graph using `ls-files` or `Bun.Glob` fails this audit immediately.
+const accountedOmittedEnumFiles = new Set([
+  'scripts/kit/check-banned-strings.ts',
+  'scripts/kit/check-tsconfig-orphans.ts',
+  'scripts/kit/check-zero-edit-zones.ts',
+  'scripts/kit/check_file_length.ts',
+  'scripts/kit/ci-join-no-node.test.ts',
+  'scripts/kit/configure-product-dependabot.ts',
+  'scripts/kit/dogfood-zero-edit.ts',
+  'scripts/kit/lib/checkout-ls-files.ts',
+  'scripts/kit/lib/deploy-gate-check.ts',
+  'scripts/kit/lib/gate-launch.ts',
+  'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/kit-upgrade-omissions.ts',
+  'scripts/kit/lib/omission-fixture.ts',
+  'scripts/kit/lib/product-dependabot.ts',
+  'scripts/kit/lib/tsconfig-records-selftest.ts',
+  'scripts/kit/product-root-gate.test.ts',
+  'scripts/kit/root-gate-env.test.ts',
+  'scripts/kit/root-gate-local-selection.ts',
+  'scripts/kit/root-gate.test.ts',
+  'scripts/kit/root-gate.ts',
+  'scripts/kit/select-tooling.test.ts',
+  'scripts/kit/select-tooling.ts',
+  'scripts/kit/test-coverage-order.ts',
+  'scripts/kit/test-kit-upgrade.ts',
+  'scripts/kit/test-product-dependabot.ts',
+  'scripts/kit/test-tsconfig-orphans.ts',
+])
+
+// Audited files reachable from omitted validate:tooling tasks that call `readdirSync(`.
+// Every listed file scans only tmp fixtures, Kit-owned paths, or excluded `apps/*/package.json`
+// manifests (`test-coverage.ts:68`, `root-gate-enrollment.ts`, `root-gate-recipe.ts`, `kit-apps.ts`).
+// Any newly introduced `readdirSync(` helper (such as a live `apps/` walker) fails this audit.
+const accountedOmittedReaddirFiles = new Set([
+  'scripts/kit/check-adr-frontmatter.ts',
+  'scripts/kit/check-bar-ssot.ts',
+  'scripts/kit/check-debt.ts',
+  'scripts/kit/check-migrations-contract.ts',
+  'scripts/kit/check-typescript-major.ts',
+  'scripts/kit/check_lib.ts',
+  'scripts/kit/create-product-templates.ts',
+  'scripts/kit/extract-compose-proof.ts',
+  'scripts/kit/extract-dry-run.ts',
+  'scripts/kit/extract-residency.ts',
+  'scripts/kit/kit-schema-sync.ts',
+  'scripts/kit/lib/create-product-preflight-snapshot.ts',
+  'scripts/kit/lib/fixture-modules.ts',
+  'scripts/kit/lib/gate-launch.ts',
+  'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/kit-schema-self-test.ts',
+  'scripts/kit/lib/outer-proof-receipts.ts',
+  'scripts/kit/lib/root-gate-receipt.ts',
+  'scripts/kit/lib/tsconfig-compiler-records.ts',
+  'scripts/kit/lib/wrangler-d1.ts',
+  'scripts/kit/lock-provenance/policy.ts',
+  'scripts/kit/product-root-gate.test.ts',
+  'scripts/kit/root-gate-ci-context.test.ts',
+  'scripts/kit/root-gate-coverage-measure.ts',
+  'scripts/kit/root-gate-enrollment.ts',
+  'scripts/kit/root-gate-env.test.ts',
+  'scripts/kit/root-gate-parts.ts',
+  'scripts/kit/root-gate-recipe.ts',
+  'scripts/kit/root-gate-tooling.ts',
+  'scripts/kit/root-gate.test.ts',
+  'scripts/kit/root-gate.ts',
+  'scripts/kit/select-tooling.test.ts',
+  'scripts/kit/select-tooling.ts',
+  'scripts/kit/skin/skin-state.ts',
+  'scripts/kit/skin/skin-sync-edges.test.ts',
+  'scripts/kit/skin/skin-sync-guards.test.ts',
+  'scripts/kit/skin/skin-tree.ts',
+  'scripts/kit/test-check-bar-ssot.ts',
+  'scripts/kit/test-coverage.ts',
+  'scripts/kit/test-create-product-templates.ts',
+  'scripts/kit/test-dogfood-zero-edit.ts',
+  'scripts/kit/test-hermetic-git.ts',
+  'scripts/kit/test-kit-schema-sync.ts',
+  'scripts/kit/test-kit-upgrade.ts',
+  'scripts/kit/test-pin-staging.ts',
+  'scripts/kit/test-promote-deploy.ts',
+  'scripts/kit/test-self-test-runner.ts',
+  'scripts/kit/test-trufflehog-pin.ts',
+  'scripts/kit/test-worktree-hooks.ts',
+  'scripts/kit/worktree-setup.ts',
+])
+
+// Audited files reachable from omitted validate:tooling tasks that match `cwd: root|ROOT|repo...`
+// or `preflight(root)`. Every listed test passes an explicit `*_ROOT` fixture override, clones
+// `upstreamCommit` (not Product HEAD), uses a temp `root`/`repo` parameter, runs against stubs,
+// or checks solely Kit-owned files (`check-bar-ssot.ts`). Any new omitted test invoking a live
+// checkout subprocess (such as `preflight(root)`) fails this audit immediately.
+const accountedOmittedRootCwdFiles = new Set([
+  'scripts/kit/check-bar-ssot.ts',
+  'scripts/kit/check-debt.ts',
+  'scripts/kit/check-lock-ranges.ts',
+  'scripts/kit/check-tsconfig-orphans.ts',
+  'scripts/kit/check-zero-edit-zones.ts',
+  'scripts/kit/configure-product-dependabot.ts',
+  'scripts/kit/inheritance-preflight.ts',
+  'scripts/kit/lib/checkout-integrity.ts',
+  'scripts/kit/lib/checkout-ls-files.ts',
+  'scripts/kit/lib/deploy-verify-config-test.ts',
+  'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/materialize-tree.ts',
+  'scripts/kit/lib/product-dependabot.ts',
+  'scripts/kit/lib/wrangler-d1.ts',
+  'scripts/kit/merge-gate-wire.test-support.ts',
+  'scripts/kit/promote-deploy.ts',
+  'scripts/kit/resolve-tree-identity.ts',
+  'scripts/kit/root-gate-ci-context.test.ts',
+  'scripts/kit/root-gate-ci-context.ts',
+  'scripts/kit/root-gate-coverage-weights-cli.ts',
+  'scripts/kit/root-gate-local-manifests.ts',
+  'scripts/kit/root-gate-local-selection.test.ts',
+  'scripts/kit/root-gate-local-selection.ts',
+  'scripts/kit/root-gate-local-tree.ts',
+  'scripts/kit/root-gate-parts.ts',
+  'scripts/kit/root-gate-tasks.ts',
+  'scripts/kit/root-gate.ts',
+  'scripts/kit/run-kit-app-task.ts',
+  'scripts/kit/select-tooling.test.ts',
+  'scripts/kit/select-tooling.ts',
+  'scripts/kit/test-check-bar-ssot.ts',
+  'scripts/kit/test-create-product-templates.ts',
+  'scripts/kit/test-deps-guard.ts',
+  'scripts/kit/test-e2e-ci.ts',
+  'scripts/kit/test-extract-dry-run.ts',
+  'scripts/kit/test-merge-gate.ts',
+  'scripts/kit/test-product-dependabot.ts',
+  'scripts/kit/test-self-test-runner.ts',
+  'scripts/kit/test-trufflehog-pin.ts',
+  'scripts/kit/test-wrangler-migrations-dir.ts',
+])
+
+function assertOmittedTaskIndependent(
+  scripts: Record<string, string>,
+  task: string,
+  compatCfgRe: RegExp,
+) {
+  for (const rel of taskKitFiles(scripts, task)) {
+    if (rel === selfRel) continue
+    const text = readFileSync(join(repoRoot, rel), 'utf8')
+    assert.doesNotMatch(
+      text,
+      compatCfgRe,
+      `${task} (${rel}) reads live compat root config outside productCompatToolingTasks`,
+    )
+    if (rel !== 'scripts/kit/lib/gate-launch.ts') {
+      assert.doesNotMatch(
+        text,
+        /\b(?:assertLaunch|assertYamlDependency)\(/,
+        `${task} (${rel}) runs live-checkout launch probe via gate-launch — add to productCompatToolingTasks`,
+      )
+    }
+    if (!accountedOmittedEnumFiles.has(rel)) {
+      assert.doesNotMatch(
+        text,
+        /\bls-files\b|\bBun\.Glob\b/,
+        `${task} (${rel}) invokes ls-files/Bun.Glob outside audited omitted files — add to productCompatToolingTasks or audit inputs`,
+      )
+    }
+    if (!accountedOmittedReaddirFiles.has(rel)) {
+      assert.doesNotMatch(
+        text,
+        /\breaddirSync\(/,
+        `${task} (${rel}) calls readdirSync outside audited omitted files — add to productCompatToolingTasks or audit inputs`,
+      )
+    }
+    if (!accountedOmittedRootCwdFiles.has(rel)) {
+      assert.doesNotMatch(
+        text,
+        /\bcwd:\s*(?:root|kitRoot|ROOT|repo|repoRoot|process\.cwd\(\))|\bpreflight\(\s*(?:root|kitRoot|ROOT)\s*[,)]/,
+        `${task} (${rel}) runs live-root subprocess outside audited omitted files — add to productCompatToolingTasks or audit inputs`,
+      )
+    }
+  }
+}
+
+function testCompatStaticIndependence() {
+  const scopeSource = readFileSync(join(repoRoot, 'scripts/kit/root-gate-tooling-scope.ts'), 'utf8')
+  assert.doesNotMatch(
+    scopeSource,
+    /['"]node:fs['"]/,
+    'root-gate-tooling-scope.ts must read policy strictly from committed Git blobs, never node:fs',
+  )
+
+  const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>
+  }
+  const full = recipeTasks(pkg.scripts['validate:tooling'])
+  const compatSet = new Set(productCompatToolingTasks)
+  assert.equal(
+    compatSet.size,
+    productCompatToolingTasks.length,
+    'duplicate productCompatToolingTasks',
+  )
+  for (const task of productCompatToolingTasks)
+    assert.ok(full.includes(task), `productCompatToolingTasks names missing task: ${task}`)
+  for (const task of full.filter((t) => t.startsWith('test:root-gate-better-auth:')))
+    assert.ok(compatSet.has(task), `ADR-0027 requires ${task} in productCompatToolingTasks`)
+  for (const required of [
+    'test:gallery',
+    'test:stack-contract',
+    'test:doc-hygiene',
+    'test:bun-version',
+    'test:ci-preflight',
+  ])
+    assert.ok(compatSet.has(required), `${required} must stay in productCompatToolingTasks`)
+  assert.ok(
+    taskKitFiles(pkg.scripts, 'test:promote-deploy').includes('scripts/kit/actionlint-check.sh'),
+    'transitive collector must follow referenced shell helpers',
+  )
+  assert.ok(
+    taskKitFiles(pkg.scripts, 'test:product-root-gate').includes(selfRel),
+    'transitive collector must follow bare side-effect imports (product-root-gate -> tooling-scope.test)',
+  )
+  assert.ok(
+    taskKitFiles(pkg.scripts, 'test:skin-adapter').includes(
+      'scripts/kit/skin/skin-sync-edges.test.ts',
+    ),
+    'transitive collector must follow bare side-effect imports in skin tests',
+  )
+
+  const compatSources = productCompatToolingTasks
+    .flatMap((task) => taskKitFiles(pkg.scripts, task))
+    .map((rel) => readFileSync(join(repoRoot, rel), 'utf8'))
+    .join('\n')
+  for (const cfg of productCompatToolConfigFiles) {
+    assert.ok(
+      compatSources.includes(cfg),
+      `compat root config ${cfg} must be covered by productCompatToolingTasks`,
+    )
+  }
+
+  const rootVar = /(?:kitRoot|ROOT|root|repo|REPO_ROOT|process\.cwd\(\))/
+  const compatCfgRe = new RegExp(
+    `(?:join|resolve)\\([^)]*${rootVar.source}[^)]*['"](?:${productCompatToolConfigFiles.map((f) => f.replace('.', '\\.')).join('|')})['"]`,
+  )
+  for (const task of full.filter((t) => !compatSet.has(t)))
+    assertOmittedTaskIndependent(pkg.scripts, task, compatCfgRe)
+}
+
+testToolingScopeCases()
+testCompatStaticIndependence()
+console.log('root-gate-tooling-scope.test: OK')

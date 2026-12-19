@@ -45,20 +45,32 @@ export function pullRequestCheckout(root: string) {
     throw new Error(mismatch)
   // GitHub can build the exact merge checkout after its event's base advanced.
   // This proves the checkout, but both consumers retain full coverage of that change.
-  return { base, checkout, baseAdvanced }
+  return { base, baseParent, checkout, baseAdvanced }
 }
 
 export function committedPaths(root: string, base: string, head: string): string[] {
-  // With renames disabled, both ownership zones of a cross-zone move are examined.
-  return git(root, 'diff', '--no-renames', '--name-only', '-z', base, head, '--')
+  // With renames disabled and submodule ignore policy overridden, cross-zone moves
+  // and ignored gitlink updates remain visible.
+  return git(
+    root,
+    'diff',
+    '--ignore-submodules=none',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    base,
+    head,
+    '--',
+  )
     .split('\0')
     .filter(Boolean)
 }
 
+const utf8Strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const defaultBlobMaxBytes = 64 * 1024 * 1024
+
 export function hasAppManifestAt(root: string, revision: string, workspace: string): boolean {
-  const manifest = `:(literal)${workspace}/package.json`
-  const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', manifest)
-  return /^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)
+  return typeof readCommittedBlob(root, revision, `${workspace}/package.json`) === 'string'
 }
 
 // ADR-0024 D4 lists the Product-owned paths: Product Apps, the `product` trees under config/,
@@ -80,16 +92,42 @@ export function productOwnedPath(
 
 const marker = 'config/product/inheritance.json'
 
+/**
+ * Reads an exact regular committed file blob at `revision` via Git object lookup (never the
+ * working tree). Returns `undefined` when absent at a readable revision, `null` when lookup fails
+ * (e.g. unavailable revision), the entry is not an exact regular file blob (directory, symlink, or
+ * gitlink), exceeds `maxBytes`, fails to read, or contains invalid UTF-8 bytes, or the strictly
+ * decoded UTF-8 text otherwise.
+ */
+export function readCommittedBlob(
+  root: string,
+  revision: string,
+  path: string,
+  maxBytes = defaultBlobMaxBytes,
+): string | null | undefined {
+  try {
+    const entry = git(root, 'ls-tree', '-z', '--full-tree', revision, '--', `:(literal)${path}`)
+    if (!entry) return undefined
+    const match = /^100(?:644|755) blob ([0-9a-f]{40})\t([\s\S]+)\0$/.exec(entry)
+    if (!match || match[2] !== path) return null
+    const bytes = execFileSync('git', ['cat-file', 'blob', match[1]], {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: maxBytes,
+    })
+    return utf8Strict.decode(bytes)
+  } catch {
+    return null
+  }
+}
+
 // The Kit commit that a tree inherits: undefined without a marker, null for a marker that does
 // not name one full commit SHA. Like preflight, it accepts a padded or uppercase SHA.
 function kitPin(root: string, revision: string): string | null | undefined {
-  const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', `:(literal)${marker}`)
-  if (!entry) return undefined
-  if (!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)) return null
   try {
-    const pin: unknown = JSON.parse(
-      git(root, 'cat-file', 'blob', `${revision}:${marker}`),
-    ).upstreamCommit
+    const blob = readCommittedBlob(root, revision, marker)
+    if (blob === undefined || blob === null) return blob
+    const pin: unknown = JSON.parse(blob).upstreamCommit
     const sha = typeof pin === 'string' ? pin.trim().toLowerCase() : ''
     return isSha(sha) ? sha : null
   } catch {

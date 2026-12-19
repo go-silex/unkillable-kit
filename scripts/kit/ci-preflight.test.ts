@@ -19,7 +19,7 @@ import { gateFlags } from './lib/hook-runtime.ts'
 import { readKitRoster } from './lib/kit-apps'
 import { copyLoader } from './lib/omission-fixture'
 import { outerProofShards, stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
-import { toolingShardCount } from './lib/tooling-shards.ts'
+import { allowedToolingScopes, type ToolingScope, toolingShardCount } from './lib/tooling-shards.ts'
 import { toolingPlan } from './root-gate-tooling.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -567,8 +567,8 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   assert.equal(joinVerdict(event, results), 'failure')
 }
 
-const toolingShards = (role: string) => {
-  const count = role === 'kit' ? 3 : 4
+const toolingShards = (role: string, scope: ToolingScope = 'full') => {
+  const count = role === 'kit' ? 3 : scope === 'product-compat' ? 2 : 4
   return Array.from({ length: count }, (_, offset) => ({
     index: offset + 1,
     count,
@@ -586,12 +586,14 @@ function runPlanStep(
     groups = [],
     parts = [],
     planRole = role,
+    toolingScope = 'full',
   }: {
     event?: 'push' | 'pull_request' | 'workflow_dispatch'
     outerProof?: string
     groups?: { id: string; workspaces: string[] }[]
     parts?: { id: string; workspace: string; count: number; indices: number[] }[]
     planRole?: string
+    toolingScope?: ToolingScope | string
   } = {},
 ) {
   const plan = jobs['coverage-plan'].steps?.find(({ id }) => id === 'plan')
@@ -630,7 +632,13 @@ function runPlanStep(
         FIXTURE_ROLE: role,
         COVERAGE_GROUPS: JSON.stringify(groups),
         COVERAGE_PARTS: JSON.stringify(parts),
-        TOOLING_PLAN: JSON.stringify({ toolingShards: toolingShards(planRole) }),
+        TOOLING_PLAN: JSON.stringify({
+          toolingScope,
+          toolingShards: toolingShards(
+            planRole,
+            toolingScope === 'product-compat' ? 'product-compat' : 'full',
+          ),
+        }),
       },
     })
     const outputs =
@@ -648,8 +656,17 @@ function runPlanStep(
   }
 }
 
-function plannedToolingMatrix(selection: string, role: string, outerProof: string) {
-  const { result, outputs } = runPlanStep(selection, role, { event: 'pull_request', outerProof })
+function plannedToolingMatrix(
+  selection: string,
+  role: string,
+  outerProof: string,
+  toolingScope: ToolingScope = 'full',
+) {
+  const { result, outputs } = runPlanStep(selection, role, {
+    event: 'pull_request',
+    outerProof,
+    toolingScope,
+  })
   const proofOutput = jobs['coverage-plan'].outputs?.['outer-proof']
   assert.ok(proofOutput)
   assert.equal(evaluate(proofOutput, { steps: { plan: { outputs } } }, true), outerProof)
@@ -657,7 +674,7 @@ function plannedToolingMatrix(selection: string, role: string, outerProof: strin
   const expression = jobs.tooling.strategy?.matrix?.shard
   assert.ok(output && expression)
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards(role)))
+  assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards(role, toolingScope)))
   const matrix = evaluate(output, { steps: { plan: { outputs } } }, true)
   const source = expression.match(/^\$\{\{\s*fromJson\(([^)]+)\)\s*\}\}$/i)?.[1]
   assert.ok(source)
@@ -933,8 +950,10 @@ function proofSelectionGuard() {
   assert.ok(matrix && proofAllowlist, 'matrix guard must expose its literal allowlists')
   const tasks = Array.from({ length: 64 }, (_, index) => `fixture:${index}`)
   const expectedPlan = (['kit', 'product'] as const).flatMap((role) =>
-    toolingPlan(tasks, toolingShardCount(role)).map(
-      ({ id, index, count }) => `${role}:${id}:${index}:${count}:`,
+    allowedToolingScopes(role).flatMap((scope) =>
+      toolingPlan(tasks, toolingShardCount(role, scope)).map(
+        ({ id, index, count }) => `${role}:${id}:${index}:${count}:`,
+      ),
     ),
   )
   assert.deepEqual(
@@ -956,9 +975,12 @@ function proofSelectionGuard() {
     ['false', 'kit', 'proof-core', '', '', 'core', 1],
     ['true', 'kit', 'proof-coverage', '', '', 'coverage', 1],
     ['false', 'kit', 'tooling-1', '1', '3', '', 0],
+    ['true', 'product', 'tooling-1', '1', '2', '', 0],
+    ['true', 'product', 'tooling-2', '2', '2', '', 0],
     ['true', 'product', 'tooling-4', '4', '4', '', 0],
     ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 0],
     ['true', 'kit', 'proof-tooling-3-4', '', '', 'tooling-3-4', 1],
+    ['true', 'kit', 'tooling-1', '1', '2', '', 1],
     ['true', 'kit', 'tooling-1', '1', '4', '', 1],
     ['true', 'product', 'tooling-1', '1', '3', '', 1],
   ] as const) {
@@ -1093,6 +1115,20 @@ function outerProofParticipation() {
       0,
     )
   }
+  assert.deepEqual(
+    plannedToolingMatrix('true', 'product', 'false', 'product-compat'),
+    toolingShards('product', 'product-compat'),
+  )
+  assert.notEqual(
+    runPlanStep('true', 'kit', { event: 'pull_request', toolingScope: 'product-compat' }).result
+      .status,
+    0,
+  )
+  assert.notEqual(
+    runPlanStep('true', 'product', { event: 'pull_request', toolingScope: 'unknown' }).result
+      .status,
+    0,
+  )
   assert.notEqual(runPlanStep('true', 'kit', { outerProof: 'TRUE' }).result.status, 0)
   outerProofDiffs()
   assert.notEqual(runPlanStep('true', 'product', { outerProof: 'true' }).result.status, 0)

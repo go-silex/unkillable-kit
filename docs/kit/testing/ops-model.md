@@ -34,8 +34,8 @@ references; declare indirect inputs in the selector.
 Product pre-push runs Tooling for exceptions or Product config, manifest or `bun.lock` changes
 unless a verified PR narrows it under [ADR-0024 D5](../architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023);
 only relevant Product App manifest keys run the lane.
-Plans use three Kit or four Product shards ordered by duration; empty shards fail and each VM
-runs two tasks at once. Product `main` and `staging` skip Tooling; invalid selection blocks `ci`.
+Plans use 3 Kit, 2 Product-compat (eligible PRs), or 4 full Product shards (2 tasks/VM; empty
+shards fail). Product `main`/`staging` skip Tooling; invalid plans fail `ci`.
 Receipts bind recipe, checkout, run, attempt and runner.
 
 Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5).

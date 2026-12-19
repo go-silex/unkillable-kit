@@ -3,7 +3,7 @@ title: 'ADR-0024 — Root is the single quality gate for Product Apps'
 status: accepted
 normative: true
 date: 2026-11-23
-amended: 2026-12-16
+amended: 2026-12-19
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -26,6 +26,11 @@ carry a light Core proof; Kit pushes, Ready pull requests and dispatch retain th
 (go-silex/unkillable-kit#600).
 On 2026-12-16 the operator amended this decision with D7: local Product pre-push coverage
 may narrow within the workstation trust boundary; hosted merge proof remains authoritative.
+On 2026-12-19 the operator amended D5: when `scripts/kit/select-tooling.ts` selects the Tooling
+lane, eligible verified Product pull requests whose diff leaves lock, Dependabot, coverage/lock
+config, App manifests, omissions, exceptions, symlinks, and Kit files unchanged run the
+`product-compat` Tooling list across two shards (zero Tooling shards when the lane is skipped);
+Kit mode and all other selected Tooling triggers retain the full recipe.
 
 ## Context
 
@@ -128,6 +133,47 @@ both sides of the trusted diff can be parsed and the relevant values are unchang
 deletions, renames, parsing failures and uncertain context run it.
 Other Product configuration, scripts, documents and workflows do not run it. A base advanced
 past the event runs it.
+
+When Tooling runs on a verified hosted Product pull request (`GITHUB_ACTIONS=true`,
+`GITHUB_EVENT_NAME=pull_request`), `root-gate` selects between two explicit lists without
+adding file-level routing to `scripts/kit/select-tooling.ts`:
+
+- **`product-compat` (two shards):** the compatibility subset of `validate:tooling`
+  (`productCompatToolingTasks` in `scripts/kit/lib/tooling-shards.ts`), covering the three
+  root tool configs (`biome.json`, `knip.ts`, `turbo.jsonc`), live App gallery previews
+  (`test:gallery`), live preflight tests (`test:ci-preflight`), every `gate.assertLaunch` /
+  `assertYamlDependency` live-checkout suite (`test:stack-contract`, `test:doc-hygiene`,
+  `test:bun-version`), live lock/build/hook guards, and every Better Auth self-test required by
+  [ADR-0027](./0027-product-omits-kit-apps.md#supporting-rules). It applies only when the
+  verified merge diff (`event.base..HEAD`, plus `HEAD^1..HEAD` when the base advanced, with
+  `--ignore-submodules=none`; both non-empty) changes solely eligible D4 Product-owned paths —
+  excluding the inheritance marker, omission file, exceptions file, `coverage-order.txt`,
+  `coverage-partitions.txt`, `coverage-file-weights.json`, `lock-policy.json`,
+  `apps/*/package.json`, `.gitattributes`/`.gitmodules`, and all root configs (`biome.json`,
+  `knip.ts`, `turbo.jsonc`) — has no Kit upgrade or symlink, and any carried unchanged
+  `zero-edit-exceptions.json` committed as an exact regular UTF-8 blob at `pr.checkout` parses
+  as strict JSON with unique paths restricted to `{biome.json, knip.ts, turbo.jsonc}`
+  (`Root core` `zero-edit` remains the sole authoritative validator of exception expiry,
+  history cap, and metadata).
+- **`full` (four Product shards, three Kit shards):** Kit mode always runs `full` (three Kit
+  shards), and the synthetic Product-mode all-omitted outer proof (`push`) always runs `full`
+  (four Product shards). Product mode fails closed to `full` on `workflow_dispatch`, local
+  direct runs, `bun.lock`, `.github/dependabot.yml`, root tool config, App manifest,
+  `.gitattributes`/`.gitmodules`, or coverage/lock config edits, Kit upgrades, symlinks,
+  omission or exception file edits, invalid/duplicate/out-of-scope carried exceptions, Kit path
+  edits, empty diffs, or missing/unprovable context.
+
+Plan, shard, and join independently invoke `resolveToolingScope`, which computes scope policy
+purely from exact committed Git blobs at the verified merge checkout and the event payload (no
+working-tree file reads for scope policy, no wall-clock reads; `root-gate.ts` retains its normal
+checkout identity and recipe loading); a two-shard `product-compat` receipt cannot satisfy a
+four-shard `full` join. `scripts/kit/select-tooling.ts` is not modified. For App manifests, working-tree Coverage
+enrollment (`root-gate-enrollment.ts`) validates fatal UTF-8 and the 64 MiB size cap (following
+an in-tree symlink while `hasSymlink` keeps the full bar), whereas committed-blob
+`hasAppManifestAt` (shared by `select-tooling.ts`, Coverage, and Tooling scope) requires an exact
+regular committed UTF-8 blob within 64 MiB. `full` vs `product-compat` determines the Tooling
+recipe and shard count only when `select-tooling.ts` selects the Tooling lane (when Tooling is
+skipped, CI schedules zero Tooling shards).
 
 In Kit mode, changes to `docs/kit/`, `config/kit/doc-hygiene-baseline.json`, and the root `README.md`
 do not select Tooling. Root core still runs `doc:check` and validates the executable Product CI
