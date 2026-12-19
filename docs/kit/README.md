@@ -75,6 +75,7 @@ This index locates the authoritative home for each rule and the operational guid
 - [ADR-0031 — Verified login addresses on one stable User](./architecture/adr/0031-verified-login-addresses.md).
 - [ADR-0032 — Tested automation instructions](./architecture/adr/0032-tested-automation-instructions.md).
 - [ADR-0033 — Typed visual identity](./architecture/adr/0033-typed-visual-identity.md).
+- [ADR-0034 — Public Kit contract vs internal delivery tooling](./architecture/adr/0034-public-kit-contract-vs-internal-delivery-tooling.md) (proposed).
 - Non-normative design note: [ADR-0021 Slack](./architecture/design-notes/0021-slack.md).
 
 ## Processes, operations and security
