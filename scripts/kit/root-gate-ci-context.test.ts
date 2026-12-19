@@ -17,6 +17,7 @@ import { OMISSION_FILE } from './lib/kit-apps'
 import {
   hasAppManifestAt,
   hasSymlink,
+  keepsFullSelection,
   kitUpgraded,
   readCommittedBlob,
 } from './root-gate-ci-context'
@@ -311,6 +312,113 @@ fixture((repo, env, change) => {
   assert.match(swapped.stderr, /pull-request payload does not match checkout and merge parents/)
   writeFileSync(eventPath, originalEvent)
 
+  // Real >64 MiB base inheritance.json blob: Coverage falls back to full bar instead of aborting.
+  {
+    const gitAt = (gitEnv: NodeJS.ProcessEnv, args: string[], input?: Buffer) => {
+      const res = spawnSync('git', args, { cwd: repo, env: gitEnv, input, encoding: 'utf8' })
+      assert.equal(res.status, 0, res.stderr)
+      return res.stdout.trim()
+    }
+    const baseTree = gitAt(env, ['rev-parse', `${base.sha}^{tree}`])
+    const hugeBlob = gitAt(
+      env,
+      ['hash-object', '-w', '--stdin'],
+      Buffer.concat([
+        Buffer.from(`{"upstreamCommit":"${'a'.repeat(40)}","pad":"`),
+        Buffer.alloc(65 * 1024 * 1024, 0x61),
+        Buffer.from('"}\n'),
+      ]),
+    )
+    const idxEnv = { ...env, GIT_INDEX_FILE: join(repo, '.git/oversized-base-index') }
+    gitAt(idxEnv, ['read-tree', baseTree])
+    gitAt(idxEnv, ['update-index', '--cacheinfo', `100644,${hugeBlob},${marker}`])
+    const oversizedBaseTree = gitAt(idxEnv, ['write-tree'])
+    const oversizedBase = gitAt(env, ['commit-tree', oversizedBaseTree, '-m', 'oversized base pin'])
+    const repairedHead = gitAt(env, [
+      'commit-tree',
+      `${head.sha}^{tree}`,
+      '-p',
+      oversizedBase,
+      '-m',
+      'repair oversized marker',
+    ])
+    const repairedMerge = gitAt(env, [
+      'commit-tree',
+      `${repairedHead}^{tree}`,
+      '-p',
+      oversizedBase,
+      '-p',
+      repairedHead,
+      '-m',
+      'merge repaired marker',
+    ])
+    gitAt(env, ['checkout', '-q', '--detach', repairedMerge])
+    writeFileSync(
+      eventPath,
+      JSON.stringify({
+        pull_request: { base: { sha: oversizedBase }, head: { sha: repairedHead } },
+      }),
+    )
+    env.GITHUB_SHA = repairedMerge
+    assert.deepEqual(
+      plan(repo, env, '--coverage-plan'),
+      fullGroups,
+      'oversized >64 MiB base pin falls back to full Coverage instead of aborting',
+    )
+    assert.deepEqual(
+      plan(repo, env, '--coverage-parts-plan'),
+      fullParts,
+      'oversized >64 MiB base pin keeps full Coverage partitions',
+    )
+    rmSync(join(repo, '.git/oversized-base-index'), { force: true })
+  }
+
+  // Invalid UTF-8 App manifest: Coverage enrollment fails closed and never narrows.
+  {
+    const gitAt = (...args: string[]) => {
+      const res = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
+      assert.equal(res.status, 0, res.stderr)
+      return res.stdout.trim()
+    }
+    gitAt('checkout', '-q', '--detach', base.sha)
+    writeFileSync(
+      join(repo, 'apps/fixture-web/package.json'),
+      Buffer.concat([
+        Buffer.from('{"name":"@fixture/web","note":"'),
+        Buffer.from([0xff]),
+        Buffer.from('","scripts":{"typecheck":"tsc","test:coverage":"vitest"}}\n'),
+      ]),
+    )
+    gitAt('add', '--all')
+    gitAt('commit', '-qm', 'invalid utf8 manifest base')
+    const badBase = gitAt('rev-parse', 'HEAD')
+    mkdirSync(join(repo, 'apps/fixture-web/src'), { recursive: true })
+    writeFileSync(join(repo, 'apps/fixture-web/src/main.ts'), 'export const x = 2\n')
+    gitAt('add', '--all')
+    gitAt('commit', '-qm', 'source only edit under invalid utf8 manifest')
+    const badHead = gitAt('rev-parse', 'HEAD')
+    const badMerge = gitAt(
+      'commit-tree',
+      `${badHead}^{tree}`,
+      '-p',
+      badBase,
+      '-p',
+      badHead,
+      '-m',
+      'merge bad manifest',
+    )
+    gitAt('checkout', '-q', '--detach', badMerge)
+    writeFileSync(
+      eventPath,
+      JSON.stringify({ pull_request: { base: { sha: badBase }, head: { sha: badHead } } }),
+    )
+    env.GITHUB_SHA = badMerge
+    const badResult = list(repo, env, '--coverage-plan')
+    assert.notEqual(badResult.status, 0, 'invalid UTF-8 App manifest must not narrow Coverage')
+    assert.match(badResult.stderr, /must be valid UTF-8/)
+    change(['apps/fixture-web/src/main.ts'])
+  }
+
   env.GITHUB_SHA = 'a'.repeat(40)
   const mismatched = list(repo, env, '--coverage-plan')
   assert.notEqual(mismatched.status, 0)
@@ -421,10 +529,55 @@ function kitPins() {
       false,
       'invalid UTF-8 apps/web/package.json is not valid ownership evidence',
     )
+    const missingRev = 'f'.repeat(40)
+    assert.equal(
+      readCommittedBlob(repo, missingRev, marker),
+      null,
+      'unavailable revision returns null instead of throwing',
+    )
+    assert.equal(
+      hasAppManifestAt(repo, missingRev, 'apps/web'),
+      false,
+      'unavailable revision returns false from hasAppManifestAt without throwing',
+    )
     assert.equal(
       readCommittedBlob(repo, plain, marker, 8),
       null,
       'oversized blob exceeding maxBytes returns null instead of throwing',
+    )
+    const hugeHash = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: repo,
+      input: Buffer.concat([
+        Buffer.from(`{"upstreamCommit":"${sha}","pad":"`),
+        Buffer.alloc(65 * 1024 * 1024, 0x61),
+        Buffer.from('"}\n'),
+      ]),
+      encoding: 'utf8',
+    })
+    assert.equal(hugeHash.status, 0, hugeHash.stderr)
+    const idxEnv = { ...process.env, GIT_INDEX_FILE: join(repo, '.git/oversized-pin-index') }
+    const gitIdx = (...args: string[]) => {
+      const r = spawnSync('git', args, { cwd: repo, env: idxEnv, encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      return r.stdout.trim()
+    }
+    gitIdx('read-tree', `${plain}^{tree}`)
+    gitIdx('update-index', '--cacheinfo', `100644,${hugeHash.stdout.trim()},${marker}`)
+    const oversizedPinCommit = git('commit-tree', gitIdx('write-tree'), '-m', 'oversized pin')
+    assert.equal(
+      readCommittedBlob(repo, oversizedPinCommit, marker),
+      null,
+      'real >64 MiB committed blob returns null under default cap',
+    )
+    assert.equal(
+      kitUpgraded(repo, oversizedPinCommit, plain),
+      true,
+      'real >64 MiB base pin triggers kitUpgraded fallback',
+    )
+    assert.equal(
+      keepsFullSelection(repo, oversizedPinCommit, plain),
+      true,
+      'real >64 MiB base pin keeps full selection',
     )
     assert.equal(hasSymlink(repo, plain), false, 'tree without a link')
     assert.equal(hasSymlink(repo, linkedMarker), true, 'linked directory')

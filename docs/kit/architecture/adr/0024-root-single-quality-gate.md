@@ -26,10 +26,11 @@ carry a light Core proof; Kit pushes, Ready pull requests and dispatch retain th
 (go-silex/unkillable-kit#600).
 On 2026-12-16 the operator amended this decision with D7: local Product pre-push coverage
 may narrow within the workstation trust boundary; hosted merge proof remains authoritative.
-On 2026-12-19 the operator amended D5: eligible verified Product pull requests whose diff leaves
-lock, Dependabot, coverage/lock config, App manifests, omissions, exceptions, symlinks, and Kit
-files unchanged run the `product-compat` Tooling list across two shards; Kit mode and all other
-Product triggers retain the full recipe.
+On 2026-12-19 the operator amended D5: when `scripts/kit/select-tooling.ts` selects the Tooling
+lane, eligible verified Product pull requests whose diff leaves lock, Dependabot, coverage/lock
+config, App manifests, omissions, exceptions, symlinks, and Kit files unchanged run the
+`product-compat` Tooling list across two shards (zero Tooling shards when the lane is skipped);
+Kit mode and all other selected Tooling triggers retain the full recipe.
 
 ## Context
 
@@ -166,7 +167,8 @@ Plan, shard, and join independently invoke `resolveToolingScope`, which computes
 purely from exact committed Git blobs at the verified merge checkout and the event payload (no
 working-tree file reads for scope policy, no wall-clock reads; `root-gate.ts` retains its normal
 checkout identity and recipe loading); a two-shard `product-compat` receipt cannot satisfy a
-four-shard `full` join. Lane selection (`scripts/kit/select-tooling.ts`) is unchanged: `full`
+four-shard `full` join. `scripts/kit/select-tooling.ts` is not modified (its shared `hasAppManifestAt` helper, alongside
+Coverage enrollment and Tooling scope, now requires exact regular UTF-8 App manifests); `full`
 vs `product-compat` determines the Tooling recipe and shard count only when `select-tooling.ts`
 selects the Tooling lane (when Tooling is skipped, CI schedules zero Tooling shards).
 

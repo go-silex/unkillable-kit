@@ -94,9 +94,10 @@ const marker = 'config/product/inheritance.json'
 
 /**
  * Reads an exact regular committed file blob at `revision` via Git object lookup (never the
- * working tree). Returns `undefined` when absent, `null` when the entry is not an exact regular
- * file blob (e.g. directory, symlink, or gitlink), exceeds `maxBytes`, fails to read, or contains
- * invalid UTF-8 bytes, or the strictly decoded UTF-8 text otherwise.
+ * working tree). Returns `undefined` when absent at a readable revision, `null` when lookup fails
+ * (e.g. unavailable revision), the entry is not an exact regular file blob (directory, symlink, or
+ * gitlink), exceeds `maxBytes`, fails to read, or contains invalid UTF-8 bytes, or the strictly
+ * decoded UTF-8 text otherwise.
  */
 export function readCommittedBlob(
   root: string,
@@ -104,11 +105,11 @@ export function readCommittedBlob(
   path: string,
   maxBytes = defaultBlobMaxBytes,
 ): string | null | undefined {
-  const entry = git(root, 'ls-tree', '-z', '--full-tree', revision, '--', `:(literal)${path}`)
-  if (!entry) return undefined
-  const match = /^100(?:644|755) blob ([0-9a-f]{40})\t([\s\S]+)\0$/.exec(entry)
-  if (!match || match[2] !== path) return null
   try {
+    const entry = git(root, 'ls-tree', '-z', '--full-tree', revision, '--', `:(literal)${path}`)
+    if (!entry) return undefined
+    const match = /^100(?:644|755) blob ([0-9a-f]{40})\t([\s\S]+)\0$/.exec(entry)
+    if (!match || match[2] !== path) return null
     const bytes = execFileSync('git', ['cat-file', 'blob', match[1]], {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
