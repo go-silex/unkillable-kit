@@ -191,6 +191,8 @@ async function createTestEnv(options: EnvOptions = { select: SELECT }) {
   }
 }
 
+type Env = Awaited<ReturnType<typeof createTestEnv>>
+
 /** The partial success either format answered, normalized to compare with `expected`. */
 async function partial(res: Response, format: Format, signal: 'logs' | 'metrics') {
   expect(res.status).toBe(200)
@@ -391,27 +393,40 @@ describe.each(FORMATS)('OTLP ingest selection over %s', (format) => {
   })
 
   it('answers 401 and stores nothing when admission is lost after selection', async () => {
-    let keyId = ''
-    const env = await createTestEnv({
-      select: SELECT,
-      wrap: (db) => ({
-        ...db,
-        batch: async (statements: unknown[]) => {
-          await revokeOtelIngestKey(db, { orgId: ORG_A, keyId })
-          return db.batch?.(statements)
-        },
-      }),
-    })
-    keyId = env.keys[ORG_A]?.id ?? ''
-    expect((await env.postLogs(format, LOGS)).status).toBe(401)
-    const points: Point[] = [
+    const suspend = (db: KitD1Database) =>
+      db.prepare("UPDATE organization SET status = 'suspended' WHERE id = ?").bind(ORG_A).run()
+    const mixed: Point[] = [
       { metric: KEEP_METRIC, at: T0, env: 'staging' },
       { metric: DROP_METRIC, at: T0, env: 'staging' },
     ]
-    expect((await env.postMetrics(format, points)).status).toBe(401)
-    expect(await env.events()).toEqual([])
-    expect(await env.metrics()).toEqual([])
-    expect(await env.losses()).toEqual([])
+    const excluded: Point[] = [{ metric: DROP_METRIC, at: T0, env: 'staging' }]
+    const requests = [
+      (env: Env) => env.postLogs(format, LOGS),
+      (env: Env) =>
+        env.postLogs(
+          format,
+          LOGS.filter((log) => !log.error),
+        ),
+      (env: Env) => env.postMetrics(format, mixed),
+      (env: Env) => env.postMetrics(format, excluded),
+    ]
+    for (const send of requests) {
+      // Admission is lost after authentication, at the first D1 batch.
+      const env = await createTestEnv({
+        select: SELECT,
+        wrap: (db) => ({
+          ...db,
+          batch: async (statements: unknown[]) => {
+            await suspend(db)
+            return db.batch?.(statements)
+          },
+        }),
+      })
+      expect((await send(env)).status).toBe(401)
+      expect(await env.events()).toEqual([])
+      expect(await env.metrics()).toEqual([])
+      expect(await env.losses()).toEqual([])
+    }
   })
 
   it('leaves spans untouched', async () => {

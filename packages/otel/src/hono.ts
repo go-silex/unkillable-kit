@@ -23,7 +23,13 @@ import {
   recordOtelIngestKeyUsage,
 } from './repos/keys'
 import { insertOtelSpans } from './repos/traces'
-import { type OtelIngestSelection, partialMessage, SelectionError, selector } from './selection'
+import {
+  lostAdmission,
+  type OtelIngestSelection,
+  partialMessage,
+  SelectionError,
+  selector,
+} from './selection'
 import type { OtlpTracesResponse } from './trace-types'
 import {
   type AuthenticatedIngestKey,
@@ -43,6 +49,8 @@ const GRPC_INVALID_ARGUMENT = 3
 const GRPC_INTERNAL = 13
 const GRPC_UNAUTHENTICATED = 16
 const PROTOBUF_CONTENT_TYPE = 'application/x-protobuf'
+const METRICS_REJECTED =
+  'Some metric data points were rejected (invalid value, unsupported data or batch limit)'
 
 type Signal = 'logs' | 'metrics' | 'traces'
 type ExportResponse = OtlpLogsResponse | OtlpMetricsResponse | OtlpTracesResponse
@@ -62,10 +70,7 @@ export interface CreateOtelIngestAppOptions<
    * the route is not mounted and logs and metrics never touch span storage.
    */
   traces?: boolean
-  /**
-   * Opt-in selection of the log records and metric points to store (default: store all). Never
-   * applies to traces. Excluded records count in the OTLP `partialSuccess` rejection count.
-   */
+  /** Opt-in selection of the log records and metric points to store (ADR-0030 D8). */
   select?: OtelIngestSelection
   now?: () => number
 }
@@ -124,7 +129,7 @@ async function storeLogs(
   maxBatchRecords: number,
 ): Promise<OtlpLogsResponse | null> {
   const stored = await insertOtelEvents(db, key, parsed.events)
-  if (stored === 0 && parsed.events.length > 0) return null
+  if (stored === 0 && (await lostAdmission(db, key, parsed.events.length, excluded))) return null
   if (parsed.rejectedCount + excluded === 0) return {}
   const overCap = parsed.rejectedCount > 0 ? `Batch limit (${maxBatchRecords}) exceeded` : null
   return {
@@ -152,13 +157,10 @@ async function storeMetrics(
     ? { markers: parsed.losses, receivedAt }
     : undefined
   const stored = await insertOtelMetrics(db, key, parsed.metrics, losses)
-  if (stored === 0 && parsed.metrics.length > 0) return null
+  if (stored === 0 && (await lostAdmission(db, key, parsed.metrics.length, excluded))) return null
   if (parsed.rejectedCount === 0) return {}
   // `rejectedCount` already holds the excluded points, recorded as losses like rejected ones.
-  const invalid =
-    parsed.rejectedCount > excluded
-      ? 'Some metric data points were rejected (invalid value, unsupported data or batch limit)'
-      : null
+  const invalid = parsed.rejectedCount > excluded ? METRICS_REJECTED : null
   return {
     partialSuccess: {
       rejectedDataPoints: parsed.rejectedCount,
@@ -214,8 +216,7 @@ async function storeSignal(
   options: ParseOtlpOptions & { maxBatchRecords: number },
   { lossesApplied, select }: { lossesApplied: LossesApplied; select?: OtelIngestSelection },
 ): Promise<ExportResponse | null> {
-  // Points are selected inside normalization, after the batch cap counted them, so that an
-  // excluded point keeps its slot and is recorded as a loss (D7) like a rejected one.
+  // Points are selected in normalization, after the cap: an excluded one keeps its slot (D7 loss).
   const points = signal === 'metrics' && select?.metrics ? selector(select.metrics) : undefined
   const parsed = parseSignal(signal, payload, options, points?.keep)
   // Spans record key usage inside their admitted write batch.

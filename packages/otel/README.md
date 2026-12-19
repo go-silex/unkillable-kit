@@ -75,10 +75,11 @@ tell a period it holds every point of from one that lost points
 
 A marker holds the Organization, service, `deployment.environment.name`, metric name, the
 5-minute bucket of its first lost time, the first and last lost times and a count; never a
-value. A request writes at most 32 markers: past 31 scopes, the others fold into one marker with
-empty service, environment and metric that covers every scope of the Organization, and close
-times merge. The environment is the one the point's stored `attributes_json` would have kept; a
-lost point without a service or an environment is not recorded. The set also adds
+value. A request writes at most 32 markers: past 32 scopes, the first 31 keep theirs and the
+others fold into one marker with empty service, environment and metric that covers every scope
+of the Organization, and close times merge. The environment is the one the point's stored
+`attributes_json` would have kept; a lost point without a service or an environment is not
+recorded. The set also adds
 `otel_metrics.loss_tracked`: this receiver stores its points with `1`, in the same transaction
 as their request's markers; existing rows and writers that do not record losses (an earlier
 version, a rollback, `insertOtelMetrics` without `losses`) keep `0`. Until it sees the set, the
@@ -110,7 +111,8 @@ createOtelIngestApp({
   with `orgId` from the authenticated key. It never sees the raw payload, the request or the key,
   and cannot rewrite the row. Return `true` to keep it, `false` to exclude it.
 - The batch cap applies first and an excluded record keeps its slot. Kept rows are written in
-  order, in the same atomic batch and admission recheck as before. Spans are never selected.
+  order, in the same atomic batch and admission recheck as before; a request whose records were
+  all excluded re-reads admission and answers 401 when it was lost. Spans are never selected.
 - Exporter-visible consequence: excluded records count in `partialSuccess.rejectedLogRecords` or
   `rejectedDataPoints`, once each, next to other rejections, and the message names the excluded
   count. Exporters may log a warning for each such response; do not export those warnings back to

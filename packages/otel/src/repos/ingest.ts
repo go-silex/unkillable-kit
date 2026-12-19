@@ -10,7 +10,7 @@ import {
 } from '../drizzle-schema'
 import type { OtelMetricLoss } from '../metric-losses'
 import type { AuthenticatedIngestKey, NewOtelEventRow, NewOtelMetricRow } from '../types'
-import { runChangesBatch } from './d1-batch'
+import { runBatch, runChangesBatch } from './d1-batch'
 
 /**
  * Rows travel as one bound JSON array per statement (`json_each`), so each INSERT binds 4
@@ -146,6 +146,20 @@ export function insertOtelMetrics(
   if (!losses) return insertRows(d1, otelMetrics, METRICS_PROJECTION, key, rows)
   const extra = losses.markers.length ? [upsertLosses(key, losses.markers, losses.receivedAt)] : []
   return insertRows(d1, otelMetrics, TRACKED_METRICS_PROJECTION, key, rows, extra)
+}
+
+/**
+ * Whether the ingest key is still unrevoked and its Organization active, read without writing:
+ * a request that stores no row re-checks admission this way.
+ */
+export async function isOtelIngestKeyAdmitted(
+  d1: KitD1Database,
+  key: AuthenticatedIngestKey,
+): Promise<boolean> {
+  const [result] = await runBatch(d1, [sql`SELECT ${keyAdmitted(key)} AS admitted`])
+  const rows: unknown = result && 'results' in result ? result.results : undefined
+  const row: unknown = Array.isArray(rows) ? rows[0] : undefined
+  return Boolean(row && typeof row === 'object' && 'admitted' in row && row.admitted === 1)
 }
 
 /** Whether the `otel_metric_losses` set is applied to this database. */

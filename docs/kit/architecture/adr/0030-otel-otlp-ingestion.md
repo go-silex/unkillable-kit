@@ -195,11 +195,12 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   last lost times, a saturating count and the latest `received_at`. A point's time is the one its
   row would have had. A point without a service or an environment, which no scoped reader can
   match, is not recorded.
-- Writes are bounded per request, never per lost point: at most 32 rows. Past 31 scopes, the
-  remaining ones fold into one marker with empty service, environment and metric, which stands
-  for every scope of the Organization; each scope then merges its buckets across the smallest
-  gaps. A merged marker may cover times without loss, never the reverse. Repeated losses upsert
-  into the same row per scope and bucket.
+- Writes are bounded per request, never per lost point: at most 32 rows. When more than 32
+  scopes lose points, the first 31 keep their own markers and the remaining ones fold into one
+  marker with empty service, environment and metric, which stands for every scope of the
+  Organization; each scope then merges its buckets across the smallest gaps. A merged marker may
+  cover times without loss, never the reverse. Repeated losses upsert into the same row per scope
+  and bucket.
 - Markers commit in the same D1 batch as the accepted points, bound to the key's Organization and
   re-checking key admission. The OTLP response and its `partialSuccess` count are unchanged.
 - The receiver writes markers only when the table exists: it checks `sqlite_master` (below),
@@ -243,7 +244,8 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
 - Selection runs after authentication, parsing, the D3 limits and the batch cap, and before any
   write. The cap counts every record it admitted, so an excluded record never frees a slot for
   a later one. Kept rows keep their order and are written in the same atomic batch, with the same
-  admission recheck: losing admission still answers 401 and writes nothing.
+  admission recheck: losing admission still answers 401 and writes nothing. A request whose
+  records were all excluded stores no row, so it re-reads admission instead and answers 401 too.
 - A predicate that throws or answers anything but a boolean fails the request with HTTP 500
   (`Failed to select OTLP <signal>`) before any row, marker or protobuf key usage is written.
   The JSON routes record key usage on authentication, as for any other failure. OTLP exporters
@@ -255,7 +257,7 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   not export those warnings back to the same receiver.
 - An excluded metric point is a lost point for D7: with the `otel_metric_losses` set, it is
   marked like a rejected point of the same scope, in the same batch, with the same 32-marker
-  bound and the same fold past 31 scopes into a marker for every scope of the Organization.
+  bound and the same fold, past 32 scopes, into a marker for every scope of the Organization.
   A point without a service or an environment is not marked, as in D7. A reader that follows D7
   therefore does not treat a scoped window that lost selected points as complete; without the
   set, the D7 untracked-receipt rule applies. Excluded log records leave no trace beyond the
