@@ -13,10 +13,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### CI
 
 - Eligible hosted Product pull requests run the `product-compat` subset of `validate:tooling`
-  (16 live-input tasks, including all five Better Auth checks under ADR-0027) across two shards
-  instead of all 58 tasks across four shards; Kit mode, outer proof, `workflow_dispatch`, Kit
-  upgrades, symlinks, omission or exception edits, and out-of-scope exceptions retain the full
-  recipe ([ADR-0024 D5](docs/kit/architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023),
+  (16 tasks, including root tool-config checks and all five Better Auth probes under ADR-0027)
+  across two shards instead of all 58 tasks across four shards; Kit mode, outer proof,
+  `workflow_dispatch`, `bun.lock`, `.github/dependabot.yml`, App manifests, coverage/lock
+  configs, Kit upgrades, symlinks, omission or exception edits, and out-of-scope exceptions
+  retain the full recipe ([ADR-0024 D5](docs/kit/architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023),
   go-silex/unkillable-kit#584).
 
 - Merge on Green holds a granted pull request that GitHub tracks in a stack instead of reporting

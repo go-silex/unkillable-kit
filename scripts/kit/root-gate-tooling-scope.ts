@@ -17,13 +17,15 @@ import {
 import { kitAppPrefixes } from './root-gate-enrollment'
 import { toolingPlan } from './root-gate-tooling'
 
-const inheritanceMarker = 'config/product/inheritance.json'
 const defaultExceptionsFile = 'config/product/zero-edit-exceptions.json'
 const compatConfigFiles = new Set<string>(productCompatToolConfigFiles)
-const compatRootFiles = new Set<string>([
-  'bun.lock',
-  '.github/dependabot.yml',
-  ...productCompatToolConfigFiles,
+const fullBarProductFiles = new Set<string>([
+  'config/product/inheritance.json',
+  'config/product/omitted-kit-apps.json',
+  'config/product/coverage-order.txt',
+  'config/product/coverage-partitions.txt',
+  'config/product/coverage-file-weights.json',
+  'config/product/lock-policy.json',
 ])
 
 export type ResolvedToolingScope = {
@@ -58,13 +60,17 @@ function isRelativePath(value: unknown): value is string {
     typeof value === 'string' &&
     value.length > 0 &&
     !value.startsWith('/') &&
+    !value.includes('\\') &&
     !value.split('/').some((part) => !part || part === '.' || part === '..')
   )
 }
 
-type ExceptionsCheck = { ok: true; exceptionsFile: string } | { ok: false; reason: string }
+type ExceptionsFileResult = { ok: true; exceptionsFile: string } | { ok: false; reason: string }
+type ExceptionsCheck =
+  | { ok: true; exceptionsFile: string; activeExceptions: ReadonlySet<string> }
+  | { ok: false; reason: string }
 
-function resolveExceptionsFile(root: string): ExceptionsCheck {
+function resolveExceptionsFile(root: string): ExceptionsFileResult {
   try {
     const zones = readStrictObject(join(root, 'config/kit/zero-edit-zones.json'))
     if (!zones) return { ok: false, reason: 'invalid zero-edit zones' }
@@ -81,8 +87,9 @@ function resolveExceptionsFile(root: string): ExceptionsCheck {
 function checkCompatExceptions(root: string): ExceptionsCheck {
   const resolved = resolveExceptionsFile(root)
   if (!resolved.ok) return resolved
+  const activeExceptions = new Set<string>()
   const fullPath = join(root, resolved.exceptionsFile)
-  if (!existsSync(fullPath)) return resolved
+  if (!existsSync(fullPath)) return { ...resolved, activeExceptions }
   try {
     const doc = readStrictObject(fullPath)
     if (doc?.version !== 1 || !Array.isArray(doc.exceptions))
@@ -95,11 +102,12 @@ function checkCompatExceptions(root: string): ExceptionsCheck {
         return { ok: false, reason: 'invalid zero-edit exception path' }
       if (!compatConfigFiles.has(entryPath))
         return { ok: false, reason: `zero-edit exception outside compat scope: ${entryPath}` }
+      activeExceptions.add(entryPath)
     }
   } catch {
     return { ok: false, reason: 'unreadable zero-edit exceptions file' }
   }
-  return resolved
+  return { ...resolved, activeExceptions }
 }
 
 function firstFullBarPath(
@@ -107,6 +115,7 @@ function firstFullBarPath(
   paths: string[],
   revisions: readonly string[],
   exceptionsFile: string,
+  activeExceptions: ReadonlySet<string>,
 ): string | undefined {
   const kitApps = kitAppPrefixes(root)
   const apps = new Map<string, boolean>()
@@ -118,18 +127,44 @@ function firstFullBarPath(
     return owned
   }
   for (const path of paths) {
-    if (compatRootFiles.has(path)) continue
-    if (path === inheritanceMarker || path === exceptionsFile) return path
+    if (activeExceptions.has(path)) continue
+    if (
+      path === exceptionsFile ||
+      fullBarProductFiles.has(path) ||
+      /^apps\/[^/]+\/package\.json$/.test(path)
+    )
+      return path
     if (!productOwnedPath(path, kitApps, isProductApp)) return path
   }
   return undefined
 }
 
+function collectPullRequestDiff(
+  root: string,
+  pr: NonNullable<ReturnType<typeof pullRequestCheckout>>,
+): { ok: true; paths: string[]; revisions: string[] } | { ok: false; reason: string } {
+  if (keepsFullSelection(root, pr.base, pr.checkout))
+    return { ok: false, reason: 'Kit upgrade or symlink' }
+  if (pr.baseAdvanced && keepsFullSelection(root, pr.baseParent, pr.checkout))
+    return { ok: false, reason: 'Kit upgrade or symlink on advanced base' }
+  const eventPaths = committedPaths(root, pr.base, pr.checkout)
+  if (eventPaths.length === 0) return { ok: false, reason: 'empty pull-request diff' }
+  if (!pr.baseAdvanced) return { ok: true, paths: eventPaths, revisions: [pr.checkout, pr.base] }
+  const parentPaths = committedPaths(root, pr.baseParent, pr.checkout)
+  if (parentPaths.length === 0)
+    return { ok: false, reason: 'empty pull-request diff against base parent' }
+  return {
+    ok: true,
+    paths: [...new Set([...eventPaths, ...parentPaths])],
+    revisions: [pr.checkout, pr.base, pr.baseParent],
+  }
+}
+
 /**
  * Resolves the `validate:tooling` task list and shard count for the current checkout.
  * Kit mode always runs the full Kit contract. Product mode narrows to `product-compat` only on a
- * verified hosted pull request whose diff, tree and zero-edit exceptions stay within the proven
- * Product compatibility surface (ADR-0024 D5); every other case fails closed to `full`.
+ * verified hosted pull request whose diff, tree and zero-edit exceptions leave every omitted
+ * self-test's live inputs unchanged (ADR-0024 D5); every other case fails closed to `full`.
  */
 export function resolveToolingScope(
   root: string,
@@ -142,21 +177,25 @@ export function resolveToolingScope(
   if (process.env.GITHUB_EVENT_NAME !== 'pull_request')
     return fullScope('product', fullTasks, `event ${process.env.GITHUB_EVENT_NAME || 'unset'}`)
 
-  const pr = pullRequestCheckout(root)
-  if (!pr) return fullScope('product', fullTasks, 'missing pull-request checkout')
-  if (keepsFullSelection(root, pr.base, pr.checkout))
-    return fullScope('product', fullTasks, 'Kit upgrade or symlink')
-  if (pr.baseAdvanced && keepsFullSelection(root, pr.baseParent, pr.checkout))
-    return fullScope('product', fullTasks, 'Kit upgrade or symlink on advanced base')
-
   const exceptions = checkCompatExceptions(root)
   if (!exceptions.ok) return fullScope('product', fullTasks, exceptions.reason)
 
-  const paths = committedPaths(root, pr.base, pr.checkout)
-  if (paths.length === 0) return fullScope('product', fullTasks, 'empty pull-request diff')
-
-  const revisions = pr.baseAdvanced ? [pr.checkout, pr.base, pr.baseParent] : [pr.checkout, pr.base]
-  const fullPath = firstFullBarPath(root, paths, revisions, exceptions.exceptionsFile)
+  let fullPath: string | undefined
+  try {
+    const pr = pullRequestCheckout(root)
+    if (!pr) return fullScope('product', fullTasks, 'missing pull-request checkout')
+    const diff = collectPullRequestDiff(root, pr)
+    if (!diff.ok) return fullScope('product', fullTasks, diff.reason)
+    fullPath = firstFullBarPath(
+      root,
+      diff.paths,
+      diff.revisions,
+      exceptions.exceptionsFile,
+      exceptions.activeExceptions,
+    )
+  } catch {
+    return fullScope('product', fullTasks, 'unverifiable pull-request checkout')
+  }
   if (fullPath !== undefined) return fullScope('product', fullTasks, `full-bar path: ${fullPath}`)
 
   const available = new Set(fullTasks)

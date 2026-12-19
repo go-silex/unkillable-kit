@@ -3,18 +3,24 @@ import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { OMISSION_FILE } from './lib/kit-apps'
-import { productCompatToolingTasks, toolingShardCount } from './lib/tooling-shards.ts'
+import {
+  productCompatToolConfigFiles,
+  productCompatToolingTasks,
+  toolingShardCount,
+} from './lib/tooling-shards.ts'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { resolveToolingScope } from './root-gate-tooling-scope'
 
@@ -81,6 +87,7 @@ function buildFixture() {
   )
   put('config/kit/zero-edit-zones.json', zones)
   put('bun.lock', lock)
+  put('biome.json', '{}\n')
   for (const cfg of ['bunfig.gates.toml', 'lock-policy.json'])
     put(`config/kit/${cfg}`, readFileSync(join(repoRoot, 'config/kit', cfg), 'utf8'))
   put('apps/example-api/package.json', '{"name":"@kit/example-api"}\n')
@@ -148,7 +155,7 @@ function buildFixture() {
     })
   }
 
-  return { dir, env, makePr, runGate }
+  return { dir, base, eventFile, env, git, put, makePr, runGate }
 }
 
 function assertPlanScope(
@@ -170,19 +177,237 @@ function assertPlanScope(
   )
 }
 
+function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T): T {
+  const prev: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(overrides)) {
+    prev[k] = process.env[k]
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
+  try {
+    return fn()
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+}
+
+function testUnverifiableContextFallbacks(
+  fixture: ReturnType<typeof buildFixture>,
+  compatEnv: NodeJS.ProcessEnv,
+) {
+  const { dir, base, eventFile, env, git, put, runGate } = fixture
+
+  // Missing, malformed, and mismatched PR context must return full (never abort).
+  assertPlanScope(
+    runGate,
+    { ...compatEnv, GITHUB_EVENT_PATH: join(dir, '.git/does-not-exist.json') },
+    'full',
+    'missing GITHUB_EVENT_PATH falls back to full',
+  )
+  const badEvent = join(dir, '.git/bad-event.json')
+  writeFileSync(badEvent, '{not json')
+  assertPlanScope(
+    runGate,
+    { ...compatEnv, GITHUB_EVENT_PATH: badEvent },
+    'full',
+    'malformed event payload falls back to full',
+  )
+  assertPlanScope(
+    runGate,
+    { ...compatEnv, GITHUB_SHA: '0'.repeat(40) },
+    'full',
+    'checkout SHA mismatch falls back to full',
+  )
+
+  // Non-merge PR commit falls back to full.
+  git('checkout', '-q', '--detach', base)
+  put('apps/scope-fixture-web/src/non-merge.ts', 'export const nm = 1\n')
+  git('add', '--all')
+  git('commit', '-qm', 'single parent commit')
+  const singleSha = git('rev-parse', 'HEAD')
+  writeFileSync(
+    eventFile,
+    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: singleSha } } }),
+  )
+  assertPlanScope(
+    runGate,
+    {
+      ...env,
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_EVENT_PATH: eventFile,
+      GITHUB_SHA: singleSha,
+    },
+    'full',
+    'non-merge PR checkout falls back to full',
+  )
+
+  // Octopus merge commit (3 parents) falls back to full.
+  git('checkout', '-q', '--detach', base)
+  put('apps/scope-fixture-web/src/oct1.ts', 'export const o1 = 1\n')
+  git('add', '--all')
+  git('commit', '-qm', 'oct1')
+  const p2 = git('rev-parse', 'HEAD')
+  git('checkout', '-q', '--detach', base)
+  put('apps/scope-fixture-web/src/oct2.ts', 'export const o2 = 2\n')
+  git('add', '--all')
+  git('commit', '-qm', 'oct2')
+  const p3 = git('rev-parse', 'HEAD')
+  git('checkout', '-q', '--detach', base)
+  git('merge', '--no-ff', '--no-edit', p2, p3)
+  const octSha = git('rev-parse', 'HEAD')
+  writeFileSync(
+    eventFile,
+    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: p2 } } }),
+  )
+  assertPlanScope(
+    runGate,
+    { ...env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: eventFile, GITHUB_SHA: octSha },
+    'full',
+    'octopus merge falls back to full',
+  )
+
+  // Non-git Product directory (hosted test:bar-ssot fixture shape) falls back to full cleanly.
+  const nonGit = mkdtempSync(join(tmpdir(), 'tooling-scope-nongit-'))
+  try {
+    writeEntry(nonGit, 'config/kit/zero-edit-zones.json', zones)
+    const resolved = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: eventFile,
+        GITHUB_SHA: octSha,
+      },
+      () => resolveToolingScope(nonGit, 'product', fixtureTasks),
+    )
+    assert.equal(resolved.scope, 'full', 'non-git hosted PR fixture must fall back to full')
+    assert.equal(resolved.count, 4)
+  } finally {
+    rmSync(nonGit, { recursive: true, force: true })
+  }
+}
+
+function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
+  const check = (
+    content: string,
+    prChanges: [string, string][],
+    expected: 'full' | 'product-compat',
+    label: string,
+  ) => {
+    const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-exc-'))
+    try {
+      cpSync(dir, sub, { recursive: true })
+      rmSync(join(sub, '.git'), { recursive: true, force: true })
+      runGit(sub, env, 'init', '-q')
+      writeEntry(sub, exceptionsPath, content)
+      runGit(sub, env, 'add', '--all')
+      runGit(sub, env, 'commit', '-qm', 'base with exception')
+      const b = runGit(sub, env, 'rev-parse', 'HEAD')
+      for (const [p, c] of prChanges) writeEntry(sub, p, c)
+      runGit(sub, env, 'add', '--all')
+      runGit(sub, env, 'commit', '-qm', 'pr')
+      const h = runGit(sub, env, 'rev-parse', 'HEAD')
+      runGit(sub, env, 'checkout', '-q', '--detach', b)
+      runGit(sub, env, 'merge', '--no-ff', '--no-edit', h)
+      const c = runGit(sub, env, 'rev-parse', 'HEAD')
+      const ev = join(sub, '.git/ev.json')
+      writeFileSync(ev, JSON.stringify({ pull_request: { base: { sha: b }, head: { sha: h } } }))
+      const resolved = withEnv(
+        {
+          GITHUB_ACTIONS: 'true',
+          GITHUB_EVENT_NAME: 'pull_request',
+          GITHUB_EVENT_PATH: ev,
+          GITHUB_SHA: c,
+        },
+        () => resolveToolingScope(sub, 'product', fixtureTasks),
+      )
+      assert.equal(resolved.scope, expected, label)
+    } finally {
+      rmSync(sub, { recursive: true, force: true })
+    }
+  }
+
+  const validBiomeException = `${JSON.stringify({ version: 1, exceptions: [{ path: 'biome.json' }] })}\n`
+  check(
+    validBiomeException,
+    [['apps/scope-fixture-web/src/d.ts', 'export const d = 1\n']],
+    'product-compat',
+    'pre-existing biome.json exception on Product code PR',
+  )
+  check(
+    validBiomeException,
+    [['biome.json', '{"linter":{"enabled":true}}\n']],
+    'product-compat',
+    'authorized edit to biome.json under active zero-edit exception',
+  )
+  check(
+    `${JSON.stringify({ version: 1, exceptions: [{ path: 'scripts/kit/root-gate.ts' }] })}\n`,
+    [['apps/scope-fixture-web/src/d.ts', 'export const d = 1\n']],
+    'full',
+    'pre-existing scripts/kit exception forces full',
+  )
+  check(
+    '{not valid json',
+    [['apps/scope-fixture-web/src/d.ts', 'export const d = 1\n']],
+    'full',
+    'corrupt exceptions file forces full',
+  )
+}
+
+function testAdvancedBaseDeletionFallback(fixture: ReturnType<typeof buildFixture>) {
+  const { dir, base, eventFile, env, git, put, runGate } = fixture
+  // Advanced first parent adds zero-edit-exceptions.json; merge checkout deletes it so
+  // event.base..HEAD shows only the Product App edit while HEAD^1..HEAD shows the removal.
+  git('checkout', '-q', '--detach', base)
+  put(exceptionsPath, '{"version":1,"exceptions":[]}\n')
+  git('add', '--all')
+  git('commit', '-qm', 'main adds zero-edit-exceptions')
+  const baseParent = git('rev-parse', 'HEAD')
+
+  git('checkout', '-q', '--detach', base)
+  put('apps/scope-fixture-web/src/adv.ts', 'export const adv = 1\n')
+  git('add', '--all')
+  git('commit', '-qm', 'pr edits product app only')
+  const head = git('rev-parse', 'HEAD')
+
+  git('checkout', '-q', '--detach', baseParent)
+  git('merge', '--no-ff', '--no-commit', head)
+  rmSync(join(dir, exceptionsPath))
+  git('add', '--all')
+  git('commit', '-qm', 'merge dropping exceptions file')
+  const checkout = git('rev-parse', 'HEAD')
+  writeFileSync(
+    eventFile,
+    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
+  )
+  assertPlanScope(
+    runGate,
+    {
+      ...env,
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_EVENT_PATH: eventFile,
+      GITHUB_SHA: checkout,
+    },
+    'full',
+    'advanced-base merge removing zero-edit-exceptions.json must select full',
+  )
+}
+
 function testToolingScopeCases() {
   assert.throws(() => toolingShardCount('kit', 'product-compat'), /Kit mode only supports full/)
-  const { dir, env, makePr, runGate } = buildFixture()
+  const fixture = buildFixture()
+  const { dir, env, makePr, runGate } = fixture
   try {
-    // 1. Product PR touching bun.lock + Product App manifest -> product-compat (2 shards, 16 tasks)
+    // 1. Eligible Product PR (app source, Product docs/scripts/workflow) -> product-compat (2 shards)
     const compatEnv = makePr([
-      ['bun.lock', `${lock}\n`],
-      [
-        'apps/scope-fixture-web/package.json',
-        '{"name":"@product/scope-fixture-web","scripts":{"typecheck":"tsc"}}\n',
-      ],
+      ['apps/scope-fixture-web/src/a.ts', 'export const a = 1\n'],
+      ['docs/product/guide.md', '# Guide\n'],
+      ['scripts/product/helper.ts', 'export const ok = true\n'],
+      ['.github/workflows/product-deploy.yml', 'name: Product\n'],
     ])
-    assertPlanScope(runGate, compatEnv, 'product-compat', 'bun.lock + product app manifest')
+    assertPlanScope(runGate, compatEnv, 'product-compat', 'eligible product-owned non-manifest PR')
 
     // End-to-end 2-shard execution and join in product-compat mode
     const receipts = join(dir, '.git/compat-receipts')
@@ -209,41 +434,44 @@ function testToolingScopeCases() {
     assert.equal(joined.status, 0, `compat join: ${joined.stderr}`)
     assert.match(joined.stdout, /product-compat/)
 
-    // 2. Coverage config + Dependabot edit -> product-compat
-    assertPlanScope(
-      runGate,
-      makePr([
-        ['config/product/coverage-order.txt', 'apps/scope-fixture-web\n'],
-        ['.github/dependabot.yml', 'version: 2\n'],
-      ]),
-      'product-compat',
-      'coverage-order + dependabot',
-    )
-
-    // 3. baseAdvanced after another ordinary Product PR -> product-compat
+    // 2. baseAdvanced after another eligible Product code PR -> product-compat
     assertPlanScope(
       runGate,
       makePr(
-        [['apps/scope-fixture-web/src/a.ts', 'export const a = 1\n']],
-        [['bun.lock', `${lock}\n`]],
+        [['apps/scope-fixture-web/src/a.ts', 'export const a = 2\n']],
+        [['apps/scope-fixture-web/src/other.ts', 'export const other = 1\n']],
       ),
       'product-compat',
-      'baseAdvanced ordinary product change',
+      'baseAdvanced eligible product change',
     )
 
-    // 4. Active biome.json zero-edit exception -> product-compat
-    const validBiomeException = `${JSON.stringify({ version: 1, exceptions: [{ path: 'biome.json' }] })}\n`
-    assertPlanScope(
-      runGate,
-      makePr(
-        [['apps/scope-fixture-web/src/b.ts', 'export const b = 1\n']],
-        [[exceptionsPath, validBiomeException]],
-      ),
-      'full',
-      'PR whose base..checkout modifies zero-edit-exceptions.json stays full',
-    )
+    // 3. Live inputs of omitted self-tests MUST remain full (4 shards)
+    const fullInputs: [string, string, string][] = [
+      ['bun.lock', `${lock}\n`, 'bun.lock'],
+      ['.github/dependabot.yml', 'version: 2\n', 'dependabot config'],
+      ['config/product/coverage-order.txt', 'apps/scope-fixture-web\n', 'coverage-order'],
+      [
+        'config/product/coverage-partitions.txt',
+        'apps/scope-fixture-web 2\n',
+        'coverage-partitions',
+      ],
+      ['config/product/coverage-file-weights.json', '{}\n', 'coverage-file-weights'],
+      [
+        'config/product/lock-policy.json',
+        '{"sources":[],"scopes":{},"trustedDependencies":[]}\n',
+        'lock-policy',
+      ],
+      [
+        'apps/scope-fixture-web/package.json',
+        '{"name":"@product/scope-fixture-web","scripts":{"typecheck":"tsc"}}\n',
+        'product app manifest',
+      ],
+      ['biome.json', '{"linter":{"enabled":true}}\n', 'unauthorized biome.json edit'],
+    ]
+    for (const [path, content, label] of fullInputs)
+      assertPlanScope(runGate, makePr([[path, content]]), 'full', `${label} stays full`)
 
-    // 5. baseAdvanced where main merged a Kit upgrade -> full (4 shards) + anti-downgrade refusal
+    // 4. baseAdvanced where main merged a Kit upgrade -> full + anti-downgrade refusal
     const upgradeEnv = makePr(
       [['apps/scope-fixture-web/src/c.ts', 'export const c = 1\n']],
       [[marker, pin('b'.repeat(40))]],
@@ -266,7 +494,8 @@ function testToolingScopeCases() {
     )
     assert.notEqual(downgradeJoin.status, 0, 'full-bar PR must refuse 2-shard compat receipts')
 
-    // 6. Direct Kit upgrade, omission file, symlink, Kit path, empty diff, non-PR -> full
+    // 5. Advanced-base deletion of exceptions file, Kit upgrade, omission, symlink, Kit path, empty diff, non-PR -> full
+    testAdvancedBaseDeletionFallback(fixture)
     assertPlanScope(runGate, makePr([[marker, pin('c'.repeat(40))]]), 'full', 'direct Kit upgrade')
     assertPlanScope(
       runGate,
@@ -297,67 +526,70 @@ function testToolingScopeCases() {
     )
     assertPlanScope(runGate, { ...env, GITHUB_ACTIONS: '' }, 'full', 'outside hosted CI')
 
-    // 7. Pre-existing zero-edit exception: biome.json allows compat; scripts/kit/* or corrupt forces full
-    const checkPreExistingException = (
-      content: string,
-      expected: 'full' | 'product-compat',
-      label: string,
-    ) => {
-      const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-exc-'))
-      try {
-        cpSync(dir, sub, { recursive: true })
-        rmSync(join(sub, '.git'), { recursive: true, force: true })
-        runGit(sub, env, 'init', '-q')
-        writeEntry(sub, exceptionsPath, content)
-        runGit(sub, env, 'add', '--all')
-        runGit(sub, env, 'commit', '-qm', 'base with exception')
-        const b = runGit(sub, env, 'rev-parse', 'HEAD')
-        writeEntry(sub, 'apps/scope-fixture-web/src/d.ts', 'export const d = 1\n')
-        runGit(sub, env, 'add', '--all')
-        runGit(sub, env, 'commit', '-qm', 'pr')
-        const h = runGit(sub, env, 'rev-parse', 'HEAD')
-        runGit(sub, env, 'checkout', '-q', '--detach', b)
-        runGit(sub, env, 'merge', '--no-ff', '--no-edit', h)
-        const c = runGit(sub, env, 'rev-parse', 'HEAD')
-        const ev = join(sub, '.git/ev.json')
-        writeFileSync(ev, JSON.stringify({ pull_request: { base: { sha: b }, head: { sha: h } } }))
-        const prev = { ...process.env }
-        Object.assign(process.env, {
-          GITHUB_ACTIONS: 'true',
-          GITHUB_EVENT_NAME: 'pull_request',
-          GITHUB_EVENT_PATH: ev,
-          GITHUB_SHA: c,
-        })
-        try {
-          assert.equal(resolveToolingScope(sub, 'product', fixtureTasks).scope, expected, label)
-        } finally {
-          for (const k of [
-            'GITHUB_ACTIONS',
-            'GITHUB_EVENT_NAME',
-            'GITHUB_EVENT_PATH',
-            'GITHUB_SHA',
-          ]) {
-            if (prev[k] === undefined) delete process.env[k]
-            else process.env[k] = prev[k]
-          }
-        }
-      } finally {
-        rmSync(sub, { recursive: true, force: true })
-      }
-    }
-    checkPreExistingException(
-      validBiomeException,
-      'product-compat',
-      'pre-existing biome.json exception',
-    )
-    checkPreExistingException(
-      `${JSON.stringify({ version: 1, exceptions: [{ path: 'scripts/kit/root-gate.ts' }] })}\n`,
-      'full',
-      'pre-existing scripts/kit exception',
-    )
-    checkPreExistingException('{not valid json', 'full', 'corrupt exceptions file')
+    // 6. Unverifiable PR context fallbacks and pre-existing zero-edit exceptions
+    testUnverifiableContextFallbacks(fixture, compatEnv)
+    testPreExistingExceptions(dir, env)
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function isExistingFile(path: string): boolean {
+  return existsSync(path) && statSync(path).isFile()
+}
+
+function resolveLocalKitImport(abs: string, spec: string): string | undefined {
+  const base = resolve(dirname(abs), spec)
+  const candidates = [base, `${base}.ts`, `${base}.mts`, `${base}.js`, join(base, 'index.ts')]
+  const hit = candidates.find(isExistingFile)
+  if (!hit) return undefined
+  const next = relative(repoRoot, hit)
+  return next.startsWith('scripts/kit/') ? next : undefined
+}
+
+function collectTransitiveKitFiles(entryRel: string): string[] {
+  const seen = new Set<string>()
+  const stack = [entryRel]
+  while (stack.length) {
+    const rel = stack.pop()!
+    const abs = join(repoRoot, rel)
+    if (seen.has(rel) || !isExistingFile(abs)) continue
+    seen.add(rel)
+    const text = readFileSync(abs, 'utf8')
+    for (const [, spec] of text.matchAll(/(?:from|import|require\()\s*['"](\.[^'"]+)['"]/g)) {
+      const next = resolveLocalKitImport(abs, spec)
+      if (next) stack.push(next)
+    }
+    for (const [scriptRef] of text.matchAll(/scripts\/kit\/[A-Za-z0-9_./-]+\.ts/g))
+      stack.push(scriptRef)
+  }
+  return [...seen]
+}
+
+function taskKitFiles(scripts: Record<string, string>, task: string): string[] {
+  const entries = [...(scripts[task] ?? '').matchAll(/scripts\/kit\/[A-Za-z0-9_./-]+\.ts/g)]
+    .map(([m]) => m)
+    .filter((rel) => !rel.includes('hermetic-git-preload'))
+  return [...new Set(entries.flatMap(collectTransitiveKitFiles))]
+}
+
+function isKitTestFile(rel: string): boolean {
+  const name = rel.split('/').pop() ?? ''
+  return name.includes('.test.') || name.startsWith('test-') || name.startsWith('dogfood-')
+}
+
+function assertOmittedTaskIndependent(
+  scripts: Record<string, string>,
+  task: string,
+  compatCfgRe: RegExp,
+) {
+  for (const rel of taskKitFiles(scripts, task)) {
+    if (!isKitTestFile(rel)) continue
+    assert.doesNotMatch(
+      readFileSync(join(repoRoot, rel), 'utf8'),
+      compatCfgRe,
+      `${task} (${rel}) reads live compat root config outside productCompatToolingTasks`,
+    )
   }
 }
 
@@ -374,26 +606,26 @@ function testCompatStaticIndependence() {
   )
   for (const task of productCompatToolingTasks)
     assert.ok(full.includes(task), `productCompatToolingTasks names missing task: ${task}`)
-  for (const task of full) {
-    if (task.startsWith('test:root-gate-better-auth:'))
-      assert.ok(compatSet.has(task), `ADR-0027 requires ${task} in productCompatToolingTasks`)
+  for (const task of full.filter((t) => t.startsWith('test:root-gate-better-auth:')))
+    assert.ok(compatSet.has(task), `ADR-0027 requires ${task} in productCompatToolingTasks`)
+
+  const compatSources = productCompatToolingTasks
+    .flatMap((task) => taskKitFiles(pkg.scripts, task))
+    .map((rel) => readFileSync(join(repoRoot, rel), 'utf8'))
+    .join('\n')
+  for (const cfg of productCompatToolConfigFiles) {
+    assert.ok(
+      compatSources.includes(cfg),
+      `compat root config ${cfg} must be covered by productCompatToolingTasks`,
+    )
   }
-  // Every validate:tooling script outside productCompatToolingTasks must not read live bun.lock,
-  // biome.json, knip.ts, turbo.jsonc or .github/dependabot.yml from the repository root.
-  const liveRead =
-    /(?:kitRoot|ROOT|repo)\s*,\s*['"](?:bun\.lock|biome\.json|knip\.ts|turbo\.jsonc|\.github\/dependabot\.yml)['"]/
-  for (const task of full) {
-    if (compatSet.has(task)) continue
-    for (const [rel] of (pkg.scripts[task] ?? '').matchAll(/scripts\/kit\/[A-Za-z0-9_./-]+\.ts/g)) {
-      if (rel.includes('hermetic-git-preload')) continue
-      const text = readFileSync(join(repoRoot, rel), 'utf8')
-      assert.doesNotMatch(
-        text,
-        liveRead,
-        `${task} (${rel}) reads live Product/root config outside compat list`,
-      )
-    }
-  }
+
+  const rootVar = /(?:kitRoot|ROOT|root|repo|REPO_ROOT|process\.cwd\(\))/
+  const compatCfgRe = new RegExp(
+    `(?:join|resolve)\\([^)]*${rootVar.source}[^)]*['"](?:${productCompatToolConfigFiles.map((f) => f.replace('.', '\\.')).join('|')})['"]`,
+  )
+  for (const task of full.filter((t) => !compatSet.has(t)))
+    assertOmittedTaskIndependent(pkg.scripts, task, compatCfgRe)
 }
 
 testToolingScopeCases()

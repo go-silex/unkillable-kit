@@ -12,8 +12,9 @@ export const productCompatToolConfigFiles: readonly string[] = [
 
 /**
  * Product-compatibility subset of `validate:tooling` (ADR-0024 D5).
- * Keeps every self-test whose inputs depend on a Product checkout's live lockfile, installed
- * tool binaries, workspace manifests or root tool/Dependabot config, including all Better Auth
+ * Runs on eligible hosted Product pull requests whose diff leaves live lock, Dependabot,
+ * coverage config, and App manifest inputs unchanged. Keeps all root tool-config checks
+ * (`biome.json`, `knip.ts`, `turbo.jsonc`), live lock/build/hook guards, and all Better Auth
  * probes mandated by ADR-0027 § Supporting rules / ADR-0025 D4.
  */
 export const productCompatToolingTasks: readonly string[] = [
