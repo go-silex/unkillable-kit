@@ -1,4 +1,5 @@
 import './root-gate-local-selection.test'
+import './root-gate-tooling-scope.test'
 import assert from 'node:assert/strict'
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'

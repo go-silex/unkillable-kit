@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { readKitRoster } from './lib/kit-apps'
 import { declareOmission } from './lib/omission-fixture'
+import { productCompatToolingTasks, toolingShardCount } from './lib/tooling-shards.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
 import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
@@ -1840,6 +1841,16 @@ function toolingDurations() {
     shardWallSeconds(shard, toolingSeconds),
   )
   assert.ok(Math.max(...walls) <= 210, `estimated tooling shard wall times exceed 210 s: ${walls}`)
+  const compatWalls = toolingShardTasks(
+    [...productCompatToolingTasks],
+    toolingSeconds,
+    wideTasks,
+    toolingShardCount('product', 'product-compat'),
+  ).map((shard) => shardWallSeconds(shard, toolingSeconds))
+  assert.ok(
+    Math.max(...compatWalls) <= 120,
+    `estimated product-compat tooling shard wall times exceed 120 s: ${compatWalls}`,
+  )
 }
 
 function shardWallSeconds(shard: string[], seconds: ReadonlyMap<string, number>) {

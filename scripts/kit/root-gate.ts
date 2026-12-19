@@ -10,7 +10,6 @@ import {
   readReceipt,
   rerunGuidance,
 } from './lib/root-gate-receipt'
-import { toolingShardCount } from './lib/tooling-shards.ts'
 import { commandInert } from './lib/workflow-log.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import {
@@ -33,7 +32,8 @@ import { type LocalCoverageSelection, localCoverageSelection } from './root-gate
 import { mergeParts, partitionProof, runPart } from './root-gate-parts'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { type Outcome, type Result, runFull, runTogether, taskEnd } from './root-gate-tasks'
-import { joinTooling, localTogether, runToolingShard, toolingPlan } from './root-gate-tooling'
+import { joinTooling, localTogether, runToolingShard } from './root-gate-tooling'
+import { resolveToolingScope, toolingPlanFields } from './root-gate-tooling-scope'
 
 const root = resolve(import.meta.dirname, '../..')
 const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
@@ -416,7 +416,8 @@ try {
   if (lockRefusal) fail(lockRefusal)
   const args = process.argv.slice(2)
   const current = recipe(args)
-  const shardCount = () => toolingShardCount(resolveTreeIdentity({ root, env: gateEnv() }).mode)
+  const toolingSelection = () =>
+    resolveToolingScope(root, resolveTreeIdentity({ root, env: gateEnv() }).mode, current.tasks)
   const provided = args.slice(0, current.tasks.length)
   if (JSON.stringify(provided) !== JSON.stringify(current.tasks))
     fail('arguments differ from canonical recipe')
@@ -454,9 +455,7 @@ try {
         core: selection(current.tasks, 'core'),
         coverage: selection(current.tasks, 'coverage'),
         recipeHash: current.recipeHash,
-        ...(current.name === 'validate:tooling'
-          ? { toolingShards: toolingPlan(current.tasks, shardCount()) }
-          : {}),
+        ...(current.name === 'validate:tooling' ? toolingPlanFields(toolingSelection()) : {}),
         runnerHash: current.runnerHash,
       }),
     )
@@ -524,12 +523,16 @@ try {
     options[2] === '--receipt' &&
     options[3]
   ) {
+    const selected = toolingSelection()
+    console.log(
+      `root-gate: tooling scope ${selected.scope} (${selected.tasks.length} tasks, ${selected.count} shards: ${commandInert(selected.reason)})`,
+    )
     process.exitCode = await runToolingShard(
       options[1],
       options[3],
-      current.tasks,
+      selected.tasks,
       identity(current.recipeHash, current.runnerHash),
-      shardCount(),
+      selected.count,
       together,
     )
   } else if (
@@ -540,14 +543,15 @@ try {
     options[2] === '--producers-result' &&
     options[3]
   ) {
+    const selected = toolingSelection()
     joinTooling(
       options[1],
       options[3],
-      current.tasks,
+      selected.tasks,
       identity(current.recipeHash, current.runnerHash),
-      shardCount(),
+      selected.count,
     )
-    console.log('root-gate: tooling passed by current-run join')
+    console.log(`root-gate: tooling passed by current-run join (${selected.scope})`)
   } else if (
     options.length === 4 &&
     options[0] === '--ci-group' &&

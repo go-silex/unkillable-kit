@@ -3,7 +3,7 @@ title: 'ADR-0024 — Root is the single quality gate for Product Apps'
 status: accepted
 normative: true
 date: 2026-11-23
-amended: 2026-12-16
+amended: 2026-12-19
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -26,6 +26,9 @@ carry a light Core proof; Kit pushes, Ready pull requests and dispatch retain th
 (go-silex/unkillable-kit#600).
 On 2026-12-16 the operator amended this decision with D7: local Product pre-push coverage
 may narrow within the workstation trust boundary; hosted merge proof remains authoritative.
+On 2026-12-19 the operator amended D5: verified Product pull requests without a Kit upgrade,
+symlink, omission edit, or out-of-scope zero-edit exception run the `product-compat` Tooling
+list across two shards; Kit mode and all full-bar Product triggers retain the full recipe.
 
 ## Context
 
@@ -128,6 +131,29 @@ both sides of the trusted diff can be parsed and the relevant values are unchang
 deletions, renames, parsing failures and uncertain context run it.
 Other Product configuration, scripts, documents and workflows do not run it. A base advanced
 past the event runs it.
+
+When Tooling runs on a verified hosted Product pull request (`GITHUB_ACTIONS=true`,
+`GITHUB_EVENT_NAME=pull_request`), `root-gate` selects between two explicit lists without
+adding file-level routing to `scripts/kit/select-tooling.ts`:
+
+- **`product-compat` (two shards):** the subset of `validate:tooling` whose inputs depend on
+  the Product's live lockfile, installed binaries, workspace manifests, or root tool and
+  Dependabot config (`productCompatToolingTasks` in `scripts/kit/lib/tooling-shards.ts`).
+  It always includes every Better Auth self-test required by
+  [ADR-0027](./0027-product-omits-kit-apps.md#supporting-rules). It applies only when the
+  verified merge checkout (`event.base..HEAD`, and `HEAD^1..HEAD` when the base advanced)
+  contains a non-empty diff restricted to D4 Product-owned paths (excluding the inheritance
+  marker, omission file, and exceptions file), `bun.lock`, `.github/dependabot.yml`, or the
+  root tool config files exclusively covered by `product-compat` (`biome.json`, `knip.ts`,
+  `turbo.jsonc`), has no Kit upgrade or symlink, and carries no active or unreadable
+  zero-edit exception outside those three tool config files.
+- **`full` (four Product shards, three Kit shards):** Kit mode always runs `full`, including
+  the all-omitted Product outer proof (`push`). Product mode fails closed to `full` on
+  `workflow_dispatch`, local direct runs, Kit upgrades, symlinks, omission or exception file
+  edits, out-of-scope exceptions, Kit path edits, empty diffs, or missing/unprovable context.
+
+Plan, shard, and join independently recompute the scope from the trusted checkout and event
+payload; a two-shard `product-compat` receipt cannot satisfy a four-shard `full` join.
 
 In Kit mode, changes to `docs/kit/`, `config/kit/doc-hygiene-baseline.json`, and the root `README.md`
 do not select Tooling. Root core still runs `doc:check` and validates the executable Product CI

@@ -45,7 +45,7 @@ export function pullRequestCheckout(root: string) {
     throw new Error(mismatch)
   // GitHub can build the exact merge checkout after its event's base advanced.
   // This proves the checkout, but both consumers retain full coverage of that change.
-  return { base, checkout, baseAdvanced }
+  return { base, baseParent, checkout, baseAdvanced }
 }
 
 export function committedPaths(root: string, base: string, head: string): string[] {

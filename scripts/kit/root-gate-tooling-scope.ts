@@ -1,0 +1,180 @@
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parsePackageManifest } from './lib/jsonc-strict'
+import {
+  productCompatToolConfigFiles,
+  productCompatToolingTasks,
+  type ToolingScope,
+  toolingShardCount,
+} from './lib/tooling-shards.ts'
+import {
+  committedPaths,
+  hasAppManifestAt,
+  keepsFullSelection,
+  productOwnedPath,
+  pullRequestCheckout,
+} from './root-gate-ci-context'
+import { kitAppPrefixes } from './root-gate-enrollment'
+import { toolingPlan } from './root-gate-tooling'
+
+const inheritanceMarker = 'config/product/inheritance.json'
+const defaultExceptionsFile = 'config/product/zero-edit-exceptions.json'
+const compatConfigFiles = new Set<string>(productCompatToolConfigFiles)
+const compatRootFiles = new Set<string>([
+  'bun.lock',
+  '.github/dependabot.yml',
+  ...productCompatToolConfigFiles,
+])
+
+export type ResolvedToolingScope = {
+  scope: ToolingScope
+  tasks: string[]
+  count: number
+  reason: string
+}
+
+function fullScope(
+  role: 'kit' | 'product',
+  fullTasks: string[],
+  reason: string,
+): ResolvedToolingScope {
+  return {
+    scope: 'full',
+    tasks: fullTasks,
+    count: toolingShardCount(role, 'full'),
+    reason,
+  }
+}
+
+function readStrictObject(path: string): Record<string, unknown> | undefined {
+  if (!lstatSync(path).isFile()) return undefined
+  const value = parsePackageManifest(readFileSync(path, 'utf8'))
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  return value as Record<string, unknown>
+}
+
+function isRelativePath(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    !value.startsWith('/') &&
+    !value.split('/').some((part) => !part || part === '.' || part === '..')
+  )
+}
+
+type ExceptionsCheck = { ok: true; exceptionsFile: string } | { ok: false; reason: string }
+
+function resolveExceptionsFile(root: string): ExceptionsCheck {
+  try {
+    const zones = readStrictObject(join(root, 'config/kit/zero-edit-zones.json'))
+    if (!zones) return { ok: false, reason: 'invalid zero-edit zones' }
+    if (zones.exceptions_file === undefined)
+      return { ok: true, exceptionsFile: defaultExceptionsFile }
+    if (!isRelativePath(zones.exceptions_file))
+      return { ok: false, reason: 'invalid zero-edit exceptions path' }
+    return { ok: true, exceptionsFile: zones.exceptions_file }
+  } catch {
+    return { ok: false, reason: 'unreadable zero-edit zones' }
+  }
+}
+
+function checkCompatExceptions(root: string): ExceptionsCheck {
+  const resolved = resolveExceptionsFile(root)
+  if (!resolved.ok) return resolved
+  const fullPath = join(root, resolved.exceptionsFile)
+  if (!existsSync(fullPath)) return resolved
+  try {
+    const doc = readStrictObject(fullPath)
+    if (doc?.version !== 1 || !Array.isArray(doc.exceptions))
+      return { ok: false, reason: 'invalid zero-edit exceptions file' }
+    for (const entry of doc.exceptions as unknown[]) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+        return { ok: false, reason: 'invalid zero-edit exception entry' }
+      const entryPath = (entry as Record<string, unknown>).path
+      if (!isRelativePath(entryPath))
+        return { ok: false, reason: 'invalid zero-edit exception path' }
+      if (!compatConfigFiles.has(entryPath))
+        return { ok: false, reason: `zero-edit exception outside compat scope: ${entryPath}` }
+    }
+  } catch {
+    return { ok: false, reason: 'unreadable zero-edit exceptions file' }
+  }
+  return resolved
+}
+
+function firstFullBarPath(
+  root: string,
+  paths: string[],
+  revisions: readonly string[],
+  exceptionsFile: string,
+): string | undefined {
+  const kitApps = kitAppPrefixes(root)
+  const apps = new Map<string, boolean>()
+  const isProductApp = (workspace: string) => {
+    const cached = apps.get(workspace)
+    if (cached !== undefined) return cached
+    const owned = revisions.some((rev) => hasAppManifestAt(root, rev, workspace))
+    apps.set(workspace, owned)
+    return owned
+  }
+  for (const path of paths) {
+    if (compatRootFiles.has(path)) continue
+    if (path === inheritanceMarker || path === exceptionsFile) return path
+    if (!productOwnedPath(path, kitApps, isProductApp)) return path
+  }
+  return undefined
+}
+
+/**
+ * Resolves the `validate:tooling` task list and shard count for the current checkout.
+ * Kit mode always runs the full Kit contract. Product mode narrows to `product-compat` only on a
+ * verified hosted pull request whose diff, tree and zero-edit exceptions stay within the proven
+ * Product compatibility surface (ADR-0024 D5); every other case fails closed to `full`.
+ */
+export function resolveToolingScope(
+  root: string,
+  role: 'kit' | 'product',
+  fullTasks: string[],
+  compatTasks: readonly string[] = productCompatToolingTasks,
+): ResolvedToolingScope {
+  if (role !== 'product') return fullScope('kit', fullTasks, 'Kit mode')
+  if (process.env.GITHUB_ACTIONS !== 'true') return fullScope('product', fullTasks, 'outside CI')
+  if (process.env.GITHUB_EVENT_NAME !== 'pull_request')
+    return fullScope('product', fullTasks, `event ${process.env.GITHUB_EVENT_NAME || 'unset'}`)
+
+  const pr = pullRequestCheckout(root)
+  if (!pr) return fullScope('product', fullTasks, 'missing pull-request checkout')
+  if (keepsFullSelection(root, pr.base, pr.checkout))
+    return fullScope('product', fullTasks, 'Kit upgrade or symlink')
+  if (pr.baseAdvanced && keepsFullSelection(root, pr.baseParent, pr.checkout))
+    return fullScope('product', fullTasks, 'Kit upgrade or symlink on advanced base')
+
+  const exceptions = checkCompatExceptions(root)
+  if (!exceptions.ok) return fullScope('product', fullTasks, exceptions.reason)
+
+  const paths = committedPaths(root, pr.base, pr.checkout)
+  if (paths.length === 0) return fullScope('product', fullTasks, 'empty pull-request diff')
+
+  const revisions = pr.baseAdvanced ? [pr.checkout, pr.base, pr.baseParent] : [pr.checkout, pr.base]
+  const fullPath = firstFullBarPath(root, paths, revisions, exceptions.exceptionsFile)
+  if (fullPath !== undefined) return fullScope('product', fullTasks, `full-bar path: ${fullPath}`)
+
+  const available = new Set(fullTasks)
+  if (compatTasks.length === 0 || !compatTasks.every((task) => available.has(task)))
+    return fullScope('product', fullTasks, 'recipe lacks product-compat inventory')
+
+  return {
+    scope: 'product-compat',
+    tasks: [...compatTasks],
+    count: toolingShardCount('product', 'product-compat'),
+    reason: 'Product PR compatibility scope',
+  }
+}
+
+export function toolingPlanFields(selected: ResolvedToolingScope) {
+  return {
+    toolingScope: selected.scope,
+    toolingTasks: selected.tasks,
+    toolingShards: toolingPlan(selected.tasks, selected.count),
+  }
+}
