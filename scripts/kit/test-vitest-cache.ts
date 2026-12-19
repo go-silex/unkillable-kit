@@ -224,16 +224,19 @@ try {
     const mod = JSON.stringify(join(kitRoot, 'packages/config/vitest-coverage.mts'))
     const code = `import { makeCoverage } from ${mod}; console.log(JSON.stringify(makeCoverage('probe').reporter))`
     const tree = join(tmp, 'coverage-output')
-    const closure = [
-      ...'test-coverage.ts print-coverage-summary.ts root-gate-enrollment.ts root-gate-coverage-weights.ts root-gate-coverage-command.ts resolve-tree-identity.ts lib/kit-apps.ts lib/checkout-ls-files.ts lib/checkout-integrity.ts lib/jsonc-strict.ts'
-        .split(' ')
-        .map((f) => `scripts/kit/${f}`),
-      'config/kit/zero-edit-zones.json',
-      'config/kit/bunfig.gates.toml',
-    ]
-    for (const file of closure) {
-      mkdirSync(dirname(join(tree, file)), { recursive: true })
-      copyFileSync(join(kitRoot, file), join(tree, file))
+    const kitScripts = join(kitRoot, 'scripts/kit')
+    const kitConfig = join(kitRoot, 'config/kit')
+    const scriptFiles =
+      'test-coverage.ts print-coverage-summary.ts root-gate-enrollment.ts root-gate-coverage-weights.ts root-gate-coverage-command.ts resolve-tree-identity.ts lib/kit-apps.ts lib/checkout-ls-files.ts lib/checkout-integrity.ts lib/jsonc-strict.ts'.split(
+        ' ',
+      )
+    for (const file of scriptFiles) {
+      mkdirSync(dirname(join(tree, 'scripts/kit', file)), { recursive: true })
+      copyFileSync(join(kitScripts, file), join(tree, 'scripts/kit', file))
+    }
+    for (const file of ['zero-edit-zones.json', 'bunfig.gates.toml']) {
+      mkdirSync(join(tree, 'config/kit'), { recursive: true })
+      copyFileSync(join(kitConfig, file), join(tree, 'config/kit', file))
     }
     const cfg = '--config=config/kit/bunfig.gates.toml'
     const runner = ['--no-env-file', cfg, 'scripts/kit/test-coverage.ts']
