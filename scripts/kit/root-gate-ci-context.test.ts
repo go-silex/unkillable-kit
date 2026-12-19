@@ -14,7 +14,12 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { OMISSION_FILE } from './lib/kit-apps'
-import { hasSymlink, kitUpgraded } from './root-gate-ci-context'
+import {
+  hasAppManifestAt,
+  hasSymlink,
+  kitUpgraded,
+  readCommittedBlob,
+} from './root-gate-ci-context'
 import { gateFlags, rootGateLaunch } from './root-gate-recipe'
 
 type BaseMove = 'none' | 'advanced' | 'unrelated'
@@ -334,13 +339,13 @@ function kitPins() {
     return result.stdout.trim()
   }
   // Each tree holds exactly the given files and links.
-  const tree = (files: Record<string, string>, links: Record<string, string> = {}) => {
+  const tree = (files: Record<string, string | Buffer>, links: Record<string, string> = {}) => {
     for (const name of readdirSync(repo)) {
       if (name !== '.git') rmSync(join(repo, name), { recursive: true, force: true })
     }
-    for (const [path, text] of Object.entries(files)) {
+    for (const [path, content] of Object.entries(files)) {
       mkdirSync(dirname(join(repo, path)), { recursive: true })
-      writeFileSync(join(repo, path), text)
+      writeFileSync(join(repo, path), content)
     }
     for (const [path, target] of Object.entries(links)) {
       mkdirSync(dirname(join(repo, path)), { recursive: true })
@@ -356,6 +361,16 @@ function kitPins() {
     const kit = tree({ 'README.md': 'kit\n' })
     const plain = tree({ [marker]: pin(sha), 'apps/web/package.json': '{}' })
     const padded = tree({ [marker]: pin(` ${sha.toUpperCase()} `), 'apps/web/package.json': '{}' })
+    const dirMarker = tree({ [`${marker}/child.json`]: pin(sha), 'apps/web/package.json': '{}' })
+    const dirManifest = tree({ [marker]: pin(sha), 'apps/web/package.json/child.json': '{}' })
+    const invalidUtf8Marker = tree({
+      [marker]: Buffer.concat([
+        Buffer.from(`{"upstreamCommit":"${sha}","note":"`),
+        Buffer.from([0xff]),
+        Buffer.from('"}\n'),
+      ]),
+      'apps/web/package.json': '{}',
+    })
     const linkedMarker = tree(
       { 'real/inheritance.json': pin(sha) },
       { 'config/product': '../real' },
@@ -367,6 +382,32 @@ function kitPins() {
     assert.equal(kitUpgraded(repo, kit, kit), false, 'no marker on either side')
     assert.equal(kitUpgraded(repo, plain, padded), false, 'padded uppercase pin')
     assert.equal(kitUpgraded(repo, plain, linkedMarker), true, 'marker hidden by a link')
+    assert.equal(
+      readCommittedBlob(repo, dirMarker, marker),
+      null,
+      'directory at marker returns null',
+    )
+    assert.equal(kitUpgraded(repo, plain, dirMarker), true, 'directory at marker forces upgrade')
+    assert.equal(
+      kitUpgraded(repo, dirMarker, dirMarker),
+      true,
+      'directory at marker on both sides stays invalid',
+    )
+    assert.equal(
+      readCommittedBlob(repo, invalidUtf8Marker, marker),
+      null,
+      'invalid UTF-8 blob at marker returns null',
+    )
+    assert.equal(
+      kitUpgraded(repo, plain, invalidUtf8Marker),
+      true,
+      'invalid UTF-8 marker forces upgrade',
+    )
+    assert.equal(
+      hasAppManifestAt(repo, dirManifest, 'apps/web'),
+      false,
+      'directory at apps/web/package.json is not a manifest',
+    )
     assert.equal(hasSymlink(repo, plain), false, 'tree without a link')
     assert.equal(hasSymlink(repo, linkedMarker), true, 'linked directory')
     assert.equal(hasSymlink(repo, linkedManifest), true, 'linked file')

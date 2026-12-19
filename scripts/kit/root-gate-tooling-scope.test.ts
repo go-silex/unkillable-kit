@@ -534,6 +534,84 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
       'full',
       'deleting committed out-of-scope exception from working tree must still force full',
     )
+
+    // Case C: committed directory at exceptionsPath holding valid child JSON must force full
+    runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
+    rmSync(join(sub, exceptionsPath), { recursive: true, force: true })
+    writeEntry(sub, `${exceptionsPath}/valid.json`, '{"version":1,"exceptions":[]}\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'base with directory at exceptions path')
+    const baseC = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, 'apps/scope-fixture-web/src/wt-c.ts', 'export const wtC = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'pr under directory exceptions path')
+    const headC = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'checkout', '-q', '--detach', baseC)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headC)
+    const checkoutC = runGit(sub, env, 'rev-parse', 'HEAD')
+    const evC = join(sub, '.git/ev-c.json')
+    writeFileSync(
+      evC,
+      JSON.stringify({ pull_request: { base: { sha: baseC }, head: { sha: headC } } }),
+    )
+    const resolvedC = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: evC,
+        GITHUB_SHA: checkoutC,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(
+      resolvedC.scope,
+      'full',
+      'committed directory at exceptionsPath holding a valid child blob must force full',
+    )
+
+    // Case D: committed invalid UTF-8 byte inside quoted metadata of exceptionsPath must force full
+    runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
+    rmSync(join(sub, exceptionsPath), { recursive: true, force: true })
+    mkdirSync(dirname(join(sub, exceptionsPath)), { recursive: true })
+    writeFileSync(
+      join(sub, exceptionsPath),
+      Buffer.concat([
+        Buffer.from('{"version":1,"exceptions":[{"path":"biome.json","reason":"bad '),
+        Buffer.from([0xff]),
+        Buffer.from(
+          '","owner":"@team","expires":"2027-06-01","ticket":"example/product#1","alternatives_considered":["a"],"why_not_alternative":"b"}]}\n',
+        ),
+      ]),
+    )
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'base with invalid UTF-8 exceptions blob')
+    const baseD = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, 'apps/scope-fixture-web/src/wt-d.ts', 'export const wtD = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'pr under invalid UTF-8 exceptions blob')
+    const headD = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'checkout', '-q', '--detach', baseD)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headD)
+    const checkoutD = runGit(sub, env, 'rev-parse', 'HEAD')
+    const evD = join(sub, '.git/ev-d.json')
+    writeFileSync(
+      evD,
+      JSON.stringify({ pull_request: { base: { sha: baseD }, head: { sha: headD } } }),
+    )
+    const resolvedD = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: evD,
+        GITHUB_SHA: checkoutD,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(
+      resolvedD.scope,
+      'full',
+      'invalid UTF-8 byte in committed exceptions blob must force full',
+    )
   } finally {
     rmSync(sub, { recursive: true, force: true })
   }
@@ -864,7 +942,6 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/check-migrations-contract.ts',
   'scripts/kit/check-typescript-major.ts',
   'scripts/kit/check_lib.ts',
-  'scripts/kit/ci-preflight.test.ts',
   'scripts/kit/create-product-templates.ts',
   'scripts/kit/extract-compose-proof.ts',
   'scripts/kit/extract-dry-run.ts',
@@ -911,6 +988,54 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/worktree-setup.ts',
 ])
 
+// Audited files reachable from omitted validate:tooling tasks that match `cwd: root|ROOT|repo...`
+// or `preflight(root)`. Every listed test passes an explicit `*_ROOT` fixture override, clones
+// `upstreamCommit` (not Product HEAD), uses a temp `root`/`repo` parameter, runs against stubs,
+// or checks solely Kit-owned files (`check-bar-ssot.ts`). Any new omitted test invoking a live
+// checkout subprocess (such as `preflight(root)`) fails this audit immediately.
+const accountedOmittedRootCwdFiles = new Set([
+  'scripts/kit/check-bar-ssot.ts',
+  'scripts/kit/check-debt.ts',
+  'scripts/kit/check-lock-ranges.ts',
+  'scripts/kit/check-tsconfig-orphans.ts',
+  'scripts/kit/check-zero-edit-zones.ts',
+  'scripts/kit/configure-product-dependabot.ts',
+  'scripts/kit/inheritance-preflight.ts',
+  'scripts/kit/lib/checkout-integrity.ts',
+  'scripts/kit/lib/checkout-ls-files.ts',
+  'scripts/kit/lib/deploy-verify-config-test.ts',
+  'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/materialize-tree.ts',
+  'scripts/kit/lib/product-dependabot.ts',
+  'scripts/kit/lib/wrangler-d1.ts',
+  'scripts/kit/merge-gate-wire.test-support.ts',
+  'scripts/kit/promote-deploy.ts',
+  'scripts/kit/resolve-tree-identity.ts',
+  'scripts/kit/root-gate-ci-context.test.ts',
+  'scripts/kit/root-gate-ci-context.ts',
+  'scripts/kit/root-gate-coverage-weights-cli.ts',
+  'scripts/kit/root-gate-local-manifests.ts',
+  'scripts/kit/root-gate-local-selection.test.ts',
+  'scripts/kit/root-gate-local-selection.ts',
+  'scripts/kit/root-gate-local-tree.ts',
+  'scripts/kit/root-gate-parts.ts',
+  'scripts/kit/root-gate-tasks.ts',
+  'scripts/kit/root-gate.ts',
+  'scripts/kit/run-kit-app-task.ts',
+  'scripts/kit/select-tooling.test.ts',
+  'scripts/kit/select-tooling.ts',
+  'scripts/kit/test-check-bar-ssot.ts',
+  'scripts/kit/test-create-product-templates.ts',
+  'scripts/kit/test-deps-guard.ts',
+  'scripts/kit/test-e2e-ci.ts',
+  'scripts/kit/test-extract-dry-run.ts',
+  'scripts/kit/test-merge-gate.ts',
+  'scripts/kit/test-product-dependabot.ts',
+  'scripts/kit/test-self-test-runner.ts',
+  'scripts/kit/test-trufflehog-pin.ts',
+  'scripts/kit/test-wrangler-migrations-dir.ts',
+])
+
 function assertOmittedTaskIndependent(
   scripts: Record<string, string>,
   task: string,
@@ -945,6 +1070,13 @@ function assertOmittedTaskIndependent(
         `${task} (${rel}) calls readdirSync outside audited omitted files — add to productCompatToolingTasks or audit inputs`,
       )
     }
+    if (!accountedOmittedRootCwdFiles.has(rel)) {
+      assert.doesNotMatch(
+        text,
+        /\bcwd:\s*(?:root|kitRoot|ROOT|repo|repoRoot|process\.cwd\(\))|\bpreflight\(\s*(?:root|kitRoot|ROOT)\s*[,)]/,
+        `${task} (${rel}) runs live-root subprocess outside audited omitted files — add to productCompatToolingTasks or audit inputs`,
+      )
+    }
   }
 }
 
@@ -975,6 +1107,7 @@ function testCompatStaticIndependence() {
     'test:stack-contract',
     'test:doc-hygiene',
     'test:bun-version',
+    'test:ci-preflight',
   ])
     assert.ok(compatSet.has(required), `${required} must stay in productCompatToolingTasks`)
   assert.ok(

@@ -13,10 +13,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### CI
 
 - Eligible hosted Product pull requests run the `product-compat` subset of `validate:tooling`
-  (20 tasks, including root tool-config checks, live gallery previews, live launch-tested
-  scanners `test:stack-contract`/`test:doc-hygiene`/`test:bun-version`, and all five Better
-  Auth probes under ADR-0027) across two shards instead of all 58 tasks across four shards; Kit
-  mode, synthetic Product-mode outer proof, `workflow_dispatch`, `bun.lock`,
+  (21 tasks, including root tool-config checks, live gallery previews, live preflight tests,
+  live launch-tested scanners `test:stack-contract`/`test:doc-hygiene`/`test:bun-version`, and
+  all five Better Auth probes under ADR-0027) across two shards instead of all 58 tasks across
+  four shards; Kit mode, synthetic Product-mode outer proof, `workflow_dispatch`, `bun.lock`,
   `.github/dependabot.yml`, root tool configs, App manifests, `.gitattributes`/`.gitmodules`,
   coverage/lock configs, Kit upgrades, symlinks, omission or exception edits, and invalid or
   out-of-scope carried exceptions retain the full recipe

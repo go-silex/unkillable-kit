@@ -135,9 +135,11 @@ function firstFullBarPath(
     apps.set(workspace, owned)
     return owned
   }
+  const exceptionsPrefix = `${exceptionsFile}/`
   for (const path of paths) {
     if (
       path === exceptionsFile ||
+      path.startsWith(exceptionsPrefix) ||
       fullBarProductFiles.has(path) ||
       /^apps\/[^/]+\/package\.json$/.test(path) ||
       /(?:^|\/)\.git(?:attributes|modules)$/.test(path)

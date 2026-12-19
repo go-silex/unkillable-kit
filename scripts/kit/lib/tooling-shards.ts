@@ -16,10 +16,10 @@ export const productCompatToolConfigFiles: readonly string[] = [
  * Product-owned non-manifest paths (never lock, Dependabot, coverage/lock config, App
  * manifests, `.gitattributes`/`.gitmodules`, or root tool configs). Keeps all root
  * tool-config checks (`biome.json`, `knip.ts`, `turbo.jsonc`), live gallery previews
- * (`test:gallery`), every `gate.assertLaunch` / `assertYamlDependency` live-checkout
- * suite (`test:stack-contract`, `test:doc-hygiene`, `test:bun-version`), live
- * lock/build/hook guards, and all Better Auth probes mandated by
- * ADR-0027 § Supporting rules / ADR-0025 D4.
+ * (`test:gallery`), live preflight tests (`test:ci-preflight`), every
+ * `gate.assertLaunch` / `assertYamlDependency` live-checkout suite (`test:stack-contract`,
+ * `test:doc-hygiene`, `test:bun-version`), live lock/build/hook guards, and all Better
+ * Auth probes mandated by ADR-0027 § Supporting rules / ADR-0025 D4.
  */
 export const productCompatToolingTasks: readonly string[] = [
   'test:root-gate-better-auth:enrollment',
@@ -42,6 +42,7 @@ export const productCompatToolingTasks: readonly string[] = [
   'test:stack-contract',
   'test:doc-hygiene',
   'test:bun-version',
+  'test:ci-preflight',
 ]
 
 export function allowedToolingScopes(role: 'kit' | 'product'): readonly ToolingScope[] {

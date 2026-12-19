@@ -66,10 +66,13 @@ export function committedPaths(root: string, base: string, head: string): string
     .filter(Boolean)
 }
 
+const utf8Strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
 export function hasAppManifestAt(root: string, revision: string, workspace: string): boolean {
-  const manifest = `:(literal)${workspace}/package.json`
-  const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', manifest)
-  return /^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)
+  const path = `${workspace}/package.json`
+  const entry = git(root, 'ls-tree', '-z', '--full-tree', revision, '--', `:(literal)${path}`)
+  const match = /^100(?:644|755) blob [0-9a-f]{40}\t([\s\S]+)\0$/.exec(entry)
+  return match !== null && match[1] === path
 }
 
 // ADR-0024 D4 lists the Product-owned paths: Product Apps, the `product` trees under config/,
@@ -92,20 +95,30 @@ export function productOwnedPath(
 const marker = 'config/product/inheritance.json'
 
 /**
- * Reads a regular committed file blob at `revision` via Git object lookup (never the working tree).
- * Returns `undefined` when absent, `null` when the entry is not a regular file blob (e.g. symlink
- * or gitlink), or the blob's UTF-8 text when it is a regular file blob.
+ * Reads an exact regular committed file blob at `revision` via Git object lookup (never the
+ * working tree). Returns `undefined` when absent, `null` when the entry is not an exact regular
+ * file blob (e.g. directory, symlink, or gitlink) or contains invalid UTF-8 bytes, or the
+ * strictly decoded UTF-8 text otherwise.
  */
 export function readCommittedBlob(
   root: string,
   revision: string,
   path: string,
 ): string | null | undefined {
-  const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', `:(literal)${path}`)
+  const entry = git(root, 'ls-tree', '-z', '--full-tree', revision, '--', `:(literal)${path}`)
   if (!entry) return undefined
-  const match = /^100(?:644|755) blob ([0-9a-f]{40})\t/.exec(entry)
-  if (!match) return null
-  return git(root, 'cat-file', 'blob', match[1])
+  const match = /^100(?:644|755) blob ([0-9a-f]{40})\t([\s\S]+)\0$/.exec(entry)
+  if (!match || match[2] !== path) return null
+  const bytes = execFileSync('git', ['cat-file', 'blob', match[1]], {
+    cwd: root,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  try {
+    return utf8Strict.decode(bytes)
+  } catch {
+    return null
+  }
 }
 
 // The Kit commit that a tree inherits: undefined without a marker, null for a marker that does
