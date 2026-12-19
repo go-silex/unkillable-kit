@@ -94,44 +94,21 @@ external tracker — is a product surface, not this vocabulary: never use it in 
 The `size:` label is the **only** source of the review tier τ. Do not infer τ from the diff size,
 the issue title, or a spec file.
 
-| Label     | τ   | κ    | What it costs                                                                                                                                                                                                                               |
-| --------- | --- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `size:S`  | S   | 1–3  | No SC→Test matrix or decision brief. One independent reviewer, at most one round.                                                                                                                                                           |
-| `size:M`  | M   | 4–6  | SC→Test matrix in the PR body; native `/feature` writes the decision brief. One independent reviewer, at most two rounds.                                                                                                                   |
-| `size:L`  | L   | 7    | Same as M. One independent reviewer plus one targeted reviewer per affected risk axis: authentication and authorization, Organization isolation, migrations, and external effects (real sends, payments, production). At most three rounds. |
-| `size:XL` | XL  | 8–10 | Never implemented. Before any branch or worktree, split into child issues of at most L with `issue-triage create --parent "#N"`. The XL issue stays the parent and is never delivered itself.                                               |
+| Label     | τ   | κ    | Delivery and review requirements                                                                                                                                                                                      |
+| --------- | --- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `size:S`  | S   | 1–3  | No SC→Test matrix or decision brief. One independent reviewer.                                                                                                                                                        |
+| `size:M`  | M   | 4–6  | SC→Test matrix in the PR body; native `/feature` writes the decision brief. One independent reviewer.                                                                                                                 |
+| `size:L`  | L   | 7    | Same as M. One independent reviewer plus one targeted reviewer per affected risk axis: authentication and authorization, Organization isolation, migrations, and external effects (real sends, payments, production). |
+| `size:XL` | XL  | 8–10 | Never implemented. Before any branch or worktree, split into child issues of at most L with `issue-triage create --parent "#N"`. The XL issue stays the parent and is never delivered itself.                         |
 
 Review rules for all tiers:
 
 1. Review starts on the draft PR head, never on plans, slices, candidates, local diffs or claims before the PR exists. An open framing decision goes to the operator (`grilling`) or `codebase-design`, not a reviewer.
-2. The reviewer checks the diff against the issue's acceptance criteria, not the framing.
-3. A round is one full review of a head by the tier's reviewers, followed by its corrections.
-4. After corrections, the same reviewers run a closing check: read only the delta since the reviewed head, confirm every blocking finding is fixed, and bind their verdict to the new head. This is not a new round unless the delta leaves or introduces a blocking defect. Non-blocking remarks become known limits or follow-up issues, not another fix loop.
-5. Write a witness (falsifying) test only for a blocking finding that can occur in normal use.
-6. The round counter belongs to the PR; renaming or re-prefixing rounds does not reset it. At the tier's bound, stop for the operator unless the bounded manual path below permits continuation. The operator decides whether to redesign, split, abandon, or merge with an explicitly accepted and recorded risk exception.
-7. R-advisor, elon and R-architect run only when the operator explicitly asks.
-
-**Manual review budget.** Record the budget (`strict` or `bounded`) before the first review.
-`strict` is the default. Choose `bounded` only for a new manual review with explicit, revocable
-operator delegation for technical decisions. The budget limits the work; it does not confer
-authority. Existing reviews retain their budget. Both budgets keep the initial tier limits and
-closing-check rules above.
-
-At the tier limit, with `bounded` and active delegation, diagnose the blocker and verify one
-technical redesign within the existing mandate. If that check blocks, diagnose afresh. The
-delegate may confirm at most one further technical correction before it is applied. A split
-or replacement PR carries the same budget, prior attempts and remaining allowance for this
-work; it does not start the allowance over.
-
-For each continuation, record the blocking invariant, the evidence for the cause and why the
-design addresses it. Run a regression case that fails before and passes after, then obtain
-independent verification on the resulting exact head. Stop for the operator if delegation is
-absent or revoked, the allowance is exhausted and a blocker remains, or the proposal changes
-scope, acceptance criteria or accepted risk. Only the operator can decide those changes or any
-further extension; the frozen budget is not changed retroactively.
-
-This path adds no automatic retries and changes no approval, CI, admission or merge
-requirement. It does not re-arm exhausted admission.
+2. Each independent reviewer checks the diff against the issue's acceptance criteria, not the framing, and binds the verdict to the exact PR head SHA.
+3. For each blocking finding, record the violated requirement, the evidence for the cause and why the correction addresses it. For a defect possible in normal use, run a regression case that fails before the fix and passes after it. Write a witness test only for such a defect.
+4. After corrections, the same reviewers check only the delta since the reviewed head, confirm every blocker is fixed and bind their verdict to the new head SHA. Record non-blocking remarks as known limits or follow-up issues.
+5. Only the operator can change scope, acceptance criteria or accepted risk. Record any explicitly accepted risk exception before merge. A review does not grant approval to merge or reset exhausted admission.
+6. R-advisor, elon and R-architect run only when the operator explicitly asks.
 
 No `size:` label → τ = `M`, and say so out loud: a silent default is the failure
 `issue-triage` exists to prevent. The tier is derived from the body by the κ rubric in
