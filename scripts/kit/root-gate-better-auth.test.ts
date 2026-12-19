@@ -161,28 +161,171 @@ type Workspace = {
   close(): Promise<void>
 }
 
-/** Builds the base synthetic Product tree once so replicas clone it without re-running git/schema sync. */
-function createWorkspaceTemplate(roots: string[]) {
+/** A synthetic Product that inherits the Root gate's Better Auth Core. */
+function createWorkspace(roots: string[]): Workspace {
   const root = mkdtempSync(join(tmpdir(), 'product-root-better-auth-'))
-  roots.push(root)
+  const compileCache = mkdtempSync(join(tmpdir(), 'root-better-auth-test-compile-'))
+  roots.push(root, compileCache)
   const modules = join(root, app, 'node_modules')
   const env: NodeJS.ProcessEnv = { ...release }
-  const put = (file: string, contents: string) => {
+  let reached = 0
+  let discovery: ChildProcess | undefined
+  let replies: AsyncIterator<string> | undefined
+  let discoveryExit: Promise<void> | undefined
+
+  async function discover() {
+    if (!discovery) {
+      discovery = spawn(
+        process.execPath,
+        [
+          ...gateFlags,
+          '--no-install',
+          fileURLToPath(new URL('./root-gate-better-auth-discovery.test.ts', import.meta.url)),
+        ],
+        { cwd: root, env, stdio: ['pipe', 'inherit', 'inherit', 'pipe'] },
+      )
+      const { promise, resolve: resolveExit, reject } = Promise.withResolvers<void>()
+      discoveryExit = promise
+      discovery.once('error', reject)
+      discovery.once('exit', (code) => {
+        if (code === 0) resolveExit()
+        else reject(new Error(`discovery process exited with status ${code}`))
+      })
+      replies = createInterface({ input: discovery.stdio[3] as Readable })[Symbol.asyncIterator]()
+    }
+    discovery.stdin!.write(`${JSON.stringify({ root, compileCache })}\n`)
+    const reply = await replies!.next()
+    if (reply.done) throw new Error('discovery process closed without a result')
+    return JSON.parse(reply.value) as { count?: number; error?: string }
+  }
+
+  async function close() {
+    if (!discovery) return
+    discovery.stdin!.end()
+    await discoveryExit
+  }
+
+  function put(file: string, contents: string) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
     writeFileSync(join(root, file), contents)
   }
-  const json = (file: string, value: unknown) => put(file, JSON.stringify(value))
-  const copy = (file: string) => {
+  function json(file: string, value: unknown) {
+    put(file, JSON.stringify(value))
+  }
+  function copy(file: string) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
     copyFileSync(join(repo, file), join(root, file))
   }
-  const git = (...args: string[]) => {
+  function git(...args: string[]) {
     const result = spawnSync('git', args, { cwd: root, env, encoding: 'utf8' })
     if (result.error) throw result.error
     const output = `${result.stdout}${result.stderr}`
     assert.equal(result.status, 0, output)
     return output.trim()
   }
+  async function verifyDiscovery(expectation: Expectation) {
+    const result = await discover()
+    if (group === 'resolution' && !result.error) assert.equal(result.count, 0)
+    const output =
+      result.error ?? `better-auth:check: ${result.count} shipping App composition(s) checked`
+    verifyCore(root, result.error ? 1 : 0, output, expectation, false)
+  }
+
+  async function verifyRuntime(expectation: Expectation, direct: boolean) {
+    const args = direct
+      ? [...gateFlags, '--no-install', 'run', 'scripts/kit/root-gate-better-auth.ts']
+      : ['run', 'validate:full', '--', '--ci-group', 'core', '--receipt', 'root-core.json']
+    const child = Bun.spawn([process.execPath, ...args], {
+      cwd: root,
+      env: direct ? gateEnv(env) : env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const [stdout, stderr, status] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    verifyCore(root, status, `${stdout}${stderr}`, expectation, !direct)
+  }
+
+  /** Replay the case unless another workspace already claimed it. The first runs Root Core. */
+  async function core(expected?: RegExp | Expectation) {
+    const run = reached++
+    if (stopped) throw new Stopped()
+    if (claimed.has(run)) return
+    claimed.add(run)
+    const expectation = expected instanceof RegExp ? { refuses: expected } : (expected ?? {})
+    // Discovery still runs Wrangler's graph. Cookie mutations keep a fresh runtime per case.
+    if (run > 0 && (group === 'resolution' || expectation.discovery))
+      await verifyDiscovery(expectation)
+    else await verifyRuntime(expectation, group === 'cookies' && run > 0)
+    verified++
+  }
+
+  /** The enrolled App that passes the differential; `enrollment` proves it, the other groups start from it. */
+  function enroll() {
+    put(
+      `${app}/src/worker.ts`,
+      `import { fetch } from './edge'
+export default {
+  fetch(req, env) {
+    if ('ROOT_GATE_LOCAL_ONLY' in env) return new Response(null, { status: 418 })
+    return fetch(req, env)
+  },
+}
+`,
+    )
+    put(`${app}/src/edge.ts`, `export { fetch } from './auth-consumer'\n`)
+    put(`${app}/wrangler.toml`, withRelease)
+    for (const localFile of ['.dev.vars', '.dev.vars.release', '.env']) {
+      put(`${app}/${localFile}`, 'ROOT_GATE_LOCAL_ONLY=fixture-canary\n')
+    }
+    put(
+      `${app}/migrations/9999_account_disabled.sql`,
+      `CREATE TABLE account_disabled (user_id TEXT PRIMARY KEY REFERENCES "user"(id));
+CREATE TRIGGER guard_disabled_insert BEFORE INSERT ON "user"
+WHEN NEW.disabled IS NOT 0
+BEGIN
+  SELECT RAISE(ABORT, 'projected');
+END;
+CREATE TRIGGER guard_disabled_update BEFORE UPDATE OF disabled ON "user"
+WHEN NEW.disabled IS NOT EXISTS (SELECT 1 FROM account_disabled WHERE user_id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'projected');
+END;
+CREATE TRIGGER project_disabled AFTER INSERT ON account_disabled
+BEGIN
+  UPDATE "user" SET disabled = 1 WHERE id = NEW.user_id;
+END;
+`,
+    )
+    json(`${app}/package.json`, projectedManifest)
+  }
+
+  /** A workspace package that issues through the Kit factory. */
+  function alternateIssuerPackage() {
+    put(
+      'packages/alternate-issuer/issuer.ts',
+      `import { createBetterAuth } from '@kit/auth/factory'
+export function alternateIssuer(options) { return createBetterAuth(options) }
+`,
+    )
+    const scope = join(root, 'packages/alternate-issuer/node_modules/@kit')
+    mkdirSync(scope, { recursive: true })
+    symlinkSync(join(repo, 'packages/auth'), join(scope, 'auth'), 'dir')
+    json('packages/alternate-issuer/package.json', {
+      name: '@fixture/alternate-issuer',
+      exports: { '.': './issuer.ts', './ordinary': './ordinary.ts' },
+      dependencies: { '@kit/auth': 'workspace:*' },
+    })
+    symlinkSync(
+      join(root, 'packages/alternate-issuer'),
+      join(modules, '@fixture/alternate-issuer'),
+      'dir',
+    )
+  }
+
   for (const file of readdirSync(join(repo, 'scripts/kit'))) {
     if (
       /^(?:root-gate(?:-.*)?|check-lock-provenance|check-release-age-excludes)\.ts$/.test(file) &&
@@ -293,175 +436,7 @@ export function fetch(req, env) { return issueAuth(env, env.BETTER_AUTH_URL).han
     '-qm',
     'Synthetic Product',
   )
-  return { root, sha: git('rev-parse', 'HEAD') }
-}
-
-/** A synthetic Product that inherits the Root gate's Better Auth Core. */
-function createWorkspace(
-  roots: string[],
-  template: { root: string; sha: string },
-  reuseTemplate: boolean,
-): Workspace {
-  const root = reuseTemplate
-    ? template.root
-    : mkdtempSync(join(tmpdir(), 'product-root-better-auth-'))
-  if (!reuseTemplate) {
-    roots.push(root)
-    cpSync(template.root, root, { recursive: true, verbatimSymlinks: true })
-  }
-  const compileCache = mkdtempSync(join(tmpdir(), 'root-better-auth-test-compile-'))
-  roots.push(compileCache)
-  const modules = join(root, app, 'node_modules')
-  const env: NodeJS.ProcessEnv = { ...release, GITHUB_SHA: template.sha }
-  let reached = 0
-  let discovery: ChildProcess | undefined
-  let replies: AsyncIterator<string> | undefined
-  let discoveryExit: Promise<void> | undefined
-
-  async function discover() {
-    if (!discovery) {
-      discovery = spawn(
-        process.execPath,
-        [
-          ...gateFlags,
-          '--no-install',
-          fileURLToPath(new URL('./root-gate-better-auth-discovery.test.ts', import.meta.url)),
-        ],
-        { cwd: root, env, stdio: ['pipe', 'inherit', 'inherit', 'pipe'] },
-      )
-      const { promise, resolve: resolveExit, reject } = Promise.withResolvers<void>()
-      discoveryExit = promise
-      discovery.once('error', reject)
-      discovery.once('exit', (code) => {
-        if (code === 0) resolveExit()
-        else reject(new Error(`discovery process exited with status ${code}`))
-      })
-      replies = createInterface({ input: discovery.stdio[3] as Readable })[Symbol.asyncIterator]()
-    }
-    discovery.stdin!.write(`${JSON.stringify({ root, compileCache })}\n`)
-    const reply = await replies!.next()
-    if (reply.done) throw new Error('discovery process closed without a result')
-    return JSON.parse(reply.value) as { count?: number; error?: string }
-  }
-
-  async function close() {
-    if (!discovery) return
-    const pending = discoveryExit
-    discovery.stdin!.end()
-    discovery = undefined
-    await pending
-  }
-
-  function put(file: string, contents: string) {
-    mkdirSync(dirname(join(root, file)), { recursive: true })
-    writeFileSync(join(root, file), contents)
-  }
-  function json(file: string, value: unknown) {
-    put(file, JSON.stringify(value))
-  }
-  async function verifyDiscovery(expectation: Expectation) {
-    const result = await discover()
-    if (group === 'resolution' && !result.error) assert.equal(result.count, 0)
-    const output =
-      result.error ?? `better-auth:check: ${result.count} shipping App composition(s) checked`
-    verifyCore(root, result.error ? 1 : 0, output, expectation, false)
-  }
-
-  async function verifyRuntime(expectation: Expectation, direct: boolean) {
-    const args = direct
-      ? [...gateFlags, '--no-install', 'run', 'scripts/kit/root-gate-better-auth.ts']
-      : ['run', 'validate:full', '--', '--ci-group', 'core', '--receipt', 'root-core.json']
-    const child = Bun.spawn([process.execPath, ...args], {
-      cwd: root,
-      env: direct ? gateEnv(env) : env,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-    const [stdout, stderr, status] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ])
-    verifyCore(root, status, `${stdout}${stderr}`, expectation, !direct)
-  }
-
-  /** Replay the case unless another workspace already claimed it. The first runs Root Core. */
-  async function core(expected?: RegExp | Expectation) {
-    const run = reached++
-    if (stopped) throw new Stopped()
-    if (claimed.has(run)) return
-    claimed.add(run)
-    const expectation = expected instanceof RegExp ? { refuses: expected } : (expected ?? {})
-    // Discovery still runs Wrangler's graph. Cookie mutations keep a fresh runtime per case.
-    if (run > 0 && (group === 'resolution' || expectation.discovery))
-      await verifyDiscovery(expectation)
-    else await verifyRuntime(expectation, group === 'cookies' && run > 0)
-    verified++
-  }
-
-  /** The enrolled App that passes the differential; `enrollment` proves it, the other groups start from it. */
-  function enroll() {
-    put(
-      `${app}/src/worker.ts`,
-      `import { fetch } from './edge'
-export default {
-  fetch(req, env) {
-    if ('ROOT_GATE_LOCAL_ONLY' in env) return new Response(null, { status: 418 })
-    return fetch(req, env)
-  },
-}
-`,
-    )
-    put(`${app}/src/edge.ts`, `export { fetch } from './auth-consumer'\n`)
-    put(`${app}/wrangler.toml`, withRelease)
-    for (const localFile of ['.dev.vars', '.dev.vars.release', '.env']) {
-      put(`${app}/${localFile}`, 'ROOT_GATE_LOCAL_ONLY=fixture-canary\n')
-    }
-    put(
-      `${app}/migrations/9999_account_disabled.sql`,
-      `CREATE TABLE account_disabled (user_id TEXT PRIMARY KEY REFERENCES "user"(id));
-CREATE TRIGGER guard_disabled_insert BEFORE INSERT ON "user"
-WHEN NEW.disabled IS NOT 0
-BEGIN
-  SELECT RAISE(ABORT, 'projected');
-END;
-CREATE TRIGGER guard_disabled_update BEFORE UPDATE OF disabled ON "user"
-WHEN NEW.disabled IS NOT EXISTS (SELECT 1 FROM account_disabled WHERE user_id = NEW.id)
-BEGIN
-  SELECT RAISE(ABORT, 'projected');
-END;
-CREATE TRIGGER project_disabled AFTER INSERT ON account_disabled
-BEGIN
-  UPDATE "user" SET disabled = 1 WHERE id = NEW.user_id;
-END;
-`,
-    )
-    json(`${app}/package.json`, projectedManifest)
-  }
-
-  /** A workspace package that issues through the Kit factory. */
-  function alternateIssuerPackage() {
-    put(
-      'packages/alternate-issuer/issuer.ts',
-      `import { createBetterAuth } from '@kit/auth/factory'
-export function alternateIssuer(options) { return createBetterAuth(options) }
-`,
-    )
-    const scope = join(root, 'packages/alternate-issuer/node_modules/@kit')
-    mkdirSync(scope, { recursive: true })
-    symlinkSync(join(repo, 'packages/auth'), join(scope, 'auth'), 'dir')
-    json('packages/alternate-issuer/package.json', {
-      name: '@fixture/alternate-issuer',
-      exports: { '.': './issuer.ts', './ordinary': './ordinary.ts' },
-      dependencies: { '@kit/auth': 'workspace:*' },
-    })
-    symlinkSync(
-      join(root, 'packages/alternate-issuer'),
-      join(modules, '@fixture/alternate-issuer'),
-      'dir',
-    )
-  }
-
+  env.GITHUB_SHA = git('rev-parse', 'HEAD')
   return { root, put, json, core, enroll, alternateIssuerPackage, reached: () => reached, close }
 }
 
@@ -496,12 +471,7 @@ await assertProtectedStateSeesSchemaChanges()
 const roots: string[] = []
 const replicas: Workspace[] = []
 try {
-  const template = createWorkspaceTemplate(roots)
-  replicas.push(
-    ...Array.from({ length: workspaceCount }, (_, index) =>
-      createWorkspace(roots, template, index === 0),
-    ),
-  )
+  replicas.push(...Array.from({ length: workspaceCount }, () => createWorkspace(roots)))
   const results = await Promise.allSettled(
     replicas.map(async (workspace) => {
       try {
@@ -522,16 +492,11 @@ try {
     replicas.every((workspace) => workspace.reached() === runs) && verified === runs,
     'every workspace must reach the same Core runs, and each run must be verified once',
   )
-  const closed = await Promise.allSettled(replicas.map((workspace) => workspace.close()))
-  const closeFailure = closed.find(
-    (result): result is PromiseRejectedResult => result.status === 'rejected',
-  )
-  if (closeFailure) throw closeFailure.reason
   console.log(
     `product-root-gate: inherited Better Auth Core ${group} fixtures passed (${runs} Core runs, ${replicas.length} workspaces)`,
   )
 } finally {
-  await Promise.allSettled(replicas.map((workspace) => workspace.close()))
+  await Promise.all(replicas.map((workspace) => workspace.close()))
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 }
 
@@ -753,7 +718,7 @@ async function admissionComparisonScenarios(rewriteVerification: string) {
         await proveAdmission(sqliteState(db), sql, 'u', 'kitBetterAuthAdmitUser')
       },
       diagnostic,
-      `admit User: ${name}`,
+      'admit User: ' + name,
     )
   }
 }

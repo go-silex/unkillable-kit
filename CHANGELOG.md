@@ -12,13 +12,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
-- Sped up the slowest Tooling self-tests (`test:root-gate`, `test:product-root-gate`,
-  `test:release-prepare`, and replica workspace setup in `test:root-gate-better-auth:*`) without
-  reducing assertions, coverage floors, or production gate checks: cached git fixture templates
-  and bounded worker pools in `root-gate.test.ts` and `test-release-prepare.ts`, concurrent
-  fixture/local suites with host-CPU budgeting in `product-root-gate.test.ts`, shared base
-  templates across Better Auth test replicas, and updated `toolingSeconds`/`wideTasks` shard
-  packing (go-silex/unkillable-kit#590).
+- Sped up `test:product-root-gate` and `test:root-gate` without reducing assertions, coverage
+  floors, or production gate checks: concurrent native fixture/local suites and parallel 7/8
+  partition verification in `product-root-gate.test.ts`, concurrent independent probes in
+  `root-gate-env.test.ts`, cached single-process Git fixture templates and single-fixture
+  `refuseCoverageListing` in `root-gate.test.ts`, and updated `toolingSeconds`/`wideTasks`
+  shard packing (go-silex/unkillable-kit#590).
 
 - When `scripts/kit/select-tooling.ts` selects the Tooling lane, eligible hosted Product pull
   requests run the `product-compat` subset of `validate:tooling` (21 tasks, including root

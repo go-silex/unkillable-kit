@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { type SpawnSyncReturns, spawn, spawnSync } from 'node:child_process'
+import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -17,15 +17,12 @@ import {
   rmSync,
   symlinkSync,
   writeFileSync,
-  writeSync,
 } from 'node:fs'
-import { availableParallelism, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import { linkModules } from './lib/fixture-modules'
 import { readKitRoster } from './lib/kit-apps'
 import { declareOmission } from './lib/omission-fixture'
-import { attachSignalForwarding, killProcessTree } from './lib/self-test'
 import { productCompatToolingTasks, toolingShardCount } from './lib/tooling-shards.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
@@ -142,10 +139,8 @@ if (process.env.ROOT_FIXTURE_FAIL === task) process.exit(17)
 
 const DEFAULT_COVERAGE_SCRIPT = 'bun run task.ts test:coverage'
 
-type FixtureTemplate = { dir: string; sha: string; owned: boolean }
+type FixtureTemplate = { dir: string; sha: string }
 const fixtureTemplates = new Map<string, FixtureTemplate>()
-let partitionSeedTemplate: FixtureTemplate | undefined
-let templateParentDir: string | undefined
 
 function baseFixtureEnv(fixture: string): NodeJS.ProcessEnv {
   const env = { ...process.env }
@@ -176,7 +171,7 @@ function baseFixtureEnv(fixture: string): NodeJS.ProcessEnv {
 function createFixtureTemplate(coverageScript: string): FixtureTemplate {
   const cached = fixtureTemplates.get(coverageScript)
   if (cached) return cached
-  const dir = mkdtempSync(join(templateParentDir ?? tmpdir(), 'kit-root-gate-tpl-'))
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'kit-root-gate-tpl-'))
   try {
     return populateFixtureTemplate(dir, coverageScript)
   } catch (error) {
@@ -200,7 +195,7 @@ function populateFixtureTemplate(dir: string, coverageScript: string): FixtureTe
     requireSuccess(git('commit', '-qa', '--amend', '-m', 'fixture'))
     const sha = git('rev-parse', 'HEAD')
     requireSuccess(sha)
-    const entry = { dir, sha: sha.stdout.trim(), owned: true }
+    const entry = { dir, sha: sha.stdout.trim() }
     fixtureTemplates.set(coverageScript, entry)
     return entry
   }
@@ -282,20 +277,16 @@ function populateFixtureTemplate(dir: string, coverageScript: string): FixtureTe
   requireSuccess(git('commit', '-q', '-m', 'fixture'))
   const sha = git('rev-parse', 'HEAD')
   requireSuccess(sha)
-  const entry = { dir, sha: sha.stdout.trim(), owned: true }
+  const entry = { dir, sha: sha.stdout.trim() }
   fixtureTemplates.set(coverageScript, entry)
   return entry
 }
 
 function cleanupTemplates() {
   for (const entry of fixtureTemplates.values()) {
-    if (entry.owned) rmSync(entry.dir, { recursive: true, force: true })
+    rmSync(entry.dir, { recursive: true, force: true })
   }
   fixtureTemplates.clear()
-  if (partitionSeedTemplate?.owned) {
-    rmSync(partitionSeedTemplate.dir, { recursive: true, force: true })
-  }
-  partitionSeedTemplate = undefined
 }
 
 function withFixture(
@@ -303,7 +294,7 @@ function withFixture(
   exercise: (fixture: string, env: NodeJS.ProcessEnv) => void,
 ) {
   const template = createFixtureTemplate(coverageScript)
-  const fixture = mkdtempSync(join(tmpdir(), 'kit-root-gate-'))
+  const fixture = mkdtempSync(join(realpathSync(tmpdir()), 'kit-root-gate-'))
   try {
     cpSync(template.dir, fixture, { recursive: true, verbatimSymlinks: true })
     const env = baseFixtureEnv(fixture)
@@ -442,6 +433,7 @@ function assertRefusedCoverageMode(
   mode: 'full' | 'coverage',
 ) {
   rmSync(receipt, { force: true })
+  rmSync(join(fixture, 'effects.txt'), { force: true })
   const env = { ...baseEnv, [flag]: value }
   const args = mode === 'full' ? [] : ['--', '--ci-group', 'coverage', '--receipt', receipt]
   const result = command(fixture, env, process.execPath, ['run', 'validate:full', ...args])
@@ -2665,106 +2657,53 @@ function partialRerunRaw() {
   }
 }
 
-const PARTITION_COVERAGE_SCRIPT = `bun ${gateFlags.join(' ')} run scripts/kit/test-coverage.ts`
-let cachedKitWorkspaces: string[] | undefined
-
-function listKitWorkspaces(env: NodeJS.ProcessEnv): string[] {
-  if (cachedKitWorkspaces) return cachedKitWorkspaces
-  const kit = command(
-    join(kitScripts, '../..'),
-    { ...env, COVERAGE_LIST_KIT: '1' },
-    process.execPath,
-    [...gateFlags, 'run', join(kitScripts, 'test-coverage.ts')],
-  )
-  requireSuccess(kit)
-  cachedKitWorkspaces = kit.stdout.trim().split('\n')
-  return cachedKitWorkspaces
-}
-
-function createPartitionSeed(): FixtureTemplate {
-  if (partitionSeedTemplate) return partitionSeedTemplate
-  const base = createFixtureTemplate(PARTITION_COVERAGE_SCRIPT)
-  const dir = mkdtempSync(join(templateParentDir ?? tmpdir(), 'kit-root-gate-part-seed-'))
-  try {
-    return populatePartitionSeed(dir, base)
-  } catch (error) {
-    rmSync(dir, { recursive: true, force: true })
-    throw error
-  }
-}
-
-function populatePartitionSeed(dir: string, base: FixtureTemplate): FixtureTemplate {
-  cpSync(base.dir, dir, { recursive: true, verbatimSymlinks: true })
-  const env = baseFixtureEnv(dir)
-  env.GITHUB_SHA = base.sha
-  const workspaces = listKitWorkspaces(env)
-  const runnerSource = readFileSync(join(kitScripts, 'test-coverage.ts'), 'utf8')
-  writeFileSync(
-    join(dir, 'scripts/kit/test-coverage.ts'),
-    runnerSource.replace(
-      /^const COVERAGE_PARTITIONS: readonly string\[\] = \[\]$/m,
-      "const COVERAGE_PARTITIONS: readonly string[] = ['apps/example-api 2']",
-    ),
-  )
-  const pkgPath = join(dir, 'package.json')
-  const manifest = JSON.parse(readFileSync(pkgPath, 'utf8'))
-  manifest.workspaces = ['apps/*', 'packages/*']
-  writeFileSync(pkgPath, JSON.stringify(manifest))
-  for (const ws of workspaces) {
-    mkdirSync(join(dir, ws), { recursive: true })
-    writeFileSync(
-      join(dir, ws, 'package.json'),
-      JSON.stringify({
-        name: ws.replace('/', '-'),
-        scripts: { 'test:coverage': 'vitest run --coverage' },
-      }),
+function partitionVitest() {
+  withFixture(`bun ${gateFlags.join(' ')} run scripts/kit/test-coverage.ts`, (fixture, env) => {
+    const kit = command(
+      join(kitScripts, '../..'),
+      { ...env, COVERAGE_LIST_KIT: '1' },
+      process.execPath,
+      [...gateFlags, 'run', join(kitScripts, 'test-coverage.ts')],
     )
-  }
-  linkModules(join(kitScripts, '../../node_modules'), join(dir, 'node_modules'))
-  const app = join(dir, 'apps/example-api')
-  mkdirSync(join(app, 'src'))
-  // ADR-0027 D7: Vitest comes from core; its coverage provider comes from the root install.
-  linkModules(join(kitScripts, '../../packages/core/node_modules'), join(app, 'node_modules'))
-  writeFileSync(
-    join(app, 'vitest.config.ts'),
-    `import { defineConfig } from 'vitest/config'\nimport { writeFileSync } from 'node:fs'\nimport { basename } from 'node:path'\nexport default defineConfig({ plugins: [{ name: 'capture-sequencer', configureVitest({ vitest }) { const seq = vitest.getSequencer(); const sort = seq.sort.bind(seq); seq.sort = async (files) => { const result = await sort(files); if (process.env.ORDER_TRACE) writeFileSync(process.env.ORDER_TRACE, seq.constructor.name + '\\n' + result.map((file) => basename(file.moduleId)).join('\\n')); return result } } }], test: { coverage: { provider: 'v8', include: ['src/*.ts'], exclude: ['src/*.test.ts'], reportsDirectory: '../../coverage/example-api', reporter: ['json-summary'], reportOnFailure: true, thresholds: { lines: 90, functions: 90, branches: 90, statements: 90 } }, fileParallelism: false, sequence: { shuffle: { files: true }, seed: 1 } } })\n`,
-  )
-  for (const name of ['one', 'two', 'three', 'four']) {
-    writeFileSync(join(app, `src/${name}.ts`), `export function ${name}() { return '${name}' }\n`)
+    requireSuccess(kit)
+    const runnerSource = readFileSync(join(kitScripts, 'test-coverage.ts'), 'utf8')
     writeFileSync(
-      join(app, `src/${name}.test.ts`),
-      `import { test, expect } from 'vitest'\nimport { ${name} } from './${name}'\ntest('${name}', () => expect(${name}()).toBe('${name}'))\n`,
+      join(fixture, 'scripts/kit/test-coverage.ts'),
+      runnerSource.replace(
+        /^const COVERAGE_PARTITIONS: readonly string\[\] = \[\]$/m,
+        "const COVERAGE_PARTITIONS: readonly string[] = ['apps/example-api 2']",
+      ),
     )
-  }
-  partitionSeedTemplate = { dir, sha: base.sha, owned: true }
-  return partitionSeedTemplate
-}
-
-function withPartitionFixture(
-  exercise: (fixture: string, env: NodeJS.ProcessEnv, app: string) => void,
-) {
-  const seed = createPartitionSeed()
-  const fixture = mkdtempSync(join(tmpdir(), 'kit-root-gate-part-'))
-  try {
-    cpSync(seed.dir, fixture, { recursive: true, verbatimSymlinks: true })
-    const env = baseFixtureEnv(fixture)
-    env.GITHUB_SHA = seed.sha
-    exercise(fixture, env, join(fixture, 'apps/example-api'))
-  } finally {
-    rmSync(fixture, { recursive: true, force: true })
-  }
-}
-
-function assertReplayFloors(summaryPath: string, label: string) {
-  const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
-  for (const metric of ['statements', 'branches', 'functions', 'lines']) {
-    assert.ok(summary.total[metric].pct >= 90, `${label}: ${metric} must pass its floor`)
-  }
-}
-
-function partitionPlansAndNative() {
-  withPartitionFixture((fixture, env, app) => {
-    const kitWorkspaces = listKitWorkspaces(env)
+    const pkgPath = join(fixture, 'package.json')
+    const manifest = JSON.parse(readFileSync(pkgPath, 'utf8'))
+    manifest.workspaces = ['apps/*', 'packages/*']
+    writeFileSync(pkgPath, JSON.stringify(manifest))
+    for (const ws of kit.stdout.trim().split('\n')) {
+      mkdirSync(join(fixture, ws), { recursive: true })
+      writeFileSync(
+        join(fixture, ws, 'package.json'),
+        JSON.stringify({
+          name: ws.replace('/', '-'),
+          scripts: { 'test:coverage': 'vitest run --coverage' },
+        }),
+      )
+    }
+    linkModules(join(kitScripts, '../../node_modules'), join(fixture, 'node_modules'))
+    const app = join(fixture, 'apps/example-api')
+    mkdirSync(join(app, 'src'))
+    // ADR-0027 D7: Vitest comes from core; its coverage provider comes from the root install.
+    linkModules(join(kitScripts, '../../packages/core/node_modules'), join(app, 'node_modules'))
+    writeFileSync(
+      join(app, 'vitest.config.ts'),
+      `import { defineConfig } from 'vitest/config'\nimport { writeFileSync } from 'node:fs'\nimport { basename } from 'node:path'\nexport default defineConfig({ plugins: [{ name: 'capture-sequencer', configureVitest({ vitest }) { const seq = vitest.getSequencer(); const sort = seq.sort.bind(seq); seq.sort = async (files) => { const result = await sort(files); if (process.env.ORDER_TRACE) writeFileSync(process.env.ORDER_TRACE, seq.constructor.name + '\\n' + result.map((file) => basename(file.moduleId)).join('\\n')); return result } } }], test: { coverage: { provider: 'v8', include: ['src/*.ts'], exclude: ['src/*.test.ts'], reportsDirectory: '../../coverage/example-api', reporter: ['json-summary'], reportOnFailure: true, thresholds: { lines: 90, functions: 90, branches: 90, statements: 90 } }, fileParallelism: false, sequence: { shuffle: { files: true }, seed: 1 } } })\n`,
+    )
+    for (const name of ['one', 'two', 'three', 'four']) {
+      writeFileSync(join(app, `src/${name}.ts`), `export function ${name}() { return '${name}' }\n`)
+      writeFileSync(
+        join(app, `src/${name}.test.ts`),
+        `import { test, expect } from 'vitest'\nimport { ${name} } from './${name}'\ntest('${name}', () => expect(${name}()).toBe('${name}'))\n`,
+      )
+    }
     const invoke = (...args: string[]) =>
       command(fixture, env, process.execPath, ['run', 'validate:full', '--', ...args])
     function assertInvalidDeclarations(partitionFile: string) {
@@ -2850,7 +2789,7 @@ function partitionPlansAndNative() {
         assert.equal(matching[0].count, count)
         assert.ok(!grouped.includes(ws))
       }
-      const bar = [...kitWorkspaces, ...productApps]
+      const bar = [...kit.stdout.trim().split('\n'), ...productApps]
       assert.deepEqual([...grouped, ...declared.keys()].sort(), bar.sort())
       assert.equal(new Set(grouped).size, grouped.length)
       assertInvalidDeclarations(partitionFile)
@@ -3026,6 +2965,8 @@ function partitionPlansAndNative() {
         group.workspaces.includes('apps/example-api'),
       ),
     )
+    const raw = join(fixture, 'raw')
+    mkdirSync(raw)
     assert.notEqual(
       invoke(
         '--ci-coverage-shard',
@@ -3045,15 +2986,6 @@ function partitionPlansAndNative() {
         .status,
       0,
     )
-  })
-}
-
-function partitionMergeAndAdmission() {
-  withPartitionFixture((fixture, env, app) => {
-    const invoke = (...args: string[]) =>
-      command(fixture, env, process.execPath, ['run', 'validate:full', '--', ...args])
-    const raw = join(fixture, 'raw')
-    mkdirSync(raw)
     const part = (i: number) => join(raw, `coverage-raw-12345-1-apps__example-api-${i}-of-2`)
     // A part 230 s into its five-minute job warns once; the margin never changes its outcome.
     const timedPart = (i: number, elapsed: number) =>
@@ -3264,96 +3196,81 @@ fi
     writeFileSync(join(part(2), 'part-2-2.json'), JSON.stringify(second))
     assert.notEqual(merge().status, 0, 'duplicate replay must not hide an omitted file')
     assert.equal(existsSync(receipt), false)
-  })
-}
-
-function partitionFloorsAndFailedReplay() {
-  withPartitionFixture((fixture, env, app) => {
-    const invoke = (...args: string[]) =>
-      command(fixture, env, process.execPath, ['run', 'validate:full', '--', ...args])
-    const raw = join(fixture, 'raw')
-    mkdirSync(raw)
-    const part = (i: number) => join(raw, `coverage-raw-12345-1-apps__example-api-${i}-of-2`)
-    const receipt = join(fixture, 'root-coverage-apps__example-api.json')
-    const merge = () =>
-      invoke('--ci-coverage-merge', 'apps/example-api', '--raw', raw, '--receipt', receipt)
-
-    writeFileSync(join(app, 'src/uncovered.ts'), 'export function uncovered() { return 42 }\n')
-    for (const i of [1, 2])
-      requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-    assert.notEqual(merge().status, 0, 'full merged coverage must enforce original floors')
-    assert.equal(existsSync(receipt), false)
-    rmSync(join(app, 'src/uncovered.ts'))
-    for (const i of [1, 2]) {
-      rmSync(part(i), { recursive: true })
-      requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-    }
-
-    const testPath = join(app, 'src/one.test.ts')
-    for (const [label, source] of [
-      [
-        'failing test',
-        "import { test, expect } from 'vitest'\nimport { one } from './one'\ntest('failure', () => { expect(one()).toBe('one'); expect(1).toBe(2) })\n",
-      ],
-      [
-        'unhandled error',
-        "import { test, expect } from 'vitest'\nimport { one } from './one'\ntest('error', () => { expect(one()).toBe('one'); queueMicrotask(() => { throw new Error('unhandled') }) })\n",
-      ],
-      [
-        'silent exclusion',
-        "import { test } from 'vitest'\ntest('warning', () => { console.error('Excluding it from coverage.') })\n",
-      ],
-    ]) {
-      writeFileSync(testPath, source)
-      const results = [1, 2].map((i) => {
-        const target = join(fixture, `${label.replace(' ', '-')}-${i}`)
-        const result = invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', target)
-        if (result.status !== 0) assert.equal(existsSync(join(target, `part-${i}-2.json`)), false)
-        return { i, target, result }
-      })
-      const failed = results.find(({ result }) => result.status !== 0)
-      assert.ok(failed, `${label} must refuse a part`)
-      if (label !== 'silent exclusion') {
-        const path = join(part(failed.i), `blob-${failed.i}-2.json`)
-        const manifestPath = join(part(failed.i), `part-${failed.i}-2.json`)
-        const savedBlob = readFileSync(path)
-        const savedManifest = readFileSync(manifestPath, 'utf8')
-        const failingBlob = readFileSync(join(failed.target, `blob-${failed.i}-2.json`))
-        writeFileSync(path, failingBlob)
-        const changed = JSON.parse(savedManifest)
-        changed.blobSha256 = createHash('sha256').update(failingBlob).digest('hex')
-        writeFileSync(manifestPath, JSON.stringify(changed))
-        const summaryPath = join(fixture, 'coverage/example-api/coverage-summary.json')
-        rmSync(summaryPath, { force: true })
-        const replay = merge()
-        assert.notEqual(replay.status, 0)
-        assert.match(replay.stderr, /native Vitest command failed/)
-        assert.match(replay.stdout, label === 'failing test' ? /failure/ : /unhandled/i)
-        assert.doesNotMatch(`${replay.stdout}\n${replay.stderr}`, /ERROR:\s*Coverage for/i)
-        assertReplayFloors(summaryPath, label)
-        assert.equal(existsSync(receipt), false)
-        writeFileSync(path, savedBlob)
-        writeFileSync(manifestPath, savedManifest)
+    rmSync(part(2), { recursive: true })
+    renameSync(passingSecond, part(2))
+    function assertCoverageFloors() {
+      const passing = (i: number) => join(fixture, `passing-part-${i}`)
+      for (const i of [1, 2]) renameSync(part(i), passing(i))
+      writeFileSync(join(app, 'src/uncovered.ts'), 'export function uncovered() { return 42 }\n')
+      for (const i of [1, 2])
+        requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
+      assert.notEqual(merge().status, 0, 'full merged coverage must enforce original floors')
+      assert.equal(existsSync(receipt), false)
+      rmSync(join(app, 'src/uncovered.ts'))
+      for (const i of [1, 2]) {
+        rmSync(part(i), { recursive: true })
+        renameSync(passing(i), part(i))
       }
     }
-  })
-}
-
-function partitionForeignAndMissing() {
-  withPartitionFixture((fixture, env, app) => {
-    const invoke = (...args: string[]) =>
-      command(fixture, env, process.execPath, ['run', 'validate:full', '--', ...args])
-    const raw = join(fixture, 'raw')
-    mkdirSync(raw)
-    const part = (i: number) => join(raw, `coverage-raw-12345-1-apps__example-api-${i}-of-2`)
-    const receipt = join(fixture, 'root-coverage-apps__example-api.json')
-    const merge = () =>
-      invoke('--ci-coverage-merge', 'apps/example-api', '--raw', raw, '--receipt', receipt)
-    const configPath = join(app, 'vitest.config.ts')
-    const config = readFileSync(configPath, 'utf8')
+    assertCoverageFloors()
     const testPath = join(app, 'src/one.test.ts')
     const goodTest = readFileSync(testPath, 'utf8')
-
+    function assertReplayFloors(summaryPath: string, label: string) {
+      const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
+      for (const metric of ['statements', 'branches', 'functions', 'lines']) {
+        assert.ok(summary.total[metric].pct >= 90, `${label}: ${metric} must pass its floor`)
+      }
+    }
+    function assertFailedReplay() {
+      for (const [label, source] of [
+        [
+          'failing test',
+          "import { test, expect } from 'vitest'\nimport { one } from './one'\ntest('failure', () => { expect(one()).toBe('one'); expect(1).toBe(2) })\n",
+        ],
+        [
+          'unhandled error',
+          "import { test, expect } from 'vitest'\nimport { one } from './one'\ntest('error', () => { expect(one()).toBe('one'); queueMicrotask(() => { throw new Error('unhandled') }) })\n",
+        ],
+        [
+          'silent exclusion',
+          "import { test } from 'vitest'\ntest('warning', () => { console.error('Excluding it from coverage.') })\n",
+        ],
+      ]) {
+        writeFileSync(testPath, source)
+        const results = [1, 2].map((i) => {
+          const target = join(fixture, `${label.replace(' ', '-')}-${i}`)
+          const result = invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', target)
+          if (result.status !== 0) assert.equal(existsSync(join(target, `part-${i}-2.json`)), false)
+          return { i, target, result }
+        })
+        const failed = results.find(({ result }) => result.status !== 0)
+        assert.ok(failed, `${label} must refuse a part`)
+        if (label !== 'silent exclusion') {
+          const path = join(part(failed.i), `blob-${failed.i}-2.json`)
+          const manifestPath = join(part(failed.i), `part-${failed.i}-2.json`)
+          const savedBlob = readFileSync(path)
+          const savedManifest = readFileSync(manifestPath, 'utf8')
+          const failingBlob = readFileSync(join(failed.target, `blob-${failed.i}-2.json`))
+          writeFileSync(path, failingBlob)
+          const changed = JSON.parse(savedManifest)
+          changed.blobSha256 = createHash('sha256').update(failingBlob).digest('hex')
+          writeFileSync(manifestPath, JSON.stringify(changed))
+          const summaryPath = join(fixture, 'coverage/example-api/coverage-summary.json')
+          rmSync(summaryPath, { force: true })
+          const replay = merge()
+          assert.notEqual(replay.status, 0)
+          assert.match(replay.stderr, /native Vitest command failed/)
+          assert.match(replay.stdout, label === 'failing test' ? /failure/ : /unhandled/i)
+          assert.doesNotMatch(`${replay.stdout}\n${replay.stderr}`, /ERROR:\s*Coverage for/i)
+          assertReplayFloors(summaryPath, label)
+          assert.equal(existsSync(receipt), false)
+          writeFileSync(path, savedBlob)
+          writeFileSync(manifestPath, savedManifest)
+        }
+      }
+    }
+    assertFailedReplay()
+    writeFileSync(testPath, goodTest)
     writeFileSync(join(fixture, 'foreign.ts'), "export function foreign() { return 'foreign' }\n")
     writeFileSync(
       testPath,
@@ -3366,306 +3283,90 @@ function partitionForeignAndMissing() {
         "allowExternal: true, include: ['src/*.ts', '../../foreign.ts']",
       ),
     )
-    for (const i of [1, 2])
+    for (const i of [1, 2]) {
+      rmSync(part(i), { recursive: true })
       requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
+    }
     const foreign = merge()
     assert.notEqual(foreign.status, 0)
     assert.match(foreign.stderr, /foreign coverage path/)
     assert.equal(existsSync(receipt), false)
-
-    writeFileSync(testPath, goodTest)
-    const foreignDir = join(fixture, 'foreign-tests')
-    mkdirSync(foreignDir)
-    writeFileSync(join(foreignDir, 'outside.test.ts'), "test('outside', () => {})\n")
-    writeFileSync(
-      configPath,
-      config.replace(
-        'test: { coverage:',
-        "test: { globals: true, include: ['src/*.test.ts', '../../foreign-tests/*.test.ts'], coverage:",
-      ),
-    )
-    for (const i of [1, 2]) {
-      rmSync(part(i), { recursive: true })
-      requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-    }
-    const foreignTest = merge()
-    assert.notEqual(foreignTest.status, 0)
-    assert.match(foreignTest.stderr, /foreign test path/)
-    assert.equal(existsSync(receipt), false)
-    const summaryPath = join(fixture, 'coverage/example-api/coverage-summary.json')
-    assertReplayFloors(summaryPath, 'foreign test')
-    const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
-    for (const path of Object.keys(summary)) {
-      assert.ok(path === 'total' || path.startsWith(`${app}/`), `foreign coverage: ${path}`)
-    }
-
-    writeFileSync(configPath, config.replace("reporter: ['json-summary']", "reporter: ['text']"))
-    for (const i of [1, 2]) {
-      rmSync(part(i), { recursive: true })
-      requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-    }
-    const missingSummary = merge()
-    assert.notEqual(missingSummary.status, 0)
-    assert.match(missingSummary.stderr, /missing coverage-summary\.json for apps\/example-api/)
-    assert.equal(existsSync(receipt), false)
-  })
-}
-
-const testCases: Record<string, () => void> = {
-  partitionPlansAndNative,
-  partitionFloorsAndFailedReplay,
-  partitionForeignAndMissing,
-  partitionMergeAndAdmission,
-  toolingShards,
-  installOnlyBunfig,
-  kitWorkspaceBunfig,
-  joinAdmission,
-  outerProofJoin,
-  toolingLocal,
-  toolingShardOverlap,
-  coreBatches,
-  refuseCoverageListing,
-  liveCoverageShardJoin,
-  consumerCoverageShardJoin,
-  fullAndPlan,
-  toolingAndPlan,
-  hermeticRunner,
-  hermeticFullLane,
-  coverageShard,
-  declaredPartitions,
-  emptyPartitionJoin,
-  coveragePlan,
-  sameRunJoin,
-  inertJoinDiagnostics,
-  partialCloneCore,
-  toolingRunFaults,
-  toolingLogRefused,
-  toolingDurations,
-  weightedPartitionPlanning,
-  partTimeoutMargin,
-  partialRerunRaw,
-}
-
-async function runWorker(baseDir: string, baseSha: string, partDir: string, partSha: string) {
-  fixtureTemplates.set(DEFAULT_COVERAGE_SCRIPT, { dir: baseDir, sha: baseSha, owned: false })
-  partitionSeedTemplate = { dir: partDir, sha: partSha, owned: false }
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
-  try {
-    for await (const line of lines) {
-      const name = line.trim()
-      if (!name) continue
-      const fn = testCases[name]
-      if (!fn) {
-        writeSync(3, `${JSON.stringify({ ok: false, error: `Unknown test case: ${name}` })}\n`)
-        continue
-      }
-      try {
-        fn()
-        writeSync(3, `${JSON.stringify({ ok: true })}\n`)
-      } catch (error) {
-        const message = error instanceof Error ? (error.stack ?? error.message) : String(error)
-        writeSync(3, `${JSON.stringify({ ok: false, error: `${name}: ${message}` })}\n`)
-      }
-    }
-  } finally {
-    cleanupTemplates()
-  }
-}
-
-const WORKER_CASE_TIMEOUT_MS = 120_000
-const WORKER_EXIT_TIMEOUT_MS = 10_000
-
-function workerReplyError(next: string, reply: IteratorResult<string>): string | undefined {
-  if (reply.done) return `root-gate worker closed while running ${next}`
-  const parsed = JSON.parse(reply.value) as { ok: boolean; error?: string }
-  return parsed.ok ? undefined : (parsed.error ?? `worker failed on ${next}`)
-}
-
-async function awaitWithTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  onTimeout: () => string,
-): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      promise.then((value) => ({ ok: true as const, value })),
-      new Promise<{ ok: false; error: string }>((resolve) => {
-        timer = setTimeout(() => resolve({ ok: false, error: onTimeout() }), timeoutMs)
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-async function runPoolWorker(
-  queue: string[],
-  workerArgs: string[],
-  workerEnv: NodeJS.ProcessEnv,
-  activeChildren: Set<ReturnType<typeof spawn>>,
-  isStopped: () => boolean,
-  setFailed: (message: string) => void,
-) {
-  if (isStopped()) return
-  const child = spawn(process.execPath, workerArgs, {
-    cwd: join(kitScripts, '../..'),
-    env: workerEnv,
-    detached: process.platform !== 'win32',
-    stdio: ['pipe', 'inherit', 'inherit', 'pipe'],
-  })
-  activeChildren.add(child)
-  const stdin = child.stdin
-  assert.ok(stdin)
-  stdin.on('error', () => {})
-  const replyStream = child.stdio[3] as NodeJS.ReadableStream
-  const replies = createInterface({ input: replyStream, crlfDelay: Infinity })[
-    Symbol.asyncIterator
-  ]()
-  const exited = new Promise<number | null>((resolve) => {
-    child.once('error', (error) => {
-      activeChildren.delete(child)
-      setFailed(`root-gate worker spawn error: ${error.message}`)
-      resolve(1)
-    })
-    child.once('exit', (code) => {
-      activeChildren.delete(child)
-      resolve(code)
-    })
-  })
-  let forceKill = false
-  try {
-    while (!isStopped()) {
-      const next = queue.shift()
-      if (!next) break
-      stdin.write(`${next}\n`)
-      const reply = await awaitWithTimeout(replies.next(), WORKER_CASE_TIMEOUT_MS, () => {
-        forceKill = true
-        return `root-gate worker timed out on ${next} after ${WORKER_CASE_TIMEOUT_MS}ms`
-      })
-      if (!reply.ok) {
-        setFailed(reply.error)
-        break
-      }
-      if (isStopped()) break
-      const error = workerReplyError(next, reply.value)
-      if (error) {
-        setFailed(error)
-        break
-      }
-    }
-  } catch (error) {
-    forceKill = true
-    setFailed(error instanceof Error ? (error.stack ?? error.message) : String(error))
-  } finally {
-    stdin.end()
-    await drainWorkerExit(child, exited, forceKill, isStopped, setFailed)
-  }
-}
-
-async function drainWorkerExit(
-  child: ReturnType<typeof spawn>,
-  exited: Promise<number | null>,
-  forceKill: boolean,
-  isStopped: () => boolean,
-  setFailed: (message: string) => void,
-) {
-  if (forceKill) killProcessTree(child, 'SIGTERM')
-  const exitResult = await awaitWithTimeout(exited, WORKER_EXIT_TIMEOUT_MS, () => {
-    killProcessTree(child, 'SIGKILL')
-    return `root-gate worker did not exit within ${WORKER_EXIT_TIMEOUT_MS}ms`
-  })
-  if (!exitResult.ok) {
-    setFailed(exitResult.error)
-    await awaitWithTimeout(exited, 2_000, () => exitResult.error)
-  } else if (!isStopped() && exitResult.value !== 0) {
-    setFailed(`root-gate worker exited with status ${exitResult.value}`)
-  }
-}
-
-function firstRejectedMessage(settled: PromiseSettledResult<unknown>[]): string | undefined {
-  for (const outcome of settled) {
-    if (outcome.status === 'rejected') {
-      return outcome.reason instanceof Error
-        ? (outcome.reason.stack ?? outcome.reason.message)
-        : String(outcome.reason)
-    }
-  }
-  return undefined
-}
-
-async function runCoordinator() {
-  const runTmp = realpathSync(mkdtempSync(join(tmpdir(), 'kit-root-gate-run-')))
-  const activeChildren = new Set<ReturnType<typeof spawn>>()
-  let cancelledSignal: NodeJS.Signals | undefined
-  let failed: string | undefined
-  const queue = Object.keys(testCases)
-  const detachSignals = attachSignalForwarding(activeChildren, (signal) => {
-    cancelledSignal ??= signal
-    queue.length = 0
-  })
-  try {
-    templateParentDir = join(runTmp, 'templates')
-    mkdirSync(templateParentDir)
-    const workerTmp = join(runTmp, 'workers')
-    mkdirSync(workerTmp)
-    const baseTemplate = createFixtureTemplate(DEFAULT_COVERAGE_SCRIPT)
-    const partSeed = createPartitionSeed()
-    if (!cancelledSignal) {
-      const workerCount = Math.max(1, Math.min(4, availableParallelism()))
-      const workerEnv: NodeJS.ProcessEnv = {
-        ...process.env,
-        TMPDIR: workerTmp,
-        TEMP: workerTmp,
-        TMP: workerTmp,
-      }
-      const workerArgs = [
-        ...gateFlags,
-        '--no-install',
-        'run',
-        '--preload',
-        join(kitScripts, 'lib/hermetic-git-preload.ts'),
-        import.meta.path,
-        '--worker',
-        baseTemplate.dir,
-        baseTemplate.sha,
-        partSeed.dir,
-        partSeed.sha,
-      ]
-      const settled = await Promise.allSettled(
-        Array.from({ length: workerCount }, () =>
-          runPoolWorker(
-            queue,
-            workerArgs,
-            workerEnv,
-            activeChildren,
-            () => failed !== undefined || cancelledSignal !== undefined,
-            (message) => {
-              failed ??= message
-            },
-          ),
+    function assertForeignTestRefused() {
+      writeFileSync(testPath, goodTest)
+      const foreignDir = join(fixture, 'foreign-tests')
+      mkdirSync(foreignDir)
+      writeFileSync(join(foreignDir, 'outside.test.ts'), "test('outside', () => {})\n")
+      writeFileSync(
+        configPath,
+        config.replace(
+          'test: { coverage:',
+          "test: { globals: true, include: ['src/*.test.ts', '../../foreign-tests/*.test.ts'], coverage:",
         ),
       )
-      failed ??= firstRejectedMessage(settled)
+      for (const i of [1, 2]) {
+        rmSync(part(i), { recursive: true })
+        requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
+      }
+      const result = merge()
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /foreign test path/)
+      assert.equal(existsSync(receipt), false)
+      const summaryPath = join(fixture, 'coverage/example-api/coverage-summary.json')
+      assertReplayFloors(summaryPath, 'foreign test')
+      const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
+      for (const path of Object.keys(summary)) {
+        assert.ok(path === 'total' || path.startsWith(`${app}/`), `foreign coverage: ${path}`)
+      }
     }
-    if (!cancelledSignal && failed) throw new Error(failed)
-    if (!cancelledSignal) {
-      console.log('PASS same-run Core and Coverage join; missing Coverage refused')
-      console.log('PASS full execution, plan, fail-fast and join admission guards')
-      console.log('PASS coverage listing modes refused in full and Coverage group')
+    assertForeignTestRefused()
+    function assertMissingSummaryRefused() {
+      writeFileSync(configPath, config.replace("reporter: ['json-summary']", "reporter: ['text']"))
+      for (const i of [1, 2]) {
+        rmSync(part(i), { recursive: true })
+        requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
+      }
+      const result = merge()
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /missing coverage-summary\.json for apps\/example-api/)
+      assert.equal(existsSync(receipt), false)
     }
-  } finally {
-    detachSignals()
-    templateParentDir = undefined
-    cleanupTemplates()
-    rmSync(runTmp, { recursive: true, force: true })
-  }
-  if (cancelledSignal) process.kill(process.pid, cancelledSignal)
+    assertMissingSummaryRefused()
+  })
 }
 
-if (process.argv[2] === '--worker') {
-  const [, , , baseDir, baseSha, partDir, partSha] = process.argv
-  await runWorker(baseDir, baseSha, partDir, partSha)
-} else {
-  await runCoordinator()
+try {
+  sameRunJoin()
+  inertJoinDiagnostics()
+  console.log('PASS same-run Core and Coverage join; missing Coverage refused')
+  refuseCoverageListing()
+  coverageShard()
+  liveCoverageShardJoin()
+  consumerCoverageShardJoin()
+  fullAndPlan()
+  coreBatches()
+  partialCloneCore()
+  toolingAndPlan()
+  hermeticRunner()
+  hermeticFullLane()
+  installOnlyBunfig()
+  kitWorkspaceBunfig()
+  toolingShards()
+  toolingShardOverlap()
+  toolingLocal()
+  toolingRunFaults()
+  toolingLogRefused()
+  toolingDurations()
+  coveragePlan()
+  outerProofJoin()
+  joinAdmission()
+  emptyPartitionJoin()
+  declaredPartitions()
+  weightedPartitionPlanning()
+  partTimeoutMargin()
+  partialRerunRaw()
+  partitionVitest()
+  console.log('PASS full execution, plan, fail-fast and join admission guards')
+  console.log('PASS coverage listing modes refused in full and Coverage group')
+} finally {
+  cleanupTemplates()
 }

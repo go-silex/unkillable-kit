@@ -1,7 +1,7 @@
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -16,17 +16,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
-import {
-  attachSignalForwarding,
-  chomp,
-  createSuite,
-  killProcessTree,
-  run,
-  tempDir,
-} from './lib/self-test'
+import { chomp, createSuite, run, tempDir } from './lib/self-test'
 import { releaseSection } from './release-prepare'
 
 const kitRoot = join(import.meta.dir, '../..')
@@ -2489,113 +2481,9 @@ function runMutations(tmp: string) {
   }
 }
 
-type ReleasePart = 'kit' | 'product' | 'mutations'
-
-function runPart(part: ReleasePart, tmp: string, seedRepo: string, seedBase: string) {
-  fixtureSeed = { repo: seedRepo, base: seedBase }
-  suite = createSuite(`release-prepare self-test (${part})`)
-  let step: string | undefined
-  const kitEligibility = () =>
-    (step ??= eligibilityStep(readWorkflow(join(kitRoot, '.github/workflows/release-prepare.yml'))))
-  try {
-    if (part === 'kit') runKitCases(tmp, kitEligibility)
-    else if (part === 'product') runProductCases(tmp, kitEligibility)
-    else runMutations(tmp)
-  } finally {
-    suite.finish()
-  }
-}
-
-const PART_TIMEOUT_MS = 180_000
-const PART_KILL_GRACE_MS = 5_000
-
-type PartRunContext = {
-  tmp: string
-  seedRepo: string
-  seedBase: string
-  activeChildren: Set<ReturnType<typeof spawn>>
-}
-
-function spawnPart(part: ReleasePart, ctx: PartRunContext): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const args = [
-      '--no-env-file',
-      `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
-      '--no-install',
-      import.meta.path,
-      '--part',
-      part,
-      ctx.tmp,
-      ctx.seedRepo,
-      ctx.seedBase,
-    ]
-    const child = spawn(process.execPath, args, {
-      cwd: ctx.tmp,
-      stdio: 'inherit',
-      detached: process.platform !== 'win32',
-    })
-    ctx.activeChildren.add(child)
-    let settled = false
-    let timedOut = false
-    let killTimer: ReturnType<typeof setTimeout> | undefined
-    const timer = setTimeout(() => {
-      timedOut = true
-      killProcessTree(child, 'SIGTERM')
-      killTimer = setTimeout(() => killProcessTree(child, 'SIGKILL'), PART_KILL_GRACE_MS)
-    }, PART_TIMEOUT_MS)
-    const finish = (cb: () => void) => {
-      if (settled) return
-      settled = true
-      ctx.activeChildren.delete(child)
-      clearTimeout(timer)
-      clearTimeout(killTimer)
-      cb()
-    }
-    child.once('error', (error) => finish(() => reject(error)))
-    child.once('close', (code) =>
-      finish(() =>
-        timedOut
-          ? reject(new Error(`release-prepare part '${part}' timed out after ${PART_TIMEOUT_MS}ms`))
-          : resolve(code ?? 1),
-      ),
-    )
-  })
-}
-
-async function runPartQueue(queue: ReleasePart[], ctx: PartRunContext, isCancelled: () => boolean) {
-  let failed = false
-  let spawnError: unknown
-  const concurrency = Math.max(1, Math.min(queue.length, availableParallelism()))
-  await Promise.allSettled(
-    Array.from({ length: concurrency }, async () => {
-      while (!failed && spawnError === undefined && !isCancelled()) {
-        const part = queue.shift()
-        if (!part) break
-        try {
-          if ((await spawnPart(part, ctx)) !== 0) failed = true
-        } catch (error) {
-          spawnError ??= error
-        }
-      }
-    }),
-  )
-  return { failed, spawnError }
-}
-
-async function main() {
-  if (process.argv[2] === '--part') {
-    const [, , , part, tmp, seedRepo, seedBase] = process.argv
-    runPart(part as ReleasePart, tmp, seedRepo, seedBase)
-    return
-  }
+function main() {
+  suite = createSuite('release-prepare self-test')
   const tmp = tempDir('release-prepare-')
-  const activeChildren = new Set<ReturnType<typeof spawn>>()
-  const queue: ReleasePart[] = ['kit', 'product', 'mutations']
-  let cancelledSignal: NodeJS.Signals | undefined
-  const detachSignals = attachSignalForwarding(activeChildren, (signal) => {
-    cancelledSignal ??= signal
-    queue.length = 0
-  })
   try {
     const bin = join(tmp, 'bin')
     mkdirSync(bin)
@@ -2613,25 +2501,18 @@ async function main() {
         },
       });\n`,
     )
-    // Pre-build the read-only git seed once so parallel parts only cpSync from it.
-    makeFixture(tmp, '__seed__')
-    assert.ok(fixtureSeed)
-    const ctx: PartRunContext = {
-      tmp,
-      seedRepo: fixtureSeed.repo,
-      seedBase: fixtureSeed.base,
-      activeChildren,
-    }
-    const outcome = cancelledSignal
-      ? { failed: false, spawnError: undefined }
-      : await runPartQueue(queue, ctx, () => Boolean(cancelledSignal))
-    if (!cancelledSignal && outcome.spawnError !== undefined) throw outcome.spawnError
-    if (!cancelledSignal && outcome.failed) process.exitCode = 1
+    let step: string | undefined
+    const kitEligibility = () =>
+      (step ??= eligibilityStep(
+        readWorkflow(join(kitRoot, '.github/workflows/release-prepare.yml')),
+      ))
+    runKitCases(tmp, kitEligibility)
+    runProductCases(tmp, kitEligibility)
+    runMutations(tmp)
   } finally {
-    detachSignals()
     rmSync(tmp, { recursive: true, force: true })
+    suite.finish()
   }
-  if (cancelledSignal) process.kill(process.pid, cancelledSignal)
 }
 
-if (import.meta.main) await main()
+if (import.meta.main) main()

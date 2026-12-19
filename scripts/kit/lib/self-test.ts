@@ -1,4 +1,4 @@
-import { type ChildProcess, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,53 +33,6 @@ export interface SelfTestSuite {
 export function tempDir(prefix: string): string {
   // Workers and Git report physical paths even when TMPDIR goes through a symlink (macOS /var).
   return mkdtempSync(join(realpathSync(tmpdir()), prefix))
-}
-
-export function killProcessTree(child: ChildProcess, signal: NodeJS.Signals) {
-  if (process.platform !== 'win32' && child.pid !== undefined) {
-    try {
-      process.kill(-child.pid, signal)
-      return
-    } catch {
-      // Fall through when the process group already exited.
-    }
-  }
-  try {
-    child.kill(signal)
-  } catch {
-    // Ignore already-exited child.
-  }
-}
-
-export function attachSignalForwarding(
-  activeChildren: Set<ChildProcess>,
-  onCancel: (signal: NodeJS.Signals) => void,
-  graceMs = 2_000,
-) {
-  let signalled = false
-  const killTimers: ReturnType<typeof setTimeout>[] = []
-  const handle = (signal: NodeJS.Signals) => {
-    const escalation: NodeJS.Signals = signalled ? 'SIGKILL' : 'SIGTERM'
-    signalled = true
-    onCancel(signal)
-    for (const child of activeChildren) killProcessTree(child, escalation)
-    if (escalation === 'SIGTERM') {
-      const timer = setTimeout(() => {
-        for (const child of activeChildren) killProcessTree(child, 'SIGKILL')
-      }, graceMs)
-      timer.unref()
-      killTimers.push(timer)
-    }
-  }
-  const onSigint = () => handle('SIGINT')
-  const onSigterm = () => handle('SIGTERM')
-  process.on('SIGINT', onSigint)
-  process.on('SIGTERM', onSigterm)
-  return () => {
-    process.off('SIGINT', onSigint)
-    process.off('SIGTERM', onSigterm)
-    for (const timer of killTimers) clearTimeout(timer)
-  }
 }
 export function createSuite(name: string): SelfTestSuite {
   let pass = 0
