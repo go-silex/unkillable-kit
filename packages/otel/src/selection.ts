@@ -1,6 +1,4 @@
-import type { KitD1Database } from '@kit/db'
-import { isOtelIngestKeyAdmitted } from './repos/ingest'
-import type { AuthenticatedIngestKey, NewOtelEventRow, NewOtelMetricRow } from './types'
+import type { NewOtelEventRow, NewOtelMetricRow } from './types'
 
 /**
  * Which normalized records an ingest stores (ADR-0030 D8). Each predicate receives one frozen
@@ -40,21 +38,6 @@ export function selector<T extends object>(predicate: (row: Readonly<T>) => bool
     },
   }
   return state
-}
-
-/**
- * Whether a write that stored no row had lost admission. A kept row it could not store proves
- * it; a batch the selection fully excluded wrote nothing to prove it, so it re-checks and answers
- * 401 like a kept one. Without exclusions nothing changes.
- */
-export async function lostAdmission(
-  db: KitD1Database,
-  key: AuthenticatedIngestKey,
-  kept: number,
-  excluded: number,
-): Promise<boolean> {
-  if (kept > 0) return true
-  return excluded > 0 && !(await isOtelIngestKeyAdmitted(db, key))
 }
 
 /** Partial-success message: existing rejections first, then exclusions, never counted twice. */

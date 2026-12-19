@@ -112,7 +112,8 @@ createOtelIngestApp({
   and cannot rewrite the row. Return `true` to keep it, `false` to exclude it.
 - The batch cap applies first and an excluded record keeps its slot. Kept rows are written in
   order, in the same atomic batch and admission recheck as before; a request whose records were
-  all excluded re-reads admission and answers 401 when it was lost. Spans are never selected.
+  all excluded reads admission in its write transaction and answers 401 when it was lost. Spans
+  are never selected.
 - Exporter-visible consequence: excluded records count in `partialSuccess.rejectedLogRecords` or
   `rejectedDataPoints`, once each, next to other rejections, and the message names the excluded
   count. Exporters may log a warning for each such response; do not export those warnings back to

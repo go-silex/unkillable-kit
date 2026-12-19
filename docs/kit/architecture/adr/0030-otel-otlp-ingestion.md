@@ -245,7 +245,8 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   write. The cap counts every record it admitted, so an excluded record never frees a slot for
   a later one. Kept rows keep their order and are written in the same atomic batch, with the same
   admission recheck: losing admission still answers 401 and writes nothing. A request whose
-  records were all excluded stores no row, so it re-reads admission instead and answers 401 too.
+  records were all excluded stores no row to prove admission, so its write batch reads admission
+  after its loss markers, in the same transaction, and answers 401 when it was lost.
 - A predicate that throws or answers anything but a boolean fails the request with HTTP 500
   (`Failed to select OTLP <signal>`) before any row, marker or protobuf key usage is written.
   The JSON routes record key usage on authentication, as for any other failure. OTLP exporters

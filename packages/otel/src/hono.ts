@@ -15,7 +15,7 @@ import { encodeProtobufExportResponse, encodeProtobufStatus } from './otlp-proto
 import { otlpMetricsRequestSchema } from './otlp-schemas'
 import { type ParsedOtlpTraces, parseOtlpTracesRequest } from './otlp-traces'
 import { InvalidProtobufError } from './protobuf-wire'
-import { insertOtelEvents, insertOtelMetrics } from './repos/ingest'
+import { writeOtelEvents, writeOtelMetrics } from './repos/ingest'
 import {
   findOtelIngestKey,
   getOtelOrgSettings,
@@ -23,13 +23,7 @@ import {
   recordOtelIngestKeyUsage,
 } from './repos/keys'
 import { insertOtelSpans } from './repos/traces'
-import {
-  lostAdmission,
-  type OtelIngestSelection,
-  partialMessage,
-  SelectionError,
-  selector,
-} from './selection'
+import { type OtelIngestSelection, partialMessage, SelectionError, selector } from './selection'
 import type { OtlpTracesResponse } from './trace-types'
 import {
   type AuthenticatedIngestKey,
@@ -128,8 +122,9 @@ async function storeLogs(
   excluded: number,
   maxBatchRecords: number,
 ): Promise<OtlpLogsResponse | null> {
-  const stored = await insertOtelEvents(db, key, parsed.events)
-  if (stored === 0 && (await lostAdmission(db, key, parsed.events.length, excluded))) return null
+  // A fully excluded request stores no row to prove admission: its write batch reads it.
+  const confirm = excluded > 0 && parsed.events.length === 0
+  if (!(await writeOtelEvents(db, key, parsed.events, confirm)).admitted) return null
   if (parsed.rejectedCount + excluded === 0) return {}
   const overCap = parsed.rejectedCount > 0 ? `Batch limit (${maxBatchRecords}) exceeded` : null
   return {
@@ -156,8 +151,8 @@ async function storeMetrics(
   const losses = (await lossesApplied(db, receivedAt, lossy))
     ? { markers: parsed.losses, receivedAt }
     : undefined
-  const stored = await insertOtelMetrics(db, key, parsed.metrics, losses)
-  if (stored === 0 && (await lostAdmission(db, key, parsed.metrics.length, excluded))) return null
+  const confirm = excluded > 0 && parsed.metrics.length === 0
+  if (!(await writeOtelMetrics(db, key, parsed.metrics, losses, confirm)).admitted) return null
   if (parsed.rejectedCount === 0) return {}
   // `rejectedCount` already holds the excluded points, recorded as losses like rejected ones.
   const invalid = parsed.rejectedCount > excluded ? METRICS_REJECTED : null

@@ -427,6 +427,27 @@ describe.each(FORMATS)('OTLP ingest selection over %s', (format) => {
       expect(await env.metrics()).toEqual([])
       expect(await env.losses()).toEqual([])
     }
+
+    // Admission lost right after the marker write committed: the answer follows what was written.
+    const env = await createTestEnv({
+      select: SELECT,
+      wrap: (db) => ({
+        ...db,
+        batch: async (statements: unknown[]) => {
+          const results = await db.batch?.(statements)
+          const markers = await db.prepare('SELECT 1 FROM otel_metric_losses').first()
+          if (markers) await suspend(db)
+          return results
+        },
+      }),
+    })
+    expect(await partial(await env.postMetrics(format, excluded), format, 'metrics')).toEqual(
+      expected(format, {
+        rejected: 1,
+        message: '1 data points excluded by the ingestion selection',
+      }),
+    )
+    expect((await env.losses()).map((row) => row.rejected_points)).toEqual([1])
   })
 
   it('leaves spans untouched', async () => {
