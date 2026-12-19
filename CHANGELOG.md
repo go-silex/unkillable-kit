@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.37.5 — 2026-12-19
+
 ### Design
 
 - Install, compare, update or remove a pinned local Skin. Adoption requires the preview's ID,
