@@ -108,20 +108,20 @@ Review rules for all tiers:
 3. A round is one full review of a head by the tier's reviewers, followed by its corrections.
 4. After corrections, the same reviewers run a closing check: read only the delta since the reviewed head, confirm every blocking finding is fixed, and bind their verdict to the new head. This is not a new round unless the delta leaves or introduces a blocking defect. Non-blocking remarks become known limits or follow-up issues, not another fix loop.
 5. Write a witness (falsifying) test only for a blocking finding that can occur in normal use.
-6. The round counter belongs to the PR; renaming or re-prefixing rounds does not reset it. At the tier's bound, stop for the operator unless the bounded manual path below permits continuation. The operator decides whether to redesign, split, abandon, or merge with an explicitly accepted and recorded risk exception.
+6. The round counter belongs to the PR; renaming or re-prefixing rounds does not reset it. At the tier's bound, stop for the operator unless the manual path below permits continuation. The operator decides whether to redesign, split, abandon, or merge with an explicitly accepted and recorded risk exception.
 7. R-advisor, elon and R-architect run only when the operator explicitly asks.
 
 **Manual review budget.** Record the budget (`strict` or `bounded`) before the first review.
-`strict` is the default. Choose `bounded` only for a new manual review with explicit, revocable
-operator delegation for technical decisions. The budget limits the work; it does not confer
-authority. Existing reviews retain their budget. Both budgets keep the initial tier limits and
-closing-check rules above.
+The tier limits are initial; the closing check still applies. Revisions, splits and replacements
+keep the frozen budget, prior attempts and remaining allowance. A budget grants no authority.
 
-At the tier limit, with `bounded` and active delegation, diagnose the blocker and verify one
-technical redesign within the existing mandate. If that check blocks, diagnose afresh. The
-delegate may confirm at most one further technical correction before it is applied. A split
-or replacement PR carries the same budget, prior attempts and remaining allowance for this
-work; it does not start the allowance over.
+- In manual OMP reviews, follow `review-loop` for the budget and remaining allowance. Session
+  autonomy requires native consent. Beyond the tier limit, continue only with a diagnosed
+  technical correction within the existing mandate and active, revocable delegation.
+- Outside OMP, use `strict` unless the operator explicitly delegates technical decisions for
+  a new `bounded` review. With that revocable delegation active, diagnose and verify one
+  in-mandate technical redesign at the limit. If it blocks, diagnose afresh; the delegate
+  may confirm at most one further technical correction before it is applied.
 
 For each continuation, record the blocking invariant, the evidence for the cause and why the
 design addresses it. Run a regression case that fails before and passes after, then obtain
