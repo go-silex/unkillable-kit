@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { createSuite, run, tempDir } from './lib/self-test'
@@ -176,31 +184,31 @@ try {
     assert.equal(next.code, 0, next.stdout)
   })
 
+  const hostedCases = [
+    ['', '', false],
+    ['true', '', false],
+    ['true', 'false', false],
+    ['', 'true', true],
+    ['true', 'true', true],
+  ] as const
+
+  const envVars = (ci: string, actions: string): NodeJS.ProcessEnv => ({
+    ...(ci && { CI: ci }),
+    ...(actions && { GITHUB_ACTIONS: actions }),
+  })
+
   suite.test(
     'ciMaxWorkers uses 100% only on GitHub Actions and turbo tracks GITHUB_ACTIONS',
     () => {
-      const workerModule = join(kitRoot, 'packages/config/vitest-workers.mts')
-      for (const [ci, actions, expected] of [
-        ['', '', 'undefined'],
-        ['true', '', 'undefined'],
-        ['true', 'false', 'undefined'],
-        ['', 'true', '100%'],
-        ['true', 'true', '100%'],
-      ] as const) {
-        const probeEnv: NodeJS.ProcessEnv = { ...env }
-        if (ci) probeEnv.CI = ci
-        if (actions) probeEnv.GITHUB_ACTIONS = actions
-        const probe = run(
-          process.execPath,
-          [
-            '--no-env-file',
-            '-e',
-            `import { ciMaxWorkers } from ${JSON.stringify(workerModule)}; console.log(String(ciMaxWorkers))`,
-          ],
-          { cwd: kitRoot, env: probeEnv },
-        )
+      const mod = JSON.stringify(join(kitRoot, 'packages/config/vitest-workers.mts'))
+      const code = `import { ciMaxWorkers } from ${mod}; console.log(String(ciMaxWorkers))`
+      for (const [ci, actions, hosted] of hostedCases) {
+        const probe = run(process.execPath, ['--no-env-file', '-e', code], {
+          cwd: kitRoot,
+          env: { ...env, ...envVars(ci, actions) },
+        })
         assert.equal(probe.code, 0, probe.stderr || probe.stdout)
-        assert.equal(probe.stdout.trim(), expected)
+        assert.equal(probe.stdout.trim(), hosted ? '100%' : 'undefined')
       }
       const turbo = Bun.JSONC.parse(readFileSync(join(kitRoot, 'turbo.jsonc'), 'utf8')) as {
         tasks?: { test?: { env?: string[] } }
@@ -211,6 +219,73 @@ try {
       )
     },
   )
+
+  suite.test('makeCoverage and coverage output skip HTML only on GitHub Actions', () => {
+    const mod = JSON.stringify(join(kitRoot, 'packages/config/vitest-coverage.mts'))
+    const code = `import { makeCoverage } from ${mod}; console.log(JSON.stringify(makeCoverage('probe').reporter))`
+    const tree = join(tmp, 'coverage-output')
+    const kitScripts = join(kitRoot, 'scripts/kit')
+    const kitConfig = join(kitRoot, 'config/kit')
+    const scriptFiles =
+      'test-coverage.ts print-coverage-summary.ts root-gate-enrollment.ts root-gate-coverage-weights.ts root-gate-coverage-command.ts resolve-tree-identity.ts lib/kit-apps.ts lib/checkout-ls-files.ts lib/checkout-integrity.ts lib/jsonc-strict.ts'.split(
+        ' ',
+      )
+    for (const file of scriptFiles) {
+      mkdirSync(dirname(join(tree, 'scripts/kit', file)), { recursive: true })
+      copyFileSync(join(kitScripts, file), join(tree, 'scripts/kit', file))
+    }
+    for (const file of ['zero-edit-zones.json', 'bunfig.gates.toml']) {
+      mkdirSync(join(tree, 'config/kit'), { recursive: true })
+      copyFileSync(join(kitConfig, file), join(tree, 'config/kit', file))
+    }
+    const cfg = '--config=config/kit/bunfig.gates.toml'
+    const runner = ['--no-env-file', cfg, 'scripts/kit/test-coverage.ts']
+    const listed = run(process.execPath, runner, {
+      cwd: kitRoot,
+      env: { ...env, COVERAGE_LIST_KIT: '1' },
+    })
+    assert.equal(listed.code, 0, listed.stderr)
+    const rootPkg = '{"name":"fixture","private":true,"workspaces":["apps/*","packages/*"]}\n'
+    write(join(tree, 'package.json'), rootPkg)
+    for (const ws of listed.stdout.trim().split('\n'))
+      write(join(tree, ws, 'package.json'), '{"name":"ws","scripts":{"test:coverage":"vitest"}}\n')
+    const bunx = join(tree, 'bin/bunx')
+    const pct =
+      '{"statements":{"pct":91.2},"branches":{"pct":84.5},"functions":{"pct":88},"lines":{"pct":92.1}}'
+    write(
+      bunx,
+      `#!/bin/sh\nmkdir -p ../../coverage/$(basename "$PWD")\necho '{"total":${pct}}' > ../../coverage/$(basename "$PWD")/coverage-summary.json\n`,
+    )
+    chmodSync(bunx, 0o700)
+    const covEnv = {
+      ...env,
+      COVERAGE_ONLY: 'apps/example-api',
+      PATH: `${join(tree, 'bin')}:${env.PATH}`,
+    }
+    for (const [ci, actions, hosted] of hostedCases) checkMode(ci, actions, hosted)
+
+    function checkMode(ci: string, actions: string, hosted: boolean) {
+      const vars = envVars(ci, actions)
+      const probe = run(process.execPath, ['--no-env-file', '-e', code], {
+        cwd: kitRoot,
+        env: { ...env, ...vars },
+      })
+      const reporters = hosted ? ['text', 'json-summary'] : ['text', 'html', 'json-summary']
+      assert.equal(probe.code, 0, probe.stderr || probe.stdout)
+      assert.deepEqual(JSON.parse(probe.stdout.trim()), reporters)
+      const out = run(process.execPath, runner, { cwd: tree, env: { ...covEnv, ...vars } })
+      assert.equal(out.code, 0, out.stderr || out.stdout)
+      const htmlPath = 'coverage/example-api/index.html'
+      const jsonPath = 'coverage/example-api/coverage-summary.json'
+      const present = hosted
+        ? [jsonPath, 'JSON summaries: coverage/<package>/coverage-summary.json']
+        : [htmlPath, 'HTML reports: coverage/<package>/index.html']
+      const absent = hosted ? ['index.html', 'HTML reports:'] : [jsonPath, 'JSON summaries:']
+      assert.match(out.stdout, hosted ? /\blines\s+summary\b/ : /\blines\s+html\b/)
+      for (const s of present) assert.ok(out.stdout.includes(s), out.stdout)
+      for (const s of absent) assert.ok(!out.stdout.includes(s), out.stdout)
+    }
+  })
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

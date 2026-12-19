@@ -20,66 +20,64 @@ export const together = 2
 // cases, and six, measured on 24 and on 8, does not shorten the push
 // (go-silex/unkillable-kit#248).
 export const localTogether = 4
-// Median passing duration of each tooling task over ten hosted Kit runs of `ci` on `main`, in the
-// shard plan before this one (go-silex/unkillable-kit#586): the median of samples rounded to a
-// tenth of a second, then rounded to whole seconds, at least 1. A shard runs `together` tasks at a
-// time and a duration includes the time a task shared with another, so a shard takes at least the
-// sum of its durations over `together`: with two at a time, each of the 30 shards measured took
-// about half that sum (0.497 to 0.508, read from the log timestamps). The duration of a task
-// depends on what runs beside it, so a duration read in one plan is an estimate in another.
-// For the changed suites in go-silex/unkillable-kit#590, scale the hosted medians by the
-// measured local before/after ratios until representative hosted samples are available.
-// CI logs carry one `root-gate:task` record per task; do not mix Kit and Product samples.
+// Median passing duration of each tooling task over ten hosted Kit runs of `ci` on `main`
+// (runs 2071, 2075, 2078, 2096, 2101, 2106, 2107, 2113, 2119 and 2123 on 2026-12-17–18,
+// following go-silex/unkillable-kit#586): the median of samples rounded to a tenth of a second,
+// then rounded to whole seconds, at least 1. A shard runs `together` tasks at a time and a
+// duration includes the time a task shared with another, so a shard takes at least the sum of its
+// durations over `together`: with two at a time, each shard takes about half that sum. The
+// duration of a task depends on what runs beside it, so a duration read in one plan is an
+// estimate in another. CI logs carry one `root-gate:task` record per task; do not mix Kit and
+// Product samples.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
-  ['test:root-gate', 77],
-  ['test:release-prepare', 60],
-  ['test:create-product-preflight', 24],
-  ['test:root-gate-better-auth:issuers', 39],
-  ['test:root-gate-better-auth:inputs', 37],
-  ['test:root-gate-better-auth:resolution', 27],
+  ['test:root-gate', 113],
+  ['test:release-prepare', 55],
+  ['test:create-product-preflight', 31],
+  ['test:root-gate-better-auth:issuers', 50],
+  ['test:root-gate-better-auth:inputs', 30],
+  ['test:root-gate-better-auth:resolution', 25],
   ['test:kit-schema-sync', 4],
-  ['test:root-gate-better-auth:cookies', 10],
-  ['test:dogfood-zero-edit', 28],
-  ['test:tsconfig-orphans', 57],
-  ['test:root-gate-better-auth:enrollment', 23],
-  ['test:kit-upgrade', 37],
-  ['test:bar-ssot', 18],
+  ['test:root-gate-better-auth:cookies', 15],
+  ['test:dogfood-zero-edit', 39],
+  ['test:tsconfig-orphans', 52],
+  ['test:root-gate-better-auth:enrollment', 34],
+  ['test:kit-upgrade', 40],
+  ['test:bar-ssot', 25],
   ['test:promote-deploy', 13],
-  ['test:product-root-gate', 20],
-  ['test:ci-join-no-node', 19],
-  ['test:doc-hygiene', 17],
+  ['test:product-root-gate', 92],
+  ['test:ci-join-no-node', 37],
+  ['test:doc-hygiene', 22],
   ['test:lock-ranges', 7],
-  ['test:typecheck-gate', 6],
+  ['test:typecheck-gate', 5],
   ['test:stack-contract', 5],
-  ['test:trufflehog-pin', 7],
-  ['test:migrations-contract', 6],
+  ['test:trufflehog-pin', 8],
+  ['test:migrations-contract', 7],
   ['test:migration-prefixes', 1],
   ['test:falsify', 2],
-  ['test:knip-config', 5],
-  ['test:tooling-selector', 11],
-  // Local median of five passing runs: 0.06 s, rounded up to the 1 s minimum.
+  ['test:knip-config', 3],
+  ['test:tooling-selector', 16],
   ['test:design-document', 1],
-  ['test:extract-dry-run', 18],
-  ['test:deploy-verify', 1],
+  ['test:extract-dry-run', 16],
+  ['test:deploy-verify', 3],
   ['test:production-alerts', 1],
-  ['test:e2e-ci-runner', 2],
-  ['test:import-boundary', 3],
-  ['test:file-length', 3],
+  ['test:e2e-ci-runner', 7],
+  ['test:import-boundary', 4],
+  ['test:file-length', 4],
   ['test:pin-staging', 3],
-  ['test:coverage-order', 2],
+  ['test:coverage-order', 3],
   ['test:ts-major', 1],
   ['test:dependabot-alert-slack', 1],
   ['test:merge-gate', 4],
   ['test:deny-upstream', 1],
-  ['test:lefthook-deletes', 2],
+  ['test:lefthook-deletes', 3],
   ['test:worktree-hooks', 1],
-  ['test:vitest-cache', 4],
+  ['test:vitest-cache', 5],
   ['test:hermetic-git', 1],
   ['test:self-test-runner', 1],
   ['test:folder-size', 1],
-  ['test:ci-preflight', 1],
+  ['test:ci-preflight', 2],
   ['test:root-gate-ci-context', 4],
-  ['test:wrangler-migrations', 2],
+  ['test:wrangler-migrations', 1],
   ['test:cf-builds', 2],
   ['test:debt', 1],
   ['test:bun-version', 1],
@@ -88,8 +86,8 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:actions-pin', 1],
   ['test:deps-guard', 1],
   ['test:biome-strict', 1],
-  ['test:skin-adapter', 1], // Initial local median: 0.04 s, rounded up to the 1 s floor.
-  ['test:gallery', 4], // Initial local median: 3.5 s (two App Vite loads), rounded up.
+  ['test:skin-adapter', 1],
+  ['test:gallery', 4],
 ])
 const unmeasuredSeconds = 10
 // Tasks that keep the runner busy on their own: a Better Auth group runs one workspace per CPU,

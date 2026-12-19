@@ -303,10 +303,8 @@ async function runCoverage(
     console.log(
       `\n════════════════════════════════════════\n coverage: ${name} (${dir})\n════════════════════════════════════════`,
     )
-    if (
-      await runWorkspace(dir, name, coverageCommand(dir, ownsProduct, part, blob, weights.get(dir)))
-    )
-      console.log(`✓ ${name}`)
+    const cmd = coverageCommand(dir, ownsProduct, part, blob, weights.get(dir))
+    if (await runWorkspace(dir, name, cmd)) console.log(`✓ ${name}`)
     else {
       console.error(`✗ ${name} FAILED`)
       failed = true
@@ -325,7 +323,9 @@ async function runCoverage(
   console.log('')
   if (failed) refuse('test-coverage: FAILED (see thresholds / failing suites above)')
   console.log(
-    'test-coverage: OK\nHTML reports: coverage/<package>/index.html\nOpen e.g.:  coverage/example-api/index.html',
+    process.env.GITHUB_ACTIONS === 'true'
+      ? 'test-coverage: OK\nJSON summaries: coverage/<package>/coverage-summary.json'
+      : 'test-coverage: OK\nHTML reports: coverage/<package>/index.html\nOpen e.g.:  coverage/example-api/index.html',
   )
 }
 

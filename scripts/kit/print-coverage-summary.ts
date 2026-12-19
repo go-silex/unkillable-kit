@@ -41,16 +41,21 @@ try {
 
 entries.sort((a, b) => a.name.localeCompare(b.name))
 
+const hosted = process.env.GITHUB_ACTIONS === 'true'
+
 console.log('')
 console.log('Coverage summary (statements / branches / funcs / lines)')
 console.log('─'.repeat(72))
 console.log(
-  `${'package'.padEnd(18)} ${'stmts'.padStart(7)} ${'branch'.padStart(7)} ${'funcs'.padStart(7)} ${'lines'.padStart(7)}  html`,
+  `${'package'.padEnd(18)} ${'stmts'.padStart(7)} ${'branch'.padStart(7)} ${'funcs'.padStart(7)} ${'lines'.padStart(7)}  ${hosted ? 'summary' : 'html'}`,
 )
 console.log('─'.repeat(72))
 for (const e of entries) {
+  const report = hosted
+    ? `coverage/${e.name}/coverage-summary.json`
+    : `coverage/${e.name}/index.html`
   console.log(
-    `${e.name.padEnd(18)} ${pct(e.statements)} ${pct(e.branches)} ${pct(e.functions)} ${pct(e.lines)}  coverage/${e.name}/index.html`,
+    `${e.name.padEnd(18)} ${pct(e.statements)} ${pct(e.branches)} ${pct(e.functions)} ${pct(e.lines)}  ${report}`,
   )
 }
 console.log('─'.repeat(72))
