@@ -721,13 +721,14 @@ function testOversizedBasePinFallback(dir: string, env: NodeJS.ProcessEnv) {
     rmSync(join(sub, '.git'), { recursive: true, force: true })
     runGit(sub, env, 'init', '-q')
     runGit(sub, env, 'add', '--all')
-    runGit(sub, env, 'commit', '-qm', 'valid head tree')
-    const validHead = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'commit', '-qm', 'seed tree')
+    const seed = runGit(sub, env, 'rev-parse', 'HEAD')
+    const inheritedSha: string = JSON.parse(readFileSync(join(sub, marker), 'utf8')).upstreamCommit
     const hugeRes = spawnSync('git', ['hash-object', '-w', '--stdin'], {
       cwd: sub,
       env,
       input: Buffer.concat([
-        Buffer.from(`{"upstreamCommit":"${'a'.repeat(40)}","pad":"`),
+        Buffer.from(`{"upstreamCommit":"${inheritedSha}","pad":"`),
         Buffer.alloc(65 * 1024 * 1024, 0x61),
         Buffer.from('"}\n'),
       ]),
@@ -735,7 +736,7 @@ function testOversizedBasePinFallback(dir: string, env: NodeJS.ProcessEnv) {
     })
     assert.equal(hugeRes.status, 0, hugeRes.stderr)
     const idxEnv = { ...env, GIT_INDEX_FILE: join(sub, '.git/oversized-index') }
-    runGit(sub, idxEnv, 'read-tree', `${validHead}^{tree}`)
+    runGit(sub, idxEnv, 'read-tree', `${seed}^{tree}`)
     runGit(sub, idxEnv, 'update-index', '--cacheinfo', `100644,${hugeRes.stdout.trim()},${marker}`)
     const oversizedBase = runGit(
       sub,
@@ -745,34 +746,52 @@ function testOversizedBasePinFallback(dir: string, env: NodeJS.ProcessEnv) {
       '-m',
       'oversized >64 MiB base pin',
     )
-    const repairedHead = runGit(
+    // Keep the exact same 65 MiB marker unchanged and edit only one Product App source file
+    // so only the >64 MiB blob cap fallback (not marker path diff or pin change) triggers full.
+    const srcBlob = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: sub,
+      env,
+      input: 'export const oversizedCheck = 1\n',
+      encoding: 'utf8',
+    })
+    assert.equal(srcBlob.status, 0, srcBlob.stderr)
+    runGit(
+      sub,
+      idxEnv,
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `100644,${srcBlob.stdout.trim()},${p(fixtureApp, 'src', 'oversized.ts')}`,
+    )
+    const headTree = runGit(sub, idxEnv, 'write-tree')
+    const prHead = runGit(
       sub,
       env,
       'commit-tree',
-      `${validHead}^{tree}`,
+      headTree,
       '-p',
       oversizedBase,
       '-m',
-      'repair oversized marker',
+      'product source edit under unchanged 65 MiB marker',
     )
     const mergeCheckout = runGit(
       sub,
       env,
       'commit-tree',
-      `${repairedHead}^{tree}`,
+      headTree,
       '-p',
       oversizedBase,
       '-p',
-      repairedHead,
+      prHead,
       '-m',
-      'merge repaired marker',
+      'merge product source edit',
     )
-    runGit(sub, env, 'checkout', '-q', '--detach', mergeCheckout)
+    runGit(sub, env, 'update-ref', '--no-deref', 'HEAD', mergeCheckout)
     const ev = join(sub, '.git/ev-oversized.json')
     writeFileSync(
       ev,
       JSON.stringify({
-        pull_request: { base: { sha: oversizedBase }, head: { sha: repairedHead } },
+        pull_request: { base: { sha: oversizedBase }, head: { sha: prHead } },
       }),
     )
     const resolved = withEnv(
@@ -787,7 +806,12 @@ function testOversizedBasePinFallback(dir: string, env: NodeJS.ProcessEnv) {
     assert.equal(
       resolved.scope,
       'full',
-      'oversized >64 MiB base inheritance pin must fall back to full without aborting',
+      'unchanged >64 MiB inheritance pin must fall back to full without aborting',
+    )
+    assert.equal(
+      resolved.reason,
+      'Kit upgrade or symlink',
+      'fallback must come from keepsFullSelection (>64 MiB pin cap), not path diff or catch',
     )
   } finally {
     rmSync(sub, { recursive: true, force: true })

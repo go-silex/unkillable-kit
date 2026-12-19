@@ -470,7 +470,10 @@ function kitPins() {
     const plain = tree({ [marker]: pin(sha), 'apps/web/package.json': '{}' })
     const padded = tree({ [marker]: pin(` ${sha.toUpperCase()} `), 'apps/web/package.json': '{}' })
     const dirMarker = tree({ [`${marker}/child.json`]: pin(sha), 'apps/web/package.json': '{}' })
-    const dirManifest = tree({ [marker]: pin(sha), 'apps/web/package.json/child.json': '{}' })
+    const dirManifest = tree({
+      [marker]: pin(sha),
+      [['apps', 'web', 'package.json', 'child.json'].join('/')]: '{}',
+    })
     const invalidUtf8Manifest = tree({
       [marker]: pin(sha),
       'apps/web/package.json': Buffer.concat([

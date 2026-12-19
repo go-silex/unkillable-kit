@@ -167,10 +167,13 @@ Plan, shard, and join independently invoke `resolveToolingScope`, which computes
 purely from exact committed Git blobs at the verified merge checkout and the event payload (no
 working-tree file reads for scope policy, no wall-clock reads; `root-gate.ts` retains its normal
 checkout identity and recipe loading); a two-shard `product-compat` receipt cannot satisfy a
-four-shard `full` join. `scripts/kit/select-tooling.ts` is not modified (its shared `hasAppManifestAt` helper, alongside
-Coverage enrollment and Tooling scope, now requires exact regular UTF-8 App manifests); `full`
-vs `product-compat` determines the Tooling recipe and shard count only when `select-tooling.ts`
-selects the Tooling lane (when Tooling is skipped, CI schedules zero Tooling shards).
+four-shard `full` join. `scripts/kit/select-tooling.ts` is not modified. For App manifests, working-tree Coverage
+enrollment (`root-gate-enrollment.ts`) validates fatal UTF-8 and the 64 MiB size cap (following
+an in-tree symlink while `hasSymlink` keeps the full bar), whereas committed-blob
+`hasAppManifestAt` (shared by `select-tooling.ts`, Coverage, and Tooling scope) requires an exact
+regular committed UTF-8 blob within 64 MiB. `full` vs `product-compat` determines the Tooling
+recipe and shard count only when `select-tooling.ts` selects the Tooling lane (when Tooling is
+skipped, CI schedules zero Tooling shards).
 
 In Kit mode, changes to `docs/kit/`, `config/kit/doc-hygiene-baseline.json`, and the root `README.md`
 do not select Tooling. Root core still runs `doc:check` and validates the executable Product CI

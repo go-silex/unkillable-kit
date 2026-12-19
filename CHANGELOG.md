@@ -17,8 +17,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   tool-config checks, live gallery previews, live preflight tests, live launch-tested scanners
   `test:stack-contract`/`test:doc-hygiene`/`test:bun-version`, and all five Better Auth probes
   under ADR-0027) across two shards instead of all 58 tasks across four shards (skipped Tooling
-  runs zero shards; `select-tooling.ts` is not modified, and the shared App-manifest checks now
-  require exact regular UTF-8 manifests across enrollment, selection, and scope). Kit mode,
+  runs zero shards; `select-tooling.ts` is not modified; working-tree Coverage enrollment now
+  enforces fatal UTF-8 and the 64 MiB cap on App manifests while committed-blob `hasAppManifestAt`
+  requires an exact regular UTF-8 blob within 64 MiB). Kit mode,
   synthetic Product-mode outer proof, `workflow_dispatch`, `bun.lock`, `.github/dependabot.yml`,
   root tool configs, App manifests, `.gitattributes`/`.gitmodules`, coverage/lock configs, Kit
   upgrades, symlinks, omission or exception edits, and invalid or out-of-scope carried exceptions
