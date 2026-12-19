@@ -1,7 +1,7 @@
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -16,6 +16,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
@@ -2481,8 +2482,56 @@ function runMutations(tmp: string) {
   }
 }
 
-function main() {
-  suite = createSuite('release-prepare self-test')
+type ReleasePart = 'kit' | 'product' | 'mutations'
+
+function runPart(part: ReleasePart, tmp: string, seedRepo: string, seedBase: string) {
+  fixtureSeed = { repo: seedRepo, base: seedBase }
+  suite = createSuite(`release-prepare self-test (${part})`)
+  let step: string | undefined
+  const kitEligibility = () =>
+    (step ??= eligibilityStep(readWorkflow(join(kitRoot, '.github/workflows/release-prepare.yml'))))
+  try {
+    if (part === 'kit') runKitCases(tmp, kitEligibility)
+    else if (part === 'product') runProductCases(tmp, kitEligibility)
+    else runMutations(tmp)
+  } finally {
+    suite.finish()
+  }
+}
+
+function spawnPart(
+  part: ReleasePart,
+  tmp: string,
+  seedRepo: string,
+  seedBase: string,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [
+        '--no-env-file',
+        `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
+        '--no-install',
+        import.meta.path,
+        '--part',
+        part,
+        tmp,
+        seedRepo,
+        seedBase,
+      ],
+      { cwd: tmp, stdio: 'inherit' },
+    )
+    child.once('error', reject)
+    child.once('close', (code) => resolve(code ?? 1))
+  })
+}
+
+async function main() {
+  if (process.argv[2] === '--part') {
+    const [, , , part, tmp, seedRepo, seedBase] = process.argv
+    runPart(part as ReleasePart, tmp, seedRepo, seedBase)
+    return
+  }
   const tmp = tempDir('release-prepare-')
   try {
     const bin = join(tmp, 'bin')
@@ -2501,18 +2550,27 @@ function main() {
         },
       });\n`,
     )
-    let step: string | undefined
-    const kitEligibility = () =>
-      (step ??= eligibilityStep(
-        readWorkflow(join(kitRoot, '.github/workflows/release-prepare.yml')),
-      ))
-    runKitCases(tmp, kitEligibility)
-    runProductCases(tmp, kitEligibility)
-    runMutations(tmp)
+    // Pre-build the read-only git seed once so parallel parts only cpSync from it.
+    makeFixture(tmp, '__seed__')
+    assert.ok(fixtureSeed)
+    const { repo: seedRepo, base: seedBase } = fixtureSeed
+    const queue: ReleasePart[] = ['kit', 'product', 'mutations']
+    const concurrency = Math.max(1, Math.min(queue.length, availableParallelism()))
+    let failed = false
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (!failed) {
+          const part = queue.shift()
+          if (!part) break
+          const code = await spawnPart(part, tmp, seedRepo, seedBase)
+          if (code !== 0) failed = true
+        }
+      }),
+    )
+    if (failed) process.exitCode = 1
   } finally {
     rmSync(tmp, { recursive: true, force: true })
-    suite.finish()
   }
 }
 
-if (import.meta.main) main()
+if (import.meta.main) await main()

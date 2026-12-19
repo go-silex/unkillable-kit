@@ -665,7 +665,7 @@ function writeAdditionalProbes(fixture: string) {
   )
 }
 
-function documentationScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
+async function documentationScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
   const docs = join(fixture, 'docs/kit')
   const adr = join(docs, 'architecture/adr/0001-probe.md')
   const index = join(docs, 'architecture/index.md')
@@ -686,7 +686,7 @@ function documentationScannerParity(fixture: string, env: NodeJS.ProcessEnv, emp
     '# Decisions\n\n<!-- ADR-INDEX:START -->\n[Probe](adr/0001-probe.md)\n<!-- ADR-INDEX:END -->\n',
   )
   writeFileSync(adr, '# Malformed ADR with no frontmatter\n')
-  scannerParity(fixture, env, 'doc:check', /0001-probe\.md: missing frontmatter/, [
+  await scannerParity(fixture, env, 'doc:check', /0001-probe\.md: missing frontmatter/, [
     { ADR_FRONTMATTER_ROOT: empty },
   ])
   writeFileSync(
@@ -700,7 +700,7 @@ function documentationScannerParity(fixture: string, env: NodeJS.ProcessEnv, emp
   )
   assert.equal(generate.status, 0, generate.stderr)
   writeFileSync(join(fixture, 'packages/ref-probe.ts'), '// See issue \u002342.\n')
-  scannerParity(fixture, env, 'doc:check', /packages\/ref-probe\.ts:1:/, [
+  await scannerParity(fixture, env, 'doc:check', /packages\/ref-probe\.ts:1:/, [
     { QUALIFIED_REFS_ROOT: empty },
   ])
 }
@@ -781,21 +781,26 @@ function writeScannerFixture(fixture: string) {
   fixtureGit(fixture, 'init', '-q')
 }
 
-function runTask(fixture: string, env: NodeJS.ProcessEnv, recipe = 'validate:full') {
-  const result = spawnSync(process.execPath, ['run', recipe], {
+async function runTask(fixture: string, env: NodeJS.ProcessEnv, recipe = 'validate:full') {
+  const child = Bun.spawn([process.execPath, 'run', recipe], {
     cwd: fixture,
     env,
-    encoding: 'utf8',
+    stdout: 'pipe',
+    stderr: 'pipe',
   })
-  if (result.error) throw result.error
+  const [stdout, stderr, status] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
   return {
-    status: result.status,
-    stdout: result.stdout.replace(/"durationMs":\d+(?:\.\d+)?/g, '"durationMs":0'),
-    stderr: result.stderr,
+    status,
+    stdout: stdout.replace(/"durationMs":\d+(?:\.\d+)?/g, '"durationMs":0'),
+    stderr,
   }
 }
 
-function scannerParity(
+async function scannerParity(
   fixture: string,
   env: NodeJS.ProcessEnv,
   task: string,
@@ -803,20 +808,20 @@ function scannerParity(
   overrides: NodeJS.ProcessEnv[],
 ) {
   writeTaskRecipe(fixture, task)
-  const baseline = runTask(fixture, env)
+  const baseline = await runTask(fixture, env)
   const output = baseline.stdout + baseline.stderr
   assert.equal(baseline.status, 1, output)
   assert.match(output, expected)
   for (const change of overrides) {
     assert.deepEqual(
-      runTask(fixture, { ...env, ...change }),
+      await runTask(fixture, { ...env, ...change }),
       baseline,
       `${task} must ignore ${Object.keys(change).join(', ')}`,
     )
   }
 }
 
-function zeroEditIdentityParity(fixture: string, env: NodeJS.ProcessEnv) {
+async function zeroEditIdentityParity(fixture: string, env: NodeJS.ProcessEnv) {
   fixtureGit(fixture, 'remote', 'add', 'origin', 'https://github.com/fixture/product.git')
   const kitIdentity = { GITHUB_REPOSITORY: 'go-silex/unkillable-kit' }
   const mismatch = /inheritance marker present on kit-allowlisted origin/
@@ -835,23 +840,23 @@ function zeroEditIdentityParity(fixture: string, env: NodeJS.ProcessEnv) {
   assert.match(directKit.stderr, mismatch)
 
   writeTaskRecipe(fixture, 'zero-edit')
-  const local = runTask(fixture, { ...env, ...kitIdentity })
+  const local = await runTask(fixture, { ...env, ...kitIdentity })
   assert.equal(local.status, 1, local.stdout)
   assert.match(local.stdout + local.stderr, product)
-  const ci = runTask(fixture, { ...env, ...kitIdentity, GITHUB_ACTIONS: 'true' })
+  const ci = await runTask(fixture, { ...env, ...kitIdentity, GITHUB_ACTIONS: 'true' })
   assert.equal(ci.status, 1, ci.stdout)
   assert.match(ci.stdout + ci.stderr, mismatch)
 }
 
-function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
+async function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
   writeFileSync(join(fixture, 'packages/ban-probe.ts'), '// shlink\n')
   const rgConfig = join(fixture, 'rg-probe.conf')
   writeFileSync(rgConfig, '--glob=!*.ts\n')
-  scannerParity(fixture, env, 'banlist', /BANLIST HIT: pattern \/shlink\//, [
+  await scannerParity(fixture, env, 'banlist', /BANLIST HIT: pattern \/shlink\//, [
     { ZERO_EDIT_ROOT: empty },
     { RIPGREP_CONFIG_PATH: rgConfig },
   ])
-  scannerParity(fixture, env, 'extract-dry-run', /MISSING: turbo\.jsonc/, [
+  await scannerParity(fixture, env, 'extract-dry-run', /MISSING: turbo\.jsonc/, [
     { EXTRACT_ROOT: empty },
     { EXTRACT_MODE: 'kit', EXTRACT_HARNESS_SENTINEL: empty },
   ])
@@ -859,7 +864,7 @@ function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: 
     join(fixture, 'config/product/migrations-contract-grandfathered.txt'),
     'invalid pin\n',
   )
-  scannerParity(fixture, env, 'migrations-contract:check', /grandfathered\.txt:1: expected/, [
+  await scannerParity(fixture, env, 'migrations-contract:check', /grandfathered\.txt:1: expected/, [
     { MIGRATIONS_CONTRACT_ROOT: empty },
   ])
   mkdirSync(join(fixture, 'node_modules/.bin'))
@@ -880,54 +885,58 @@ function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: 
     '-qm',
     'Add scanner inputs',
   )
-  scannerParity(fixture, env, 'tsconfig-orphans:check', /ORPHAN packages\/probe\.ts/, [
+  await scannerParity(fixture, env, 'tsconfig-orphans:check', /ORPHAN packages\/probe\.ts/, [
     { TSCONFIG_ORPHANS_ROOT: empty },
   ])
-  scannerParity(fixture, env, 'lock-ranges:check', /no range checked/, [
+  await scannerParity(fixture, env, 'lock-ranges:check', /no range checked/, [
     { LOCK_RANGES_ROOT: empty },
   ])
 }
 
-function scannerOverridesDoNotReachTasks() {
+async function scannerOverridesDoNotReachTasks() {
   const fixture = mkdtempSync(join(tmpdir(), 'kit-root-gate-env-'))
   try {
     writeScannerFixture(fixture)
     const empty = join(fixture, 'empty')
     const env = fixtureEnv(fixture)
-    scannerParity(fixture, env, 'zero-edit', /upstreamCommit must be a full 40-char SHA/, [
+    await scannerParity(fixture, env, 'zero-edit', /upstreamCommit must be a full 40-char SHA/, [
       { ZERO_EDIT_ROOT: empty },
       { ZERO_EDIT_MODE: 'kit', ZERO_EDIT_HARNESS_SENTINEL: empty },
     ])
-    zeroEditIdentityParity(fixture, env)
-    scannerParity(fixture, env, 'debt:check', /FAIL: 1 untagged suppression/, [
+    await zeroEditIdentityParity(fixture, env)
+    await scannerParity(fixture, env, 'debt:check', /FAIL: 1 untagged suppression/, [
       { DEBT_ROOT: empty },
       { DEBT_UNTAGGED_MODE: 'warn' },
     ])
-    scannerParity(fixture, env, 'bun-version:check', /bun_version is forbidden/, [
+    await scannerParity(fixture, env, 'bun-version:check', /bun_version is forbidden/, [
       { BUN_VERSION_ROOT: empty },
     ])
-    scannerParity(fixture, env, 'actions-pin:check', /unpinned ref `v4`/, [
+    await scannerParity(fixture, env, 'actions-pin:check', /unpinned ref `v4`/, [
       { ACTIONS_PIN_ROOT: empty },
     ])
-    scannerParity(fixture, env, 'ts-major', /package.json has no typescript pin/, [
+    await scannerParity(fixture, env, 'ts-major', /package.json has no typescript pin/, [
       { TS_MAJOR_ROOT: empty },
     ])
-    scannerParity(
+    await scannerParity(
       fixture,
       env,
       'wrangler-migrations:check',
       /wrangler config lives under packages/,
       [{ WRANGLER_MIG_ROOT: empty }],
     )
-    scannerParity(fixture, env, 'doc:check', /check-doc-hygiene: FAIL/, [
+    await scannerParity(fixture, env, 'doc:check', /check-doc-hygiene: FAIL/, [
       { DOC_HYGIENE_ROOT: empty },
     ])
     const packages = join(fixture, 'packages')
     const hiddenPackages = join(fixture, 'hidden-packages')
     renameSync(packages, hiddenPackages)
-    scannerParity(fixture, env, 'quality-gates:check', /check_file_length: expected directory/, [
-      { QG_FILE_LENGTH_DISABLE: '1' },
-    ])
+    await scannerParity(
+      fixture,
+      env,
+      'quality-gates:check',
+      /check_file_length: expected directory/,
+      [{ QG_FILE_LENGTH_DISABLE: '1' }],
+    )
     renameSync(hiddenPackages, packages)
     mkdirSync(join(fixture, 'apps/example-api'), { recursive: true })
     writeFileSync(join(fixture, 'apps/example-api/probe.ts'), 'export const api = 1\n')
@@ -935,7 +944,7 @@ function scannerOverridesDoNotReachTasks() {
       join(fixture, 'packages/import-probe.ts'),
       "import { api } from '../apps/example-api/probe'\nexport { api }\n",
     )
-    scannerParity(fixture, env, 'import-boundary', /import-boundary: 2 violation/, [
+    await scannerParity(fixture, env, 'import-boundary', /import-boundary: 2 violation/, [
       { IMPORT_BOUNDARY_ROOT: empty },
     ])
     writeFileSync(join(fixture, '.github/workflows/ci.yml'), 'jobs: {}\n')
@@ -946,24 +955,24 @@ function scannerOverridesDoNotReachTasks() {
     symlinkSync(dirname(yaml), join(fixture, 'node_modules/yaml'), 'dir')
     const oxc = createRequire(join(kitRoot, 'package.json')).resolve('oxc-parser/package.json')
     symlinkSync(dirname(oxc), join(fixture, 'node_modules/oxc-parser'), 'dir')
-    scannerParity(fixture, env, 'check:bar-ssot', /ci.yml: must invoke both lanes/, [
+    await scannerParity(fixture, env, 'check:bar-ssot', /ci.yml: must invoke both lanes/, [
       { BAR_SSOT_ROOT: empty },
     ])
-    scannerParity(
+    await scannerParity(
       fixture,
       env,
       'stack-contract:check',
       /inheritance upstreamCommit must be a full SHA/,
       [{ STACK_CONTRACT_ROOT: empty }],
     )
-    documentationScannerParity(fixture, env, empty)
+    await documentationScannerParity(fixture, env, empty)
     for (let i = 0; i < 41; i++) {
       writeFileSync(join(fixture, 'apps/example-api', `file-${i}.ts`), '')
     }
-    scannerParity(fixture, env, 'quality-gates:check', /files \(max 40\)/, [
+    await scannerParity(fixture, env, 'quality-gates:check', /files \(max 40\)/, [
       { QG_FOLDER_SIZE_DISABLE: '1' },
     ])
-    workspaceScannerParity(fixture, env, empty)
+    await workspaceScannerParity(fixture, env, empty)
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }
@@ -988,8 +997,8 @@ function overridesFor(empty: string): NodeJS.ProcessEnv {
   }
 }
 
-function captureTaskEnvs(fixture: string, recipe: string, env: NodeJS.ProcessEnv) {
-  const result = runTask(fixture, env, recipe)
+async function captureTaskEnvs(fixture: string, recipe: string, env: NodeJS.ProcessEnv) {
+  const result = await runTask(fixture, env, recipe)
   assert.equal(result.status, 0, result.stderr || result.stdout)
   const dir = join(fixture, 'task-envs')
   const entries = readdirSync(dir)
@@ -1002,7 +1011,7 @@ function captureTaskEnvs(fixture: string, recipe: string, env: NodeJS.ProcessEnv
   return Object.fromEntries(entries)
 }
 
-function everyGateTaskReceivesTheSameEnv() {
+async function everyGateTaskReceivesTheSameEnv() {
   const fixture = mkdtempSync(join(tmpdir(), 'kit-root-gate-all-envs-'))
   try {
     writeRunnerFixture(fixture)
@@ -1028,16 +1037,16 @@ function everyGateTaskReceivesTheSameEnv() {
     const overrides = { ...overridesFor(join(fixture, 'empty')), GITHUB_REPOSITORY: 'stale/kit' }
     for (const [name, recipe] of Object.entries(recipes)) {
       const expected = recipeTasks(recipe)
-      const baseline = captureTaskEnvs(fixture, name, env)
+      const baseline = await captureTaskEnvs(fixture, name, env)
       assert.deepEqual(Object.keys(baseline), expected.sort(), `${name} task inventory`)
-      const actual = captureTaskEnvs(fixture, name, { ...env, ...overrides })
+      const actual = await captureTaskEnvs(fixture, name, { ...env, ...overrides })
       for (const [task, seen] of Object.entries(actual)) {
         const leaked = Object.keys(overrides).filter((key) => Object.hasOwn(seen, key))
         assert.deepEqual(leaked, [], `${name} / ${task} inherited stripped environment`)
       }
       // Same fixture, command and task names: no runner-varying env keys need to be excluded.
       assert.deepEqual(actual, baseline, `${name} task environments`)
-      const ci = captureTaskEnvs(fixture, name, {
+      const ci = await captureTaskEnvs(fixture, name, {
         ...env,
         GITHUB_ACTIONS: 'true',
         GITHUB_REPOSITORY: 'actions/fixture',
@@ -1072,8 +1081,7 @@ function taskEnvScrubsRootAndPolicyOverrides() {
   })
 }
 
-everyGateTaskReceivesTheSameEnv()
-scannerOverridesDoNotReachTasks()
+await Promise.all([everyGateTaskReceivesTheSameEnv(), scannerOverridesDoNotReachTasks()])
 taskEnvScrubsRootAndPolicyOverrides()
 scannerPolicyIsReviewed()
 policyGuardRecognizesAliasesAndLookups()

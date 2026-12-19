@@ -9,9 +9,10 @@ import type { resolveRequestSession } from '../../packages/auth/src/snapshot'
 import { createSqliteD1, type SqliteD1 } from '../../packages/db/src/test/sqlite-d1'
 import { compareMigrationNames } from './lib/migration-order'
 import type { BetterAuthApp } from './root-gate-better-auth-apps'
+import { runProbeProcess } from './root-gate-better-auth-build'
 import type { CredentialWrites, MountedProbe } from './root-gate-better-auth-probe'
 import { kitFactory } from './root-gate-better-auth-source'
-import { proveAdmission, type StateQuery } from './root-gate-better-auth-state'
+import { disableFixtureUser, proveAdmission, type StateQuery } from './root-gate-better-auth-state'
 
 const secret = crypto.randomUUID()
 const wrongSecret = crypto.randomUUID()
@@ -241,63 +242,99 @@ type Fixture = {
   change?: (db: Database, label: string) => void
 }
 
-function proveWorkerTargets(
+async function proveWorkerTarget(
+  app: BetterAuthApp,
+  target: BetterAuthApp['targets'][number],
+  node: string,
+  wrangler: string,
+  probeScript: string,
+  snapshotPath: string,
+  passwordHash: string,
+  compileCache: string,
+): Promise<Error | undefined> {
+  const scratch = mkdtempSync(join(tmpdir(), 'root-better-auth-worker-'))
+  try {
+    const probe: MountedProbe = {
+      target,
+      dir: app.dir,
+      wrangler,
+      kitFactory,
+      installation: app.installation,
+      composition: app.composition,
+      workspaceRoots: app.workspaceRoots,
+      factoryCallee: app.factoryCallee,
+      snapshotPath,
+      scratch,
+      email,
+      password,
+      secret,
+      ...credentialWrites(passwordHash),
+      admitUserSql: app.admitUserSql,
+    }
+    const { timedOut, exitCode, output } = await runProbeProcess(
+      node,
+      probeScript,
+      app.dir,
+      scratch,
+      compileCache,
+      JSON.stringify(probe),
+    )
+    if (!timedOut && exitCode === 0) return undefined
+    const detail = timedOut ? 'timed out after 120000ms\n' : ''
+    const kind = target.nonIssuer ? 'non-issuer' : 'mounted issuer'
+    const envFlag = target.env ? ` --env ${target.env}` : ''
+    return new Error(
+      `${app.workspace}: ${kind} (${target.config}${envFlag}) failed:\n${detail}${output}`,
+    )
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+async function proveWorkerTargets(
   app: BetterAuthApp,
   snapshotPath: string,
   passwordHash: string,
   compileCache: string,
+  concurrency: number,
 ) {
   const wrangler = Bun.resolveSync('wrangler', app.dir)
   const node = Bun.which('node')
   assert.ok(node, 'Node is required to run Wrangler’s local HTTP harness')
-  for (const target of app.targets) {
-    const scratch = mkdtempSync(join(tmpdir(), 'root-better-auth-worker-'))
-    try {
-      const probe: MountedProbe = {
-        target,
-        dir: app.dir,
+  const probeScript = join(import.meta.dirname, 'root-gate-better-auth-probe.ts')
+  const errors: (Error | undefined)[] = Array(app.targets.length).fill(undefined)
+  let failed = false
+  let next = 0
+  const runNext = async () => {
+    while (!failed && next < app.targets.length) {
+      const index = next++
+      const error = await proveWorkerTarget(
+        app,
+        app.targets[index],
+        node,
         wrangler,
-        kitFactory,
-        installation: app.installation,
-        composition: app.composition,
-        workspaceRoots: app.workspaceRoots,
-        factoryCallee: app.factoryCallee,
+        probeScript,
         snapshotPath,
-        scratch,
-        email,
-        password,
-        secret,
-        ...credentialWrites(passwordHash),
-        admitUserSql: app.admitUserSql,
-      }
-      const result = Bun.spawnSync(
-        [node, join(import.meta.dirname, 'root-gate-better-auth-probe.ts')],
-        {
-          cwd: app.dir,
-          stdin: Buffer.from(JSON.stringify(probe)),
-          env: {
-            PATH: process.env.PATH,
-            HOME: scratch,
-            NODE_COMPILE_CACHE: compileCache,
-            CI: 'true',
-            WRANGLER_SEND_METRICS: 'false',
-            CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false',
-          },
-          timeout: 120_000,
-        },
+        passwordHash,
+        compileCache,
       )
-      if (!result.success) {
-        throw new Error(
-          `${app.workspace}: ${target.nonIssuer ? 'non-issuer' : 'mounted issuer'} (${target.config}${target.env ? ` --env ${target.env}` : ''}) failed:\n${result.stdout.toString()}${result.stderr.toString()}`,
-        )
+      if (error) {
+        failed = true
+        errors[index] = error
       }
-    } finally {
-      rmSync(scratch, { recursive: true, force: true })
     }
   }
+  const workers = Math.max(1, Math.min(app.targets.length, concurrency))
+  await Promise.all(Array.from({ length: workers }, runNext))
+  const firstError = errors.find((error) => error !== undefined)
+  if (firstError) throw firstError
 }
 
-export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache: string) {
+export async function runBetterAuthDifferential(
+  app: BetterAuthApp,
+  compileCache: string,
+  targetConcurrency = 1,
+) {
   // Root discovers the App and its exact shipping modules at runtime.
   const composition: { createBetterAuth: Factory } = await import(
     pathToFileURL(app.composition).href
@@ -313,7 +350,7 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
   )
   const passwordHash = await hashPassword(password)
   await proveConfiguredAdmission(app, passwordHash)
-  proveWorkerTargets(app, snapshotPath, passwordHash, compileCache)
+  await proveWorkerTargets(app, snapshotPath, passwordHash, compileCache, targetConcurrency)
   const migrationSql = readMigrations(app.dir)
 
   for (const profile of [
@@ -373,53 +410,7 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
         name: 'disabled User',
         cookie,
         allowed: false,
-        change: (db, label) => {
-          using sessionRow = db.prepare<
-            { token: string; user_id: string; expires_at: number },
-            [string]
-          >('SELECT token, user_id, expires_at FROM session WHERE id = ?')
-          const before = sessionRow.get(identity.sessionId)
-          assert.ok(before, `${label}: expected the issued session before disabling the User`)
-          if (app.disableUserSql !== undefined) {
-            assert.ok(
-              !app.disableUserSql.trim().replace(/;$/, '').includes(';'),
-              `${label}: kitBetterAuthDisableUser must be one SQL statement with no internal semicolons`,
-            )
-            using disable = db.prepare<unknown, [string]>(app.disableUserSql)
-            assert.equal(
-              disable.paramsCount,
-              1,
-              `${label}: kitBetterAuthDisableUser must be one SQL statement taking the User id`,
-            )
-            disable.run(identity.subject)
-          } else {
-            try {
-              db.query<unknown, [string]>('UPDATE user SET disabled = 1 WHERE id = ?').run(
-                identity.subject,
-              )
-            } catch (cause) {
-              throw new Error(
-                `${label}: declare kitBetterAuthDisableUser in the App's package.json to disable the User (${cause instanceof Error ? cause.message : String(cause)})`,
-              )
-            }
-          }
-          const user = db
-            .query<{ disabled: number }, [string]>('SELECT disabled FROM user WHERE id = ?')
-            .get(identity.subject)
-          assert.equal(
-            user?.disabled,
-            1,
-            `${label}: kitBetterAuthDisableUser must disable the User`,
-          )
-          const after = sessionRow.get(identity.sessionId)
-          assert.ok(
-            after &&
-              after.token === before.token &&
-              after.user_id === before.user_id &&
-              after.expires_at === before.expires_at,
-            `${label}: kitBetterAuthDisableUser must keep the session and leave its token, User id, and expiry unchanged so the refusal proves the account check`,
-          )
-        },
+        change: (db, label) => disableFixtureUser(db, app.disableUserSql, identity, label),
       },
     ]
     for (const test of cases) {
