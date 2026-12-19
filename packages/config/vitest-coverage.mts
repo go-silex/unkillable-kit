@@ -1,6 +1,7 @@
 /**
  * Shared Vitest coverage options for the monorepo.
- * Reports land in <repo>/coverage/<name>/ (html + json-summary + text).
+ * Reports land in <repo>/coverage/<name>/ (text + json-summary, plus html locally;
+ * GitHub Actions skips html because CI only uploads coverage-summary.json).
  *
  * `packages/config/` is a tooling-asset directory, not a Package: no manifest, no
  * `@kit/config`, no runtime, no tests. Both assets here are consumed by relative
@@ -48,10 +49,14 @@ export interface SharedCoverageOptions {
  * @param thresholds per-metric floors; omitted means no enforcement
  */
 export function makeCoverage(name: string, thresholds?: CoverageThresholds): SharedCoverageOptions {
+  const reporter: SharedCoverageOptions['reporter'] =
+    process.env.GITHUB_ACTIONS === 'true'
+      ? ['text', 'json-summary']
+      : ['text', 'html', 'json-summary']
   return {
     provider: 'v8',
     reportsDirectory: path.join(REPO_ROOT, 'coverage', name),
-    reporter: ['text', 'html', 'json-summary'],
+    reporter,
     reportOnFailure: true,
     ignoreEmptyLines: true,
     include: ['src/**/*.{ts,tsx}'],

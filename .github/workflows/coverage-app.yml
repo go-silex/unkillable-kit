@@ -124,6 +124,5 @@ jobs:
           name: coverage-${{ github.run_id }}-${{ github.run_attempt }}-merge-${{ steps.target.outputs.safe }}
           path: |
             coverage/**/coverage-summary.json
-            coverage/**/lcov.info
           if-no-files-found: ignore
           retention-days: 7

@@ -239,7 +239,6 @@ jobs:
           name: coverage-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.group.id }}
           path: |
             ${{ runner.temp }}/coverage-reports/**/coverage-summary.json
-            ${{ runner.temp }}/coverage-reports/**/lcov.info
           retention-days: 7
           if-no-files-found: ignore
 

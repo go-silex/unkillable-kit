@@ -211,6 +211,32 @@ try {
       )
     },
   )
+
+  suite.test('makeCoverage skips html reporter only on GitHub Actions', () => {
+    const coverageModule = join(kitRoot, 'packages/config/vitest-coverage.mts')
+    for (const [ci, actions, expected] of [
+      ['', '', ['text', 'html', 'json-summary']],
+      ['true', '', ['text', 'html', 'json-summary']],
+      ['true', 'false', ['text', 'html', 'json-summary']],
+      ['', 'true', ['text', 'json-summary']],
+      ['true', 'true', ['text', 'json-summary']],
+    ] as const) {
+      const probeEnv: NodeJS.ProcessEnv = { ...env }
+      if (ci) probeEnv.CI = ci
+      if (actions) probeEnv.GITHUB_ACTIONS = actions
+      const probe = run(
+        process.execPath,
+        [
+          '--no-env-file',
+          '-e',
+          `import { makeCoverage } from ${JSON.stringify(coverageModule)}; console.log(JSON.stringify(makeCoverage('probe').reporter))`,
+        ],
+        { cwd: kitRoot, env: probeEnv },
+      )
+      assert.equal(probe.code, 0, probe.stderr || probe.stdout)
+      assert.deepEqual(JSON.parse(probe.stdout.trim()), expected)
+    }
+  })
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
