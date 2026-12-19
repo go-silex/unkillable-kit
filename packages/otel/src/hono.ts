@@ -4,7 +4,7 @@ import { ZodError } from 'zod'
 import { RequestBodyError, readBoundedBody, readBoundedJson } from './http-body'
 import { parseOtelBearer } from './keys'
 import { type LossesApplied, trackLosses } from './loss-tracking'
-import { type ParsedOtlpMetrics, parseOtlpMetricsRequest } from './otlp-metrics'
+import { normalizeOtlpMetrics, type ParsedOtlpMetrics } from './otlp-metrics'
 import { type ParsedOtlpLogs, type ParseOtlpOptions, parseOtlpLogsRequest } from './otlp-parser'
 import {
   parseProtobufLogsRequest,
@@ -12,9 +12,10 @@ import {
   parseProtobufTracesRequest,
 } from './otlp-protobuf'
 import { encodeProtobufExportResponse, encodeProtobufStatus } from './otlp-protobuf-response'
+import { otlpMetricsRequestSchema } from './otlp-schemas'
 import { type ParsedOtlpTraces, parseOtlpTracesRequest } from './otlp-traces'
 import { InvalidProtobufError } from './protobuf-wire'
-import { insertOtelEvents, insertOtelMetrics } from './repos/ingest'
+import { writeOtelEvents, writeOtelMetrics } from './repos/ingest'
 import {
   findOtelIngestKey,
   getOtelOrgSettings,
@@ -22,6 +23,7 @@ import {
   recordOtelIngestKeyUsage,
 } from './repos/keys'
 import { insertOtelSpans } from './repos/traces'
+import { type OtelIngestSelection, partialMessage, SelectionError, selector } from './selection'
 import type { OtlpTracesResponse } from './trace-types'
 import {
   type AuthenticatedIngestKey,
@@ -29,15 +31,20 @@ import {
   DEFAULT_MAX_BATCH_RECORDS,
   DEFAULT_MAX_BODY_BYTES,
   DEFAULT_MAX_STRING_CHARS,
+  type NewOtelMetricRow,
   type OtlpLogsResponse,
   type OtlpMetricsResponse,
   type OtlpStatusResponse,
 } from './types'
 
+export type { OtelIngestSelection } from './selection'
+
 const GRPC_INVALID_ARGUMENT = 3
 const GRPC_INTERNAL = 13
 const GRPC_UNAUTHENTICATED = 16
 const PROTOBUF_CONTENT_TYPE = 'application/x-protobuf'
+const METRICS_REJECTED =
+  'Some metric data points were rejected (invalid value, unsupported data or batch limit)'
 
 type Signal = 'logs' | 'metrics' | 'traces'
 type ExportResponse = OtlpLogsResponse | OtlpMetricsResponse | OtlpTracesResponse
@@ -57,6 +64,8 @@ export interface CreateOtelIngestAppOptions<
    * the route is not mounted and logs and metrics never touch span storage.
    */
   traces?: boolean
+  /** Opt-in selection of the log records and metric points to store (ADR-0030 D8). */
+  select?: OtelIngestSelection
   now?: () => number
 }
 
@@ -79,6 +88,9 @@ function statusResponse(
 function ingestFailure(c: Context, protobuf: boolean, signal: Signal, err: unknown): Response {
   if (err instanceof RequestBodyError) {
     return statusResponse(c, protobuf, err.status, err.grpcCode, err.message)
+  }
+  if (err instanceof SelectionError) {
+    return statusResponse(c, protobuf, 500, GRPC_INTERNAL, `Failed to select OTLP ${signal}`)
   }
   if (err instanceof ZodError || err instanceof InvalidProtobufError) {
     return statusResponse(c, protobuf, 400, GRPC_INVALID_ARGUMENT, `Invalid OTLP ${signal} payload`)
@@ -107,15 +119,18 @@ async function storeLogs(
   db: KitD1Database,
   key: AuthenticatedIngestKey,
   parsed: ParsedOtlpLogs,
+  excluded: number,
   maxBatchRecords: number,
 ): Promise<OtlpLogsResponse | null> {
-  const stored = await insertOtelEvents(db, key, parsed.events)
-  if (stored === 0 && parsed.events.length > 0) return null
-  if (parsed.rejectedCount === 0) return {}
+  // A fully excluded request stores no row to prove admission: its write batch reads it.
+  const confirm = excluded > 0 && parsed.events.length === 0
+  if (!(await writeOtelEvents(db, key, parsed.events, confirm)).admitted) return null
+  if (parsed.rejectedCount + excluded === 0) return {}
+  const overCap = parsed.rejectedCount > 0 ? `Batch limit (${maxBatchRecords}) exceeded` : null
   return {
     partialSuccess: {
-      rejectedLogRecords: parsed.rejectedCount,
-      errorMessage: `Batch limit (${maxBatchRecords}) exceeded`,
+      rejectedLogRecords: parsed.rejectedCount + excluded,
+      errorMessage: partialMessage(overCap, excluded, 'log records'),
     },
   }
 }
@@ -130,19 +145,21 @@ async function storeMetrics(
   parsed: ParsedOtlpMetrics,
   receivedAt: number,
   lossesApplied: LossesApplied,
+  excluded: number,
 ): Promise<OtlpMetricsResponse | null> {
   const lossy = parsed.losses.length > 0
   const losses = (await lossesApplied(db, receivedAt, lossy))
     ? { markers: parsed.losses, receivedAt }
     : undefined
-  const stored = await insertOtelMetrics(db, key, parsed.metrics, losses)
-  if (stored === 0 && parsed.metrics.length > 0) return null
+  const confirm = excluded > 0 && parsed.metrics.length === 0
+  if (!(await writeOtelMetrics(db, key, parsed.metrics, losses, confirm)).admitted) return null
   if (parsed.rejectedCount === 0) return {}
+  // `rejectedCount` already holds the excluded points, recorded as losses like rejected ones.
+  const invalid = parsed.rejectedCount > excluded ? METRICS_REJECTED : null
   return {
     partialSuccess: {
       rejectedDataPoints: parsed.rejectedCount,
-      errorMessage:
-        'Some metric data points were rejected (invalid value, unsupported data or batch limit)',
+      errorMessage: partialMessage(invalid, excluded, 'data points'),
     },
   }
 }
@@ -169,6 +186,7 @@ function parseSignal(
   signal: Signal,
   payload: IngestPayload,
   options: ParseOtlpOptions,
+  keepPoint: ((row: NewOtelMetricRow) => boolean) | undefined,
 ): ParsedOtlpLogs | ParsedOtlpMetrics | ParsedOtlpTraces {
   if (signal === 'traces') {
     return payload.protobuf
@@ -181,8 +199,8 @@ function parseSignal(
       : parseOtlpLogsRequest(payload.body, options)
   }
   return payload.protobuf
-    ? parseProtobufMetricsRequest(payload.body, options)
-    : parseOtlpMetricsRequest(payload.body, options)
+    ? parseProtobufMetricsRequest(payload.body, options, keepPoint)
+    : normalizeOtlpMetrics(otlpMetricsRequestSchema.parse(payload.body), options, keepPoint)
 }
 
 async function storeSignal(
@@ -191,16 +209,21 @@ async function storeSignal(
   signal: Signal,
   payload: IngestPayload,
   options: ParseOtlpOptions & { maxBatchRecords: number },
-  lossesApplied: LossesApplied,
+  { lossesApplied, select }: { lossesApplied: LossesApplied; select?: OtelIngestSelection },
 ): Promise<ExportResponse | null> {
-  const parsed = parseSignal(signal, payload, options)
+  // Points are selected in normalization, after the cap: an excluded one keeps its slot (D7 loss).
+  const points = signal === 'metrics' && select?.metrics ? selector(select.metrics) : undefined
+  const parsed = parseSignal(signal, payload, options, points?.keep)
   // Spans record key usage inside their admitted write batch.
   if ('spans' in parsed) return storeTraces(db, key, parsed, options.receivedAt)
+  // Logs are selected after the batch cap, before any write: a failing selection writes nothing.
+  const records = 'events' in parsed && select?.logs ? selector(select.logs) : undefined
+  if (records && 'events' in parsed) parsed.events = parsed.events.filter(records.keep)
   // A malformed or oversized protobuf request must not write even key usage.
   if (payload.protobuf) await recordOtelIngestKeyUsage(db, key, options.receivedAt)
   return 'events' in parsed
-    ? storeLogs(db, key, parsed, options.maxBatchRecords)
-    : storeMetrics(db, key, parsed, options.receivedAt, lossesApplied)
+    ? storeLogs(db, key, parsed, records?.excluded ?? 0, options.maxBatchRecords)
+    : storeMetrics(db, key, parsed, options.receivedAt, lossesApplied, points?.excluded ?? 0)
 }
 
 /** JSON logs and metrics record key usage on authentication; spans record it with their write. */
@@ -255,7 +278,8 @@ export function createOtelIngestApp<TEnv extends Record<string, unknown> = Recor
         : { protobuf: false, body: await readBoundedJson(c.req.raw, maxBodyBytes) }
       const captureContent = await readCaptureContent(db, signal, key.orgId)
       const parseOptions = { orgId: key.orgId, receivedAt, captureContent, ...limits }
-      const body = await storeSignal(db, key, signal, payload, parseOptions, lossesApplied)
+      const store = { lossesApplied, select: options.select }
+      const body = await storeSignal(db, key, signal, payload, parseOptions, store)
       return body === null
         ? statusResponse(c, protobuf, 401, GRPC_UNAUTHENTICATED, 'Unauthorized')
         : ingestResponse(c, protobuf, body)
