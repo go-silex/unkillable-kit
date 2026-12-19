@@ -12,6 +12,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -136,114 +137,168 @@ if (process.env.ROOT_FIXTURE_HOLD) {
 if (process.env.ROOT_FIXTURE_FAIL === task) process.exit(17)
 `
 
+const DEFAULT_COVERAGE_SCRIPT = 'bun run task.ts test:coverage'
+
+type FixtureTemplate = { dir: string; sha: string }
+const fixtureTemplates = new Map<string, FixtureTemplate>()
+
+function baseFixtureEnv(fixture: string): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) {
+    if (
+      key.startsWith('GIT_') ||
+      key.startsWith('GITHUB_') ||
+      key.startsWith('ROOT_FIXTURE_') ||
+      key === 'COVERAGE_LIST_ONLY' ||
+      key === 'COVERAGE_LIST_KIT' ||
+      key === 'COVERAGE_ONLY' ||
+      key === 'COVERAGE_CHANGED_BASE' ||
+      key === 'BUN_OPTIONS' ||
+      key === 'BUN_RUNTIME_TRANSPILER_CACHE_PATH' ||
+      key === 'ROOT_GATE_INVOKER_BUN_OPTIONS'
+    )
+      delete env[key]
+  }
+  env.GIT_CONFIG_GLOBAL = join(fixture, 'gitconfig')
+  env.GIT_CONFIG_NOSYSTEM = '1'
+  env.GITHUB_ACTIONS = 'true'
+  env.GITHUB_REPOSITORY = 'kit/root-gate-fixture'
+  env.GITHUB_RUN_ID = '12345'
+  env.GITHUB_RUN_ATTEMPT = '1'
+  return env
+}
+
+function createFixtureTemplate(coverageScript: string): FixtureTemplate {
+  const cached = fixtureTemplates.get(coverageScript)
+  if (cached) return cached
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'kit-root-gate-tpl-'))
+  try {
+    return populateFixtureTemplate(dir, coverageScript)
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true })
+    throw error
+  }
+}
+
+function populateFixtureTemplate(dir: string, coverageScript: string): FixtureTemplate {
+  const env = baseFixtureEnv(dir)
+  writeFileSync(env.GIT_CONFIG_GLOBAL!, '[maintenance]\n auto = false\n[gc]\n auto = 0\n')
+
+  const defaultTemplate = fixtureTemplates.get(DEFAULT_COVERAGE_SCRIPT)
+  if (defaultTemplate && coverageScript !== DEFAULT_COVERAGE_SCRIPT) {
+    cpSync(defaultTemplate.dir, dir, { recursive: true, verbatimSymlinks: true })
+    const pkgPath = join(dir, 'package.json')
+    const manifest = JSON.parse(readFileSync(pkgPath, 'utf8'))
+    manifest.scripts['test:coverage'] = coverageScript
+    writeFileSync(pkgPath, JSON.stringify(manifest))
+    const git = (...args: string[]) => command(dir, env, 'git', args)
+    requireSuccess(git('commit', '-qa', '--amend', '-m', 'fixture'))
+    const sha = git('rev-parse', 'HEAD')
+    requireSuccess(sha)
+    const entry = { dir, sha: sha.stdout.trim() }
+    fixtureTemplates.set(coverageScript, entry)
+    return entry
+  }
+
+  const fixtureScripts = join(dir, 'scripts/kit')
+  mkdirSync(fixtureScripts, { recursive: true })
+  for (const name of readdirSync(kitScripts)) {
+    if (
+      (name === 'root-gate.ts' || /^root-gate-.*\.ts$/.test(name)) &&
+      !name.endsWith('.test.ts')
+    ) {
+      copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
+    }
+  }
+  mkdirSync(join(fixtureScripts, 'lib'))
+  for (const name of [
+    'lib/jsonc-strict.ts',
+    'lib/kit-apps.ts',
+    'lib/root-gate-receipt.ts',
+    'lib/tooling-shards.ts',
+    'lib/workflow-log.ts',
+    'lib/checkout-ls-files.ts',
+    'lib/checkout-integrity.ts',
+    'resolve-tree-identity.ts',
+    'check-lock-provenance.ts',
+    'check-release-age-excludes.ts',
+  ])
+    copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
+  cpSync(join(kitScripts, 'lock-provenance'), join(fixtureScripts, 'lock-provenance'), {
+    recursive: true,
+  })
+  mkdirSync(join(dir, 'config/kit'), { recursive: true })
+  for (const config of [
+    'config/kit/zero-edit-zones.json',
+    'config/kit/bunfig.gates.toml',
+    'config/kit/lock-policy.json',
+  ])
+    copyFileSync(join(kitScripts, '../..', config), join(dir, config))
+  mkdirSync(join(dir, 'config/product'), { recursive: true })
+  writeFileSync(
+    join(dir, 'config/product/inheritance.json'),
+    JSON.stringify({ upstreamCommit: 'a'.repeat(40) }),
+  )
+  for (const app of readKitRoster(dir).apps) {
+    mkdirSync(join(dir, 'apps', app), { recursive: true })
+    writeFileSync(join(dir, 'apps', app, 'package.json'), '{}\n')
+  }
+  writeFileSync(join(fixtureScripts, 'test-coverage.ts'), 'process.exit(0)\n')
+  writeFileSync(
+    join(dir, 'package.json'),
+    JSON.stringify({
+      private: true,
+      trustedDependencies: [],
+      scripts: {
+        'validate:full': `${rootGateLaunch} core:first test:coverage core:last core:tail`,
+        'validate:tooling': `${rootGateLaunch} tooling:first tooling:last tooling:tail tooling:zz`,
+        'tooling:first': 'bun run task.ts tooling:first',
+        'tooling:last': 'bun run task.ts tooling:last',
+        'tooling:tail': 'bun run task.ts tooling:tail',
+        'tooling:zz': 'bun run task.ts tooling:zz',
+        'core:first': 'bun run task.ts core:first',
+        'test:coverage': coverageScript,
+        'core:last': 'bun run task.ts core:last',
+        'core:tail': 'bun run task.ts core:tail',
+      },
+    }),
+  )
+  writeFileSync(
+    join(dir, 'bun.lock'),
+    JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} }, packages: {} }),
+  )
+  writeFileSync(join(dir, 'task.ts'), fixtureTask)
+
+  const git = (...args: string[]) => command(dir, env, 'git', args)
+  requireSuccess(git('init', '-q'))
+  requireSuccess(git('config', 'user.name', 'Root Gate Fixture'))
+  requireSuccess(git('config', 'user.email', 'root-gate@example.invalid'))
+  requireSuccess(git('add', '--all'))
+  requireSuccess(git('commit', '-q', '-m', 'fixture'))
+  const sha = git('rev-parse', 'HEAD')
+  requireSuccess(sha)
+  const entry = { dir, sha: sha.stdout.trim() }
+  fixtureTemplates.set(coverageScript, entry)
+  return entry
+}
+
+function cleanupTemplates() {
+  for (const entry of fixtureTemplates.values()) {
+    rmSync(entry.dir, { recursive: true, force: true })
+  }
+  fixtureTemplates.clear()
+}
+
 function withFixture(
   coverageScript: string,
   exercise: (fixture: string, env: NodeJS.ProcessEnv) => void,
 ) {
-  const fixture = mkdtempSync(join(tmpdir(), 'kit-root-gate-'))
+  const template = createFixtureTemplate(coverageScript)
+  const fixture = mkdtempSync(join(realpathSync(tmpdir()), 'kit-root-gate-'))
   try {
-    const env = { ...process.env }
-    for (const key of Object.keys(env)) {
-      if (
-        key.startsWith('GIT_') ||
-        key.startsWith('GITHUB_') ||
-        key.startsWith('ROOT_FIXTURE_') ||
-        key === 'COVERAGE_LIST_ONLY' ||
-        key === 'COVERAGE_LIST_KIT' ||
-        key === 'COVERAGE_ONLY' ||
-        key === 'COVERAGE_CHANGED_BASE' ||
-        key === 'BUN_OPTIONS' ||
-        key === 'BUN_RUNTIME_TRANSPILER_CACHE_PATH' ||
-        key === 'ROOT_GATE_INVOKER_BUN_OPTIONS'
-      )
-        delete env[key]
-    }
-    env.GIT_CONFIG_GLOBAL = join(fixture, 'gitconfig')
-    env.GIT_CONFIG_NOSYSTEM = '1'
-    env.GITHUB_ACTIONS = 'true'
-    env.GITHUB_REPOSITORY = 'kit/root-gate-fixture'
-    env.GITHUB_RUN_ID = '12345'
-    env.GITHUB_RUN_ATTEMPT = '1'
-    writeFileSync(env.GIT_CONFIG_GLOBAL, '[maintenance]\n auto = false\n[gc]\n auto = 0\n')
-
-    const fixtureScripts = join(fixture, 'scripts/kit')
-    mkdirSync(fixtureScripts, { recursive: true })
-    for (const name of readdirSync(kitScripts)) {
-      if (
-        (name === 'root-gate.ts' || /^root-gate-.*\.ts$/.test(name)) &&
-        !name.endsWith('.test.ts')
-      ) {
-        copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
-      }
-    }
-    mkdirSync(join(fixtureScripts, 'lib'))
-    for (const name of [
-      'lib/jsonc-strict.ts',
-      'lib/kit-apps.ts',
-      'lib/root-gate-receipt.ts',
-      'lib/tooling-shards.ts',
-      'lib/workflow-log.ts',
-      'lib/checkout-ls-files.ts',
-      'lib/checkout-integrity.ts',
-      'resolve-tree-identity.ts',
-      'check-lock-provenance.ts',
-      'check-release-age-excludes.ts',
-    ])
-      copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
-    cpSync(join(kitScripts, 'lock-provenance'), join(fixtureScripts, 'lock-provenance'), {
-      recursive: true,
-    })
-    mkdirSync(join(fixture, 'config/kit'), { recursive: true })
-    for (const config of [
-      'config/kit/zero-edit-zones.json',
-      'config/kit/bunfig.gates.toml',
-      'config/kit/lock-policy.json',
-    ])
-      copyFileSync(join(kitScripts, '../..', config), join(fixture, config))
-    mkdirSync(join(fixture, 'config/product'), { recursive: true })
-    writeFileSync(
-      join(fixture, 'config/product/inheritance.json'),
-      JSON.stringify({ upstreamCommit: 'a'.repeat(40) }),
-    )
-    for (const app of readKitRoster(fixture).apps) {
-      mkdirSync(join(fixture, 'apps', app), { recursive: true })
-      writeFileSync(join(fixture, 'apps', app, 'package.json'), '{}\n')
-    }
-    writeFileSync(join(fixtureScripts, 'test-coverage.ts'), 'process.exit(0)\n')
-    writeFileSync(
-      join(fixture, 'package.json'),
-      JSON.stringify({
-        private: true,
-        trustedDependencies: [],
-        scripts: {
-          'validate:full': `${rootGateLaunch} core:first test:coverage core:last core:tail`,
-          'validate:tooling': `${rootGateLaunch} tooling:first tooling:last tooling:tail tooling:zz`,
-          'tooling:first': 'bun run task.ts tooling:first',
-          'tooling:last': 'bun run task.ts tooling:last',
-          'tooling:tail': 'bun run task.ts tooling:tail',
-          'tooling:zz': 'bun run task.ts tooling:zz',
-          'core:first': 'bun run task.ts core:first',
-          'test:coverage': coverageScript,
-          'core:last': 'bun run task.ts core:last',
-          'core:tail': 'bun run task.ts core:tail',
-        },
-      }),
-    )
-    writeFileSync(
-      join(fixture, 'bun.lock'),
-      JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} }, packages: {} }),
-    )
-    writeFileSync(join(fixture, 'task.ts'), fixtureTask)
-
-    const git = (...args: string[]) => command(fixture, env, 'git', args)
-    requireSuccess(git('init', '-q'))
-    requireSuccess(git('config', 'user.name', 'Root Gate Fixture'))
-    requireSuccess(git('config', 'user.email', 'root-gate@example.invalid'))
-    requireSuccess(git('add', '--all'))
-    requireSuccess(git('commit', '-q', '-m', 'fixture'))
-    const sha = git('rev-parse', 'HEAD')
-    requireSuccess(sha)
-    env.GITHUB_SHA = sha.stdout.trim()
+    cpSync(template.dir, fixture, { recursive: true, verbatimSymlinks: true })
+    const env = baseFixtureEnv(fixture)
+    env.GITHUB_SHA = template.sha
     exercise(fixture, env)
   } finally {
     rmSync(fixture, { recursive: true, force: true })
@@ -368,6 +423,36 @@ function inertJoinDiagnostics() {
   })
 }
 
+function assertRefusedCoverageMode(
+  fixture: string,
+  baseEnv: NodeJS.ProcessEnv,
+  receipt: string,
+  flag: string,
+  value: string,
+  marker: string,
+  mode: 'full' | 'coverage',
+) {
+  rmSync(receipt, { force: true })
+  rmSync(join(fixture, 'effects.txt'), { force: true })
+  const env = { ...baseEnv, [flag]: value }
+  const args = mode === 'full' ? [] : ['--', '--ci-group', 'coverage', '--receipt', receipt]
+  const result = command(fixture, env, process.execPath, ['run', 'validate:full', ...args])
+  assert.ok(
+    result.status !== null && result.status !== 0,
+    `${flag}/${mode} accepted a narrowed coverage mode\n${result.stdout}\n${result.stderr}`,
+  )
+  assert.match(result.stderr, new RegExp(marker), `${flag}/${mode} did not refuse in the gate`)
+  assert.equal(
+    existsSync(join(fixture, 'effects.txt')),
+    false,
+    `${flag}/${mode} ran a task before refusal`,
+  )
+  if (existsSync(receipt)) {
+    const data = JSON.parse(readFileSync(receipt, 'utf8'))
+    assert.notEqual(data.complete, true, `${flag}/${mode} produced a complete receipt`)
+  }
+}
+
 function refuseCoverageListing() {
   const coverageScript = `bun ${gateFlags.join(' ')} run '${join(kitScripts, 'test-coverage.ts')}'`
   const failures: string[] = []
@@ -380,38 +465,18 @@ function refuseCoverageListing() {
     ['COVERAGE_BLOB', '/tmp/blob', 'coverage listing mode cannot execute the Root gate'],
     ['COVERAGE_ONLY', 'apps/example-api', 'narrowed coverage cannot execute the Root gate'],
   ] as const
-  for (const [flag, value, marker] of flags) {
-    for (const mode of ['full', 'coverage']) {
-      try {
-        withFixture(coverageScript, (fixture, env) => {
-          env[flag] = value
-          const receipt = join(fixture, 'root-coverage.json')
-          const args = mode === 'full' ? [] : ['--', '--ci-group', 'coverage', '--receipt', receipt]
-          const result = command(fixture, env, process.execPath, ['run', 'validate:full', ...args])
-          assert.ok(
-            result.status !== null && result.status !== 0,
-            `${flag}/${mode} accepted a narrowed coverage mode\n${result.stdout}\n${result.stderr}`,
-          )
-          assert.match(
-            result.stderr,
-            new RegExp(marker),
-            `${flag}/${mode} did not refuse in the gate`,
-          )
-          assert.equal(
-            existsSync(join(fixture, 'effects.txt')),
-            false,
-            `${flag}/${mode} ran a task before refusal`,
-          )
-          if (existsSync(receipt)) {
-            const data = JSON.parse(readFileSync(receipt, 'utf8'))
-            assert.notEqual(data.complete, true, `${flag}/${mode} produced a complete receipt`)
-          }
-        })
-      } catch (error) {
-        failures.push(`${flag}/${mode}: ${String(error)}`)
+  withFixture(coverageScript, (fixture, baseEnv) => {
+    const receipt = join(fixture, 'root-coverage.json')
+    for (const [flag, value, marker] of flags) {
+      for (const mode of ['full', 'coverage'] as const) {
+        try {
+          assertRefusedCoverageMode(fixture, baseEnv, receipt, flag, value, marker, mode)
+        } catch (error) {
+          failures.push(`${flag}/${mode}: ${String(error)}`)
+        }
       }
     }
-  }
+  })
   assert.deepEqual(failures, [], 'narrowed coverage modes must not produce a Root verdict')
 }
 
@@ -3269,35 +3334,39 @@ fi
   })
 }
 
-sameRunJoin()
-inertJoinDiagnostics()
-console.log('PASS same-run Core and Coverage join; missing Coverage refused')
-refuseCoverageListing()
-coverageShard()
-liveCoverageShardJoin()
-consumerCoverageShardJoin()
-fullAndPlan()
-coreBatches()
-partialCloneCore()
-toolingAndPlan()
-hermeticRunner()
-hermeticFullLane()
-installOnlyBunfig()
-kitWorkspaceBunfig()
-toolingShards()
-toolingShardOverlap()
-toolingLocal()
-toolingRunFaults()
-toolingLogRefused()
-toolingDurations()
-coveragePlan()
-outerProofJoin()
-joinAdmission()
-emptyPartitionJoin()
-declaredPartitions()
-weightedPartitionPlanning()
-partTimeoutMargin()
-partialRerunRaw()
-partitionVitest()
-console.log('PASS full execution, plan, fail-fast and join admission guards')
-console.log('PASS coverage listing modes refused in full and Coverage group')
+try {
+  sameRunJoin()
+  inertJoinDiagnostics()
+  console.log('PASS same-run Core and Coverage join; missing Coverage refused')
+  refuseCoverageListing()
+  coverageShard()
+  liveCoverageShardJoin()
+  consumerCoverageShardJoin()
+  fullAndPlan()
+  coreBatches()
+  partialCloneCore()
+  toolingAndPlan()
+  hermeticRunner()
+  hermeticFullLane()
+  installOnlyBunfig()
+  kitWorkspaceBunfig()
+  toolingShards()
+  toolingShardOverlap()
+  toolingLocal()
+  toolingRunFaults()
+  toolingLogRefused()
+  toolingDurations()
+  coveragePlan()
+  outerProofJoin()
+  joinAdmission()
+  emptyPartitionJoin()
+  declaredPartitions()
+  weightedPartitionPlanning()
+  partTimeoutMargin()
+  partialRerunRaw()
+  partitionVitest()
+  console.log('PASS full execution, plan, fail-fast and join admission guards')
+  console.log('PASS coverage listing modes refused in full and Coverage group')
+} finally {
+  cleanupTemplates()
+}

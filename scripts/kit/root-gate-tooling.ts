@@ -23,14 +23,16 @@ export const localTogether = 4
 // Median passing duration of each tooling task over ten hosted Kit runs of `ci` on `main`
 // (runs 2071, 2075, 2078, 2096, 2101, 2106, 2107, 2113, 2119 and 2123 on 2026-12-17–18,
 // following go-silex/unkillable-kit#586): the median of samples rounded to a tenth of a second,
-// then rounded to whole seconds, at least 1. A shard runs `together` tasks at a time and a
-// duration includes the time a task shared with another, so a shard takes at least the sum of its
-// durations over `together`: with two at a time, each shard takes about half that sum. The
-// duration of a task depends on what runs beside it, so a duration read in one plan is an
-// estimate in another. CI logs carry one `root-gate:task` record per task; do not mix Kit and
-// Product samples.
+// then rounded to whole seconds, at least 1. For the two suites sped up in
+// go-silex/unkillable-kit#590 (`test:root-gate` and `test:product-root-gate`), the hosted medians
+// are scaled by measured back-to-back 2-vCPU before/after ratios until representative hosted
+// samples are available. A shard runs `together` tasks at a time and a duration includes the time
+// a task shared with another, so a shard takes at least the sum of its durations over `together`:
+// with two at a time, each shard takes about half that sum. The duration of a task depends on
+// what runs beside it, so a duration read in one plan is an estimate in another. CI logs carry
+// one `root-gate:task` record per task; do not mix Kit and Product samples.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
-  ['test:root-gate', 113],
+  ['test:root-gate', 108],
   ['test:release-prepare', 55],
   ['test:create-product-preflight', 31],
   ['test:root-gate-better-auth:issuers', 50],
@@ -44,7 +46,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:kit-upgrade', 40],
   ['test:bar-ssot', 25],
   ['test:promote-deploy', 13],
-  ['test:product-root-gate', 92],
+  ['test:product-root-gate', 72],
   ['test:ci-join-no-node', 37],
   ['test:doc-hygiene', 22],
   ['test:lock-ranges', 7],
@@ -90,15 +92,18 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:gallery', 4],
 ])
 const unmeasuredSeconds = 10
-// Tasks that keep the runner busy on their own: a Better Auth group runs one workspace per CPU,
-// up to four (go-silex/unkillable-kit#200). On the hosted Kit runner two groups side by side take
-// about twice as long each (go-silex/unkillable-kit#235).
+// Tasks that keep the runner busy on their own: each Better Auth group runs one workspace per
+// CPU, up to four (go-silex/unkillable-kit#200), and `test:product-root-gate` runs its fixture
+// and local suites concurrently across available CPUs (go-silex/unkillable-kit#590). Marking them
+// wide spreads them across shards and avoids starting two wide tasks together at shard start (the
+// order is not a lock once a slot frees; see below and go-silex/unkillable-kit#235).
 export const wideTasks: ReadonlySet<string> = new Set([
   'test:root-gate-better-auth:issuers',
   'test:root-gate-better-auth:inputs',
   'test:root-gate-better-auth:resolution',
   'test:root-gate-better-auth:cookies',
   'test:root-gate-better-auth:enrollment',
+  'test:product-root-gate',
 ])
 const fail = (message: string): never => {
   throw new Error(message)

@@ -12,6 +12,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- Sped up `test:product-root-gate` and `test:root-gate` without reducing assertions, coverage
+  floors, or production gate checks: concurrent native fixture/local suites and parallel 7/8
+  partition verification in `product-root-gate.test.ts`, concurrent independent probes in
+  `root-gate-env.test.ts`, cached single-process Git fixture templates and single-fixture
+  `refuseCoverageListing` in `root-gate.test.ts`, and updated `toolingSeconds`/`wideTasks`
+  shard packing (go-silex/unkillable-kit#590).
+
 - When `scripts/kit/select-tooling.ts` selects the Tooling lane, eligible hosted Product pull
   requests run the `product-compat` subset of `validate:tooling` (21 tasks, including root
   tool-config checks, live gallery previews, live preflight tests, live launch-tested scanners
