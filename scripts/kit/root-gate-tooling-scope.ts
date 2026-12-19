@@ -84,6 +84,74 @@ function resolveExceptionsFile(root: string): ExceptionsFileResult {
   }
 }
 
+const requiredExceptionStrings = [
+  'path',
+  'reason',
+  'owner',
+  'expires',
+  'ticket',
+  'why_not_alternative',
+] as const
+
+function parseCalendarDay(iso: string): number | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  if (!match) return undefined
+  const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const date = new Date(Date.UTC(y, m - 1, d))
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d)
+    return undefined
+  return date.getTime()
+}
+
+function todayCutoffMs(): number {
+  const now = new Date()
+  const localMidnight = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const utcMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  return Math.max(localMidnight, utcMidnight)
+}
+
+function validateExceptionMetadata(entry: Record<string, unknown>): string | undefined {
+  for (const key of requiredExceptionStrings) {
+    if (typeof entry[key] !== 'string' || entry[key].trim().length === 0)
+      return `invalid zero-edit exception field: ${key}`
+  }
+  if ((entry.reason as string).trim().length < 10) return 'zero-edit exception reason too short'
+  if ((entry.why_not_alternative as string).trim().length < 10)
+    return 'zero-edit exception why_not_alternative too short'
+  const alts = entry.alternatives_considered
+  if (
+    !Array.isArray(alts) ||
+    alts.length === 0 ||
+    !alts.every((item) => typeof item === 'string' && item.trim().length > 0)
+  )
+    return 'invalid zero-edit exception alternatives'
+  return undefined
+}
+
+function validateCompatException(
+  raw: unknown,
+  seen: Set<string>,
+  cutoffMs: number,
+): { ok: true; path: string } | { ok: false; reason: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    return { ok: false, reason: 'invalid zero-edit exception entry' }
+  const entry = raw as Record<string, unknown>
+  const metaErr = validateExceptionMetadata(entry)
+  if (metaErr) return { ok: false, reason: metaErr }
+  const entryPath = entry.path as string
+  if (!isRelativePath(entryPath)) return { ok: false, reason: 'invalid zero-edit exception path' }
+  if (seen.has(entryPath))
+    return { ok: false, reason: `duplicate zero-edit exception: ${entryPath}` }
+  if (!compatConfigFiles.has(entryPath))
+    return { ok: false, reason: `zero-edit exception outside compat scope: ${entryPath}` }
+  const expiresMs = parseCalendarDay(entry.expires as string)
+  if (expiresMs === undefined)
+    return { ok: false, reason: `invalid zero-edit exception expiry: ${entryPath}` }
+  if (expiresMs < cutoffMs)
+    return { ok: false, reason: `expired zero-edit exception: ${entryPath}` }
+  return { ok: true, path: entryPath }
+}
+
 function checkCompatExceptions(root: string): ExceptionsCheck {
   const resolved = resolveExceptionsFile(root)
   if (!resolved.ok) return resolved
@@ -94,15 +162,11 @@ function checkCompatExceptions(root: string): ExceptionsCheck {
     const doc = readStrictObject(fullPath)
     if (doc?.version !== 1 || !Array.isArray(doc.exceptions))
       return { ok: false, reason: 'invalid zero-edit exceptions file' }
-    for (const entry of doc.exceptions as unknown[]) {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry))
-        return { ok: false, reason: 'invalid zero-edit exception entry' }
-      const entryPath = (entry as Record<string, unknown>).path
-      if (!isRelativePath(entryPath))
-        return { ok: false, reason: 'invalid zero-edit exception path' }
-      if (!compatConfigFiles.has(entryPath))
-        return { ok: false, reason: `zero-edit exception outside compat scope: ${entryPath}` }
-      activeExceptions.add(entryPath)
+    const cutoffMs = todayCutoffMs()
+    for (const raw of doc.exceptions as unknown[]) {
+      const checked = validateCompatException(raw, activeExceptions, cutoffMs)
+      if (!checked.ok) return checked
+      activeExceptions.add(checked.path)
     }
   } catch {
     return { ok: false, reason: 'unreadable zero-edit exceptions file' }
@@ -131,7 +195,8 @@ function firstFullBarPath(
     if (
       path === exceptionsFile ||
       fullBarProductFiles.has(path) ||
-      /^apps\/[^/]+\/package\.json$/.test(path)
+      /^apps\/[^/]+\/package\.json$/.test(path) ||
+      /(?:^|\/)\.git(?:attributes|modules)$/.test(path)
     )
       return path
     if (!productOwnedPath(path, kitApps, isProductApp)) return path
