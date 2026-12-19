@@ -1,5 +1,4 @@
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { kitAppPrefix, parseKitRoster, ZONES_FILE } from './lib/kit-apps.ts'
 import {
   productCompatToolConfigFiles,
   productCompatToolingTasks,
@@ -12,8 +11,8 @@ import {
   keepsFullSelection,
   productOwnedPath,
   pullRequestCheckout,
+  readCommittedBlob,
 } from './root-gate-ci-context'
-import { kitAppPrefixes } from './root-gate-enrollment'
 import { toolingPlan } from './root-gate-tooling'
 
 const defaultExceptionsFile = 'config/product/zero-edit-exceptions.json'
@@ -47,9 +46,8 @@ function fullScope(
   }
 }
 
-function readStrictJsonObject(path: string): Record<string, unknown> | undefined {
-  if (!lstatSync(path).isFile()) return undefined
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
+function parseStrictJsonObject(text: string): Record<string, unknown> | undefined {
+  const value: unknown = JSON.parse(text)
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   return value as Record<string, unknown>
 }
@@ -64,55 +62,62 @@ function isRelativePath(value: unknown): value is string {
   )
 }
 
-type ExceptionsCheck = { ok: true; exceptionsFile: string } | { ok: false; reason: string }
+type CommittedPolicyCheck =
+  { ok: true; exceptionsFile: string; kitApps: Set<string> } | { ok: false; reason: string }
 
-function resolveExceptionsFile(root: string): ExceptionsCheck {
+function validateCarriedExceptionsBlob(blob: string): string | undefined {
+  let doc: Record<string, unknown> | undefined
   try {
-    const zones = readStrictJsonObject(join(root, 'config/kit/zero-edit-zones.json'))
-    if (!zones) return { ok: false, reason: 'invalid zero-edit zones' }
-    if (zones.exceptions_file === undefined)
-      return { ok: true, exceptionsFile: defaultExceptionsFile }
-    if (!isRelativePath(zones.exceptions_file))
-      return { ok: false, reason: 'invalid zero-edit exceptions path' }
-    return { ok: true, exceptionsFile: zones.exceptions_file }
+    doc = parseStrictJsonObject(blob)
   } catch {
-    return { ok: false, reason: 'unreadable zero-edit zones' }
+    return 'unreadable zero-edit exceptions file'
   }
+  if (doc?.version !== 1 || !Array.isArray(doc.exceptions))
+    return 'invalid zero-edit exceptions file'
+  const seen = new Set<string>()
+  for (const raw of doc.exceptions as unknown[]) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('path' in raw))
+      return 'invalid zero-edit exception entry'
+    const entryPath = raw.path
+    if (!isRelativePath(entryPath)) return 'invalid zero-edit exception path'
+    if (seen.has(entryPath)) return `duplicate zero-edit exception: ${entryPath}`
+    if (!compatConfigFiles.has(entryPath))
+      return `zero-edit exception outside compat scope: ${entryPath}`
+    seen.add(entryPath)
+  }
+  return undefined
 }
 
 /**
- * Verifies that any carried unchanged zero-edit exceptions file is strict JSON whose declared
- * exception paths stay inside `productCompatToolConfigFiles` (`biome.json`, `knip.ts`,
- * `turbo.jsonc`). No wall-clock checks run here so plan, shard, and join stay deterministic;
- * `Root core` `zero-edit` remains the sole authoritative validator of expiry, 90-day history
- * caps, and metadata, and edits to those config files always retain `full`.
+ * Reads `zero-edit-zones.json`, its Kit App roster, and any carried `zero-edit-exceptions.json`
+ * strictly from the verified immutable Git commit `revision` (never the working tree). No
+ * wall-clock checks run here so plan, shard, and join stay identical across jobs; `Root core`
+ * `zero-edit` remains the sole authoritative validator of expiry, history caps, and metadata,
+ * and edits to root tool configs always retain `full`.
  */
-function checkCarriedCompatExceptions(root: string): ExceptionsCheck {
-  const resolved = resolveExceptionsFile(root)
-  if (!resolved.ok) return resolved
-  const fullPath = join(root, resolved.exceptionsFile)
-  if (!existsSync(fullPath)) return resolved
+function readCommittedCompatPolicy(root: string, revision: string): CommittedPolicyCheck {
+  const zonesBlob = readCommittedBlob(root, revision, ZONES_FILE)
+  if (typeof zonesBlob !== 'string') return { ok: false, reason: 'invalid zero-edit zones' }
+  let zones: Record<string, unknown> | undefined
+  let kitApps: Set<string>
   try {
-    const doc = readStrictJsonObject(fullPath)
-    if (doc?.version !== 1 || !Array.isArray(doc.exceptions))
-      return { ok: false, reason: 'invalid zero-edit exceptions file' }
-    const seen = new Set<string>()
-    for (const raw of doc.exceptions as unknown[]) {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('path' in raw))
-        return { ok: false, reason: 'invalid zero-edit exception entry' }
-      const entryPath = raw.path
-      if (!isRelativePath(entryPath))
-        return { ok: false, reason: 'invalid zero-edit exception path' }
-      if (seen.has(entryPath))
-        return { ok: false, reason: `duplicate zero-edit exception: ${entryPath}` }
-      if (!compatConfigFiles.has(entryPath))
-        return { ok: false, reason: `zero-edit exception outside compat scope: ${entryPath}` }
-      seen.add(entryPath)
-    }
+    zones = parseStrictJsonObject(zonesBlob)
+    kitApps = new Set(parseKitRoster(zonesBlob, ZONES_FILE).apps.map(kitAppPrefix))
   } catch {
-    return { ok: false, reason: 'unreadable zero-edit exceptions file' }
+    return { ok: false, reason: 'unreadable zero-edit zones' }
   }
-  return resolved
+  if (!zones) return { ok: false, reason: 'invalid zero-edit zones' }
+  const exceptionsFile =
+    zones.exceptions_file === undefined ? defaultExceptionsFile : zones.exceptions_file
+  if (!isRelativePath(exceptionsFile))
+    return { ok: false, reason: 'invalid zero-edit exceptions path' }
+
+  const exceptionsBlob = readCommittedBlob(root, revision, exceptionsFile)
+  if (exceptionsBlob === undefined) return { ok: true, exceptionsFile, kitApps }
+  if (exceptionsBlob === null) return { ok: false, reason: 'invalid zero-edit exceptions file' }
+  const error = validateCarriedExceptionsBlob(exceptionsBlob)
+  if (error) return { ok: false, reason: error }
+  return { ok: true, exceptionsFile, kitApps }
 }
 
 function firstFullBarPath(
@@ -120,8 +125,8 @@ function firstFullBarPath(
   paths: string[],
   revisions: readonly string[],
   exceptionsFile: string,
+  kitApps: Set<string>,
 ): string | undefined {
-  const kitApps = kitAppPrefixes(root)
   const apps = new Map<string, boolean>()
   const isProductApp = (workspace: string) => {
     const cached = apps.get(workspace)
@@ -181,16 +186,21 @@ export function resolveToolingScope(
   if (process.env.GITHUB_EVENT_NAME !== 'pull_request')
     return fullScope('product', fullTasks, `event ${process.env.GITHUB_EVENT_NAME || 'unset'}`)
 
-  const exceptions = checkCarriedCompatExceptions(root)
-  if (!exceptions.ok) return fullScope('product', fullTasks, exceptions.reason)
-
   let fullPath: string | undefined
   try {
     const pr = pullRequestCheckout(root)
     if (!pr) return fullScope('product', fullTasks, 'missing pull-request checkout')
+    const policy = readCommittedCompatPolicy(root, pr.checkout)
+    if (!policy.ok) return fullScope('product', fullTasks, policy.reason)
     const diff = collectPullRequestDiff(root, pr)
     if (!diff.ok) return fullScope('product', fullTasks, diff.reason)
-    fullPath = firstFullBarPath(root, diff.paths, diff.revisions, exceptions.exceptionsFile)
+    fullPath = firstFullBarPath(
+      root,
+      diff.paths,
+      diff.revisions,
+      policy.exceptionsFile,
+      policy.kitApps,
+    )
   } catch {
     return fullScope('product', fullTasks, 'unverifiable pull-request checkout')
   }

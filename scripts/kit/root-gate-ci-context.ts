@@ -91,16 +91,30 @@ export function productOwnedPath(
 
 const marker = 'config/product/inheritance.json'
 
+/**
+ * Reads a regular committed file blob at `revision` via Git object lookup (never the working tree).
+ * Returns `undefined` when absent, `null` when the entry is not a regular file blob (e.g. symlink
+ * or gitlink), or the blob's UTF-8 text when it is a regular file blob.
+ */
+export function readCommittedBlob(
+  root: string,
+  revision: string,
+  path: string,
+): string | null | undefined {
+  const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', `:(literal)${path}`)
+  if (!entry) return undefined
+  const match = /^100(?:644|755) blob ([0-9a-f]{40})\t/.exec(entry)
+  if (!match) return null
+  return git(root, 'cat-file', 'blob', match[1])
+}
+
 // The Kit commit that a tree inherits: undefined without a marker, null for a marker that does
 // not name one full commit SHA. Like preflight, it accepts a padded or uppercase SHA.
 function kitPin(root: string, revision: string): string | null | undefined {
-  const entry = git(root, 'ls-tree', '-rz', '--full-tree', revision, '--', `:(literal)${marker}`)
-  if (!entry) return undefined
-  if (!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(entry)) return null
+  const blob = readCommittedBlob(root, revision, marker)
+  if (blob === undefined || blob === null) return blob
   try {
-    const pin: unknown = JSON.parse(
-      git(root, 'cat-file', 'blob', `${revision}:${marker}`),
-    ).upstreamCommit
+    const pin: unknown = JSON.parse(blob).upstreamCommit
     const sha = typeof pin === 'string' ? pin.trim().toLowerCase() : ''
     return isSha(sha) ? sha : null
   } catch {
