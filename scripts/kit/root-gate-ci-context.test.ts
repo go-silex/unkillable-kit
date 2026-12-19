@@ -363,6 +363,14 @@ function kitPins() {
     const padded = tree({ [marker]: pin(` ${sha.toUpperCase()} `), 'apps/web/package.json': '{}' })
     const dirMarker = tree({ [`${marker}/child.json`]: pin(sha), 'apps/web/package.json': '{}' })
     const dirManifest = tree({ [marker]: pin(sha), 'apps/web/package.json/child.json': '{}' })
+    const invalidUtf8Manifest = tree({
+      [marker]: pin(sha),
+      'apps/web/package.json': Buffer.concat([
+        Buffer.from('{"name":"@product/web","note":"'),
+        Buffer.from([0xff]),
+        Buffer.from('"}\n'),
+      ]),
+    })
     const invalidUtf8Marker = tree({
       [marker]: Buffer.concat([
         Buffer.from(`{"upstreamCommit":"${sha}","note":"`),
@@ -407,6 +415,16 @@ function kitPins() {
       hasAppManifestAt(repo, dirManifest, 'apps/web'),
       false,
       'directory at apps/web/package.json is not a manifest',
+    )
+    assert.equal(
+      hasAppManifestAt(repo, invalidUtf8Manifest, 'apps/web'),
+      false,
+      'invalid UTF-8 apps/web/package.json is not valid ownership evidence',
+    )
+    assert.equal(
+      readCommittedBlob(repo, plain, marker, 8),
+      null,
+      'oversized blob exceeding maxBytes returns null instead of throwing',
     )
     assert.equal(hasSymlink(repo, plain), false, 'tree without a link')
     assert.equal(hasSymlink(repo, linkedMarker), true, 'linked directory')

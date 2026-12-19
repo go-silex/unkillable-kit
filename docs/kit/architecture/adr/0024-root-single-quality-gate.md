@@ -166,7 +166,9 @@ Plan, shard, and join independently invoke `resolveToolingScope`, which computes
 purely from exact committed Git blobs at the verified merge checkout and the event payload (no
 working-tree file reads for scope policy, no wall-clock reads; `root-gate.ts` retains its normal
 checkout identity and recipe loading); a two-shard `product-compat` receipt cannot satisfy a
-four-shard `full` join. Lane selection (`scripts/kit/select-tooling.ts`) is unchanged.
+four-shard `full` join. Lane selection (`scripts/kit/select-tooling.ts`) is unchanged: `full`
+vs `product-compat` determines the Tooling recipe and shard count only when `select-tooling.ts`
+selects the Tooling lane (when Tooling is skipped, CI schedules zero Tooling shards).
 
 In Kit mode, changes to `docs/kit/`, `config/kit/doc-hygiene-baseline.json`, and the root `README.md`
 do not select Tooling. Root core still runs `doc:check` and validates the executable Product CI

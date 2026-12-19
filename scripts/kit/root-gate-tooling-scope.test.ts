@@ -612,6 +612,47 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
       'full',
       'invalid UTF-8 byte in committed exceptions blob must force full',
     )
+
+    // Case E: unchanged App package.json containing invalid UTF-8 cannot authorize product-compat
+    runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
+    rmSync(join(sub, exceptionsPath), { recursive: true, force: true })
+    writeFileSync(
+      join(sub, 'apps/scope-fixture-web/package.json'),
+      Buffer.concat([
+        Buffer.from('{"name":"@product/scope-fixture-web","note":"'),
+        Buffer.from([0xff]),
+        Buffer.from('"}\n'),
+      ]),
+    )
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'base with invalid UTF-8 app manifest')
+    const baseE = runGit(sub, env, 'rev-parse', 'HEAD')
+    writeEntry(sub, 'apps/scope-fixture-web/src/wt-e.ts', 'export const wtE = 1\n')
+    runGit(sub, env, 'add', '--all')
+    runGit(sub, env, 'commit', '-qm', 'pr edits app source under invalid UTF-8 manifest')
+    const headE = runGit(sub, env, 'rev-parse', 'HEAD')
+    runGit(sub, env, 'checkout', '-q', '--detach', baseE)
+    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headE)
+    const checkoutE = runGit(sub, env, 'rev-parse', 'HEAD')
+    const evE = join(sub, '.git/ev-e.json')
+    writeFileSync(
+      evE,
+      JSON.stringify({ pull_request: { base: { sha: baseE }, head: { sha: headE } } }),
+    )
+    const resolvedE = withEnv(
+      {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: evE,
+        GITHUB_SHA: checkoutE,
+      },
+      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    )
+    assert.equal(
+      resolvedE.scope,
+      'full',
+      'unchanged invalid UTF-8 App manifest must not qualify as Product App ownership',
+    )
   } finally {
     rmSync(sub, { recursive: true, force: true })
   }

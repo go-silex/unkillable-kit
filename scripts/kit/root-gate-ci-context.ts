@@ -67,12 +67,10 @@ export function committedPaths(root: string, base: string, head: string): string
 }
 
 const utf8Strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const defaultBlobMaxBytes = 64 * 1024 * 1024
 
 export function hasAppManifestAt(root: string, revision: string, workspace: string): boolean {
-  const path = `${workspace}/package.json`
-  const entry = git(root, 'ls-tree', '-z', '--full-tree', revision, '--', `:(literal)${path}`)
-  const match = /^100(?:644|755) blob [0-9a-f]{40}\t([\s\S]+)\0$/.exec(entry)
-  return match !== null && match[1] === path
+  return typeof readCommittedBlob(root, revision, `${workspace}/package.json`) === 'string'
 }
 
 // ADR-0024 D4 lists the Product-owned paths: Product Apps, the `product` trees under config/,
@@ -97,24 +95,25 @@ const marker = 'config/product/inheritance.json'
 /**
  * Reads an exact regular committed file blob at `revision` via Git object lookup (never the
  * working tree). Returns `undefined` when absent, `null` when the entry is not an exact regular
- * file blob (e.g. directory, symlink, or gitlink) or contains invalid UTF-8 bytes, or the
- * strictly decoded UTF-8 text otherwise.
+ * file blob (e.g. directory, symlink, or gitlink), exceeds `maxBytes`, fails to read, or contains
+ * invalid UTF-8 bytes, or the strictly decoded UTF-8 text otherwise.
  */
 export function readCommittedBlob(
   root: string,
   revision: string,
   path: string,
+  maxBytes = defaultBlobMaxBytes,
 ): string | null | undefined {
   const entry = git(root, 'ls-tree', '-z', '--full-tree', revision, '--', `:(literal)${path}`)
   if (!entry) return undefined
   const match = /^100(?:644|755) blob ([0-9a-f]{40})\t([\s\S]+)\0$/.exec(entry)
   if (!match || match[2] !== path) return null
-  const bytes = execFileSync('git', ['cat-file', 'blob', match[1]], {
-    cwd: root,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: 64 * 1024 * 1024,
-  })
   try {
+    const bytes = execFileSync('git', ['cat-file', 'blob', match[1]], {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: maxBytes,
+    })
     return utf8Strict.decode(bytes)
   } catch {
     return null
@@ -124,9 +123,9 @@ export function readCommittedBlob(
 // The Kit commit that a tree inherits: undefined without a marker, null for a marker that does
 // not name one full commit SHA. Like preflight, it accepts a padded or uppercase SHA.
 function kitPin(root: string, revision: string): string | null | undefined {
-  const blob = readCommittedBlob(root, revision, marker)
-  if (blob === undefined || blob === null) return blob
   try {
+    const blob = readCommittedBlob(root, revision, marker)
+    if (blob === undefined || blob === null) return blob
     const pin: unknown = JSON.parse(blob).upstreamCommit
     const sha = typeof pin === 'string' ? pin.trim().toLowerCase() : ''
     return isSha(sha) ? sha : null
