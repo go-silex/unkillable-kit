@@ -12,6 +12,7 @@ related:
   - docs/kit/architecture/adr/0026-request-authorization-kit-core.md
   - docs/kit/observability.md
   - 'go-silex/unkillable-kit#654'
+  - 'go-silex/unkillable-kit#877'
 summary: 'Multi-tenant OTLP/HTTP ingestion, write-only ingest keys and D1 storage (@kit/otel)'
 ---
 
@@ -84,7 +85,7 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
 - Each request is bounded in record count (default 500 log records or metric data points). Records
   past the cap, invalid data points and metric data types the package does not recognise are not
   stored; the response reports them through OTLP `partialSuccess` while the accepted prefix is
-  stored.
+  stored. Records an opt-in selection excludes (D8) are reported the same way.
 - Accepted rows are written in one D1 batch (one transaction): each statement binds its rows as one
   JSON array read through `json_each`, so the bound-parameter count stays constant. A request is
   either stored whole or not at all.
@@ -183,8 +184,9 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
 
 ### D7 — Opt-in metric loss markers
 
-- A rejected metric data point (past the batch cap, without a usable value) leaves no row, so a
-  reader cannot tell a period it holds every point of from one that lost points. When the opt-in
+- A rejected metric data point (past the batch cap, without a usable value, or excluded by the
+  D8 selection) leaves no row, so a reader cannot tell a period it holds every point of from one
+  that lost points. When the opt-in
   set `otel_metric_losses` (`0043_otel_metric_losses.sql`, requires `otel`) is applied, the
   receiver records where points were lost, never what they held: one `otel_metric_losses` row per
   Organization, service (`service.name`), environment (`deployment.environment.name` as the
@@ -226,6 +228,38 @@ OTLP ingestion authenticates with dedicated per-Organization keys stored in `ote
   ([observability](../../observability.md#scheduled-application-alerts-opt-in)) do so. An older
   receiver's request that stores no point at all, or drops every point of a window stamped more
   than one hour after its receipt, leaves no trace.
+
+### D8 — Opt-in record selection for logs and metric points
+
+- `createOtelIngestApp({ select })` lets a Product decide which log records and metric data
+  points to store; the Kit owns where the decision applies, the Product owns the rule. Without
+  `select`, or without a predicate for a signal, every accepted record is stored as before.
+  Spans are never selected (D6). The Kit ships no built-in rule.
+- `select.logs` and `select.metrics` are synchronous predicates. Each receives one normalized row
+  as D3 and D4 would store it: after privacy filtering and content capture, bound to the
+  authenticated key's Organization (`orgId`), never the raw payload, the request or the
+  credential. The row is frozen: a predicate cannot rewrite it or change its Organization.
+  `true` keeps the row, `false` excludes it. Per-Organization rules branch on `orgId`.
+- Selection runs after authentication, parsing, the D3 limits and the batch cap, and before any
+  write. The cap counts every record it admitted, so an excluded record never frees a slot for
+  a later one. Kept rows keep their order and are written in the same atomic batch, with the same
+  admission recheck: losing admission still answers 401 and writes nothing.
+- A predicate that throws or answers anything but a boolean fails the request with HTTP 500
+  (`Failed to select OTLP <signal>`) before any row, marker or protobuf key usage is written.
+  The JSON routes record key usage on authentication, as for any other failure. OTLP exporters
+  do not retry HTTP 500, so the whole batch is lost.
+- Excluded records count in `partialSuccess.rejectedLogRecords` or
+  `partialSuccess.rejectedDataPoints` with the D3 rejections, each record once; the message
+  names how many the selection excluded. Exporters may surface every such partial success as a
+  warning: a rule that excludes on every export produces recurring warnings, and a Product must
+  not export those warnings back to the same receiver.
+- An excluded metric point is a lost point for D7: with the `otel_metric_losses` set, it is
+  marked like a rejected point of the same scope, in the same batch, with the same 32-marker
+  bound and the same fold past 31 scopes into a marker for every scope of the Organization.
+  A point without a service or an environment is not marked, as in D7. A reader that follows D7
+  therefore does not treat a scoped window that lost selected points as complete; without the
+  set, the D7 untracked-receipt rule applies. Excluded log records leave no trace beyond the
+  response count: a log reader cannot tell an excluded record from one never sent.
 
 ## Alternatives rejected
 

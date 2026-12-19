@@ -30,6 +30,7 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
 5. Schedule retention: call `purgeExpiredTelemetry(db, { nowMs })` from a Cron trigger and repeat while the result has `hasMore: true`.
 6. Optional traces: see [Traces (opt-in)](#traces-opt-in).
 7. Optional loss markers: see [Metric loss markers (opt-in)](#metric-loss-markers-opt-in).
+8. Optional record selection: see [Record selection (opt-in)](#record-selection-opt-in).
 
 ## Traces (opt-in)
 
@@ -87,6 +88,39 @@ Read the markers of a scope and of every scope of its Organization with
 `max(received_at) … WHERE org_id = ? AND loss_tracked = 0`, in the same D1 batch as the points;
 treat every time up to your exporter clock tolerance and one bucket after it, and every window
 holding an untracked point of the scope, as possibly lost.
+
+## Record selection (opt-in)
+
+Without `select`, every accepted log record and metric point is stored. With it, your rule
+decides per row
+([ADR-0030 D8](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md#d8--opt-in-record-selection-for-logs-and-metric-points)):
+
+```ts
+createOtelIngestApp({
+  getDb,
+  select: {
+    // Same severity, different signal: keep failures only for one Organization.
+    logs: (record) => record.orgId !== quietOrgId || record.errorType !== null,
+    metrics: (point) => point.metricName !== 'synthetic.noise',
+  },
+})
+```
+
+- Each predicate is synchronous and receives one frozen row as it would be stored: privacy-filtered,
+  with `orgId` from the authenticated key. It never sees the raw payload, the request or the key,
+  and cannot rewrite the row. Return `true` to keep it, `false` to exclude it.
+- The batch cap applies first and an excluded record keeps its slot. Kept rows are written in
+  order, in the same atomic batch and admission recheck as before. Spans are never selected.
+- Exporter-visible consequence: excluded records count in `partialSuccess.rejectedLogRecords` or
+  `rejectedDataPoints`, once each, next to other rejections, and the message names the excluded
+  count. Exporters may log a warning for each such response; do not export those warnings back to
+  the same receiver.
+- With the `otel_metric_losses` set, excluded points are marked as lost like rejected ones, so
+  windows that miss them are not read as complete. Excluded log records leave no trace.
+- Failure: a predicate that throws or returns a non-boolean answers HTTP 500
+  (`Failed to select OTLP <signal>`) and stores nothing; exporters do not retry it.
+- Opt out: remove `select` (or the signal's predicate). Nothing else changes; no schema or data
+  depends on it.
 
 ## Trace links on log records
 
