@@ -12,6 +12,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -3451,56 +3452,140 @@ async function runWorker(baseDir: string, baseSha: string, partDir: string, part
   }
 }
 
+const WORKER_CASE_TIMEOUT_MS = 120_000
+const WORKER_EXIT_TIMEOUT_MS = 10_000
+
+function killWorkerTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals) {
+  if (process.platform !== 'win32' && child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, signal)
+      return
+    } catch {
+      // Fall through to direct kill when the process group already exited.
+    }
+  }
+  try {
+    child.kill(signal)
+  } catch {
+    // Ignore already-exited worker.
+  }
+}
+
 function workerReplyError(next: string, reply: IteratorResult<string>): string | undefined {
   if (reply.done) return `root-gate worker closed while running ${next}`
   const parsed = JSON.parse(reply.value) as { ok: boolean; error?: string }
   return parsed.ok ? undefined : (parsed.error ?? `worker failed on ${next}`)
 }
 
+async function awaitWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => string,
+): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise.then((value) => ({ ok: true as const, value })),
+      new Promise<{ ok: false; error: string }>((resolve) => {
+        timer = setTimeout(() => resolve({ ok: false, error: onTimeout() }), timeoutMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function runPoolWorker(
   queue: string[],
   workerArgs: string[],
+  workerEnv: NodeJS.ProcessEnv,
   isFailed: () => boolean,
   setFailed: (message: string) => void,
 ) {
   const child = spawn(process.execPath, workerArgs, {
     cwd: join(kitScripts, '../..'),
+    env: workerEnv,
+    detached: process.platform !== 'win32',
     stdio: ['pipe', 'inherit', 'inherit', 'pipe'],
   })
   const stdin = child.stdin
   assert.ok(stdin)
-  const replies = createInterface({
-    input: child.stdio[3] as NodeJS.ReadableStream,
-    crlfDelay: Infinity,
-  })[Symbol.asyncIterator]()
-  const exited = new Promise<number | null>((resolve, reject) => {
-    child.once('error', reject)
+  stdin.on('error', () => {})
+  const replyStream = child.stdio[3] as NodeJS.ReadableStream
+  const replies = createInterface({ input: replyStream, crlfDelay: Infinity })[
+    Symbol.asyncIterator
+  ]()
+  const exited = new Promise<number | null>((resolve) => {
+    child.once('error', (error) => {
+      setFailed(`root-gate worker spawn error: ${error.message}`)
+      resolve(1)
+    })
     child.once('exit', (code) => resolve(code))
   })
+  let forceKill = false
   try {
     while (!isFailed()) {
       const next = queue.shift()
       if (!next) break
       stdin.write(`${next}\n`)
-      const error = workerReplyError(next, await replies.next())
+      const reply = await awaitWithTimeout(replies.next(), WORKER_CASE_TIMEOUT_MS, () => {
+        forceKill = true
+        return `root-gate worker timed out on ${next} after ${WORKER_CASE_TIMEOUT_MS}ms`
+      })
+      if (!reply.ok) {
+        setFailed(reply.error)
+        break
+      }
+      const error = workerReplyError(next, reply.value)
       if (error) {
         setFailed(error)
         break
       }
     }
+  } catch (error) {
+    forceKill = true
+    setFailed(error instanceof Error ? (error.stack ?? error.message) : String(error))
   } finally {
     stdin.end()
-    const code = await exited
-    if (!isFailed() && code !== 0) setFailed(`root-gate worker exited with status ${code}`)
+    await drainWorkerExit(child, exited, forceKill, isFailed, setFailed)
+  }
+}
+
+async function drainWorkerExit(
+  child: ReturnType<typeof spawn>,
+  exited: Promise<number | null>,
+  forceKill: boolean,
+  isFailed: () => boolean,
+  setFailed: (message: string) => void,
+) {
+  if (forceKill) killWorkerTree(child, 'SIGTERM')
+  const exitResult = await awaitWithTimeout(exited, WORKER_EXIT_TIMEOUT_MS, () => {
+    killWorkerTree(child, 'SIGKILL')
+    return `root-gate worker did not exit within ${WORKER_EXIT_TIMEOUT_MS}ms`
+  })
+  if (!exitResult.ok) {
+    setFailed(exitResult.error)
+    await awaitWithTimeout(exited, 2_000, () => exitResult.error)
+  } else if (!isFailed() && exitResult.value !== 0) {
+    setFailed(`root-gate worker exited with status ${exitResult.value}`)
   }
 }
 
 async function runCoordinator() {
+  const runTmp = realpathSync(mkdtempSync(join(tmpdir(), 'kit-root-gate-run-')))
+  const workerTmp = join(runTmp, 'workers')
+  mkdirSync(workerTmp)
   try {
     const baseTemplate = createFixtureTemplate(DEFAULT_COVERAGE_SCRIPT)
     const partSeed = createPartitionSeed()
     const queue = Object.keys(testCases)
-    const workerCount = Math.max(2, Math.min(4, availableParallelism()))
+    const workerCount = Math.max(1, Math.min(4, availableParallelism()))
+    const workerEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      TMPDIR: workerTmp,
+      TEMP: workerTmp,
+      TMP: workerTmp,
+    }
     const workerArgs = [
       ...gateFlags,
       '--no-install',
@@ -3515,11 +3600,12 @@ async function runCoordinator() {
       partSeed.sha,
     ]
     let failed: string | undefined
-    await Promise.all(
+    const settled = await Promise.allSettled(
       Array.from({ length: workerCount }, () =>
         runPoolWorker(
           queue,
           workerArgs,
+          workerEnv,
           () => failed !== undefined,
           (message) => {
             failed ??= message
@@ -3527,12 +3613,21 @@ async function runCoordinator() {
         ),
       ),
     )
+    for (const outcome of settled) {
+      if (outcome.status === 'rejected') {
+        failed ??=
+          outcome.reason instanceof Error
+            ? (outcome.reason.stack ?? outcome.reason.message)
+            : String(outcome.reason)
+      }
+    }
     if (failed) throw new Error(failed)
     console.log('PASS same-run Core and Coverage join; missing Coverage refused')
     console.log('PASS full execution, plan, fail-fast and join admission guards')
     console.log('PASS coverage listing modes refused in full and Coverage group')
   } finally {
     cleanupTemplates()
+    rmSync(runTmp, { recursive: true, force: true })
   }
 }
 

@@ -11,11 +11,12 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { OMISSION_FILE, ZONES_FILE } from './lib/kit-apps'
@@ -213,8 +214,26 @@ function normalizeSummaryRoot(
   )
 }
 
+async function runWithHostBudget<T extends readonly (() => Promise<unknown>)[]>(
+  tasks: T,
+): Promise<{ [K in keyof T]: Awaited<ReturnType<T[K]>> }> {
+  if (availableParallelism() < 2) {
+    const out: unknown[] = []
+    for (const task of tasks) out.push(await task())
+    return out as { [K in keyof T]: Awaited<ReturnType<T[K]>> }
+  }
+  const results = await Promise.allSettled(tasks.map((task) => task()))
+  const failed = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  )
+  if (failed) throw failed.reason
+  return results.map((result) => (result as PromiseFulfilledResult<unknown>).value) as {
+    [K in keyof T]: Awaited<ReturnType<T[K]>>
+  }
+}
+
 async function runFixtureSuite() {
-  const fixtureRoot = mkdtempSync(join(tmpdir(), 'product-root-gate-'))
+  const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'product-root-gate-')))
   try {
     const { manifest, workspace, source, put, json, commit, bun, gate, git, env } =
       await setup(fixtureRoot)
@@ -574,15 +593,16 @@ test('second fixture value', () => expect(value).toBe(2))
           .sort(),
       }
     }
-    const [coreRes, monoRes, nativeTests] = await Promise.all([
-      core(),
-      runCommand(fixtureRoot, { ...env, COVERAGE_ONLY: app }, process.execPath, [
-        ...gateFlags,
-        'run',
-        'test:coverage',
-      ]),
-      testReportAt(fixtureRoot, env, 'monolithic-tests'),
-    ])
+    const [coreRes, monoRes, nativeTests] = await runWithHostBudget([
+      () => core(),
+      () =>
+        runCommand(fixtureRoot, { ...env, COVERAGE_ONLY: app }, process.execPath, [
+          ...gateFlags,
+          'run',
+          'test:coverage',
+        ]),
+      () => testReportAt(fixtureRoot, env, 'monolithic-tests'),
+    ] as const)
     checked(coreRes)
     checked(monoRes)
     const monolithic = JSON.parse(readFileSync(join(fixtureRoot, summaryFile), 'utf8'))
@@ -747,13 +767,13 @@ test('second fixture value', () => expect(value).toBe(2))
       }
     }
 
-    const fixtureRoot7 = mkdtempSync(join(tmpdir(), 'product-root-gate-7-'))
+    const fixtureRoot7 = realpathSync(mkdtempSync(join(tmpdir(), 'product-root-gate-7-')))
     try {
       cpSync(fixtureRoot, fixtureRoot7, { recursive: true, verbatimSymlinks: true })
-      await Promise.all([
-        verifyPartitionCount(7, fixtureRoot7),
-        verifyPartitionCount(8, fixtureRoot),
-      ])
+      await runWithHostBudget([
+        () => verifyPartitionCount(7, fixtureRoot7),
+        () => verifyPartitionCount(8, fixtureRoot),
+      ] as const)
     } finally {
       rmSync(fixtureRoot7, { recursive: true, force: true })
     }
@@ -867,8 +887,8 @@ export default { test: {
 
 // A local Product gate retains core work but runs coverage only for the Product App.
 async function runLocalSuite() {
-  const localRoot = mkdtempSync(join(tmpdir(), 'product-local-gate-'))
-  const shimBin = mkdtempSync(join(tmpdir(), 'kit-product-root-gate-bin-'))
+  const localRoot = realpathSync(mkdtempSync(join(tmpdir(), 'product-local-gate-')))
+  const shimBin = realpathSync(mkdtempSync(join(tmpdir(), 'kit-product-root-gate-bin-')))
   try {
     const { workspace, source, put, json, commit, bun, gate, git, env } = await setup(localRoot)
     delete env.GITHUB_ACTIONS
@@ -900,6 +920,7 @@ printf '{"total":{"lines":{"total":1,"covered":1,"pct":100},"statements":{"total
     env.PATH = `${shimBin}:${env.PATH ?? ''}`
     for (const path of kitWorkspaces) {
       if (realKitWorkspaces.has(path)) {
+        workspace(path, { typecheck, 'test:coverage': coverage })
         source(path, 'export const value: number = 1\n')
         linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, path, 'node_modules'))
         put(
@@ -1050,5 +1071,5 @@ test('value', () => expect(value).toBe(1))
   }
 }
 
-await Promise.all([runFixtureSuite(), runLocalSuite()])
+await runWithHostBudget([() => runFixtureSuite(), () => runLocalSuite()] as const)
 console.log('product-root-gate: Kit and Product App coverage and enrollment fixtures passed')

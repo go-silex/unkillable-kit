@@ -10,7 +10,7 @@ import {
   Visitor,
 } from 'oxc-parser'
 import { wranglerConfigs } from './lib/wrangler-d1'
-import { bundleWorkerAsync, runPool } from './root-gate-better-auth-build'
+import { bundleWorker } from './root-gate-better-auth-build.ts'
 import { inspectStagedModules, inspectWranglerInputs } from './root-gate-better-auth-inventory'
 import {
   adapterName,
@@ -162,32 +162,32 @@ export async function workerUsesServerFactory(
   app: string,
   workspaceRoots: readonly string[],
   compileCache: string,
-  concurrency = 1,
 ) {
   const targets = workerEntrypoints(app, false)
   if (!targets.length) return false
   const node = Bun.which('node')
   if (!node) throw new Error('Node is required to inspect Wrangler’s release input graph')
   const wrangler = Bun.resolveSync('wrangler', app)
-  let found = false
-  await runPool(
-    targets,
-    concurrency,
-    async (target) => {
-      const scratch = mkdtempSync(resolve(tmpdir(), 'root-better-auth-inputs-'))
-      try {
-        const b = await bundleWorkerAsync(node, wrangler, app, target, scratch, compileCache)
-        const hit =
-          (await inspectStagedModules(b.upload, b.build, app, target, b.outputs)) ??
-          (b.inputs && inspectWranglerInputs(app, workspaceRoots, b.inputs, b.outputs))
-        if (hit) found = true
-      } finally {
-        rmSync(scratch, { recursive: true, force: true })
+  for (const target of targets) {
+    const scratch = mkdtempSync(resolve(tmpdir(), 'root-better-auth-inputs-'))
+    try {
+      const { build, upload, inputs, outputs } = bundleWorker(
+        node,
+        wrangler,
+        app,
+        target,
+        scratch,
+        compileCache,
+      )
+      const stagedIssuer = await inspectStagedModules(upload, build, app, target, outputs)
+      if (stagedIssuer || (inputs && inspectWranglerInputs(app, workspaceRoots, inputs, outputs))) {
+        return true
       }
-    },
-    () => found,
-  )
-  return found
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  }
+  return false
 }
 
 function addFactoryBindings(node: ImportDeclaration, factories: Set<string>) {

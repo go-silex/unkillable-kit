@@ -1081,7 +1081,16 @@ function taskEnvScrubsRootAndPolicyOverrides() {
   })
 }
 
-await Promise.all([everyGateTaskReceivesTheSameEnv(), scannerOverridesDoNotReachTasks()])
+{
+  const settled = await Promise.allSettled([
+    everyGateTaskReceivesTheSameEnv(),
+    scannerOverridesDoNotReachTasks(),
+  ])
+  const failure = settled.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  )
+  if (failure) throw failure.reason
+}
 taskEnvScrubsRootAndPolicyOverrides()
 scannerPolicyIsReviewed()
 policyGuardRecognizesAliasesAndLookups()

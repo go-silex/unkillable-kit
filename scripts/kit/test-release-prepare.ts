@@ -2499,6 +2499,25 @@ function runPart(part: ReleasePart, tmp: string, seedRepo: string, seedBase: str
   }
 }
 
+const PART_TIMEOUT_MS = 180_000
+const PART_KILL_GRACE_MS = 5_000
+
+function killPartTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals) {
+  if (process.platform !== 'win32' && child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, signal)
+      return
+    } catch {
+      // Fall through when process group already exited.
+    }
+  }
+  try {
+    child.kill(signal)
+  } catch {
+    // Ignore already-exited child.
+  }
+}
+
 function spawnPart(
   part: ReleasePart,
   tmp: string,
@@ -2519,10 +2538,37 @@ function spawnPart(
         seedRepo,
         seedBase,
       ],
-      { cwd: tmp, stdio: 'inherit' },
+      { cwd: tmp, stdio: 'inherit', detached: process.platform !== 'win32' },
     )
-    child.once('error', reject)
-    child.once('close', (code) => resolve(code ?? 1))
+    let settled = false
+    let timedOut = false
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    const timer = setTimeout(() => {
+      timedOut = true
+      killPartTree(child, 'SIGTERM')
+      killTimer = setTimeout(() => killPartTree(child, 'SIGKILL'), PART_KILL_GRACE_MS)
+    }, PART_TIMEOUT_MS)
+    const finish = (cb: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      clearTimeout(killTimer)
+      cb()
+    }
+    child.once('error', (error) => finish(() => reject(error)))
+    child.once('close', (code) =>
+      finish(() => {
+        if (timedOut) {
+          reject(
+            new Error(
+              `release-prepare self-test part '${part}' timed out after ${PART_TIMEOUT_MS}ms`,
+            ),
+          )
+          return
+        }
+        resolve(code ?? 1)
+      }),
+    )
   })
 }
 
@@ -2557,16 +2603,22 @@ async function main() {
     const queue: ReleasePart[] = ['kit', 'product', 'mutations']
     const concurrency = Math.max(1, Math.min(queue.length, availableParallelism()))
     let failed = false
-    await Promise.all(
+    let spawnError: unknown
+    await Promise.allSettled(
       Array.from({ length: concurrency }, async () => {
-        while (!failed) {
+        while (!failed && spawnError === undefined) {
           const part = queue.shift()
           if (!part) break
-          const code = await spawnPart(part, tmp, seedRepo, seedBase)
-          if (code !== 0) failed = true
+          try {
+            const code = await spawnPart(part, tmp, seedRepo, seedBase)
+            if (code !== 0) failed = true
+          } catch (error) {
+            spawnError ??= error
+          }
         }
       }),
     )
+    if (spawnError !== undefined) throw spawnError
     if (failed) process.exitCode = 1
   } finally {
     rmSync(tmp, { recursive: true, force: true })

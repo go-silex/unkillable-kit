@@ -106,7 +106,6 @@ async function discoverComposition(
   path: string,
   workspaceRoots: readonly string[],
   compileCache: string,
-  workerConcurrency: number,
 ): Promise<BetterAuthComposition | undefined> {
   const workspace = dirname(path)
   const dir = join(root, workspace)
@@ -147,7 +146,7 @@ async function discoverComposition(
     !factories.length &&
     manifest.kitBetterAuth === undefined &&
     manifest.kitBetterAuthNonIssuers === undefined &&
-    !(await workerUsesServerFactory(dir, workspaceRoots, compileCache, workerConcurrency))
+    !(await workerUsesServerFactory(dir, workspaceRoots, compileCache))
   ) {
     return
   }
@@ -204,7 +203,6 @@ export async function discoverBetterAuthApps(
   root: string,
   lockedVersion: string | undefined,
   compileCache: string,
-  concurrency = 1,
 ) {
   const pkg: { workspaces?: string[] } = JSON.parse(
     readFileSync(join(root, 'package.json'), 'utf8'),
@@ -219,38 +217,16 @@ export async function discoverBetterAuthApps(
     ...new Set([...manifests].map((path) => realpathSync(dirname(join(root, path))))),
   ]
   const apps = [...manifests].filter((path) => path.startsWith('apps/')).sort()
-  const slots: (BetterAuthApp | undefined)[] = Array(apps.length).fill(undefined)
-  const errors: (unknown | undefined)[] = Array(apps.length).fill(undefined)
-  let failed = false
-  let next = 0
-  const workers = Math.max(1, Math.min(apps.length, concurrency))
-  const workerConcurrency = Math.max(1, Math.floor(concurrency / workers))
-  const inspectNext = async () => {
-    while (!failed && next < apps.length) {
-      const index = next++
-      try {
-        const app = await discoverComposition(
-          root,
-          apps[index],
-          workspaceRoots,
-          compileCache,
-          workerConcurrency,
-        )
-        if (app) {
-          slots[index] = {
-            ...app,
-            workspaceRoots,
-            installation: resolveInstallation(app, lockedVersion),
-          }
-        }
-      } catch (error) {
-        failed = true
-        errors[index] = error
-      }
+  const discovered: BetterAuthApp[] = []
+  for (const path of apps) {
+    const app = await discoverComposition(root, path, workspaceRoots, compileCache)
+    if (app) {
+      discovered.push({
+        ...app,
+        workspaceRoots,
+        installation: resolveInstallation(app, lockedVersion),
+      })
     }
   }
-  await Promise.all(Array.from({ length: workers }, inspectNext))
-  const firstError = errors.find((error) => error !== undefined)
-  if (firstError !== undefined) throw firstError
-  return slots.filter((app): app is BetterAuthApp => app !== undefined)
+  return discovered
 }
