@@ -47,7 +47,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:kit-upgrade', 40],
   ['test:bar-ssot', 25],
   ['test:promote-deploy', 13],
-  ['test:product-root-gate', 62],
+  ['test:product-root-gate', 72],
   ['test:ci-join-no-node', 37],
   ['test:doc-hygiene', 22],
   ['test:lock-ranges', 7],

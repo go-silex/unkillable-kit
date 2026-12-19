@@ -346,8 +346,10 @@ function createWorkspace(
 
   async function close() {
     if (!discovery) return
+    const pending = discoveryExit
     discovery.stdin!.end()
-    await discoveryExit
+    discovery = undefined
+    await pending
   }
 
   function put(file: string, contents: string) {
@@ -520,6 +522,11 @@ try {
     replicas.every((workspace) => workspace.reached() === runs) && verified === runs,
     'every workspace must reach the same Core runs, and each run must be verified once',
   )
+  const closed = await Promise.allSettled(replicas.map((workspace) => workspace.close()))
+  const closeFailure = closed.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  )
+  if (closeFailure) throw closeFailure.reason
   console.log(
     `product-root-gate: inherited Better Auth Core ${group} fixtures passed (${runs} Core runs, ${replicas.length} workspaces)`,
   )

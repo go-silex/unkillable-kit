@@ -19,7 +19,14 @@ import {
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
-import { chomp, createSuite, run, tempDir } from './lib/self-test'
+import {
+  attachSignalForwarding,
+  chomp,
+  createSuite,
+  killProcessTree,
+  run,
+  tempDir,
+} from './lib/self-test'
 import { releaseSection } from './release-prepare'
 
 const kitRoot = join(import.meta.dir, '../..')
@@ -2502,74 +2509,77 @@ function runPart(part: ReleasePart, tmp: string, seedRepo: string, seedBase: str
 const PART_TIMEOUT_MS = 180_000
 const PART_KILL_GRACE_MS = 5_000
 
-function killPartTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals) {
-  if (process.platform !== 'win32' && child.pid !== undefined) {
-    try {
-      process.kill(-child.pid, signal)
-      return
-    } catch {
-      // Fall through when process group already exited.
-    }
-  }
-  try {
-    child.kill(signal)
-  } catch {
-    // Ignore already-exited child.
-  }
+type PartRunContext = {
+  tmp: string
+  seedRepo: string
+  seedBase: string
+  activeChildren: Set<ReturnType<typeof spawn>>
 }
 
-function spawnPart(
-  part: ReleasePart,
-  tmp: string,
-  seedRepo: string,
-  seedBase: string,
-): Promise<number> {
+function spawnPart(part: ReleasePart, ctx: PartRunContext): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [
-        '--no-env-file',
-        `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
-        '--no-install',
-        import.meta.path,
-        '--part',
-        part,
-        tmp,
-        seedRepo,
-        seedBase,
-      ],
-      { cwd: tmp, stdio: 'inherit', detached: process.platform !== 'win32' },
-    )
+    const args = [
+      '--no-env-file',
+      `--config=${join(kitRoot, 'config/kit/bunfig.gates.toml')}`,
+      '--no-install',
+      import.meta.path,
+      '--part',
+      part,
+      ctx.tmp,
+      ctx.seedRepo,
+      ctx.seedBase,
+    ]
+    const child = spawn(process.execPath, args, {
+      cwd: ctx.tmp,
+      stdio: 'inherit',
+      detached: process.platform !== 'win32',
+    })
+    ctx.activeChildren.add(child)
     let settled = false
     let timedOut = false
     let killTimer: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(() => {
       timedOut = true
-      killPartTree(child, 'SIGTERM')
-      killTimer = setTimeout(() => killPartTree(child, 'SIGKILL'), PART_KILL_GRACE_MS)
+      killProcessTree(child, 'SIGTERM')
+      killTimer = setTimeout(() => killProcessTree(child, 'SIGKILL'), PART_KILL_GRACE_MS)
     }, PART_TIMEOUT_MS)
     const finish = (cb: () => void) => {
       if (settled) return
       settled = true
+      ctx.activeChildren.delete(child)
       clearTimeout(timer)
       clearTimeout(killTimer)
       cb()
     }
     child.once('error', (error) => finish(() => reject(error)))
     child.once('close', (code) =>
-      finish(() => {
-        if (timedOut) {
-          reject(
-            new Error(
-              `release-prepare self-test part '${part}' timed out after ${PART_TIMEOUT_MS}ms`,
-            ),
-          )
-          return
-        }
-        resolve(code ?? 1)
-      }),
+      finish(() =>
+        timedOut
+          ? reject(new Error(`release-prepare part '${part}' timed out after ${PART_TIMEOUT_MS}ms`))
+          : resolve(code ?? 1),
+      ),
     )
   })
+}
+
+async function runPartQueue(queue: ReleasePart[], ctx: PartRunContext, isCancelled: () => boolean) {
+  let failed = false
+  let spawnError: unknown
+  const concurrency = Math.max(1, Math.min(queue.length, availableParallelism()))
+  await Promise.allSettled(
+    Array.from({ length: concurrency }, async () => {
+      while (!failed && spawnError === undefined && !isCancelled()) {
+        const part = queue.shift()
+        if (!part) break
+        try {
+          if ((await spawnPart(part, ctx)) !== 0) failed = true
+        } catch (error) {
+          spawnError ??= error
+        }
+      }
+    }),
+  )
+  return { failed, spawnError }
 }
 
 async function main() {
@@ -2579,6 +2589,13 @@ async function main() {
     return
   }
   const tmp = tempDir('release-prepare-')
+  const activeChildren = new Set<ReturnType<typeof spawn>>()
+  const queue: ReleasePart[] = ['kit', 'product', 'mutations']
+  let cancelledSignal: NodeJS.Signals | undefined
+  const detachSignals = attachSignalForwarding(activeChildren, (signal) => {
+    cancelledSignal ??= signal
+    queue.length = 0
+  })
   try {
     const bin = join(tmp, 'bin')
     mkdirSync(bin)
@@ -2599,30 +2616,22 @@ async function main() {
     // Pre-build the read-only git seed once so parallel parts only cpSync from it.
     makeFixture(tmp, '__seed__')
     assert.ok(fixtureSeed)
-    const { repo: seedRepo, base: seedBase } = fixtureSeed
-    const queue: ReleasePart[] = ['kit', 'product', 'mutations']
-    const concurrency = Math.max(1, Math.min(queue.length, availableParallelism()))
-    let failed = false
-    let spawnError: unknown
-    await Promise.allSettled(
-      Array.from({ length: concurrency }, async () => {
-        while (!failed && spawnError === undefined) {
-          const part = queue.shift()
-          if (!part) break
-          try {
-            const code = await spawnPart(part, tmp, seedRepo, seedBase)
-            if (code !== 0) failed = true
-          } catch (error) {
-            spawnError ??= error
-          }
-        }
-      }),
-    )
-    if (spawnError !== undefined) throw spawnError
-    if (failed) process.exitCode = 1
+    const ctx: PartRunContext = {
+      tmp,
+      seedRepo: fixtureSeed.repo,
+      seedBase: fixtureSeed.base,
+      activeChildren,
+    }
+    const outcome = cancelledSignal
+      ? { failed: false, spawnError: undefined }
+      : await runPartQueue(queue, ctx, () => Boolean(cancelledSignal))
+    if (!cancelledSignal && outcome.spawnError !== undefined) throw outcome.spawnError
+    if (!cancelledSignal && outcome.failed) process.exitCode = 1
   } finally {
+    detachSignals()
     rmSync(tmp, { recursive: true, force: true })
   }
+  if (cancelledSignal) process.kill(process.pid, cancelledSignal)
 }
 
 if (import.meta.main) await main()

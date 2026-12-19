@@ -16,9 +16,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `test:release-prepare`, and replica workspace setup in `test:root-gate-better-auth:*`) without
   reducing assertions, coverage floors, or production gate checks: cached git fixture templates
   and bounded worker pools in `root-gate.test.ts` and `test-release-prepare.ts`, concurrent
-  fixture/local suites with host-CPU budgeting and non-asserted Kit placeholder workspaces in
-  `product-root-gate.test.ts`, shared base templates across Better Auth test replicas, and updated
-  `toolingSeconds`/`wideTasks` shard packing (go-silex/unkillable-kit#590).
+  fixture/local suites with host-CPU budgeting in `product-root-gate.test.ts`, shared base
+  templates across Better Auth test replicas, and updated `toolingSeconds`/`wideTasks` shard
+  packing (go-silex/unkillable-kit#590).
 
 - When `scripts/kit/select-tooling.ts` selects the Tooling lane, eligible hosted Product pull
   requests run the `product-compat` subset of `validate:tooling` (21 tasks, including root

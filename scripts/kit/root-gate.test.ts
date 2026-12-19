@@ -25,6 +25,7 @@ import { createInterface } from 'node:readline'
 import { linkModules } from './lib/fixture-modules'
 import { readKitRoster } from './lib/kit-apps'
 import { declareOmission } from './lib/omission-fixture'
+import { attachSignalForwarding, killProcessTree } from './lib/self-test'
 import { productCompatToolingTasks, toolingShardCount } from './lib/tooling-shards.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
@@ -144,6 +145,7 @@ const DEFAULT_COVERAGE_SCRIPT = 'bun run task.ts test:coverage'
 type FixtureTemplate = { dir: string; sha: string; owned: boolean }
 const fixtureTemplates = new Map<string, FixtureTemplate>()
 let partitionSeedTemplate: FixtureTemplate | undefined
+let templateParentDir: string | undefined
 
 function baseFixtureEnv(fixture: string): NodeJS.ProcessEnv {
   const env = { ...process.env }
@@ -174,7 +176,16 @@ function baseFixtureEnv(fixture: string): NodeJS.ProcessEnv {
 function createFixtureTemplate(coverageScript: string): FixtureTemplate {
   const cached = fixtureTemplates.get(coverageScript)
   if (cached) return cached
-  const dir = mkdtempSync(join(tmpdir(), 'kit-root-gate-tpl-'))
+  const dir = mkdtempSync(join(templateParentDir ?? tmpdir(), 'kit-root-gate-tpl-'))
+  try {
+    return populateFixtureTemplate(dir, coverageScript)
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true })
+    throw error
+  }
+}
+
+function populateFixtureTemplate(dir: string, coverageScript: string): FixtureTemplate {
   const env = baseFixtureEnv(dir)
   writeFileSync(env.GIT_CONFIG_GLOBAL!, '[maintenance]\n auto = false\n[gc]\n auto = 0\n')
 
@@ -2673,7 +2684,16 @@ function listKitWorkspaces(env: NodeJS.ProcessEnv): string[] {
 function createPartitionSeed(): FixtureTemplate {
   if (partitionSeedTemplate) return partitionSeedTemplate
   const base = createFixtureTemplate(PARTITION_COVERAGE_SCRIPT)
-  const dir = mkdtempSync(join(tmpdir(), 'kit-root-gate-part-seed-'))
+  const dir = mkdtempSync(join(templateParentDir ?? tmpdir(), 'kit-root-gate-part-seed-'))
+  try {
+    return populatePartitionSeed(dir, base)
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true })
+    throw error
+  }
+}
+
+function populatePartitionSeed(dir: string, base: FixtureTemplate): FixtureTemplate {
   cpSync(base.dir, dir, { recursive: true, verbatimSymlinks: true })
   const env = baseFixtureEnv(dir)
   env.GITHUB_SHA = base.sha
@@ -3455,22 +3475,6 @@ async function runWorker(baseDir: string, baseSha: string, partDir: string, part
 const WORKER_CASE_TIMEOUT_MS = 120_000
 const WORKER_EXIT_TIMEOUT_MS = 10_000
 
-function killWorkerTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals) {
-  if (process.platform !== 'win32' && child.pid !== undefined) {
-    try {
-      process.kill(-child.pid, signal)
-      return
-    } catch {
-      // Fall through to direct kill when the process group already exited.
-    }
-  }
-  try {
-    child.kill(signal)
-  } catch {
-    // Ignore already-exited worker.
-  }
-}
-
 function workerReplyError(next: string, reply: IteratorResult<string>): string | undefined {
   if (reply.done) return `root-gate worker closed while running ${next}`
   const parsed = JSON.parse(reply.value) as { ok: boolean; error?: string }
@@ -3499,15 +3503,18 @@ async function runPoolWorker(
   queue: string[],
   workerArgs: string[],
   workerEnv: NodeJS.ProcessEnv,
-  isFailed: () => boolean,
+  activeChildren: Set<ReturnType<typeof spawn>>,
+  isStopped: () => boolean,
   setFailed: (message: string) => void,
 ) {
+  if (isStopped()) return
   const child = spawn(process.execPath, workerArgs, {
     cwd: join(kitScripts, '../..'),
     env: workerEnv,
     detached: process.platform !== 'win32',
     stdio: ['pipe', 'inherit', 'inherit', 'pipe'],
   })
+  activeChildren.add(child)
   const stdin = child.stdin
   assert.ok(stdin)
   stdin.on('error', () => {})
@@ -3517,14 +3524,18 @@ async function runPoolWorker(
   ]()
   const exited = new Promise<number | null>((resolve) => {
     child.once('error', (error) => {
+      activeChildren.delete(child)
       setFailed(`root-gate worker spawn error: ${error.message}`)
       resolve(1)
     })
-    child.once('exit', (code) => resolve(code))
+    child.once('exit', (code) => {
+      activeChildren.delete(child)
+      resolve(code)
+    })
   })
   let forceKill = false
   try {
-    while (!isFailed()) {
+    while (!isStopped()) {
       const next = queue.shift()
       if (!next) break
       stdin.write(`${next}\n`)
@@ -3536,6 +3547,7 @@ async function runPoolWorker(
         setFailed(reply.error)
         break
       }
+      if (isStopped()) break
       const error = workerReplyError(next, reply.value)
       if (error) {
         setFailed(error)
@@ -3547,7 +3559,7 @@ async function runPoolWorker(
     setFailed(error instanceof Error ? (error.stack ?? error.message) : String(error))
   } finally {
     stdin.end()
-    await drainWorkerExit(child, exited, forceKill, isFailed, setFailed)
+    await drainWorkerExit(child, exited, forceKill, isStopped, setFailed)
   }
 }
 
@@ -3555,80 +3567,100 @@ async function drainWorkerExit(
   child: ReturnType<typeof spawn>,
   exited: Promise<number | null>,
   forceKill: boolean,
-  isFailed: () => boolean,
+  isStopped: () => boolean,
   setFailed: (message: string) => void,
 ) {
-  if (forceKill) killWorkerTree(child, 'SIGTERM')
+  if (forceKill) killProcessTree(child, 'SIGTERM')
   const exitResult = await awaitWithTimeout(exited, WORKER_EXIT_TIMEOUT_MS, () => {
-    killWorkerTree(child, 'SIGKILL')
+    killProcessTree(child, 'SIGKILL')
     return `root-gate worker did not exit within ${WORKER_EXIT_TIMEOUT_MS}ms`
   })
   if (!exitResult.ok) {
     setFailed(exitResult.error)
     await awaitWithTimeout(exited, 2_000, () => exitResult.error)
-  } else if (!isFailed() && exitResult.value !== 0) {
+  } else if (!isStopped() && exitResult.value !== 0) {
     setFailed(`root-gate worker exited with status ${exitResult.value}`)
   }
 }
 
+function firstRejectedMessage(settled: PromiseSettledResult<unknown>[]): string | undefined {
+  for (const outcome of settled) {
+    if (outcome.status === 'rejected') {
+      return outcome.reason instanceof Error
+        ? (outcome.reason.stack ?? outcome.reason.message)
+        : String(outcome.reason)
+    }
+  }
+  return undefined
+}
+
 async function runCoordinator() {
   const runTmp = realpathSync(mkdtempSync(join(tmpdir(), 'kit-root-gate-run-')))
-  const workerTmp = join(runTmp, 'workers')
-  mkdirSync(workerTmp)
+  const activeChildren = new Set<ReturnType<typeof spawn>>()
+  let cancelledSignal: NodeJS.Signals | undefined
+  let failed: string | undefined
+  const queue = Object.keys(testCases)
+  const detachSignals = attachSignalForwarding(activeChildren, (signal) => {
+    cancelledSignal ??= signal
+    queue.length = 0
+  })
   try {
+    templateParentDir = join(runTmp, 'templates')
+    mkdirSync(templateParentDir)
+    const workerTmp = join(runTmp, 'workers')
+    mkdirSync(workerTmp)
     const baseTemplate = createFixtureTemplate(DEFAULT_COVERAGE_SCRIPT)
     const partSeed = createPartitionSeed()
-    const queue = Object.keys(testCases)
-    const workerCount = Math.max(1, Math.min(4, availableParallelism()))
-    const workerEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      TMPDIR: workerTmp,
-      TEMP: workerTmp,
-      TMP: workerTmp,
-    }
-    const workerArgs = [
-      ...gateFlags,
-      '--no-install',
-      'run',
-      '--preload',
-      join(kitScripts, 'lib/hermetic-git-preload.ts'),
-      import.meta.path,
-      '--worker',
-      baseTemplate.dir,
-      baseTemplate.sha,
-      partSeed.dir,
-      partSeed.sha,
-    ]
-    let failed: string | undefined
-    const settled = await Promise.allSettled(
-      Array.from({ length: workerCount }, () =>
-        runPoolWorker(
-          queue,
-          workerArgs,
-          workerEnv,
-          () => failed !== undefined,
-          (message) => {
-            failed ??= message
-          },
-        ),
-      ),
-    )
-    for (const outcome of settled) {
-      if (outcome.status === 'rejected') {
-        failed ??=
-          outcome.reason instanceof Error
-            ? (outcome.reason.stack ?? outcome.reason.message)
-            : String(outcome.reason)
+    if (!cancelledSignal) {
+      const workerCount = Math.max(1, Math.min(4, availableParallelism()))
+      const workerEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        TMPDIR: workerTmp,
+        TEMP: workerTmp,
+        TMP: workerTmp,
       }
+      const workerArgs = [
+        ...gateFlags,
+        '--no-install',
+        'run',
+        '--preload',
+        join(kitScripts, 'lib/hermetic-git-preload.ts'),
+        import.meta.path,
+        '--worker',
+        baseTemplate.dir,
+        baseTemplate.sha,
+        partSeed.dir,
+        partSeed.sha,
+      ]
+      const settled = await Promise.allSettled(
+        Array.from({ length: workerCount }, () =>
+          runPoolWorker(
+            queue,
+            workerArgs,
+            workerEnv,
+            activeChildren,
+            () => failed !== undefined || cancelledSignal !== undefined,
+            (message) => {
+              failed ??= message
+            },
+          ),
+        ),
+      )
+      failed ??= firstRejectedMessage(settled)
     }
-    if (failed) throw new Error(failed)
-    console.log('PASS same-run Core and Coverage join; missing Coverage refused')
-    console.log('PASS full execution, plan, fail-fast and join admission guards')
-    console.log('PASS coverage listing modes refused in full and Coverage group')
+    if (!cancelledSignal && failed) throw new Error(failed)
+    if (!cancelledSignal) {
+      console.log('PASS same-run Core and Coverage join; missing Coverage refused')
+      console.log('PASS full execution, plan, fail-fast and join admission guards')
+      console.log('PASS coverage listing modes refused in full and Coverage group')
+    }
   } finally {
+    detachSignals()
+    templateParentDir = undefined
     cleanupTemplates()
     rmSync(runTmp, { recursive: true, force: true })
   }
+  if (cancelledSignal) process.kill(process.pid, cancelledSignal)
 }
 
 if (process.argv[2] === '--worker') {

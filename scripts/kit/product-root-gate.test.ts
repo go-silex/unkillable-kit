@@ -3,7 +3,6 @@ import './root-gate-tooling-scope.test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
-  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -888,7 +887,6 @@ export default { test: {
 // A local Product gate retains core work but runs coverage only for the Product App.
 async function runLocalSuite() {
   const localRoot = realpathSync(mkdtempSync(join(tmpdir(), 'product-local-gate-')))
-  const shimBin = realpathSync(mkdtempSync(join(tmpdir(), 'kit-product-root-gate-bin-')))
   try {
     const { workspace, source, put, json, commit, bun, gate, git, env } = await setup(localRoot)
     delete env.GITHUB_ACTIONS
@@ -896,49 +894,22 @@ async function runLocalSuite() {
     env.COVERAGE_LIST_KIT = '1'
     const kitWorkspaces = checked(await bun('run', 'scripts/kit/test-coverage.ts')).split('\n')
     delete env.COVERAGE_LIST_KIT
-    // Real Vitest exercises both Kit workspaces asserted below and all three Product Apps;
-    // remaining Kit placeholders emit valid summaries without booting 28 extra Vitest runs.
-    const realKitWorkspaces = new Set(['apps/example-api', 'packages/core'])
-    const bunxShim = join(shimBin, 'bunx')
-    writeFileSync(
-      bunxShim,
-      `#!/bin/sh
-name=$(basename "$PWD")
-if [ "$1" != "vitest" ]; then
-  exec '${process.execPath}' x "$@"
-fi
-case "$name" in
-  example-api|core|product-fixture|product-other|product-shared)
-    exec '${process.execPath}' x "$@"
-    ;;
-esac
-mkdir -p "../../coverage/$name"
-printf '{"total":{"lines":{"total":1,"covered":1,"pct":100},"statements":{"total":1,"covered":1,"pct":100},"functions":{"total":1,"covered":1,"pct":100},"branches":{"total":1,"covered":1,"pct":100}}}\\n' > "../../coverage/$name/coverage-summary.json"
-`,
-    )
-    chmodSync(bunxShim, 0o755)
-    env.PATH = `${shimBin}:${env.PATH ?? ''}`
     for (const path of kitWorkspaces) {
-      if (realKitWorkspaces.has(path)) {
-        workspace(path, { typecheck, 'test:coverage': coverage })
-        source(path, 'export const value: number = 1\n')
-        linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, path, 'node_modules'))
-        put(
-          `${path}/vitest.config.mts`,
-          `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
+      source(path, 'export const value: number = 1\n')
+      linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, path, 'node_modules'))
+      put(
+        `${path}/vitest.config.mts`,
+        `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
 export default { test: { maxWorkers: 1, coverage: makeCoverage('${path.replace('/', '-')}', { lines: 100 }) } }
 `,
-        )
-        put(
-          `${path}/src/value.test.ts`,
-          `import { expect, test } from 'vitest'
+      )
+      put(
+        `${path}/src/value.test.ts`,
+        `import { expect, test } from 'vitest'
 import { value } from './value'
 test('value', () => expect(value).toBe(1))
 `,
-        )
-      } else {
-        workspace(path, { typecheck: 'true', 'test:coverage': coverage })
-      }
+      )
     }
     checked(await bun('install', '--lockfile-only', '--offline'))
     const kit = await commit('Kit baseline')
@@ -1067,7 +1038,6 @@ test('value', () => expect(value).toBe(1))
     assert.doesNotMatch(docsResult, /coverage: example-api \(apps\/example-api\)/)
   } finally {
     rmSync(localRoot, { recursive: true, force: true })
-    rmSync(shimBin, { recursive: true, force: true })
   }
 }
 
