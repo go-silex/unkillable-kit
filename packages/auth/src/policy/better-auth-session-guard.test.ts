@@ -113,6 +113,10 @@ describe('Better Auth session dispatch account guard', () => {
 
   it.each([
     ['disabled', (store: Store) => store.user('user-123', { disabled: true })],
+    [
+      'disabled, stale-stamped',
+      (store: Store) => store.user('user-123', { disabled: true, generation: 4 }),
+    ],
     ['missing', () => {}],
   ])('denies a %s session owner and prepares no credential write', async (_state, seed) => {
     const token = crypto.randomUUID()

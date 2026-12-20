@@ -62,11 +62,6 @@ const approval = defineNotificationType<typeof approvalParams, Message, Locale>(
   },
 })
 
-export const notificationsDogfoodRegistry = defineNotificationRegistry({
-  'tasks.assigned': assigned,
-  'flows.approval_requested': approval,
-})
-
 /** Links are app-owned routes, derived only from the stored source, never request headers. */
 function taskSourcePath(source: SourceRef): string {
   if (source.kind !== 'task' || !source.id) throw new Error('Invalid notification source')
@@ -131,15 +126,34 @@ function dispatch<S extends z.ZodType>(
   })
 }
 
-/** One entry per registry key: the mapped type rejects a missing or extra type at compile time. */
-const dispatchByType: {
-  readonly [K in keyof typeof notificationsDogfoodRegistry]: NotificationDispatch
-} = {
-  'tasks.assigned': dispatch(assigned, taskSourcePath),
-  'flows.approval_requested': dispatch(approval, approvalSourcePath),
+function register<S extends z.ZodType>(
+  definition: NotificationDefinition<S, Message, Locale> & RegistryEntry,
+  sourcePath: (source: SourceRef) => string,
+) {
+  return { definition, dispatch: dispatch(definition, sourcePath) }
 }
+
+type Registration = Readonly<{ definition: RegistryEntry; dispatch: NotificationDispatch }>
+type DefinitionsOf<T extends Record<string, Registration>> = {
+  readonly [K in keyof T]: T[K]['definition']
+}
+
+function definitionsOf<T extends Record<string, Registration>>(registrations: T) {
+  return Object.fromEntries(
+    Object.entries(registrations).map(([key, { definition }]) => [key, definition]),
+  ) as DefinitionsOf<T>
+}
+
+/** The only place a type is added: admission, inbox, email and Slack all derive from this entry. */
+const registrations = {
+  'tasks.assigned': register(assigned, taskSourcePath),
+  'flows.approval_requested': register(approval, approvalSourcePath),
+}
+
+export const notificationsDogfoodRegistry = defineNotificationRegistry(definitionsOf(registrations))
+
 const dispatchLookup: ReadonlyMap<string, NotificationDispatch> = new Map(
-  Object.entries(dispatchByType),
+  Object.entries(registrations).map(([key, registration]) => [key, registration.dispatch]),
 )
 
 /** Fails closed: a stored type absent from the registry never renders or delivers. */
