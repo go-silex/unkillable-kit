@@ -227,7 +227,7 @@ try {
 
   // A cwd .env or bunfig preload re-points the root unless the package.json flags close it.
   gate.assertLaunch(suite, tmp, 'DOC_HYGIENE_ROOT', broken, brokenLink)
-  suite.finish()
+  await suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

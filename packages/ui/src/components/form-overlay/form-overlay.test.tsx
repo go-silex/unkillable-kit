@@ -304,7 +304,7 @@ it('focuses the invalid field instead of the previously focused Save button afte
 })
 
 function Suspend({ until }: { until?: Promise<never> }) {
-  if (until) throw until
+  if (until !== undefined) throw until
   return null
 }
 

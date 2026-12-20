@@ -97,4 +97,4 @@ jobs:
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
-suite.finish()
+await suite.finish()

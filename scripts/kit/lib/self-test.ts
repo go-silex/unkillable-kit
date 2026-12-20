@@ -25,9 +25,12 @@ export function run(
 
 export interface SelfTestSuite {
   report(caseName: string, passed: boolean, details?: unknown): void
-  test(caseName: string, fn: () => void | Promise<void>): void | Promise<void>
+  // An async case returns its settlement for sequencing; a sync case returns nothing to float.
+  test(caseName: string, fn: () => Promise<void>): Promise<void>
+  test(caseName: string, fn: () => void): void
   skip(caseName: string): void
-  finish(): void | Promise<void>
+  // Sync suites summarize before returning; await the result so async cases settle first.
+  finish(): Promise<void>
 }
 
 export function tempDir(prefix: string): string {
@@ -56,28 +59,31 @@ export function createSuite(name: string): SelfTestSuite {
       if (details !== undefined) console.error(details)
     }
   }
+  function test(caseName: string, fn: () => Promise<void>): Promise<void>
+  function test(caseName: string, fn: () => void): void
+  function test(caseName: string, fn: () => void | Promise<void>): void | Promise<void> {
+    try {
+      const result = fn()
+      if (result instanceof Promise) {
+        unsettled++
+        const settled = result.then(
+          () => report(caseName, true),
+          (error: unknown) => report(caseName, false, error),
+        )
+        const complete = settled.then(() => {
+          unsettled--
+        })
+        pending.push(complete)
+        return complete
+      }
+      report(caseName, true)
+    } catch (error) {
+      report(caseName, false, error)
+    }
+  }
   return {
     report,
-    test(caseName, fn) {
-      try {
-        const result = fn()
-        if (result instanceof Promise) {
-          unsettled++
-          const settled = result.then(
-            () => report(caseName, true),
-            (error: unknown) => report(caseName, false, error),
-          )
-          const complete = settled.then(() => {
-            unsettled--
-          })
-          pending.push(complete)
-          return complete
-        }
-        report(caseName, true)
-      } catch (error) {
-        report(caseName, false, error)
-      }
-    },
+    test,
     skip(caseName) {
       skip++
       console.log(`SKIP: ${caseName}`)
@@ -90,6 +96,7 @@ export function createSuite(name: string): SelfTestSuite {
       }
       if (pending.length > 0) return Promise.all(pending).then(summarize)
       summarize()
+      return Promise.resolve()
     },
   }
 }

@@ -381,7 +381,7 @@ try {
   )
   checkMixedOmission(fixture('mixed-omission'))
   scan('ceiling file missing', 1, missingCeiling, 'fail', 'off', /debt-ceilings.json/)
-  suite.finish()
+  await suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

@@ -14,13 +14,16 @@
  *      R6 follows exact and wildcard workspace package.json exports for test-support targets
  *   R7 Package code, tests and fixtures included, names no Kit App by literal path
  *      (`apps/<name>` of config/kit/zero-edit-zones.json); comments count, nothing exempts it
+ *   R8 example-api src/routes ↛ example-api src/repos (routes reach repos through services);
+ *      scoped to the example App, so starter and Product Apps keep their own layering
  *   every rule reads each file under packages/ and apps/ that Git tracks, that HEAD holds or
  *      that Git would track, whatever its directories are named; a listed directory link is
  *      walked; a directory named like tool output or dependencies is never walked
  *   exemptions require reason; invalid config → exit 2
  *
  * Does NOT prove: runtime/DI purity, non-literal dynamic imports, App paths built at runtime
- * (R7), full tsconfig alias graph, product-owned graphs, R5 routes↛repos, an untracked file that
+ * (R7), full tsconfig alias graph, product-owned graphs, routes↛repos outside example-api,
+ * Drizzle queries written inline in a route, an untracked file that
  * an ignore rule covers (nothing commits it), a directory link or submodule named like tool
  * output or dependencies, or the directories so named inside one.
  *
@@ -52,6 +55,10 @@ const CODE_EXT = new Set([...SOURCE_EXT, '.cjs', '.jsx'])
 // A network URL names no checkout file; a `file:` URL is read as the path it holds. A bounded
 // scheme keeps the scan linear on long lines.
 const NETWORK_URL = /\b(?!file:)[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"`]*/gi
+
+/** R8: example-api route modules reach repos through services. */
+const EXAMPLE_API_ROUTES = 'apps/example-api/src/routes/'
+const EXAMPLE_API_REPOS = 'apps/example-api/src/repos/'
 
 /** Bare specifiers forbidden under apps/example-web (R4). */
 const WORKER_BAR_IMPORTS = new Set(['cloudflare:workers', 'cloudflare:email'])
@@ -614,6 +621,12 @@ function classify(
   }
   if (importerZone === 'example-web' && targetUnderExampleApi(absTarget, root, workspace)) {
     return { ...hit, rule: 'R3' }
+  }
+  if (
+    hit.file.startsWith(EXAMPLE_API_ROUTES) &&
+    `${relPosix(root, absTarget)}/`.startsWith(EXAMPLE_API_REPOS)
+  ) {
+    return { ...hit, rule: 'R8' }
   }
   return null
 }

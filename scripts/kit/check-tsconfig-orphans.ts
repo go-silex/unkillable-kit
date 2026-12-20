@@ -221,8 +221,9 @@ function checksTypes(project: string): boolean {
  * inside a path string survives. Unparseable → exit 2, never "no project".
  */
 function skipLineComment(text: string, i: number): number {
-  while (i < text.length && text[i] !== '\n') i++
-  return i
+  let index = i
+  while (index < text.length && text[index] !== '\n') index++
+  return index
 }
 function skipBlockComment(text: string, i: number): number {
   const end = text.indexOf('*/', i + 2)

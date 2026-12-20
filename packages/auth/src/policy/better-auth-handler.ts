@@ -81,7 +81,7 @@ export function createBetterAuthHandler(): Handler<BetterAuthHandlerEnv> {
     }
     const signIn = normalizePasswordSignInResponse(c.req.raw, res, requestId)
     const response = await normalizeEmailSignUpResponse(c.req.raw, signIn, requestId)
-    await settle?.(response, auth)
+    if (settle) await settle(response, auth)
     return response
   }
 }

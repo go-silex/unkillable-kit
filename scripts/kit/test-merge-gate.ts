@@ -479,7 +479,7 @@ class Fake {
           if (ref === 'refs/heads/main' && ++this.baseReads === 1) this.switchAfterFirstBaseRead?.()
           const value = this.trees[sha]?.[path]
           const barrier = this.beforeContent?.(ref, path)
-          if (barrier) await barrier
+          if (barrier !== undefined) await barrier
           if (value === undefined) throw Object.assign(new Error('missing'), { status: 404 })
           assertMediaType('raw', mediaType)
           return { data: responseData('text/plain', value) }

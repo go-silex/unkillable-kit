@@ -76,13 +76,14 @@ function run(
   now = NOW,
 ) {
   const steps: IncidentStep[] = []
+  let current = book
   for (const measured of windows) {
-    const step = advanceIncidents(book, measured, rules, now)
+    const step = advanceIncidents(current, measured, rules, now)
     steps.push(step)
-    book = step.book
+    current = step.book
   }
   return {
-    book,
+    book: current,
     steps,
     kinds: steps.map((step) => step.transitions.map((t) => `${t.signal}:${t.kind}`)),
   }
@@ -819,13 +820,14 @@ test('a resolved incident keeps its counted occurrences until they can no longer
 
 /** Applies each window when it ends, as a regular poller would. */
 function live(windows: MeasuredWindow[], book: IncidentBook = EMPTY_INCIDENT_BOOK) {
+  let current = book
   const steps = windows.map((measured) => {
-    const step = advanceIncidents(book, measured, policy, measured.end)
-    book = step.book
+    const step = advanceIncidents(current, measured, policy, measured.end)
+    current = step.book
     return step
   })
   return {
-    book,
+    book: current,
     steps,
     kinds: steps.map((step) => step.transitions.map((t) => `${t.signal}:${t.kind}`)),
   }

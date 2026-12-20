@@ -20,6 +20,16 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   no longer gates prose size; `docs/kit/architecture/index.md` is the only ADR list; the
   `check:bar-ssot` and `test:bar-ssot` scripts are gone (go-silex/unkillable-kit#889).
 
+### Lint
+
+- **Product action:** `biome.json` now enables the Biome 2.6 Wave 1 safety rules at `error`
+  (Drizzle delete/update without `where`, floating and misused promises, import cycles,
+  undeclared dependencies, TanStack Query and React pitfalls, focused or skipped tests, test-hook
+  order, `noParameterAssign`, `noEnum`). Run `bun run lint` after the Kit upgrade and fix the
+  findings in Product code; mark an intentionally unawaited promise with `void`. The example Apps
+  also enforce `routes ↛ repos` in `import-boundary` (R8) and ban native `<select>` in
+  `apps/example-web`; Product Apps are not affected (go-silex/unkillable-kit#888).
+
 ### Design
 
 - Install, compare, update or remove a pinned local Skin. Adoption requires the preview's ID,

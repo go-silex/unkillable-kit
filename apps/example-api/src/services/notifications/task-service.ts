@@ -3,11 +3,15 @@ import { kitNotificationOrganizationDeliveries, kitNotifications } from '@kit/no
 import { kitTaskAssignees, kitTaskStages, kitTasks } from '@kit/tasks/schema'
 import { sql } from 'drizzle-orm'
 import type { KitDb } from '../../lib/db-type'
+import type { notificationsDogfoodRegistry } from '../../lib/notifications-dogfood'
 import { createAppNotificationPersistencePorts, createAppNotificationService } from './app'
-import type { NotificationRuntimePorts } from './service'
+import type { NotificationRuntimePorts, NotificationService } from './service'
 
 /** Resolves Task notices only when their current lifecycle still permits it. */
-export function createTaskNotificationService(db: KitDb, runtime: NotificationRuntimePorts) {
+export function createTaskNotificationService(
+  db: KitDb,
+  runtime: NotificationRuntimePorts,
+): NotificationService<typeof notificationsDogfoodRegistry> {
   const ports = createAppNotificationPersistencePorts(db)
   return createAppNotificationService(db, runtime, {
     ...ports,

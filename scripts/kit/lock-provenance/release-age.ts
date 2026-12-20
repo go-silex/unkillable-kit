@@ -8,9 +8,13 @@ export function parseReleaseAge(text: string | undefined, productExcludes: Reado
   try {
     const config = text === undefined ? undefined : object(Bun.TOML.parse(text))
     const install = object(config?.install)
-    if (config?.install !== undefined && !install) throw new Error()
+    if (config?.install !== undefined && !install)
+      throw new Error('bunfig.toml [install] must be a table')
     const seconds = install?.minimumReleaseAge ?? 0
-    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) throw new Error()
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0)
+      throw new Error(
+        'bunfig.toml [install].minimumReleaseAge must be a non-negative finite number',
+      )
     const excludes = validateReleaseAgeExcludes(install?.minimumReleaseAgeExcludes)
     for (const id of productExcludes) excludes.add(id)
     return { seconds, excludes }

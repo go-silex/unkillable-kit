@@ -559,8 +559,9 @@ describe('bounded retries', () => {
   })
 
   it('treats a non-Error rejection or a synchronous throw as a network failure', async () => {
+    const nonError: unknown = 'down'
     for (const fetch of [
-      () => Promise.reject('down'),
+      () => Promise.reject(nonError),
       () => {
         throw new Error('sync')
       },

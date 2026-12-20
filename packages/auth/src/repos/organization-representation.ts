@@ -78,10 +78,14 @@ export async function setOrganizationRepresentationApp(
   appId: string,
   { enabled, inactivityMs }: { enabled: boolean; inactivityMs?: number },
 ): Promise<void> {
-  await db.insert(apps).values({ id: appId, enabled, inactivityMs }).onConflictDoUpdate({
-    target: apps.id,
-    set: { enabled, inactivityMs },
-  })
+  await db
+    .insert(apps)
+    .values({ id: appId, enabled, inactivityMs })
+    .onConflictDoUpdate({
+      target: apps.id,
+      set: { enabled, inactivityMs },
+    })
+    .run()
 }
 
 /** Issue a single pending confirmation for a live personal session, without exposing profiles. */
