@@ -33,41 +33,170 @@ Without a synchronous `keyScope` allowlist, every API key is denied. That hook n
 
 ## Session credential generation
 
-Each session stores the generation verified at creation. Reads require a match in the same statement. A password write, a disable, or [hosted-grant retirement](../mcp/README.md#retire-hosted-grants) raises it and ends sessions; enabling a User again does not revive them. A password change ends all other sessions in the same write; a reset ends all. Cookie cache and secondary storage stay off: a session served from either would skip the check.
+The Kit stores on each session the credential generation its creation verified: at sign-in, the
+value read before the password check; at sign-up, the generation of the credential that request
+wrote; otherwise the current one. Native session reads and request snapshots require that it still
+matches the User's generation in the same read. MCP session attestation returns that matching
+stamp. Raising the generation ends the User's sessions: a password write, disabling the User, or
+the [grant retirement statement](../mcp/README.md#retire-hosted-grants). Enabling a User again does
+not make old sessions valid.
 
-### Pause and drain the fleet
-
-The [starter maintenance page](../../apps/starter-api/README.md#optional-maintenance-mode) does not replace this edge barrier: a zone WAF custom rule with action **Block** in each affected zone.
-
-1. **Cover every entrance**: every hostname and custom domain of the Workers sharing the auth D1 (web, API, identity ticket, MCP), public relays, and Preview URLs on custom domains. The zone rule does not cover `*.workers.dev`, Preview or Version URLs: disable or block them separately. Keep every block through redeploys.
-2. **Allow only anonymous checks**: exact read-only `GET /health` and the uncached version check, no query, from the operator's IPv4 and IPv6 egress only. Block those paths too when `Cookie` or `Authorization` is present (`any(lower(http.request.headers.names[*])[*] in {"cookie" "authorization"})`) or headers are truncated. No earlier rule may exempt traffic.
-3. **Stop internal traffic**: the WAF does not stop Cron Triggers, Queue consumers, Workflows, service bindings or same-zone subrequests. Suspend any that issue or use credentials or write auth or session-derived state (a Cron change can take 15 minutes). The rate-limit purge Cron may run. Record why each remaining job is safe.
-4. **Verify and drain**: wait ≥120 s after the last block; sweep every route twice from two egress points; confirm checks are blocked with credential headers and from unlisted egress; confirm the block in WAF Security Events (an App refusal is not proof). Let in-flight work finish and close authenticated streams.
-5. **Lift last**: once intended builds serve and any [hosted-grant checks](../mcp/README.md#retire-hosted-grants) pass, reopen verified routes only, keep fixed-version URLs closed, disable the rule last and keep it saved. Resume paused jobs after the checks.
-
-If a Worker secret changes while paused, repeat the [routing check](../../docs/kit/deploy-cloudflare.md#deploy-verify) before the next step.
+A password change ends all other sessions in the same guarded write as the new password; a change
+refused or failing before that write commits ends none. With `revokeOtherSessions` omitted or
+false, the Kit keeps the initiating session and updates its stamp in that write. With the option
+set to true, Better Auth returns a replacement session cookie. After the write commits, Better
+Auth's session delete hooks notify OpenID relying parties of the ended sessions, best effort and
+within those hooks' limits (up to 100 sessions per deletion). Password reset ends all sessions. The
+factory keeps Better Auth's cookie cache off and sets no secondary storage: a session served from
+either would skip the check.
 
 ### Cut over to v0.26.0
 
-Prepare the `core` schema sync and list every Worker sharing the auth D1. Then: pause and drain; apply `session_credential_generation` (existing sessions keep stamp `-1`, which v0.26.0 refuses; never backfill stamps); deploy v0.26.0 to every such Worker; verify each serves only that build at 100 % (one response does not prove a gradual rollout); [retire hosted grants](../mcp/README.md#retire-hosted-grants) while paused; reopen. Users and MCP clients sign in again.
+Prepare the [Kit `core` schema sync](../../docs/kit/product-consumer-contract.md#schema-composition) and identify every Worker
+that shares the Better Auth D1 in the Deployment, including the API, identity ticket API and
+hosted MCP Worker where used. If retiring hosted grants, [prepare the HTTP witness before the pause](../mcp/README.md#retire-hosted-grants).
+Then, in this order:
+
+1. **Pause and drain.** Apply the [edge barrier](#pause-and-drain-the-fleet) before changing
+   the schema or switching any Worker.
+2. **Apply the migration.** Apply `session_credential_generation` to that Deployment's D1.
+   Existing sessions have the default stamp `-1`, which v0.26.0 does not accept. Do not backfill
+   session stamps.
+3. **Switch the fleet.** Deploy v0.26.0 to every Worker that shares that database.
+4. **Verify routing.** Check that every Worker serves only the intended build, with 100% of its
+   traffic on that version and no routes still serving the previous one. An uncached
+   [version check](../../docs/kit/deploy-cloudflare.md#deploy-verify) can confirm the build; a single response does
+   not prove that a gradual rollout is complete. If any Worker has not switched, stay paused.
+5. **Retire hosted MCP grants**, if used, for all Users in that Deployment while still paused.
+   Follow [Retire hosted grants](../mcp/README.md#retire-hosted-grants).
+6. **Reopen** using the last step of the [edge barrier procedure](#pause-and-drain-the-fleet).
+   Users sign in again, then affected MCP clients authorize again.
+
+### Pause and drain the fleet
+
+The [starter's maintenance page](../../apps/starter-api/README.md#optional-maintenance-mode) does not replace this procedure.
+The edge barrier is a Cloudflare
+[zone WAF custom rule](https://developers.cloudflare.com/waf/custom-rules/) with action **Block**
+in each affected zone. It stops public traffic to the fleet, including session issuance and use,
+OAuth and identity-ticket traffic, except for the checks below.
+
+During cutover or rollback, if a Worker secret changes, repeat the
+[routing check](../../docs/kit/deploy-cloudflare.md#routing-after-a-worker-secret-change)
+before the next step and keep the barrier in place.
+
+1. **Cover every entrance.** Include every hostname and custom domain on the Workers sharing
+   the auth database (web, API, identity ticket and MCP), and any public relay into them.
+   Include [Preview URLs on custom domains](https://developers.cloudflare.com/workers/previews/custom-domains/)
+   if they reach the fleet or share its auth database. Your zone rule does not cover
+   [`*.workers.dev`](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/),
+   including its Preview and [Version URLs](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/).
+   Disable entrances outside the affected zones or block them separately. Keep every block in
+   effect through redeploys.
+2. **Allow only unauthenticated checks.** Limit the operator exception to exact, read-only
+   `GET` routes for `/health` and the uncached [version check](../../docs/kit/deploy-cloudflare.md#deploy-verify),
+   without query parameters. Neither handler may resolve or issue credentials or write state.
+   Scope the exception to the operator's IPv4 and IPv6 egress addresses; the default route
+   may use IPv6. Do not let an earlier rule exempt traffic from the maintenance block.
+   Reject requests with truncated headers or credential headers even on these paths.
+   For `Cookie` and `Authorization`, match header names with
+   `any(lower(http.request.headers.names[*])[*] in {"cookie" "authorization"})`.
+   An absent header gives a [missing value](https://developers.cloudflare.com/ruleset-engine/rules-language/values/#missing-values),
+   not `len(...) == 0`. See the [Rules language array syntax](https://developers.cloudflare.com/ruleset-engine/rules-language/values/#arrays).
+3. **Stop internal traffic.** The zone WAF does not stop Cron Triggers, Queue consumers,
+   Workflows, service bindings or
+   [same-zone Worker subrequests](https://developers.cloudflare.com/waf/feature-interoperability/#key-interaction-rules).
+   Suspend these paths if they issue or use credentials, write authentication state, or make
+   session-derived writes. Confirm that no new work can start on suspended paths; a
+   [Cron Trigger change](https://developers.cloudflare.com/workers/configuration/cron-triggers/#2-update-configuration)
+   can take up to 15 minutes. A Cron that only
+   [purges expired rate-limit buckets](src/repos/rate-limit.ts) can keep running: it does not
+   touch sessions, generations, accounts or grants. Record why each remaining job is safe.
+4. **Verify and drain.** Wait at least 120 seconds after enabling the last block; propagation
+   is not simultaneous. Sweep every route twice from at least two network egress points.
+   Confirm the edge blocks non-check routes even without credentials and permits the anonymous
+   checks only from the allowed IPv4 and IPv6 egress. Also probe the check routes with credential
+   headers from the allowed egress and without credentials from an unlisted egress: both must
+   be blocked. Confirm the maintenance rule acted in
+   [WAF Security Events](https://developers.cloudflare.com/waf/analytics/security-events/) when
+   those events are available; an App refusal is not proof of an edge block. Wait for in-flight
+   requests and relevant jobs to finish and close authenticated streams before proceeding.
+5. **Lift the barrier last.** Keep it in place until the intended builds are serving and any required
+   [hosted grant retirement data checks](../mcp/README.md#retire-hosted-grants) pass. Reopen only
+   verified routes and keep fixed-version URLs closed. Disable the zone rule last and keep it
+   saved for rollback. When following the linked retirement procedure, run its HTTP witness
+   immediately after reopening. Resume paused jobs after the required checks pass.
 
 ### Roll back to v0.25.0
 
-v0.25.0 ignores the stamp; for a code-only rollback leave the column. Under the same barrier: [end sessions](#end-sessions-during-maintenance), retire hosted grants, switch and verify every Worker, then reopen. For a data rollback, [recover the migration](../../docs/kit/deploy-cloudflare.md#recover-a-migration) and [reconcile](#reconcile-authentication-after-a-d1-restore) before reopening.
+v0.25.0 does not check the session stamp. For a code-only rollback, leave the additive schema
+in place. If retiring hosted grants, [prepare the HTTP witness before the pause](../mcp/README.md#retire-hosted-grants).
+Then use the same [edge barrier and drain](#pause-and-drain-the-fleet):
+
+1. **End sessions before switching Workers.** Follow [End sessions during maintenance](#end-sessions-during-maintenance)
+   using the current API App and the same remote D1.
+2. **Retire hosted MCP grants**, if used, for all Users while still paused and before switching
+   Workers. Use the [rollback instructions for the generation update](../mcp/README.md#retire-hosted-grants).
+3. **Switch and verify** every Worker. Keep the barrier in place until every route serves
+   only the intended v0.25.0 build. Then follow the [reopening step](#pause-and-drain-the-fleet).
+   Users sign in again and affected MCP clients authorize again.
+
+For a data rollback, follow [Recover a migration](../../docs/kit/deploy-cloudflare.md#recover-a-migration-d1-time-travel)
+and complete [auth reconciliation after the restore](#reconcile-authentication-after-a-d1-restore)
+before reopening.
 
 ### End sessions during maintenance
 
-With the OpenID provider, from a trusted API-App operation, await `endOidcUserSessions(auth, userId)` (`@kit/auth/oidc-provider`) for each distinct `session.user_id` before any direct delete; on failure stay paused, never substitute a raw delete. Without it, `DELETE FROM session` on the remote auth D1. Verify `session` is empty.
+With the OpenID provider enabled, use a trusted server-side operation in the API App that runs
+the provider against the affected database and is compatible with its schema. Enumerate the
+distinct `user_id` values in `session` and await `endOidcUserSessions(auth, userId)` from
+`@kit/auth/oidc-provider` for each before any direct session deletion. The helper deletes those
+sessions and runs the provider's logout hooks. If a call fails, stay paused
+and resolve the failure rather than substituting a raw delete. Review the
+[provider's logout limits](#factory): notifications are best effort and bounded;
+the helper does not confirm delivery or complete refresh-token revocation.
+
+Without the OpenID provider, run `DELETE FROM session` on the remote Better Auth D1 from the
+API App. In either case, verify that `session` is empty before proceeding.
 
 ### Reconcile authentication after a D1 restore
 
-A D1 restore brings back User generations and session rows, but not hosted MCP OAuth KV; bulk grant retirement alone is not enough. One window is one uninterrupted barrier.
+A D1 bookmark restores both User generations and session rows, but not hosted MCP OAuth KV.
+Follow [Recover a migration](../../docs/kit/deploy-cloudflare.md#recover-a-migration-d1-time-travel);
+the [bulk grant retirement command](../mcp/README.md#retire-hosted-grants) alone is not enough.
 
-1. **Open**: pause and drain. Before the first restore, export `SELECT id, credential_generation FROM "user"` from the current remote D1, verify it and store it outside D1 with restricted access, in the cumulative recovery record.
-2. **Restore while paused**: keep that export unchanged through retries and undo; never replace it with one from the restored database. If the bookmark predates the column, apply the `core` migration and treat the initialized value as restored.
-3. **Raise generations**: with hosted MCP, first [verify MCP routing and D1](../mcp/README.md#verify-mcp-routing-and-d1). Per User ID, set the generation strictly above the restored value, the exported value and any verified upper bound. An ID absent from the export needs a separately verified pre-restore bound. Never backfill session stamps.
-4. **Reconcile unmatched Users**: keep restored IDs without a verified bound disabled and reapply after every restore. Clear one only with a recorded, verified historical bound (never inferred from a restored or disabled row); otherwise it stays disabled and re-enrollment uses a new ID.
-5. **Verify and reopen**: check written generations and dispositions, apply the serving schema, verify the fleet. If a serving build ignores the stamp, end all restored sessions first. With hosted MCP repeat the routing and D1 check. Reopen. Any later restore, undo included, opens a new window with a fresh export.
+A maintenance window is one uninterrupted [edge barrier](#pause-and-drain-the-fleet).
+
+1. **Open the window.** [Pause and drain the fleet](#pause-and-drain-the-fleet). Before the first
+   restore, take a fresh export of `SELECT id, credential_generation FROM "user"` from the
+   current remote D1. Verify the export and store it with the cumulative recovery record
+   outside D1, with restricted access.
+2. **Restore while paused.** Keep that export unchanged through every retry, undo, or
+   additional restore in the window. Read the restored generations, but never replace the
+   export with one from the restored database. If the bookmark predates `credential_generation`,
+   apply that `core` migration and use the initialized generation as the restored value.
+3. **Raise generations.** If using hosted MCP, [verify MCP routing and D1](../mcp/README.md#verify-mcp-routing-and-d1)
+   before raising generations. Match by User ID. Use the higher of the window's exported generation
+   and any verified upper bound in the recovery record. For an ID absent from the export,
+   require a separately verified pre-restore upper bound. Set the generation strictly above
+   both the bound and the restored value, within the safe integer range. Keep verified bounds
+   in the recovery record. Do not backfill session stamps. Clearing an existing exclusion also
+   requires the historical evidence in step 4.
+4. **Reconcile unmatched Users.** Record restored IDs without a verified bound and keep them
+   disabled. Reapply these exclusions after every restore. To clear an exclusion, record a
+   separately verified upper bound covering the history that led to the exclusion, with its
+   source. Do not infer this bound from a disabled or restored row, even if it is in a newer
+   export. Before clearing, set the generation strictly above the historical bound, the
+   window's exported value if present, and the restored value. If the historical bound cannot
+   be verified, keep that ID disabled; the window may reopen for other Users. Re-enrollment
+   must use a new ID. Record verified bounds for exported IDs now absent and leave those IDs
+   absent unless deliberately reconciled.
+5. **Verify and reopen.** Check the written generations and recorded dispositions. Apply the
+   schema required by the serving Workers and verify the fleet. If any serving build does not
+   check the session stamp, [end all restored sessions](#end-sessions-during-maintenance)
+   before reopening. If using hosted MCP, repeat the [routing and D1 check](../mcp/README.md#verify-mcp-routing-and-d1).
+   Follow the [reopening step](#pause-and-drain-the-fleet). After reopening, any
+   later restore, including undo, starts a new window and requires a fresh export.
+   Keep the cumulative recovery record.
 
 ## Google and login addresses
 

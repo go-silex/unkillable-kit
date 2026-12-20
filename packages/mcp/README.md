@@ -46,15 +46,142 @@ A new authorization from a registered client replaces that User's earlier grant 
 
 ## Retire hosted grants
 
-Raising a User's credential generation retires that User's earlier hosted MCP grants. It ends Better Auth sessions only on builds that check the [session stamp](../auth/README.md#session-credential-generation). Confirm the `credential_generation` migration is applied. Do this per Deployment, staging then production, only after the updated identity ticket API (if used) and the hosted MCP Worker serve all traffic, and before clients authorize again.
+Raising a User's credential generation retires that User's earlier hosted MCP grants.
+It ends Better Auth sessions only on builds that
+[check the session stamp](../auth/README.md#session-credential-generation) (v0.26.0 and later).
+For v0.25.0, [end sessions separately](../auth/README.md#end-sessions-during-maintenance).
+Before each update, confirm the
+[`credential_generation` Kit migration](../db/kit-schema/0029_credential_generation.sql)
+is applied. Do the operation per affected [Deployment](../../docs/kit/deploy-cloudflare.md#planes),
+staging first, then production.
+
+On a Kit upgrade that changes how grants are bound, retire them for all Users only after the
+updated identity ticket API (if used) and hosted MCP Worker serve all traffic. For the
+[v0.26.0 cutover](../auth/README.md#cut-over-to-v0260), verify the entire fleet has switched, then
+retire grants while traffic is still paused and before clients authorize again.
+
+When rolling back to v0.25.0, use the same commands during the
+[rollback pause](../auth/README.md#roll-back-to-v0250), before switching Workers. You do not need
+to finish the v0.26.0 rollout first.
+
+If a Worker secret changed during preparation, complete the
+[post-change routing check](../../docs/kit/deploy-cloudflare.md#routing-after-a-worker-secret-change)
+before proceeding. Run the following checks separately in each affected Deployment:
+
+1. **Before pausing or updating.** For a dedicated test client and an in-scope User, obtain an
+   access token and confirm a successful `200` from a read-only `/mcp` request such as `tools/list`.
+   Do this as the last authenticated check before the pause, or immediately before retirement if
+   there is no pause. Do not start without that baseline. Record the token's issuance time and
+   expiry (`expires_in`) without recording the token. Allow enough remaining lifetime to finish
+   the post-update check before expiry.
+2. **Verify the data before reopening.** [Verify MCP routing and D1](#verify-mcp-routing-and-d1).
+   Immediately before the update, save a restricted baseline of `id` and `credential_generation`
+   for every targeted User, including the test User. After the update, `LEFT JOIN` those baseline
+   IDs to the remote `user` table and require a `COUNT(*)` of zero for missing rows or generations
+   not greater than that User's saved value. Repeat the routing and binding check before reopening.
+   Set a short deadline for both HTTP observations that ends before the old token expires. Stop
+   if any prerequisite is missing, and keep the barrier in place if one was used.
+3. **Observe `/mcp` immediately after reopening** (or just after the data checks without a pause).
+   On the verified version, repeat the same uncached request with the same pre-retirement access token.
+   Expect the Kit's `401` (`Unauthorized` with an `invalid_token` Bearer challenge) before any
+   refresh, reauthorization or provider cleanup. Only then authorize the test client again and
+   expect `200` on the same version. Any other result, inconclusive response, or deadline missed
+   before both checks pass is a failed witness. If a barrier was used, immediately reinstate and
+   [verify it](../auth/README.md#pause-and-drain-the-fleet) before diagnosing. An edge refusal, a
+   provider token error, a missing baseline or an expired token cannot pass this witness.
+
+The `401` witnesses refusal for the tested token, not why the request was refused or which other
+Users were updated. The data and version checks establish the retirement before reopening; only
+those checks are available between reopening and the HTTP witness.
+
+Run each command from the Product API App. Use the `database_name` for the
+`DB` binding in the corresponding Wrangler environment: it must point to that
+Deployment's Better Auth D1. Keep `--remote`; without it, Wrangler updates
+the local database.
+
+**Staging:** If affected, confirm the prerequisites above for staging, then
+replace `<staging-db>` and run:
+
+```bash
+bunx wrangler d1 execute "<staging-db>" --remote --env staging --command "UPDATE user SET credential_generation = credential_generation + 1"
+```
+
+**Production:** If staging is affected, wait for its data checks and HTTP witness to pass.
+Confirm the prerequisites separately for production, then replace `<production-db>` and run:
+
+```bash
+bunx wrangler d1 execute "<production-db>" --remote --env production --command "UPDATE user SET credential_generation = credential_generation + 1"
+```
+
+To retire grants for just one User, use the same D1 target and replace the SQL with
+`UPDATE user SET credential_generation = credential_generation + 1 WHERE id = '<user-id>'`.
+
+Affected MCP clients must authorize again, and consent or identity tickets bound to an earlier
+generation must start authorization again. API keys are unchanged. No deletion in provider KV is
+needed for retirement.
+
+Refresh is a supplementary observation, not proof of retirement. When Kit admission observes an
+earlier generation on a refresh or code exchange, it returns `invalid_grant` with
+`Authorization revoked`. The provider tries to delete that OAuth grant and its tokens from KV
+before responding; once the deletion is visible, a later refresh can instead return
+`invalid_grant` with `Grant not found`. An unavailable D1 read returns `503`
+`temporarily_unavailable` and does not trigger that deletion. A refresh can also return
+`invalid_grant` before any retirement because of the [KV storage limits](#known-oauth-storage-limits).
+
+If you restore the Better Auth D1 from a bookmark, reconcile User generations against a
+pre-restore export before reopening. Follow [D1 auth reconciliation](../auth/README.md#reconcile-authentication-after-a-d1-restore)
+as part of [D1 recovery](../../docs/kit/deploy-cloudflare.md#recover-a-migration-d1-time-travel),
+instead of the increment above. D1 Time Travel does not restore `OAUTH_KV`.
 
 ### Verify MCP routing and D1
 
-Run this for every retirement, cutover, rollback and D1 recovery. Inventory every live entrance to hosted MCP (custom domains, routes, relays, active `workers.dev`, Preview or Version URLs). For each Worker behind an entrance that is live or will reopen, confirm a single-version deployment under its exact resolved name, match the expected version ID with an uncached check, and confirm the build enforces hosted grant generations. Read each version's `DB` binding ID with `wrangler versions view <version-id> --name <worker> --json`: it must equal the remote D1 where generations are raised, not just its name. On any mismatch stop before raising generations or reopening. Keep unverified entrances closed and deploys paused; repeat after any switch, before reopening.
+Make this check for every retirement, including standalone changes, cutover, rollback and D1
+recovery. Inventory every live entrance to hosted MCP, including custom domains, Worker routes,
+relays, and any active `workers.dev`, Preview or Version URLs. For each Worker, confirm its
+[single-version deployment](../../docs/kit/deploy-cloudflare.md#routing-after-a-worker-secret-change)
+using the exact resolved Worker name. Match the expected version ID using an uncached check
+on the Worker behind each entrance that is live or will reopen, and confirm the intended build
+enforces hosted grant generations. Keep unverified entrances closed. During a pause use only
+the approved anonymous checks and keep fixed-version URLs closed.
 
-### HTTP witness
+For each verified version, read the `DB` binding ID with
+[`wrangler versions view <version-id> --name <resolved-worker-name> --json`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-view).
+Each ID must match the remote D1 where generations are raised, not just its name. If the check
+fails, stop before raising generations or reopening any affected route.
+Keep deploys and routing changes paused through verification and any required HTTP witness,
+except for the planned cutover or rollback. Repeat this check after any switch, before reopening.
 
-Before the pause, confirm `200` from a read-only `/mcp` call such as `tools/list` for a dedicated test client. Record issuance time and `expires_in`, not the token. After the update, that token must fail and a fresh authorization must succeed before reopening. KV deletion is best-effort; the D1 generation check is authoritative.
+## Known OAuth storage limits
+
+`@cloudflare/workers-oauth-provider` stores hosted MCP OAuth state in `OAUTH_KV`.
+[Workers KV](https://developers.cloudflare.com/kv/concepts/how-kv-works/#consistency) is
+eventually consistent and has no atomic compare-and-set.
+
+- **Refresh.** [Workers KV allows one write per second to the same key](https://developers.cloudflare.com/kv/platform/limits/).
+  To space the initial grant write and the rewrite on code exchange, the Kit returns the code
+  at least one second after the authorization grant write completes, on the
+  [Workers I/O clock](https://developers.cloudflare.com/workers/runtime-apis/performance/).
+  After a successful `/token` code exchange or refresh, the Kit waits another second on the same
+  clock before returning the tokens. A client that waits for that successful response before
+  sending its next request leaves a full write window after the completed rewrite. The Kit arms
+  each timer only after the provider returns successfully.
+  Errors are returned without waiting. These waits do not space concurrent `/token` requests for
+  the same grant or change KV propagation. A refresh can still return `invalid_grant` without
+  issuing tokens, requiring the client to authorize again.
+- **Revocation.** Deleting a grant from KV is not immediately final.
+  [Retire hosted grants](#retire-hosted-grants) uses a separate check: admission reads the
+  User's current credential generation in primary D1 at [`/mcp`](src/hosted/shell.ts) and at
+  [`/token`](src/hosted/token-admission.ts) for code and refresh exchanges.
+  [Authorization and consent](src/hosted/account-admission.ts) also check the live generation.
+  Earlier generations remain refused even if the KV grant is still visible.
+- **Authorization codes.** The provider does not strictly guarantee single use. Public clients
+  must use PKCE; an exchange without PKCE must supply the redirect URI. The code is still bound
+  to its client, and a redirect URI supplied at exchange must match the one used at authorization.
+
+Upstream: [refresh rotation](https://github.com/cloudflare/workers-oauth-provider/issues/214),
+[new grant visibility](https://github.com/cloudflare/workers-oauth-provider/issues/419),
+[code consumption](https://github.com/cloudflare/workers-oauth-provider/issues/420) and
+[grant deletion](https://github.com/cloudflare/workers-oauth-provider/issues/428).
 
 ## Probes
 

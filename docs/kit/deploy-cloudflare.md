@@ -129,18 +129,50 @@ Not a transaction. Showcase deploy lists pending files, records the Time Travel 
 Both succeeding still serves the old Worker on the new schema for ~12s. For `session_credential_generation`, pause across both steps ([fleet cutover](../../packages/auth/README.md#cut-over-to-v0260)).
 Expand (additive; code tolerates both) → deploy → contract (destructive, later release), marked `-- kit:contract released=<full sha of the deployed release>`. `migrations-contract:check` enforces it. Pre-gate files are path+sha256 in `config/kit/migrations-contract-grandfathered.txt` or `config/product/migrations-contract-grandfathered.txt` (that owner's app paths only).
 
-### Recover a migration
+### Recover a migration (D1 Time Travel)
 
-From `apps/example-api` (`bunx wrangler`). Freeze: `gh workflow disable "Deploy gate"`; cancel unfinished gate runs; stop or finish builds; `F=$(git ls-remote origin refs/heads/deploy/main | cut -f1)`. Stop if `deploy/main` moves.
-Code only, if schema and data still fit the previous Worker: `bunx wrangler rollback <version-id> --env production`. Keep applied migration files. v0.26.0 → v0.25.0: [auth rollback](../../packages/auth/README.md#roll-back-to-v0250). Then step 6.
-Full restore drops every D1 write after the bookmark, all tables. R2, queues, Workflow instances, and sent mail stay. Restored `AUTOINCREMENT` can be reused. Paid 30 days, Free 7; ≤10 restores / 10 minutes. Whole database only.
+Run every command from `apps/example-api` with the repository's wrangler (`cd apps/example-api && bunx wrangler …`): `deployments list` and `rollback` need its `wrangler.toml`.
 
-1. **Freeze.** Also pause and drain Better Auth. User generations: [prepare the window](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore).
-2. **Bookmark.** Earliest log `bookmark:` whose `pending:` lists the first bad file. Else `d1 time-travel info boilerplate-api --env production --timestamp=<RFC3339 before the first migrating build> --json`.
-3. **Roll back Workers** (and Pages) to that schema before any D1 restore. Keep auth paused.
-4. **Restore.** Steps 1–3 done, export included when required. Human, TTY (no TTY skips confirmation): `d1 time-travel restore boilerplate-api --env production --bookmark=<bookmark>`. Save the undo bookmark.
-5. **Journal.** `d1 execute boilerplate-api --remote --env production --command "SELECT name FROM d1_migrations ORDER BY id"` must omit restored-away files. [Reconcile generations](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore) before authenticated smoke. Verify every serving version first.
-6. **Unfreeze.** Land revert (migration files included) or fix as `R`; green CI and Secret scan; `gh workflow enable "Deploy gate"`; `gh workflow run "Deploy gate" -f branch=main`. `deploy/main` must be `R` or a newer green descendant, else freeze again.
+**Freeze first, both paths.** Stop new promotions with `gh workflow disable "Deploy gate"`.
+List unfinished runs with `gh run list --workflow "Deploy gate" --json databaseId,status -q '.[] | select(.status != "completed") | .databaseId'`
+and cancel each with `gh run cancel <id>`. Let active Workers and Pages builds finish or cancel
+them. Record `F=$(git ls-remote origin refs/heads/deploy/main | cut -f1)`. Before each step
+below, check that `deploy/main` still equals `F`; if it moved, stop and freeze again.
+
+**Triage.** Choose _Code only_ if the schema and data are intact and compatible with the
+previous Worker. Check added indexes, `UNIQUE` constraints, triggers and data changes: the
+contract gate does not prove compatibility. Otherwise choose _Full_; it discards all D1
+writes after the bookmark.
+
+_Code only_ — for v0.26.0 to v0.25.0, follow the
+[auth rollback sequence](../../packages/auth/README.md#roll-back-to-v0250) first: pause, drain
+and end sessions before switching, and run the command below only at its **Switch and verify**
+step. To switch versions,
+run `bunx wrangler rollback <version-id> --env production`. Get the previous UUID from the
+build log, dashboard or `bunx wrangler deployments list --env production` (last 10
+deployments, `Version(s)` line). Roll back Pages from the dashboard if it changed.
+Revert code on `main` but keep applied migration files: D1 journals their names. Unfreeze
+as in step 6.
+
+_Full_:
+
+1. **Freeze** — as above. For Better Auth, pause and drain. If D1 has User generations,
+   [prepare the auth recovery window](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore).
+2. **Bookmark** — the earliest build-log `bookmark:` whose `pending:` line lists the first bad file (a release can migrate across several builds, e.g. a retry after an Nth-file failure). Without a log: `bunx wrangler d1 time-travel info boilerplate-api --env production --timestamp=<RFC 3339 time before the first migrating build> --json`.
+3. **Roll back the Workers first**, and Pages if changed, to the versions for the restored
+   schema. Find the version IDs as in _Code only_. Keep Better Auth traffic paused.
+4. **Restore D1** — complete steps 1–3 first, including the User generation export where required.
+   Check the bookmark and `--env`, then run `bunx wrangler d1 time-travel restore boilerplate-api --env production --bookmark=<bookmark>`
+   as a human in a TTY. Wrangler skips confirmation without a TTY. Save the printed undo bookmark.
+5. **Check the remote journal** — `bunx wrangler d1 execute boilerplate-api --remote --env production --command "SELECT name FROM d1_migrations ORDER BY id"` must not list the restored-away files.
+   For Better Auth with User generations, [reconcile them](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore)
+   before authenticated smoke checks (§7) or reopening. Verify every serving version first.
+6. **Unfreeze** — land the revert (here the migration files go too: the restore un-applied them) or the fix on `main` as commit `R`, and wait until `R`'s CI and Secret scan are green. Then `gh workflow enable "Deploy gate"`, `gh workflow run "Deploy gate" -f branch=main`, and check that `deploy/main` is now `R` or a newer green commit on top of it (`git merge-base --is-ancestor R $(git ls-remote origin refs/heads/deploy/main | cut -f1)`). Anything else: freeze again.
+
+**What is lost:** every write to the database after the bookmark, in **all** tables, not only the migrated ones. Other stores are **not** restored: R2 objects, queue messages, Workflows instances and sent emails that refer to dropped rows stay, and restored `AUTOINCREMENT` / rowid values can be reused for new rows — reconcile them. **Window:** Workers Paid 30 days, Free 7 days; at most 10 restores per 10 minutes per database (Cloudflare D1 limits). Time Travel restores the whole database; it cannot restore one table.
+
+Also: watch the CF build logs.
+
 ## Deploy verify
 
 [`.github/workflows/deploy-verify.yml`](../../.github/workflows/deploy-verify.yml) checks that each listed Worker serves the promoted commit. Opt-in: `config/product/deploy-verify.json` at that commit. Absent: notice, nothing verified. Unreadable or invalid fails; no checkout fallback.
@@ -157,6 +189,45 @@ Full restore drops every D1 write after the bookmark, all tables. R2, queues, Wo
 ```
 
 `targets`: `main` and/or `staging`, 1–10 distinct `https` URLs (dotted host, not an IP, no credentials, fragment, or whitespace, ≤2048). Other keys fail. `timeoutMinutes` 1–60, **default 20** from promotion to alert, queue included. Poll cap 60 minutes; job stops at 75. Rounds 15s apart; request 10s, 64 KiB, no redirect. Success: one round, every target serves the SHA. Branch moved: superseded, no alert. Slack: secret `SLACK_FLINT_BOT_TOKEN` (`chat:write`), variable `SLACK_CHANNEL_BUGS_ALERT`. Missing secret warns; the failed run stays the alert. Private `Health` has no `versionTag` and does not replace a listed URL.
+
+### Routing after a Worker secret change
+
+Use this check before the next runbook step after **each** Worker secret change. On an existing
+Worker, [`wrangler secret put`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#secret-put)
+and [`wrangler secret delete`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#secret-delete)
+each create a version and deploy it immediately. Treat `wrangler secret bulk`, dashboard **Deploy**
+and `wrangler deploy --secrets-file` as deployments too; see [Cloudflare's secret management guide](https://developers.cloudflare.com/workers/configuration/secrets/).
+
+1. Record the account, exact resolved Worker name, current deployment and serving IDs. Identify how
+   to check every live ingress without caching. Freeze other uploads and deployments to that Worker
+   until verification is complete.
+2. Record the version ID created by the secret change. If the command does not print it, use the
+   Worker's version and deployment history to identify the new ID for that operation. If it is
+   ambiguous, stop. Check that [`wrangler deployments status`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deployments-status)
+   lists only the expected version ID at 100%, with [no second ID even at 0%](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/#versions-in-the-deployment).
+   Use the same account and pass the exact resolved Worker name to status with `--name`;
+   do not assume the secret command and status resolve names the same way.
+3. Check every affected live ingress. Match the ID observed on an uncached request to the deployed
+   ID, using [version metadata](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)
+   or the request's [Worker version telemetry](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/#observability).
+   During a pause, use only approved check paths. Do not use a fixed-version URL or a version
+   override. A commit tag alone, including a green Deploy verify run, cannot distinguish versions
+   of the same build. Stop if the IDs do not match or routing cannot be verified.
+
+For a first bootstrap with no live routes, confirm the new deployment and verify the route
+inventory: no custom domain, Worker route, default URL, Preview, or
+[Version URL](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/)
+may serve the bootstrap Worker. An unhealthy URL does not prove that the route is disabled.
+Verify the exact first App version on all intended live ingresses before using it.
+
+[`wrangler versions secret put`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-secret-put),
+`versions secret delete`, `versions secret bulk` and `versions upload --secrets-file` stage a version
+without deploying it. For `versions secret`, confirm that the latest uploaded version is the
+intended base before the edit and hold other uploads until verification finishes. Record the
+staged ID. Before proceeding, confirm the live deployment IDs and traffic shares are unchanged
+and check an uncached request at every affected ingress against that unchanged set of IDs. Stop if
+you cannot verify it. Use [`wrangler versions deploy`](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-deploy)
+with that staged ID and complete the post-deploy check above before moving on.
 
 ## Email
 
