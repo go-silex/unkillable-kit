@@ -1,5 +1,5 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
-import { AppError, clampListLimit, takeListPage } from '@kit/core'
+import { AppError, clampListLimit } from '@kit/core'
 import type { MiddlewareHandler } from 'hono'
 import * as z from 'zod'
 import {
@@ -10,8 +10,8 @@ import {
   validationErrorResponse,
 } from '../lib/openapi'
 import { authorization } from '../middleware/authorization'
-import * as journalRepo from '../repos/representation-journal'
 import { parseCreatedAtIdKeyset } from '../services/list-cursor'
+import { listPersonalRepresentationJournal } from '../services/representation-journal'
 import type { AppEnv } from '../types'
 
 const query = z
@@ -76,7 +76,7 @@ representationJournalRoutes.openapi(
     if (boundary && !(/^[1-9]\d*$/.test(boundary.id) && Number.isSafeInteger(Number(boundary.id))))
       throw AppError.validation('Invalid cursor')
     const limit = clampListLimit(requestedLimit)
-    const result = await journalRepo.listRepresentationJournal(
+    const result = await listPersonalRepresentationJournal(
       c.get('db')!,
       view.identity.subject,
       view.identity.sessionId,
@@ -84,14 +84,10 @@ representationJournalRoutes.openapi(
       boundary,
     )
     if (result.blocked) throw AppError.forbidden('Personal session required')
-    const page = takeListPage(result.items, limit, (row) => ({
-      createdAt: row.startedAt,
-      id: String(row.rowid),
-    }))
     return c.json(
       {
-        items: page.items.map(({ actorName, startedAt }) => ({ actorName, startedAt })),
-        nextCursor: page.nextCursor,
+        items: result.items,
+        nextCursor: result.nextCursor,
         requestId: c.get('requestId'),
       },
       200,

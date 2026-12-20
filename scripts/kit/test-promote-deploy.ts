@@ -2204,15 +2204,12 @@ fi
   remove(destination)
   mkdir(destination)
   const collision = invoke(bash, args, caller, cmdEnv)
-  await suite.test(
-    'a directory at the actionlint cache path refuses the install without a stage',
-    () => {
-      assert.equal(collision.code, 1)
-      assert.match(collision.out, /ERROR: cannot install actionlint at /)
-      assert.deepEqual(readdirSync(destination), [])
-      assert.deepEqual(readdirSync(dir), ['actionlint'])
-    },
-  )
+  suite.test('a directory at the actionlint cache path refuses the install without a stage', () => {
+    assert.equal(collision.code, 1)
+    assert.match(collision.out, /ERROR: cannot install actionlint at /)
+    assert.deepEqual(readdirSync(destination), [])
+    assert.deepEqual(readdirSync(dir), ['actionlint'])
+  })
 
   const parentCopy = join(stubs, 'parent-copy')
   shim(

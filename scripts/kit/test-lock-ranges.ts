@@ -66,6 +66,7 @@ function reportMaterializeCase(label: string, result: Result, marker: string) {
     result.code === 0 &&
     last.startsWith('SKIP: raw-path test skipped (filesystem refused non-UTF-8 names: ')
   ) {
+    // biome-ignore lint/suspicious/noSkippedTests: self-test harness skip report for a filesystem that refuses the fixture, not a disabled test
     suite.skip(last.slice('SKIP: '.length))
     return
   }
@@ -175,7 +176,7 @@ const warming = 'warm the Bun cache'
 const suppressed = 'suppresses lock writes'
 const nonCanonical = 'not in the form Bun writes'
 
-function selfTest() {
+async function selfTest() {
   mkdir(home, cache)
   console.log('== Lock ranges self-test ==')
   const clean = join(tmp, 'clean')
@@ -1156,13 +1157,13 @@ function selfTest() {
     assert.ok(result.stdout.includes('EFBIG'), result.stdout)
   })
 
-  suite.finish()
+  await suite.finish()
   console.log(`probe warm_ms=${warmMs} cold_ms=${coldMs}`)
   console.log(`suite HOME=${home} cache=${cache}`)
 }
 
 try {
-  selfTest()
+  await selfTest()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

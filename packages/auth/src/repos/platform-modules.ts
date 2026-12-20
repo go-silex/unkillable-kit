@@ -22,9 +22,13 @@ export async function insertMissingPlatformModules(
   db: Db,
   rows: { moduleId: string; available: boolean; configJson: string | null; updatedAt: number }[],
 ) {
-  await db.insert(platformModules).values(rows).onConflictDoNothing({
-    target: platformModules.moduleId,
-  })
+  await db
+    .insert(platformModules)
+    .values(rows)
+    .onConflictDoNothing({
+      target: platformModules.moduleId,
+    })
+    .run()
 }
 
 export async function upsertPlatformModule(
@@ -52,6 +56,7 @@ export async function upsertPlatformModule(
         updatedAt: row.updatedAt,
       },
     })
+    .run()
 }
 
 export async function setPlatformAvailable(
@@ -151,4 +156,5 @@ export async function upsertOrgModule(
         updatedAt: row.updatedAt,
       },
     })
+    .run()
 }

@@ -135,10 +135,6 @@ beforeAll(async () => {
   }
 }, 30_000)
 
-afterAll(async () => {
-  if (miniflare) await miniflare.dispose()
-})
-
 beforeEach(async () => {
   if (!dirty) return
   for (const { database, statements } of dirty.reset) {
@@ -146,6 +142,10 @@ beforeEach(async () => {
   }
   dirty = undefined
 }, 30_000)
+
+afterAll(async () => {
+  if (miniflare) await miniflare.dispose()
+})
 
 async function withWorker(
   oidc: boolean,

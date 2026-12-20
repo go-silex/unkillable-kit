@@ -14,7 +14,8 @@ export function createFirstSessionAfterHook(
     const userId = session.userId
     if (!userId) return
     try {
-      await onFirstSession({ userId })
+      const pending: Promise<void> = onFirstSession({ userId })
+      await pending
     } catch {
       console.error(
         JSON.stringify({

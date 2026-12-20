@@ -146,14 +146,14 @@ async function resync(): Promise<void> {
   const client = queryClient
   const invalidateRouter = revalidate
   while (true) {
-    if (lifecycle) await lifecycle
+    if (lifecycle !== undefined) await lifecycle
     if (await resyncAttempt(client, invalidateRouter)) return
   }
 }
 
 /** Join the current refresh; never cancel another lifecycle refresh. */
 export function refreshImpersonation(): Promise<void> {
-  if (lifecycle) return lifecycle.then(() => refreshImpersonation())
+  if (lifecycle !== undefined) return lifecycle.then(() => refreshImpersonation())
   if (!refresh) {
     refresh = resync().finally(() => {
       refresh = undefined
@@ -203,7 +203,7 @@ export async function switchImpersonation(
   body: object,
   representation?: { organizationId: string; subject: { id: string; name: string } },
 ): Promise<void> {
-  while (lifecycle) await lifecycle
+  while (lifecycle !== undefined) await lifecycle
   // ES2022 does not include Promise.withResolvers.
   lifecycle = new Promise<void>((resolve) => {
     finishLifecycle = resolve

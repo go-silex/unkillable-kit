@@ -491,10 +491,11 @@ export function logText(text: string): string {
 }
 
 function redact(env: Env, message: string): string {
+  let redacted = message
   for (const token of [env.GITHUB_TOKEN, env.WRITE_TOKEN, env.MERGE_TOKEN]) {
-    if (token) message = message.replaceAll(token, '***')
+    if (token) redacted = redacted.replaceAll(token, '***')
   }
-  return message
+  return redacted
 }
 
 /**

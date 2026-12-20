@@ -457,7 +457,7 @@ try {
     const { code, stdout } = hookRun(cwd, 'hook', 'ok.txt')
     assert.equal(code, 0, stdout)
   })
-  suite.finish()
+  await suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

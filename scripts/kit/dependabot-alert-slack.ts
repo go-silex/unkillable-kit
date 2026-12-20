@@ -36,9 +36,10 @@ function requiredEnv(name: string): string {
 
 function prefix(text: string, count: number): string {
   let end = 0
+  let remaining = count
   for (const char of text) {
     end += char.length
-    if (--count === 0) return text.slice(0, end)
+    if (--remaining === 0) return text.slice(0, end)
   }
   return text
 }

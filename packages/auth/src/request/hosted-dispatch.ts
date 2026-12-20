@@ -73,7 +73,8 @@ function productHeaders(input: unknown): ReadonlyMap<string, string> {
     const lower = name.toLowerCase()
     const probe = new Headers()
     try {
-      if (typeof value !== 'string' || headers.has(lower)) throw new TypeError()
+      if (typeof value !== 'string' || headers.has(lower))
+        throw new TypeError('Hosted header must be a unique string')
       probe.set(name, value)
     } catch {
       throw AppError.validation('Invalid hosted operation')
@@ -87,11 +88,12 @@ function productHeaders(input: unknown): ReadonlyMap<string, string> {
 /** Each value of a repeated key, in order; anything but a string or an array of strings throws. */
 function queryPairs(query: unknown): [string, string][] {
   if (query === undefined) return []
-  if (typeof query !== 'object' || query === null || Array.isArray(query)) throw new TypeError()
+  if (typeof query !== 'object' || query === null || Array.isArray(query))
+    throw new TypeError('Hosted query must be an object')
   return Object.entries(query).flatMap(([key, value]) => {
     const values: unknown = typeof value === 'string' ? [value] : value
     if (!Array.isArray(values) || values.some((item) => typeof item !== 'string'))
-      throw new TypeError()
+      throw new TypeError('Hosted query value must be a string or an array of strings')
     return values.map((item: string): [string, string] => [key, item])
   })
 }

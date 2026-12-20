@@ -5,7 +5,7 @@ const credentials = new Map<string, Promise<string>>()
 
 export const hashFixtureCredential: typeof hashPassword = (password) => {
   const existing = credentials.get(password)
-  if (existing) return existing
+  if (existing !== undefined) return existing
 
   const pending = hashPassword(password).catch((error: unknown) => {
     if (credentials.get(password) === pending) credentials.delete(password)

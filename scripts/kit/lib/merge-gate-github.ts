@@ -140,22 +140,23 @@ async function followRedirects(
   payload: string | undefined,
   proxy: false | { url: string; respectNoProxy: false },
 ): Promise<Response> {
+  let [to, verb, body] = [url, method, payload]
   for (let redirects = 0; ; redirects++) {
-    const response = await fetch(url, { method, headers, body: payload, redirect: 'manual', proxy })
+    const response = await fetch(to, { method: verb, headers, body, redirect: 'manual', proxy })
     const { status } = response
     const location = response.headers.get('location')
     if (!REDIRECTS.has(status) || location === null) return response
     await response.body?.cancel()
     if (redirects >= 20) throw new Error('redirect count exceeded')
-    const next = new URL(location, url)
+    const next = new URL(location, to)
     if (!isHttpUrl(next)) throw new Error('invalid redirect URL')
-    if (next.origin !== url.origin) headers.delete('authorization')
-    if (status === 303 || (method === 'POST' && (status === 301 || status === 302))) {
-      method = 'GET'
-      payload = undefined
+    if (next.origin !== to.origin) headers.delete('authorization')
+    if (status === 303 || (verb === 'POST' && (status === 301 || status === 302))) {
+      verb = 'GET'
+      body = undefined
       headers.delete('content-type')
     }
-    url = next
+    to = next
   }
 }
 
@@ -168,21 +169,22 @@ const paginationMetadata = [
 
 function paginatedRows(data: unknown): unknown[] {
   if (!data) return []
+  let rows = data
   if (
-    typeof data === 'object' &&
-    ('total_count' in data || 'total_commits' in data) &&
-    !('url' in data)
+    typeof rows === 'object' &&
+    ('total_count' in rows || 'total_commits' in rows) &&
+    !('url' in rows)
   ) {
-    const namespace = Object.keys(data).find((key) => !paginationMetadata.includes(key))
-    data = namespace === undefined ? undefined : Reflect.get(data, namespace)
+    const namespace = Object.keys(rows).find((key) => !paginationMetadata.includes(key))
+    rows = namespace === undefined ? undefined : Reflect.get(rows, namespace)
   }
-  if (!Array.isArray(data)) throw new Error('invalid paginated GitHub response')
-  return data
+  if (!Array.isArray(rows)) throw new Error('invalid paginated GitHub response')
+  return rows
 }
 
 function transport(token: string, options: Options = {}) {
-  token = token.trim()
-  if (!token) throw new Error('GitHub token required')
+  const trimmed = token.trim()
+  if (!trimmed) throw new Error('GitHub token required')
   const base = (options.baseUrl || 'https://api.github.com').replace(/\/$/, '')
   const api = new URL(base)
   const origin = api.origin
@@ -195,8 +197,8 @@ function transport(token: string, options: Options = {}) {
     : `${base}/graphql`
   const orchestration = options.orchestrationId?.trim().replace(/[^a-zA-Z0-9._-]/g, '_')
   const userAgent = `actions/github-script${orchestration ? ` actions_orchestration_id/${orchestration}` : ''}`
-  const credential = `${token.split('.').length === 3 ? 'bearer' : 'token'} ${token}`
-  const redact = (message: string) => message.replaceAll(token, '[REDACTED]')
+  const credential = `${trimmed.split('.').length === 3 ? 'bearer' : 'token'} ${trimmed}`
+  const redact = (message: string) => message.replaceAll(trimmed, '[REDACTED]')
 
   async function request<T>(
     target: string,

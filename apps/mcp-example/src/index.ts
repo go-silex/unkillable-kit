@@ -51,7 +51,7 @@ catalogue.registerAll(server)
 
 // stdio when run as CLI
 if (import.meta.main) {
-  server.start({ transportType: 'stdio' })
+  await server.start({ transportType: 'stdio' })
 }
 
 export { server }

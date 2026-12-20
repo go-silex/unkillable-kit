@@ -21,13 +21,13 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), message: v
 
 const fetchMock = vi.mocked(apiFetch)
 
+beforeEach(() => {
+  localStorage.setItem('kit.locale', 'en')
+})
+
 afterEach(() => {
   cleanup()
   fetchMock.mockReset()
-})
-
-beforeEach(() => {
-  localStorage.setItem('kit.locale', 'en')
 })
 
 function meWith(orgs: MeResponse['orgs']): MeResponse {

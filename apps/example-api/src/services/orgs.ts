@@ -2,8 +2,10 @@ import type { OrgKind } from '@kit/auth'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
 import { assertRateLimit, RATE_LIMIT_MAX_WINDOW_MS } from '@kit/auth/repos/rate-limit'
+import { baOrganization } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
 import { isUniqueConstraintError } from '@kit/db'
+import { sql } from 'drizzle-orm'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { schema } from '../db/schema'
 import { systemRoleDefaults } from './org-roles'
@@ -119,4 +121,40 @@ export async function listOrgMembers(db: Db, orgId: string) {
     role: m.role,
     createdAt: m.createdAt,
   }))
+}
+
+/**
+ * Product columns for an Organization the caller was already admitted to.
+ * kind, status, role and bypass stay the admitted facts; this read does not rederive them.
+ */
+export async function readAdmittedOrganizationDetail(
+  db: Db,
+  admitted: {
+    id: string
+    kind: string
+    status: string
+    role: string | null
+    bypass: boolean
+  },
+) {
+  const { id, kind, status, role, bypass } = admitted
+  const { name, slug, logo, metadata, createdAt, updatedAt } = baOrganization
+  const detail = await db
+    .select({ name, slug, logo, metadata, createdAt, updatedAt })
+    .from(baOrganization)
+    .where(
+      sql`typeof(${baOrganization.id}) = 'text' and ${baOrganization.id} = ${id} collate binary`,
+    )
+    .get()
+  if (!detail) throw new Error('Admitted organization detail missing')
+  return {
+    ...detail,
+    id,
+    kind,
+    status,
+    role,
+    bypass,
+    createdAt: detail.createdAt.toISOString(),
+    updatedAt: detail.updatedAt?.toISOString() ?? null,
+  }
 }

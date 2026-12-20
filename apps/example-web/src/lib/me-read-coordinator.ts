@@ -39,7 +39,7 @@ export function createMeReadCoordinator(
 
   async function barrier(signal?: AbortSignal): Promise<() => void> {
     let pending = getLifecycle()
-    while (pending) {
+    while (pending !== undefined) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       const current = pending
       if (!signal) {

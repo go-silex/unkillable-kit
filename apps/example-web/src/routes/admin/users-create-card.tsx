@@ -7,6 +7,12 @@ import {
   CardTitle,
   Input,
   Label,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from '@kit/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -17,6 +23,12 @@ import { useLocale } from '../../lib/locale'
 import { type CreateAdminUserValues, createAdminUserSchema } from '../../lib/schemas'
 
 type OrgRow = { id: string; name: string; slug: string }
+
+const orgRoleItems = [
+  { value: 'member', label: 'member' },
+  { value: 'admin', label: 'admin' },
+  { value: 'reader', label: 'reader' },
+]
 
 function tryParseCreateAdminUser(
   input: {
@@ -63,6 +75,18 @@ export function AdminUsersCreateCard() {
     queryKey: ['orgs'],
     queryFn: () => apiFetch<{ orgs: OrgRow[] }>('/api/orgs'),
   })
+  const planeItems = [
+    { value: null, label: m.adminUserPlaneClient },
+    { value: 'staff', label: m.adminUserPlaneStaff },
+    { value: 'super_admin', label: m.adminUserPlaneSuper },
+  ]
+  const orgItems = [
+    { value: null, label: m.adminUserOrgNone },
+    ...(orgs.data?.orgs ?? []).map((org) => ({
+      value: org.id,
+      label: `${org.name} (${org.slug})`,
+    })),
+  ]
 
   const create = useMutation({
     mutationFn: (input: CreateAdminUserValues) =>
@@ -130,52 +154,78 @@ export function AdminUsersCreateCard() {
           {canAssignPlatformRole ? (
             <div className="space-y-1.5">
               <Label htmlFor="admin-user-plane">{m.adminUserPlane}</Label>
-              <select
-                id="admin-user-plane"
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
-                value={platformRole}
-                onChange={(e) => {
-                  const v = e.target.value
-                  if (v === '' || v === 'staff' || v === 'super_admin') setPlatformRole(v)
+              <Select
+                items={planeItems}
+                value={platformRole || null}
+                onValueChange={(value) => {
+                  if (value === 'staff' || value === 'super_admin') setPlatformRole(value)
+                  else setPlatformRole('')
                 }}
-                aria-label={m.adminUserPlane}
               >
-                <option value="">{m.adminUserPlaneClient}</option>
-                <option value="staff">{m.adminUserPlaneStaff}</option>
-                <option value="super_admin">{m.adminUserPlaneSuper}</option>
-              </select>
+                <SelectTrigger
+                  id="admin-user-plane"
+                  className="w-full"
+                  aria-label={m.adminUserPlane}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {planeItems.map((item) => (
+                      <SelectItem key={item.value ?? 'client'} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
           ) : null}
           <div className="space-y-1.5">
             <Label htmlFor="admin-user-org">{m.adminUserOrg}</Label>
-            <select
-              id="admin-user-org"
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
-              value={orgId}
-              onChange={(e) => setOrgId(e.target.value)}
-              aria-label={m.adminUserOrg}
+            <Select
+              items={orgItems}
+              value={orgId || null}
+              onValueChange={(value) => setOrgId(value ?? '')}
             >
-              <option value="">{m.adminUserOrgNone}</option>
-              {(orgs.data?.orgs ?? []).map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name} ({o.slug})
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id="admin-user-org" className="w-full" aria-label={m.adminUserOrg}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {orgItems.map((item) => (
+                    <SelectItem key={item.value ?? 'none'} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </div>
           {orgId ? (
             <div className="space-y-1.5">
               <Label htmlFor="admin-user-role">{m.inviteRole}</Label>
-              <select
-                id="admin-user-role"
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
+              <Select
+                items={orgRoleItems}
                 value={orgRole}
-                onChange={(e) => setOrgRole(e.target.value)}
+                onValueChange={(value) => {
+                  if (value === 'member' || value === 'admin' || value === 'reader')
+                    setOrgRole(value)
+                }}
               >
-                <option value="member">member</option>
-                <option value="admin">admin</option>
-                <option value="reader">reader</option>
-              </select>
+                <SelectTrigger id="admin-user-role" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {orgRoleItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
           ) : null}
           <div className="flex items-center gap-2 sm:col-span-2">

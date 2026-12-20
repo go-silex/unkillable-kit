@@ -214,7 +214,7 @@ try {
       entry: ['src/test/session-round-trips.ts'],
     })
   })
-  suite.finish()
+  await suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

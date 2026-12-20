@@ -560,6 +560,7 @@ describe('bounded retries', () => {
 
   it('treats a non-Error rejection or a synchronous throw as a network failure', async () => {
     for (const fetch of [
+      // biome-ignore lint/nursery/usePromiseRejectErrors: the case under test is a non-Error rejection
       () => Promise.reject('down'),
       () => {
         throw new Error('sync')

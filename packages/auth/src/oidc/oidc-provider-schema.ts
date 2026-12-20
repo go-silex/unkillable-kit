@@ -1,6 +1,6 @@
 /** Optional Better Auth 1.7 OAuth provider and JWT tables (ADR-0008). */
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import { type BetterAuthTables, baSession, baUser } from '../better-auth-schema'
+import { type BetterAuthTables, baSession, baUser } from '../better-auth-tables'
 
 const oauthClient = sqliteTable(
   'oauth_client',

@@ -111,7 +111,7 @@ function classify(mode: 'baseline' | 'mutated', code: number, raw: string): [Kin
   return ['ok', assertions.slice(0, 3).join('; ')]
 }
 
-function runSelfTest() {
+async function runSelfTest() {
   const healthy = JSON.stringify({
     numTotalTests: 6,
     numFailedTests: 0,
@@ -181,7 +181,7 @@ function runSelfTest() {
       assert.equal(kind, expected, detail)
     })
   }
-  suite.finish()
+  await suite.finish()
   if (process.exitCode !== 1) console.log('self-test: classifier OK')
 }
 
@@ -192,7 +192,7 @@ const oracleFile = 'src/better-auth-origins.test.ts'
 const target = join(auth, targetName)
 const testFile = join(auth, oracleFile)
 
-function falsify() {
+async function falsify() {
   assert.ok(statSync(target).isFile(), `missing ${target}`)
   assert.ok(statSync(testFile).isFile(), `no oracle test file found (${testFile})`)
   assert.ok(
@@ -299,13 +299,13 @@ function falsify() {
     suite.report(stage, false, error)
   } finally {
     rmSync(temp, { recursive: true, force: true })
-    suite.finish()
+    await suite.finish()
   }
 }
 
 if (process.argv[2] === '--self-test') {
   console.log('== CP-FALSIFY classifier self-test ==')
-  runSelfTest()
+  await runSelfTest()
 } else {
-  falsify()
+  await falsify()
 }
