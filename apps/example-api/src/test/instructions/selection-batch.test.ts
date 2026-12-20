@@ -1,7 +1,3 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { URL } from 'node:url'
 import { executeD1Batch, prepareD1BatchAssertion } from '@kit/db'
 import { defineInstructionAutomations } from '@kit/instructions'
 import {
@@ -16,8 +12,8 @@ import {
   resolveInstructionPin,
 } from '@kit/instructions/repos'
 import { sql } from 'drizzle-orm'
-import { describe, expect, it, onTestFinished } from 'vitest'
-import { getPlatformProxy, unstable_splitSqlQuery } from 'wrangler'
+import { describe, expect, it } from 'vitest'
+import { createNativeD1 } from '../native-d1.test-support'
 
 const selectionFile = '0040_instruction_selection.sql'
 const definitions = defineInstructionAutomations([
@@ -33,34 +29,8 @@ describe.each(['fresh', 'upgraded'] as const)(
   'native D1 instruction selection on a %s store',
   (kind) => {
     it('composes activation and admission with app writes', async () => {
-      const dir = await mkdtemp(join(tmpdir(), 'kit-instruction-selection-'))
-      onTestFinished(() => rm(dir, { recursive: true, force: true }))
-      const configPath = join(dir, 'wrangler.json')
-      await writeFile(
-        configPath,
-        JSON.stringify({
-          name: 'instruction-selection-test',
-          compatibility_date: '2026-07-01',
-          d1_databases: [
-            { binding: 'DB', database_name: 'instruction-selection-test', database_id: 'local' },
-          ],
-        }),
-      )
-      const proxy = await getPlatformProxy<{ DB: D1Database }>({
-        configPath,
-        envFiles: [],
-        persist: false,
-        remoteBindings: false,
-      })
-      onTestFinished(() => proxy.dispose())
-      const d1 = proxy.env.DB
-      const migrations = new URL('../../../migrations/', import.meta.url)
-      const files = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()
-      expect(files).toContain(selectionFile)
-      async function apply(file: string) {
-        const statements = unstable_splitSqlQuery(await readFile(new URL(file, migrations), 'utf8'))
-        await d1.batch(statements.map((statement) => d1.prepare(statement)))
-      }
+      const { d1, migrations, migrate } = await createNativeD1('instruction-selection-test')
+      expect(migrations).toContain(selectionFile)
       function insertItem(id: string, subject: string, label: string) {
         return d1
           .prepare(
@@ -112,14 +82,13 @@ describe.each(['fresh', 'upgraded'] as const)(
       }
       const priorScope = { ...scope, organizationId: 'org-prior' }
       let priorRevision: string | undefined
-      for (const file of files) {
+      await migrate(async (file) => {
         if (kind === 'upgraded' && file === selectionFile) {
           await insertItem('existing', 'test', 'marker-existing').run()
           priorRevision = await append(priorScope, null, 'marker-prior')
           await succeed(priorScope, priorRevision, 'trial-prior')
         }
-        await apply(file)
-      }
+      })
       if (priorRevision) {
         expect(
           (await d1.prepare("SELECT label FROM demo_items WHERE id = 'existing'").all()).results,

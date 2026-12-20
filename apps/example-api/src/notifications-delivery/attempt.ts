@@ -1,7 +1,6 @@
 import { assertSafeTokenHref } from '@kit/email'
 import {
   type DeliveryRef,
-  parseNotificationParams,
   type RegistryEntry,
   renderNotificationEmail,
   resolveUserNotification,
@@ -10,12 +9,11 @@ import { type DeliveryRow, loadDelivery, recordAttempt } from '@kit/notification
 import type { Env } from '../env'
 import type { KitDb } from '../lib/db-type'
 import { resolveEmailPort } from '../lib/email-port'
-import { notificationsDogfoodRegistry as registry } from '../lib/notifications-dogfood'
+import { type NotificationDispatch, notificationDispatch } from '../lib/notifications-dogfood'
 import { corsAllowlist } from '../lib/session-env'
 import { notificationMessages } from '../messages'
 import { findBaUserById } from '../repos/users'
 import { createAppNotificationPersistencePorts } from '../services/notifications/app'
-import { notificationSourcePath } from '../services/notifications/inbox'
 import { createNotificationEmailChannel } from './email-channel'
 import { sendSlackAttempt } from './slack-attempt'
 import { type DeliveryAttemptResult, deliveryOutcomeSchema } from './types'
@@ -35,11 +33,11 @@ function hasControlCharacters(value: string): boolean {
   return false
 }
 
-function links(env: Env, row: DeliveryRow) {
+function links(env: Env, row: DeliveryRow, dispatch: NotificationDispatch) {
   const origins = corsAllowlist(env)
   const base = origins[0]
   if (!base) throw new Error('Missing web origin')
-  const href = assertSafeTokenHref(new URL(notificationSourcePath(row), base).toString(), {
+  const href = assertSafeTokenHref(new URL(dispatch.sourcePath(row.source), base).toString(), {
     allowedOrigins: origins,
   })
   const configured = env.BETTER_AUTH_URL
@@ -56,18 +54,12 @@ function links(env: Env, row: DeliveryRow) {
   return { href, manageRulesHref }
 }
 
-function definitionFor(row: DeliveryRow) {
-  const definition =
-    row.type === 'tasks.assigned'
-      ? registry['tasks.assigned']
-      : row.type === 'flows.approval_requested'
-        ? registry['flows.approval_requested']
-        : null
-  if (!definition || (definition.moduleId ?? null) !== row.moduleId)
+function dispatchFor(row: DeliveryRow): NotificationDispatch {
+  const dispatch = notificationDispatch(row.type)
+  if ((dispatch.definition.moduleId ?? null) !== row.moduleId)
     throw new Error('Invalid notification definition')
-  if (row.type === 'tasks.assigned') parseNotificationParams(registry['tasks.assigned'], row.params)
-  else parseNotificationParams(registry['flows.approval_requested'], row.params)
-  return definition
+  dispatch.parseParams(row.params)
+  return dispatch
 }
 
 async function emailAllowed(
@@ -152,27 +144,23 @@ async function sendEmailAttempt(
 ): Promise<DeliveryAttemptResult> {
   if (ref.kind !== 'user' || row.channel !== 'email' || !row.userId)
     throw new Error('Delivery channel not enabled')
-  const definition = definitionFor(row)
+  const dispatch = dispatchFor(row)
   if (row.resolvedAt !== null) return { status: 'skipped', code: 'notification_resolved' }
-  if (!(await emailAllowed(db, row, row.userId, definition)))
+  if (!(await emailAllowed(db, row, row.userId, dispatch.definition)))
     return { status: 'skipped', code: 'notification_access_denied' }
   const user = await findBaUserById(db, row.userId)
   if (!(user?.email && user.emailVerified))
     return { status: 'skipped', code: 'email_address_unavailable' }
   const locale = notificationMessages.defaultLocale
   const copy = notificationMessages.t(locale)
-  const { href, manageRulesHref } = links(env, row)
-  const input = { orgId: ref.orgId, source: row.source, locale, href }
-  const content =
-    row.type === 'tasks.assigned'
-      ? registry['tasks.assigned'].render.email!({
-          ...input,
-          params: parseNotificationParams(registry['tasks.assigned'], row.params),
-        })
-      : registry['flows.approval_requested'].render.email!({
-          ...input,
-          params: parseNotificationParams(registry['flows.approval_requested'], row.params),
-        })
+  const { href, manageRulesHref } = links(env, row, dispatch)
+  const content = dispatch.email({
+    orgId: ref.orgId,
+    source: row.source,
+    params: row.params,
+    locale,
+    href,
+  })
   const rendered = renderNotificationEmail({
     content,
     manageRulesHref,
