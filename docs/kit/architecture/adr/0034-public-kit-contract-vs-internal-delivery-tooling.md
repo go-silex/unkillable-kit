@@ -399,10 +399,14 @@ Therefore D4 separates the two concerns instead of dropping Product-checkout pro
   `test:ci-preflight`'s unconditional read of that file), `e2e.yml` plus Row 8 E2E/quickstart
   runners and `package.json` commands (including `test:e2e:design-system`), and the manual
   shard-packing / `root-gate-tooling-scope` routing built solely to contain Kit self-tests on
-  Products — only after decoupling retained Product/opt-in callers (`.github/workflows/ci.yml`,
-  `scripts/kit/ci-preflight.test.ts`, `scripts/kit/root-gate.ts`, `scripts/kit/root-gate-tasks.ts`,
-  `scripts/kit/pre-push-validate.ts`, `scripts/kit/root-gate-better-auth.test.ts`, and opt-in
-  `scripts/kit/lib/deploy-gate-check.ts`). Shared helpers `scripts/kit/ci-job-budget.ts` and
+  Products — only after decoupling retained Product/opt-in callers from both the Row 4b script
+  files and the removed Product `package.json` commands (`validate:tooling`, `kit:outer-proof`,
+  `check:bar-ssot`): `.github/workflows/ci.yml`, `scripts/kit/ci-preflight.test.ts`,
+  `scripts/kit/root-gate.ts`, `scripts/kit/root-gate-tasks.ts`, `scripts/kit/pre-push-validate.ts`
+  (selector call and direct `validate:tooling` lane invocation at `:222,237,282-285`),
+  `scripts/kit/root-gate-better-auth.test.ts` (startup `scripts['validate:tooling']` recipe parse
+  at `:67-71` and fixture `tooling-shards.ts` copy at `:344`), and opt-in
+  `scripts/kit/lib/deploy-gate-check.ts`. Shared helpers `scripts/kit/ci-job-budget.ts` and
   `scripts/kit/lib/{self-test,self-test-launch-audit}.ts` stay available in Product paths unless
   every retained Core, Row 4a and opt-in Row 6/7 caller is migrated or decoupled first.
   Progressively migrate pure Kit unit self-tests from custom subprocess runners to in-process
@@ -499,9 +503,13 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
     (`.github/workflows/ci.yml`, `scripts/kit/ci-preflight.test.ts`, `scripts/kit/root-gate.ts`,
     `scripts/kit/root-gate-tasks.ts`, `scripts/kit/pre-push-validate.ts`,
     `scripts/kit/root-gate-better-auth.test.ts`, and opt-in `scripts/kit/lib/deploy-gate-check.ts`)
-    are decoupled from Row 4b Tooling/`outer-proof`/`check:bar-ssot`/`coverage-app-proof.yml`
-    before those files leave Products; and both `ci-preflight` and `ci-join-no-node` remain
-    fail-closed.
+    are decoupled from both Row 4b script files (`coverage-app-proof.yml`, orchestrators,
+    `outer-proof`, `check:bar-ssot`) and removed Product `package.json` commands (specifically
+    `validate:tooling` startup recipe parsing in `root-gate-better-auth.test.ts:67-71`, direct
+    `validate:tooling` lane execution in `pre-push-validate.ts:222,237,282-285`, and
+    `validate:tooling`/`kit:outer-proof` calls in `ci.yml`, `ci-preflight.test.ts:610`, and
+    `root-gate.ts`) before those files or commands leave Products; and both `ci-preflight` and
+    `ci-join-no-node` remain fail-closed.
   - _Product workflows:_ Product upgrade drops `ci.yml` Product Tooling shards (removing all 37
     non-`product-compat` suites from mandatory Product Tooling without blocking opt-in Row 6/7
     availability under Step 5), `coverage-app-proof.yml`, `e2e.yml`, the 17 Row 4b Tooling
