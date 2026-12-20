@@ -16,16 +16,18 @@ export function runBatch(d1: KitD1Database, statements: readonly SQL[]) {
   return executeD1Batch(d1, prepared)
 }
 
+/** One batch result's changed row count. */
+export function changesOf(result: object): number {
+  const meta: unknown = 'meta' in result ? result.meta : undefined
+  return meta && typeof meta === 'object' && 'changes' in meta && typeof meta.changes === 'number'
+    ? meta.changes
+    : 0
+}
+
 /** Run raw SQL statements in one D1 batch and return each statement's changed row count. */
 export async function runChangesBatch(
   d1: KitD1Database,
   statements: readonly SQL[],
 ): Promise<number[]> {
-  const results = await runBatch(d1, statements)
-  return results.map((result) => {
-    const meta: unknown = 'meta' in result ? result.meta : undefined
-    return meta && typeof meta === 'object' && 'changes' in meta && typeof meta.changes === 'number'
-      ? meta.changes
-      : 0
-  })
+  return (await runBatch(d1, statements)).map(changesOf)
 }

@@ -10,7 +10,7 @@ import {
 } from '../drizzle-schema'
 import type { OtelMetricLoss } from '../metric-losses'
 import type { AuthenticatedIngestKey, NewOtelEventRow, NewOtelMetricRow } from '../types'
-import { runChangesBatch } from './d1-batch'
+import { changesOf, runBatch } from './d1-batch'
 
 /**
  * Rows travel as one bound JSON array per statement (`json_each`), so each INSERT binds 4
@@ -68,27 +68,46 @@ export function keyAdmitted(key: AuthenticatedIngestKey): SQL {
       AND ${otelIngestKeys.revokedAt} IS NULL AND ${baOrganization.status} = 'active')`
 }
 
+/** What one ingest write stored, and whether the key was admitted in that same transaction. */
+export interface OtelIngestWrite {
+  stored: number
+  admitted: boolean
+}
+
+function admittedOf(result: object | undefined): boolean {
+  const rows: unknown = result && 'results' in result ? result.results : undefined
+  const row: unknown = Array.isArray(rows) ? rows[0] : undefined
+  return Boolean(row && typeof row === 'object' && 'admitted' in row && row.admitted === 1)
+}
+
 /**
  * Insert every chunk in one D1 batch (one transaction). Each statement re-checks that the
  * ingest key is unrevoked and its Organization active, so a revocation or suspension during
- * the upload stores nothing.
+ * the upload stores nothing. Rows that could not be stored mean admission was lost. A write
+ * with no row to prove it (`confirmAdmission`, e.g. a fully excluded request) reads admission
+ * in the same batch, after its other statements, so the answer matches what they committed.
  */
-async function insertRows(
+async function writeRows(
   d1: KitD1Database,
   table: TelemetryTable,
   projection: JsonProjection,
   key: AuthenticatedIngestKey,
   rows: readonly object[],
-  extra: readonly SQL[] = [],
-): Promise<number> {
+  extra: readonly SQL[],
+  confirmAdmission: boolean,
+): Promise<OtelIngestWrite> {
   const statements = jsonChunks(rows).map(
     (json) => sql`INSERT INTO ${table} ("org_id", ${projection.columns})
       SELECT ${key.orgId}, ${projection.values} FROM json_each(${json})
       WHERE ${keyAdmitted(key)}`,
   )
-  if (statements.length + extra.length === 0) return 0
-  const changes = await runChangesBatch(d1, [...statements, ...extra])
-  return changes.slice(0, statements.length).reduce((sum, count) => sum + count, 0)
+  const check = confirmAdmission ? [sql`SELECT ${keyAdmitted(key)} AS admitted`] : []
+  const batch = [...statements, ...extra, ...check]
+  if (batch.length === 0) return { stored: 0, admitted: true }
+  const results = await runBatch(d1, batch)
+  const stored = results.slice(0, statements.length).reduce((sum, r) => sum + changesOf(r), 0)
+  if (confirmAdmission) return { stored, admitted: admittedOf(results.at(-1)) }
+  return { stored, admitted: stored > 0 || rows.length === 0 }
 }
 
 /**
@@ -126,7 +145,17 @@ export function insertOtelEvents(
   key: AuthenticatedIngestKey,
   rows: readonly NewOtelEventRow[],
 ): Promise<number> {
-  return insertRows(d1, otelEvents, EVENTS_PROJECTION, key, rows)
+  return writeOtelEvents(d1, key, rows, false).then((write) => write.stored)
+}
+
+/** `insertOtelEvents` that also reports admission, read in the write's transaction when asked. */
+export function writeOtelEvents(
+  d1: KitD1Database,
+  key: AuthenticatedIngestKey,
+  rows: readonly NewOtelEventRow[],
+  confirmAdmission: boolean,
+): Promise<OtelIngestWrite> {
+  return writeRows(d1, otelEvents, EVENTS_PROJECTION, key, rows, [], confirmAdmission)
 }
 
 /**
@@ -143,9 +172,23 @@ export function insertOtelMetrics(
   rows: readonly NewOtelMetricRow[],
   losses?: { markers: readonly OtelMetricLoss[]; receivedAt: number },
 ): Promise<number> {
-  if (!losses) return insertRows(d1, otelMetrics, METRICS_PROJECTION, key, rows)
+  return writeOtelMetrics(d1, key, rows, losses, false).then((write) => write.stored)
+}
+
+/** `insertOtelMetrics` that also reports admission, read in the write's transaction when asked. */
+export function writeOtelMetrics(
+  d1: KitD1Database,
+  key: AuthenticatedIngestKey,
+  rows: readonly NewOtelMetricRow[],
+  losses: { markers: readonly OtelMetricLoss[]; receivedAt: number } | undefined,
+  confirmAdmission: boolean,
+): Promise<OtelIngestWrite> {
+  if (!losses) {
+    return writeRows(d1, otelMetrics, METRICS_PROJECTION, key, rows, [], confirmAdmission)
+  }
   const extra = losses.markers.length ? [upsertLosses(key, losses.markers, losses.receivedAt)] : []
-  return insertRows(d1, otelMetrics, TRACKED_METRICS_PROJECTION, key, rows, extra)
+  const projection = TRACKED_METRICS_PROJECTION
+  return writeRows(d1, otelMetrics, projection, key, rows, extra, confirmAdmission)
 }
 
 /** Whether the `otel_metric_losses` set is applied to this database. */

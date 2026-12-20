@@ -177,25 +177,39 @@ function recordLoss(
   )
 }
 
-/** Append a metric's usable points to `rows` and return how many points it rejected. */
+/**
+ * The rows a request stores. `admitted` counts every point the batch cap let through, including
+ * those `keep` then excluded, so an exclusion never frees a slot for a later point.
+ */
+interface MetricBatch {
+  rows: NewOtelMetricRow[]
+  admitted: number
+  keep: ((row: NewOtelMetricRow) => boolean) | undefined
+  losses: MetricLossCollector
+}
+
+/** Append a metric's usable, kept points and return how many points it did not store. */
 function appendMetricRows(
   metric: OtlpMetric,
   resource: ResourceContext,
   options: ParseOtlpOptions,
   limits: ParseLimits,
-  rows: NewOtelMetricRow[],
-  losses: MetricLossCollector,
+  batch: MetricBatch,
 ): number {
   let rejected = hasKnownData(metric) ? 0 : 1
   for (const points of [sumAndGaugePoints(metric), distributionPoints(metric)]) {
     for (const point of points) {
       const usable = point.value !== null || point.pointCount !== null
-      if (usable && rows.length < limits.maxBatch) {
-        rows.push(toMetricRow(metric, point, resource, options, limits))
-      } else {
-        rejected += 1
-        recordLoss(metric, point, resource, options, limits, losses)
+      if (usable && batch.admitted < limits.maxBatch) {
+        batch.admitted += 1
+        const row = toMetricRow(metric, point, resource, options, limits)
+        if (!batch.keep || batch.keep(row)) {
+          batch.rows.push(row)
+          continue
+        }
       }
+      rejected += 1
+      recordLoss(metric, point, resource, options, limits, batch.losses)
     }
   }
   return rejected
@@ -209,20 +223,24 @@ export function parseOtlpMetricsRequest(
   return normalizeOtlpMetrics(otlpMetricsRequestSchema.parse(payload), options)
 }
 
-/** Normalize validated wire or JSON points, using the same caps and privacy rules. */
+/**
+ * Normalize validated wire or JSON points, using the same caps and privacy rules. `keep`, the
+ * ingest selection (ADR-0030 D8), sees each normalized row the cap admitted; a row it excludes is
+ * counted and marked as lost like a rejected point.
+ */
 export function normalizeOtlpMetrics(
   parsed: OtlpMetricsRequest,
   options: ParseOtlpOptions,
+  keep?: (row: NewOtelMetricRow) => boolean,
 ): ParsedOtlpMetrics {
   const limits = resolveLimits(options)
-  const metrics: NewOtelMetricRow[] = []
-  const losses = new MetricLossCollector()
+  const batch: MetricBatch = { rows: [], admitted: 0, keep, losses: new MetricLossCollector() }
   let rejectedCount = 0
   for (const rm of parsed.resourceMetrics ?? []) {
     const resource = resourceContext(rm.resource?.attributes, options, limits)
     for (const metric of metricsOf(rm.scopeMetrics)) {
-      rejectedCount += appendMetricRows(metric, resource, options, limits, metrics, losses)
+      rejectedCount += appendMetricRows(metric, resource, options, limits, batch)
     }
   }
-  return { metrics, rejectedCount, losses: losses.markers() }
+  return { metrics: batch.rows, rejectedCount, losses: batch.losses.markers() }
 }
