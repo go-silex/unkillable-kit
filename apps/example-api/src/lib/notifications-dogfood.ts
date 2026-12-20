@@ -2,6 +2,11 @@ import {
   defineNotificationRegistry,
   defineNotificationType,
   type EmailContent,
+  type InboxContent,
+  type NotificationDefinition,
+  parseNotificationParams,
+  type RegistryEntry,
+  type SourceRef,
 } from '@kit/notifications'
 import { MAX_TASK_TITLE_LEN } from '@kit/tasks'
 import * as z from 'zod'
@@ -61,3 +66,85 @@ export const notificationsDogfoodRegistry = defineNotificationRegistry({
   'tasks.assigned': assigned,
   'flows.approval_requested': approval,
 })
+
+/** Links are app-owned routes, derived only from the stored source, never request headers. */
+function taskSourcePath(source: SourceRef): string {
+  if (source.kind !== 'task' || !source.id) throw new Error('Invalid notification source')
+  return '/app/tasks'
+}
+
+function approvalSourcePath(source: SourceRef): string {
+  if (source.kind !== 'flow_approval') throw new Error('Invalid notification source')
+  const tuple: unknown = JSON.parse(source.id)
+  if (
+    !Array.isArray(tuple) ||
+    tuple.length !== 2 ||
+    typeof tuple[0] !== 'string' ||
+    !/^[A-Za-z0-9_-]+$/.test(tuple[0]) ||
+    typeof tuple[1] !== 'string' ||
+    !tuple[1]
+  )
+    throw new Error('Invalid notification source')
+  return `/app/flows/runs/${encodeURIComponent(tuple[0])}`
+}
+
+/** Stored-row render input: `params` is untrusted until the type's schema parses it. */
+export type DispatchInput = Readonly<{
+  orgId: string
+  source: SourceRef
+  params: unknown
+  locale: Locale
+  href: string
+}>
+
+/** Type-erased per-type behaviour; callers never branch on a notification type key. */
+export type NotificationDispatch = Readonly<{
+  definition: RegistryEntry
+  sourcePath(source: SourceRef): string
+  parseParams(params: unknown): void
+  inApp(input: DispatchInput): InboxContent
+  email(input: DispatchInput): EmailContent
+  slack(input: DispatchInput): string | null
+}>
+
+function dispatch<S extends z.ZodType>(
+  definition: NotificationDefinition<S, Message, Locale> & RegistryEntry,
+  sourcePath: (source: SourceRef) => string,
+): NotificationDispatch {
+  const typed = (input: DispatchInput) => ({
+    ...input,
+    params: parseNotificationParams(definition, input.params),
+  })
+  return Object.freeze({
+    definition,
+    sourcePath,
+    parseParams: (params: unknown) => {
+      parseNotificationParams(definition, params)
+    },
+    inApp: (input: DispatchInput) => definition.render.in_app(typed(input)),
+    email: (input: DispatchInput) => {
+      const render = definition.render.email
+      if (!render) throw new Error('Notification channel not rendered')
+      return render(typed(input))
+    },
+    slack: (input: DispatchInput) => definition.render.slack?.(typed(input)).text ?? null,
+  })
+}
+
+/** One entry per registry key: the mapped type rejects a missing or extra type at compile time. */
+const dispatchByType: {
+  readonly [K in keyof typeof notificationsDogfoodRegistry]: NotificationDispatch
+} = {
+  'tasks.assigned': dispatch(assigned, taskSourcePath),
+  'flows.approval_requested': dispatch(approval, approvalSourcePath),
+}
+const dispatchLookup: ReadonlyMap<string, NotificationDispatch> = new Map(
+  Object.entries(dispatchByType),
+)
+
+/** Fails closed: a stored type absent from the registry never renders or delivers. */
+export function notificationDispatch(type: string): NotificationDispatch {
+  const found = dispatchLookup.get(type)
+  if (!found) throw new Error('Unknown notification type')
+  return found
+}

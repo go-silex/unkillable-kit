@@ -1,7 +1,6 @@
 import { AppError } from '@kit/core'
 import {
   type DeliveryRef,
-  parseNotificationParams,
   resolveOrganizationDestination,
   resolveUserNotification,
 } from '@kit/notifications'
@@ -11,25 +10,19 @@ import { slackInstallations } from '@kit/slack/schema'
 import { eq } from 'drizzle-orm'
 import type { Env } from '../env'
 import type { KitDb } from '../lib/db-type'
-import { notificationsDogfoodRegistry as registry } from '../lib/notifications-dogfood'
+import { notificationDispatch } from '../lib/notifications-dogfood'
 import { slackFor, slackOrigin, writeSlackAudit } from '../lib/slack-app'
 import { flaggedDestinationIds } from '../lib/slack-destinations'
 import { notificationMessages } from '../messages'
 import { findBaUserById, findOrgMemberUser } from '../repos/users'
 import { createAppNotificationPersistencePorts } from '../services/notifications/app'
-import { notificationSourcePath } from '../services/notifications/inbox'
 import type { DeliveryAttemptResult } from './types'
 
 const skipped = (code: string): DeliveryAttemptResult => ({ status: 'skipped', code })
 
 function definitionFor(row: DeliveryRow) {
-  const definition =
-    row.type === 'tasks.assigned'
-      ? registry['tasks.assigned']
-      : row.type === 'flows.approval_requested'
-        ? registry['flows.approval_requested']
-        : null
-  if (!definition || (definition.moduleId ?? null) !== row.moduleId)
+  const { definition } = notificationDispatch(row.type)
+  if ((definition.moduleId ?? null) !== row.moduleId)
     throw new Error('Invalid notification definition')
   return definition
 }
@@ -44,30 +37,6 @@ function channelId(externalId: string, installationId: string): string | null {
   if (!Array.isArray(parsed) || parsed.length !== 3 || parsed[0] !== 'slack') return null
   if (parsed[1] !== installationId || typeof parsed[2] !== 'string') return null
   return /^[CGD][A-Z0-9]{2,63}$/.test(parsed[2]) ? parsed[2] : null
-}
-
-function slackText(
-  row: DeliveryRow,
-  orgId: string,
-  href: string,
-  locale: 'fr' | 'en',
-): string | null {
-  const input = { orgId, source: row.source, locale, href }
-  if (row.type === 'tasks.assigned') {
-    return (
-      registry['tasks.assigned'].render.slack?.({
-        ...input,
-        params: parseNotificationParams(registry['tasks.assigned'], row.params),
-      }).text ?? null
-    )
-  }
-  if (row.type !== 'flows.approval_requested') return null
-  return (
-    registry['flows.approval_requested'].render.slack?.({
-      ...input,
-      params: parseNotificationParams(registry['flows.approval_requested'], row.params),
-    }).text ?? null
-  )
 }
 
 async function activeInstallation(db: KitDb, orgId: string) {
@@ -153,8 +122,15 @@ async function post(
     throw error
   }
   const locale = notificationMessages.defaultLocale
-  const href = new URL(notificationSourcePath(row), origin).toString()
-  const text = slackText(row, ref.orgId, href, locale)
+  const dispatch = notificationDispatch(row.type)
+  const href = new URL(dispatch.sourcePath(row.source), origin).toString()
+  const text = dispatch.slack({
+    orgId: ref.orgId,
+    source: row.source,
+    params: row.params,
+    locale,
+    href,
+  })
   if (!text) return skipped('payload_invalid')
   const target = user
     ? {
