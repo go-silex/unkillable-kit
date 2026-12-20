@@ -416,12 +416,17 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
   - _Fail-closed:_ missing, revoked, edited, unreadable-history or mismatched-scope receipt fails
     the required check (no time-based expiry is assumed from current rules); Dependabot auto-merge
     refuses non-lockfile, cross-owner or release-age violations; removing `merge-on-green.yml`,
-    `dependabot-automerge.yml`, `dependabot-alert-slack.yml`, `pr-title.yml` and
-    `close-linked-issues.yml` leaves zero dangling `zero-edit-zones.json` or `workflow_run` entries.
+    `dependabot-automerge.yml`, `dependabot-alert-slack.yml`, `pr-title.yml`,
+    `close-linked-issues.yml`, the merge-gate / Dependabot-Slack scripts and their `package.json`
+    entry points leaves zero dangling `zero-edit-zones.json`, `package.json` or `workflow_run`
+    entries; migrating or replacing `docs/kit/ci-app-setup.md` passes `doc:check` with zero broken
+    internal links.
   - _Product workflows:_ `landing.mode: native` verified on Kit and Product clones with an upgrade
     runbook before removing `merge-on-green.yml`, `dependabot-automerge.yml`,
-    `dependabot-alert-slack.yml`, `pr-title.yml` and `close-linked-issues.yml` from
-    `zero-edit-zones.json`.
+    `dependabot-alert-slack.yml`, `pr-title.yml`, `close-linked-issues.yml` and the custom
+    merge-gate / Dependabot-Slack scripts from Product-inherited paths and `zero-edit-zones.json`;
+    `docs/kit/ci-app-setup.md` is migrated or replaced so Products retain valid replacement
+    guidance.
 - **Step 2 (Contributor fast path on pre-push):**
   - _Head protection:_ `ci` still enforces the full Root gate before merge (zero checks removed
     from `.github/workflows/ci.yml`).
@@ -451,17 +456,23 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
     drift; `test:ci-preflight` is decoupled from Kit-only `coverage-app-proof.yml` before that
     workflow leaves Products, and both `ci-preflight` and `ci-join-no-node` remain fail-closed.
   - _Product workflows:_ Product upgrade drops `ci.yml` Product Tooling shards,
-    `coverage-app-proof.yml`, and `e2e.yml` cleanly without breaking `zero-edit`, `test:ci-preflight`,
-    `product-validate`, or live Better Auth proof; Kit Tooling wall-clock verified under budget
-    before retiring shard weight tables.
+    `coverage-app-proof.yml`, `e2e.yml`, Row 4b Tooling orchestrators, and Row 8 E2E/quickstart
+    runners (`scripts/kit/e2e-ci.ts`, `scripts/kit/smoke-quickstart.ts`,
+    `scripts/kit/lib/{quickstart-contract,test-e2e-workflow}.ts`,
+    `scripts/kit/test-{e2e-ci,quickstart}.ts`) plus their `package.json` entry points cleanly
+    without breaking `zero-edit`, `test:ci-preflight`, `product-validate`, or live Better Auth
+    proof; Kit Tooling wall-clock verified under budget before retiring shard weight tables.
 - **Step 5 (Opt-in templates for `release-prepare` & active `deploy-*` / `staging-pin`, retire `deploy-main.yml` — D5):**
-  - _Head protection:_ opted-in repositories retain exact-SHA promotion (`deploy-gate`) and live
-    commit verification (`deploy-verify`).
+  - _Head protection:_ opted-in repositories retain exact-SHA promotion (`deploy-gate`), staging
+    pinning (`staging-pin`), live commit verification (`deploy-verify`), `release-prepare` and
+    `production-alerts`.
   - _Permissions:_ deploy/release write scopes stay isolated to opted-in workflows.
-  - _Fail-closed:_ omitted optional workflows and removal of `deploy-main.yml` leave zero dangling
-    entries in `zero-edit-zones.json`, `workflow_run` subscriptions or `deploy-gate:check`.
-  - _Product workflows:_ opted-in Products keep parity across upgrade; `create-product` generates
-    clean defaults without unused promotion workflows or retired stubs.
+  - _Fail-closed:_ omitted optional workflows, opt-in Row 6/7 script boundaries and removal of
+    `deploy-main.yml` leave zero dangling entries in `zero-edit-zones.json`, `workflow_run`
+    subscriptions, `package.json` or `deploy-gate:check`.
+  - _Product workflows:_ opted-in Products keep parity across upgrade (including accompanying
+    Row 6/7 scripts and self-tests); `create-product` generates clean defaults without unused
+    promotion workflows or retired stubs.
 
 ## Alternatives rejected
 
