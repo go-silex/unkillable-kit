@@ -52,7 +52,7 @@ It ends Better Auth sessions only on builds that
 For v0.25.0, [end sessions separately](../auth/README.md#end-sessions-during-maintenance).
 Before each update, confirm the
 [`credential_generation` Kit migration](../db/kit-schema/0029_credential_generation.sql)
-is applied. Do the operation per affected [Deployment](../../docs/kit/deploy-cloudflare.md#planes),
+is applied. Do the operation per affected [Deployment](../../docs/kit/deploy-cloudflare.md#2-isolation-non-negotiable),
 staging first, then production.
 
 On a Kit upgrade that changes how grants are bound, retire them for all Users only after the
