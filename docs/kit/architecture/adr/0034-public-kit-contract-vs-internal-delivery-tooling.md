@@ -1,8 +1,8 @@
 ---
 title: 'ADR-0034 — Public Kit contract vs internal delivery tooling'
-status: proposed
-normative: false
-date: 2026-12-19
+status: accepted
+normative: true
+date: 2026-12-20
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -14,16 +14,21 @@ related:
   - docs/kit/testing/ops-model.md
   - docs/kit/ci-app-setup.md
   - 'go-silex/unkillable-kit#710'
+  - 'go-silex/unkillable-kit#881'
+  - 'go-silex/unkillable-kit#882'
+  - 'go-silex/unkillable-kit#883'
+  - 'go-silex/unkillable-kit#884'
+  - 'go-silex/unkillable-kit#885'
 summary: 'Separate the public Kit quality contract from internal delivery tooling and define a contributor fast path'
 ---
 
 # ADR-0034 — Public Kit contract vs internal delivery tooling
 
-> **Status: proposed (non-normative).** This record inventories the Kit's current delivery
-> mechanisms, records the measured baseline, and proposes their classification, contributor fast
-> path and migration order under `go-silex/unkillable-kit#710`. **No code, workflow, hook or
-> ownership zone moves in this change.** Existing accepted ADRs (`ADR-0009`, `ADR-0024`,
-> `ADR-0025`, `ADR-0027`) remain binding until amended by the migration steps below.
+> **Status: accepted (normative).** Accepted on `2026-12-20` under `go-silex/unkillable-kit#710`,
+> with all five tracked migration follow-ups opened (`go-silex/unkillable-kit#881` through
+> `go-silex/unkillable-kit#885`). **No code, workflow, hook or ownership zone moves in this
+> change.** Existing accepted ADRs (`ADR-0009`, `ADR-0024`, `ADR-0025`, `ADR-0027`) remain
+> binding until each tracked migration step passes its four-axis proof.
 
 ## Context
 
@@ -202,13 +207,13 @@ Every Kit delivery mechanism is classified into one of four buckets:
 - _Guarantee:_ exercises the actual Product checkout's lockfile, installed dependencies, root
   tool configs and Better Auth runtime resolution — guarantees that synthetic Kit fixtures
   alone cannot prove.
-- _Current execution vs proposed ownership:_ under `ADR-0024` D5 and `.github/workflows/ci.yml`,
+- _Current execution vs target ownership:_ under `ADR-0024` D5 and `.github/workflows/ci.yml`,
   hosted Product PRs have three current Tooling outcomes: **0 tasks (0 shards, `ci.yml:113-115`)**
   when `scripts/kit/select-tooling.ts` skips the Tooling lane (e.g., ordinary Product app source
   edits or metadata-only App manifest edits); **21 tasks (`product-compat`, 2 shards)** when
   Tooling is selected on an eligible Product PR; and **58 tasks (`full`, 4 shards)** when Tooling
   is selected on a full-bar Product PR (e.g., touching `bun.lock`, manifests, exemptions or root
-  tool configs). Proposed ownership keeps required live Product-checkout probes in the Kit contract
+  tool configs). Target ownership keeps required live Product-checkout probes in the Kit contract
   (relocated out of Tooling shards). Note that `test:ci-preflight` currently reads
   `.github/workflows/coverage-app-proof.yml` unconditionally
   (`scripts/kit/ci-preflight.test.ts:44-53`), which Step 4 must decouple before removing that
@@ -227,7 +232,7 @@ Every Kit delivery mechanism is classified into one of four buckets:
 - _Guarantee:_ verifies Kit script invariants, CI workflow contracts, shard packing, Kit
   `apps/mcp-example` partition proof, and synthetic Product parity. Under current `ADR-0024` D5,
   hosted Product PRs run 0 tasks when `select-tooling.ts` skips the lane, 21 when selected in
-  `product-compat`, and all 58 when selected in `full`; proposed ownership moves these 37 tasks,
+  `product-compat`, and all 58 when selected in `full`; target ownership moves these 37 tasks,
   `coverage-app-proof.yml`, and Tooling shard orchestration to Kit CI only.
 - _Runnable self-tests:_ `test:tooling-selector`, `test:ci-join-no-node`, `test:bar-ssot`,
   `test:self-test-runner`, `test:root-gate-ci-context`, and the remaining 32 non-`product-compat`
@@ -276,7 +281,7 @@ Every Kit delivery mechanism is classified into one of four buckets:
    - _Guarantee:_ none — retired no-op kept only for old `workflow_run` links; not an active
      Product template and scheduled for removal once legacy links are cleared.
 
-## Proposed decisions
+## Decisions
 
 ### D1 — Separate merge protection from the Kit (Rulesets + standalone receipt check)
 
@@ -285,7 +290,7 @@ repositories lack Rulesets and native Auto-merge. Even with that machinery, a re
 bypass `merge-on-green` on GitHub Free private because it is process-enforced rather than
 server-enforced.
 
-The proposed target replaces that machinery with:
+The target architecture replaces that machinery with:
 
 1. **Server-enforced GitHub Rulesets** (GitHub Team on private orgs; free on public
    `go-silex/unkillable-kit`) blocking direct push, force-push and branch deletion on `main` and
@@ -384,13 +389,13 @@ No step may weaken an active guarantee before its replacement is proven on live 
 below requires explicit proof across **four axes** before anything moves: **(1) head protection**,
 **(2) permissions**, **(3) fail-closed behaviour**, and **(4) Product workflows**.
 
-| Order | Step                                                                                                                                        | Dependency                      |
-| :---: | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| **1** | Server Rulesets (`ci`, `TruffleHog`, `product-validate`) + native Auto-merge + standalone ~150 LOC exact-head receipt check                 | Org Rulesets enabled            |
-| **2** | Contributor fast path on local pre-push (`lefthook.yml`, `pre-push-validate.ts`)                                                            | **Step 1 live**                 |
-| **3** | Doc & hygiene split (D3)                                                                                                                    | Independent                     |
-| **4** | Relocate required Product-checkout probes, drop Kit-only Tooling/`e2e.yml` from Products, and consolidate Kit self-tests to `bun test` (D4) | Independent (best after Step 1) |
-| **5** | Move `release-prepare` & active `deploy-*` / `staging-pin` to opt-in templates and retire `deploy-main.yml` (D5)                            | Independent                     |
+| Order | Step                                                                                                                                        | Tracking issue                | Dependency                                      |
+| :---: | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------------------------------------- |
+| **1** | Server Rulesets (`ci`, `TruffleHog`, `product-validate`) + native Auto-merge + standalone ~150 LOC exact-head receipt check                 | `go-silex/unkillable-kit#881` | Org Rulesets enabled                            |
+| **2** | Contributor fast path on local pre-push (`lefthook.yml`, `pre-push-validate.ts`)                                                            | `go-silex/unkillable-kit#882` | **Step 1 live** (`go-silex/unkillable-kit#881`) |
+| **3** | Doc & hygiene split (D3)                                                                                                                    | `go-silex/unkillable-kit#883` | Independent                                     |
+| **4** | Relocate required Product-checkout probes, drop Kit-only Tooling/`e2e.yml` from Products, and consolidate Kit self-tests to `bun test` (D4) | `go-silex/unkillable-kit#884` | Independent (best after Step 1)                 |
+| **5** | Move `release-prepare` & active `deploy-*` / `staging-pin` to opt-in templates and retire `deploy-main.yml` (D5)                            | `go-silex/unkillable-kit#885` | Independent                                     |
 
 ### Required four-axis proofs per step
 
@@ -477,14 +482,16 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
 - **Move code inside `go-silex/unkillable-kit#710`:** mixes architectural boundary alignment with
   high-risk delivery rewrites and violates the issue's no-code-move boundary.
 
-## Path to acceptance
+## Acceptance record
 
-This ADR is intentionally authored as `status: proposed, normative: false` with **no follow-up
-issues created yet** and **no code moved**. Promoting it to `status: accepted, normative: true` (and
-closing `go-silex/unkillable-kit#710`) requires:
+Accepted on `2026-12-20` after operator approval of D1–D5 and creation of all five tracked
+migration follow-up issues carrying their four-axis proof requirements:
 
-1. Operator approval of the inventory, classification table, standalone receipt check boundary (D1),
-   contributor fast path (D2), surgical hygiene split (D3) and Product-checkout probe relocation
-   boundary (D4).
-2. Opening one tracked follow-up issue per migration step (Steps 1–5) carrying its four-axis proof
-   requirements and referencing `go-silex/unkillable-kit#710`.
+1. **Step 1 (D1):** `go-silex/unkillable-kit#881`
+2. **Step 2 (D2):** `go-silex/unkillable-kit#882` (blocked by `go-silex/unkillable-kit#881`)
+3. **Step 3 (D3):** `go-silex/unkillable-kit#883`
+4. **Step 4 (D4):** `go-silex/unkillable-kit#884`
+5. **Step 5 (D5):** `go-silex/unkillable-kit#885`
+
+No code, workflow, hook or ownership zone moves in `go-silex/unkillable-kit#710`; each step above
+amends existing Kit contracts only after proving all four required axes.
