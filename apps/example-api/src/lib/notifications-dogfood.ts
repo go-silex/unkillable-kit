@@ -89,7 +89,7 @@ function approvalSourcePath(source: SourceRef): string {
 }
 
 /** Stored-row render input: `params` is untrusted until the type's schema parses it. */
-export type DispatchInput = Readonly<{
+type DispatchInput = Readonly<{
   orgId: string
   source: SourceRef
   params: unknown
