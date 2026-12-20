@@ -10,8 +10,8 @@ import {
   validationErrorResponse,
 } from '../lib/openapi'
 import { authorization } from '../middleware/authorization'
+import { listPersonalRepresentationJournal } from '../services/impersonation'
 import { parseCreatedAtIdKeyset } from '../services/list-cursor'
-import { listPersonalRepresentationJournal } from '../services/representation-journal'
 import type { AppEnv } from '../types'
 
 const query = z

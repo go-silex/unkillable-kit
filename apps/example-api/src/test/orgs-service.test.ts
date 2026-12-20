@@ -2,8 +2,8 @@ import { baOrganization } from '@kit/auth/schema'
 import { createDb } from '@kit/db'
 import { describe, expect, it } from 'vitest'
 import { schema } from '../db/schema'
-import { createMemoryEnv } from '../test/memory-env'
-import { readAdmittedOrganizationDetail } from './orgs'
+import { readAdmittedOrganizationDetail } from '../services/orgs'
+import { createMemoryEnv } from './memory-env'
 
 async function db() {
   const env = createMemoryEnv({ ENVIRONMENT: 'test' })

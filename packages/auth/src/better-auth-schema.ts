@@ -6,9 +6,9 @@
  * This module is the Drizzle companion — products import `@kit/auth/schema`.
  */
 import { relations } from 'drizzle-orm'
-import { type BetterAuthTables, betterAuthTables } from './better-auth-tables'
+import { type BetterAuthTables, betterAuthTables } from './schema/better-auth-tables'
 
-export type { BetterAuthTables } from './better-auth-tables'
+export type { BetterAuthTables } from './schema/better-auth-tables'
 export {
   baAccount,
   baInvitation,
@@ -17,7 +17,7 @@ export {
   baSession,
   baUser,
   baVerification,
-} from './better-auth-tables'
+} from './schema/better-auth-tables'
 
 /** Build relation metadata against the exact tables passed to Drizzle and the adapter. */
 export function withBetterAuthRelations<T extends BetterAuthTables>(tables: T) {

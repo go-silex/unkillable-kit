@@ -7,10 +7,10 @@ import {
 } from '@kit/auth/schema'
 import { createDb } from '@kit/db'
 import { describe, expect, it } from 'vitest'
-import { schema } from '../db/schema'
-import { createMemoryEnv } from '../test/memory-env'
-import { parseCreatedAtIdKeyset } from './list-cursor'
-import { listPersonalRepresentationJournal } from './representation-journal'
+import { schema } from '../../db/schema'
+import { listPersonalRepresentationJournal } from '../../services/impersonation'
+import { parseCreatedAtIdKeyset } from '../../services/list-cursor'
+import { createMemoryEnv } from '../memory-env'
 
 async function db() {
   const env = createMemoryEnv({ ENVIRONMENT: 'test' })
