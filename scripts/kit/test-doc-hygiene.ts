@@ -19,17 +19,10 @@ const kitRoot = resolve(import.meta.dir, '../..')
 const scanner = join(kitRoot, 'scripts/kit/check-doc-hygiene.ts')
 const gate = createGateLaunch(kitRoot, scanner)
 const suite = createSuite('doc hygiene self-test')
-const baseline = 'config/kit/doc-hygiene-baseline.json'
 const index = 'docs/kit/README.md'
 const ok = 'check-doc-hygiene: OK'
-const violation = 'new documentation budget violation'
-const stale = 'stale documentation budget baseline'
-const worsened = 'documentation budget worsened'
 const brokenLink = 'README.md:5: broken internal link: missing.md'
-const init = '--init-baseline'
-const regenerate = '--regenerate-baseline'
 const gitEnv = hermeticGitEnv()
-const line = (bytes: number) => `${'0'.repeat(bytes)}\n`
 
 function assertCase(name: string, expected: number, tree: string, marker: string, flag?: string) {
   suite.test(name, () => {
@@ -42,18 +35,9 @@ function assertCase(name: string, expected: number, tree: string, marker: string
   })
 }
 
-function baselineUnchanged(name: string, file: string, expected: Buffer) {
-  try {
-    assert.deepEqual(readFileSync(file), expected)
-  } catch (error) {
-    suite.report(name, false, error)
-  }
-}
-
 function writeBase(tree: string) {
   for (const dir of ['.dev', 'docs/kit', 'config/kit'])
     mkdirSync(join(tree, dir), { recursive: true })
-  writeFileSync(join(tree, baseline), '{}\n')
   writeFileSync(
     join(tree, 'config/kit/zero-edit-zones.json'),
     '{"version":1,"protected_prefixes":["apps/example-api/","apps/starter-web/"],"omittable_apps":["starter-web"]}\n',
@@ -179,14 +163,14 @@ function checkOmittedLinks(tree: string): void {
 
 try {
   writeBase(base)
-  const malformed = fixture('malformed-baseline')
-  writeFileSync(
-    join(malformed, baseline),
-    '{"README.md":{"overLimitLines":-1,"maxLineBytes":1,"fileBytes":1}}\n',
-  )
-  assertCase('invalid baseline fails closed', 1, malformed, 'cannot read baseline')
-
   assertCase('valid documentation tree', 0, base, ok)
+  assertCase(
+    'unknown argument is rejected',
+    1,
+    base,
+    'Usage: check-doc-hygiene.ts',
+    '--init-baseline',
+  )
 
   const broken = fixture('broken-link')
   appendFileSync(join(broken, 'README.md'), '\n[Broken](missing.md)\n')
@@ -206,124 +190,40 @@ try {
     'document is not referenced by docs/kit/README.md',
   )
 
-  // Limits count UTF-8 bytes, including fenced and reference lines; the newline
-  // is part of file size but not line length. No line exemptions.
-  const budget = fixture('budget')
-  const budgetReadme = join(budget, 'README.md')
-  const budgetBaseline = join(budget, baseline)
-  writeFileSync(budgetReadme, line(400))
-  assertCase('400-byte line accepted', 0, budget, ok)
-  writeFileSync(budgetReadme, line(401))
-  assertCase('new long line in clean file', 1, budget, violation)
-  writeFileSync(budgetReadme, '0'.repeat(401))
-  assertCase('unterminated long line counts', 1, budget, violation)
-  writeFileSync(budgetReadme, `\`\`\`text\n${line(401)}\`\`\`\n`)
-  assertCase('fenced long line counts', 1, budget, violation)
-  writeFileSync(budgetReadme, `[ref]: https://example.test/${line(400)}`)
-  assertCase('link reference long line counts', 1, budget, violation)
-  writeFileSync(budgetReadme, `${'x'.repeat(200)}${'é'.repeat(100)}\n`)
-  assertCase('400-byte multibyte line accepted', 0, budget, ok)
-  writeFileSync(budgetReadme, `${'é'.repeat(201)}\n`)
-  assertCase('multibyte line exceeds budget', 1, budget, violation)
-
-  unlinkSync(budgetBaseline)
-  assertCase(
-    'regeneration requires an existing baseline',
-    1,
-    budget,
-    'cannot read baseline',
-    regenerate,
+  // The ADR index is the sole ADR list: an ADR it links needs no Kit index entry.
+  const adrs = fixture('adr-index')
+  mkdirSync(join(adrs, 'docs/kit/architecture/adr'), { recursive: true })
+  writeFileSync(join(adrs, 'docs/kit/architecture/adr/0001-probe.md'), '# Probe\n')
+  writeFileSync(
+    join(adrs, 'docs/kit/architecture/index.md'),
+    '# Decisions\n\n[Probe](adr/0001-probe.md)\n',
   )
-  assertCase('initial baseline construction', 0, budget, ok, init)
+  appendFileSync(join(adrs, index), '- [Decisions](architecture/index.md)\n')
+  assertCase('ADR indexed only by the ADR index', 0, adrs, ok)
+  unlinkSync(join(adrs, 'docs/kit/architecture/index.md'))
+  appendFileSync(join(adrs, index), '- [Probe](architecture/adr/0001-probe.md)\n')
   assertCase(
-    'initial baseline cannot overwrite',
+    'dangling ADR index link fails',
     1,
-    budget,
-    'initial baseline already exists',
-    init,
+    adrs,
+    'broken internal link: architecture/index.md',
   )
-  const originalBaseline = readFileSync(budgetBaseline)
-  appendFileSync(budgetReadme, line(401))
-  assertCase('new long line in baselined file', 1, budget, 'overLimitLines')
-  assertCase('regeneration refuses increase', 1, budget, worsened, regenerate)
-  baselineUnchanged('refused regeneration changed baseline', budgetBaseline, originalBaseline)
 
-  const growth = fixture('growth')
-  const growthReadme = join(growth, 'README.md')
-  writeFileSync(growthReadme, line(401).repeat(2))
-  unlinkSync(join(growth, baseline))
-  assertCase('construct growth baseline', 0, growth, ok, init)
-  appendFileSync(growthReadme, 'small\n')
-  assertCase('baselined file grows', 1, growth, 'fileBytes')
-  writeFileSync(growthReadme, line(402))
-  assertCase('mixed improvement and worsening refused', 1, growth, worsened, regenerate)
-  writeFileSync(growthReadme, line(400) + line(401))
-  assertCase('lower metrics make baseline stale', 1, growth, stale)
-  assertCase('regeneration lowers metrics', 0, growth, ok, regenerate)
-  writeFileSync(growthReadme, line(400))
-  assertCase('improvement makes baseline stale', 1, growth, stale)
-  assertCase('regeneration drops improvement', 0, growth, ok, regenerate)
-  assertCase('regenerated baseline is current', 0, growth, ok)
+  // Contributor entrypoints and the issue-tracker contract are link-checked too.
+  const agents = fixture('agents-docs')
+  mkdirSync(join(agents, 'docs/agents'), { recursive: true })
+  writeFileSync(join(agents, 'docs/agents/issue-tracker.md'), '[Gone](../kit/gone.md)\n')
+  assertCase('broken link in docs/agents', 1, agents, 'broken internal link: ../kit/gone.md')
+  const contributing = fixture('contributing')
+  writeFileSync(join(contributing, 'CONTRIBUTING.md'), '[Gone](docs/kit/gone.md)\n')
+  assertCase('broken link in CONTRIBUTING.md', 1, contributing, 'CONTRIBUTING.md:1')
 
-  // An improvement must not launder a new violating file into the baseline.
-  const newFile = fixture('new-during-regen')
-  const newFileBaseline = join(newFile, baseline)
-  writeFileSync(join(newFile, 'README.md'), line(401))
-  unlinkSync(newFileBaseline)
-  assertCase('construct new-file baseline', 0, newFile, ok, init)
-  const originalNewFileBaseline = readFileSync(newFileBaseline)
-  writeFileSync(join(newFile, 'README.md'), line(400))
-  writeFileSync(join(newFile, 'docs/kit/new.md'), line(500))
-  appendFileSync(join(newFile, index), '- [New](new.md)\n')
-  assertCase(
-    'regeneration rejects new violation with improvement',
-    1,
-    newFile,
-    violation,
-    regenerate,
-  )
-  baselineUnchanged('new violation changed baseline', newFileBaseline, originalNewFileBaseline)
-
-  // Removing an entire baselined file is stale until its entry is dropped.
-  const deleted = fixture('deleted')
-  const removed = join(deleted, 'docs/kit/removed.md')
-  writeFileSync(removed, line(401))
-  appendFileSync(join(deleted, index), '- [Removed](removed.md)\n')
-  unlinkSync(join(deleted, baseline))
-  assertCase('construct deleted-file baseline', 0, deleted, ok, init)
-  unlinkSync(removed)
-  cpSync(join(base, index), join(deleted, index))
-  assertCase('deleted baselined file is stale', 1, deleted, `${stale}: violation removed`)
-  assertCase('regeneration drops deleted file', 0, deleted, ok, regenerate)
-  assertCase('deleted file baseline is current', 0, deleted, ok)
-
-  // Wrapping a long list item can add indentation bytes while making it compliant.
-  const wrap = fixture('wrap')
-  const wrapReadme = join(wrap, 'README.md')
-  writeFileSync(wrapReadme, `- ${line(399)}`)
-  unlinkSync(join(wrap, baseline))
-  assertCase('construct wrapped-list baseline', 0, wrap, ok, init)
-  writeFileSync(wrapReadme, `- ${line(200)}  ${line(199)}`)
-  assertCase('compliant wrapped list is stale', 1, wrap, `${stale}: violation removed`)
-  assertCase('regeneration drops compliant wrapped list', 0, wrap, ok, regenerate)
-  assertCase('wrapped list baseline is current', 0, wrap, ok)
-
+  // Prose size is not gated: long lines and large files pass.
   const size = fixture('size')
   const large = join(size, 'docs/kit/large.md')
-  writeFileSync(large, line(399).repeat(150))
+  writeFileSync(large, `${'0'.repeat(500)}\n`.repeat(150))
   appendFileSync(join(size, index), '- [Large](large.md)\n')
-  assertCase('60000-byte file accepted', 0, size, ok)
-  appendFileSync(large, '\n')
-  assertCase('new file over 60000 bytes', 1, size, violation)
-
-  // A fully compliant file drops out even if another metric grew.
-  const drop = fixture('drop')
-  const dropReadme = join(drop, 'README.md')
-  writeFileSync(dropReadme, 'x\n'.repeat(30001))
-  unlinkSync(join(drop, baseline))
-  assertCase('construct oversized baseline', 0, drop, ok, init)
-  writeFileSync(dropReadme, 'xx\n')
-  assertCase('drop compliant file with a larger maximum', 0, drop, ok, regenerate)
+  assertCase('long lines and large files accepted', 0, size, ok)
 
   // A cwd .env or bunfig preload re-points the root unless the package.json flags close it.
   gate.assertLaunch(suite, tmp, 'DOC_HYGIENE_ROOT', broken, brokenLink)

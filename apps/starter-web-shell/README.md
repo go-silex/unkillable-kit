@@ -17,7 +17,7 @@ Run `@kit/starter-api` on port 8787, with its database and authentication config
 `src/identity/` is the one place that names and brands the App:
 
 - `identity.ts`: display name, optional logo and favicon paths under `public/`, typed Visual Identity overrides, and App-owned browser storage keys. The build uses this data in the initial document and generates `/theme-boot.js` so the stored theme applies before React mounts. Without a logo the App still shows its name.
-- `tokens.css`: local overrides following the [theme recipe](../../docs/kit/ui-kit.md#product-theme-recipe), light values on `:root` and dark values on `.dark`. `src/index.css` loads `@kit/ui/base.css` (system fonts), the typed projection, then this file. Import local fonts before the projection and set `--font-sans` here to override its typography.
+- `tokens.css`: local overrides following the [theme recipe](../../packages/ui/README.md), light values on `:root` and dark values on `.dark`. `src/index.css` loads `@kit/ui/base.css` (system fonts), the typed projection, then this file. Import local fonts before the projection and set `--font-sans` here to override its typography.
 
 Interface text lives in `src/messages/`. Catalog keys are the locales; keep a single catalog to hide the language switcher.
 

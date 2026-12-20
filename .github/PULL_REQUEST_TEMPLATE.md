@@ -32,7 +32,7 @@ This description, its commits, and any screenshot are public once the repository
 
 ## Security checklist (required)
 
-See [`docs/kit/processes/dev-process.md`](../docs/kit/processes/dev-process.md) § _Sécurité & bon usage de l’IA_.
+See [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`AGENTS.md`](../AGENTS.md) (hard agent rules).
 
 ### Secrets & config
 
@@ -79,7 +79,7 @@ See [`docs/kit/testing.md`](../docs/kit/testing.md) (local-first gates, CP-\* pa
 
 ## Critical paths touched (if any)
 
-<!-- From docs/kit/testing/critical-path.md — tick what this PR affects; name the test file(s) in Test plan -->
+<!-- Tick what this PR affects; name the test file(s) in Test plan -->
 
 - [ ] CP-AUTH-\* (session / keys / dual)
 - [ ] CP-IDOR / CP-UNAUTH (new or changed protected resource)

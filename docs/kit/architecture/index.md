@@ -9,15 +9,11 @@ This index identifies the architectural authority of every decision record. ADR 
 
 ## Authority model
 
-| Family                                             | Authority                                                                             |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [`AGENTS.md`](../../../AGENTS.md)                  | Auto-loaded constitution: mission, precedence, invariants and hard agent rules        |
-| Accepted normative ADR                             | Binding current decision within its stated scope                                      |
-| [`platform-direction.md`](./platform-direction.md) | Detailed direction under the constitution; not an implementation backlog              |
-| Proposed or non-normative ADR                      | Advisory only; it cannot override the constitution or an accepted normative ADR       |
-| Design notes                                       | Non-normative until adopted by an accepted ADR amendment when the code is implemented |
-
-Extracted implementation specification: [ADR-0021](./design-notes/0021-slack.md).
+| Family                            | Authority                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------- |
+| [`AGENTS.md`](../../../AGENTS.md) | Auto-loaded constitution: mission, precedence, invariants and hard agent rules  |
+| Accepted normative ADR            | Binding current decision within its stated scope                                |
+| Proposed or non-normative ADR     | Advisory only; it cannot override the constitution or an accepted normative ADR |
 
 ## Decision records
 
@@ -33,7 +29,6 @@ The table is generated from each ADR's `summary` and status; regenerate it with 
 | [ADR-0003](./adr/0003-multi-tenant-rbac-modules.md)                        | Organization tenancy, platform RBAC and dual-level modules                                                 |
 | [ADR-0004](./adr/0004-email-transport-cf-default.md)                       | Cloudflare Email transport by environment                                                                  |
 | [ADR-0005](./adr/0005-flows-platform-agentic-workflows.md)                 | Governed plans and durable runs                                                                            |
-| [ADR-0007](./adr/0007-tasks-comments-kernel.md)                            | Tasks and comments as kit capabilities                                                                     |
 | [ADR-0008](./adr/0008-kit-schema-identity-product-compose.md)              | Kit schema identity by module id + hash                                                                    |
 | [ADR-0009](./adr/0009-kit-namespace-polarity-inheritance-marker.md)        | Kit/product ownership zones and inheritance marker                                                         |
 | [ADR-0010](./adr/0010-list-page-cursor-envelope.md)                        | Shared list-page cursor envelope                                                                           |
@@ -45,9 +40,6 @@ The table is generated from each ADR's `summary` and status; regenerate it with 
 | [ADR-0020](./adr/0020-notification-delivery-ownership.md)                  | Stable-ID Workflow ownership for notification Delivery; Queue demo boundary                                |
 | [ADR-0021](./adr/0021-slack-installations-and-notification-channel.md)     | Slack installations, User links and notification Channel                                                   |
 | [ADR-0022](./adr/0022-minimal-starter-apps.md)                             | Minimal starter Apps and shared request policy                                                             |
-| [ADR-0023](./adr/0023-ci-coverage-partitions.md)                           | CI coverage partitions for heavy Apps; full floors apply at merge (proposed)                               |
-| [ADR-0024](./adr/0024-root-single-quality-gate.md)                         | Root is the single quality gate; Product CI builds deployment artifacts                                    |
-| [ADR-0025](./adr/0025-request-authorization-snapshot.md)                   | Kit-verified session cookie and API keys; Root proves the Better Auth version                              |
 | [ADR-0026](./adr/0026-request-authorization-kit-core.md)                   | Closed Kit authorization core loaded at the route guard; Product policy after admission                    |
 | [ADR-0027](./adr/0027-product-omits-kit-apps.md)                           | Products omit unused Kit Apps by declaration; Kit SQL leaves example-api                                   |
 | [ADR-0028](./adr/0028-production-alerts-heartbeat.md)                      | Dedicated production alerts Worker with bounded external heartbeat monitoring                              |

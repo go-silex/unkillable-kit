@@ -7,7 +7,7 @@ description: 'How the HTTP contract shared by web, MCP and skills is declared, p
 
 `docs/kit/openapi/example-api.json` is the published contract. It is a **projection of the running app**, never a hand-maintained document.
 
-The document excludes Better Auth's `/api/auth/*` surface. Better Auth owns that handler (`authRoutes.all` in [`routes/auth.ts`](../../apps/example-api/src/routes/auth.ts)); how a session is obtained is in [`stack.md`](./standards/stack.md), not here.
+The document excludes Better Auth's `/api/auth/*` surface. Better Auth owns that handler (`authRoutes.all` in [`routes/auth.ts`](../../apps/example-api/src/routes/auth.ts)); how a session is obtained is in [ADR-0002](./architecture/adr/0002-session-hmac-interim-vs-better-auth.md), not here.
 
 ## Why the schemas are the validators
 

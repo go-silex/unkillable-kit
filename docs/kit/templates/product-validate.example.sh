@@ -9,7 +9,7 @@
 # Replace <product> with the Product's App prefix. For an API-only Product,
 # remove the Vite command. Root already owns typecheck, tests and other shared checks.
 #
-# See: docs/kit/product-consumer-contract.md · docs/kit/playbooks/start-product.md#day-0-checklist (item 9)
+# See: docs/kit/product-consumer-contract.md#day-0-checklist
 set -euo pipefail
 
 # Resolve monorepo root from this script location.

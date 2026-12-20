@@ -45,7 +45,7 @@ jobs:
           APP_ID: ${{ vars.CI_APP_ID }}
         run: |
           if [ -z "$APP_ID" ]; then
-            echo "::error title=kit-ci App not configured::staging cannot move without repo-level CI_APP_ID / CI_APP_PRIVATE_KEY (docs/kit/ci-app-setup.md)."
+            echo "::error title=kit-ci App not configured::staging cannot move without repo-level CI_APP_ID / CI_APP_PRIVATE_KEY (docs/kit/testing.md#reviewed-head-authorization)."
             exit 1
           fi
 

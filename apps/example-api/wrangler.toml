@@ -47,14 +47,14 @@ max_batch_timeout = 5
 [triggers]
 crons = ["0 * * * *", "*/5 * * * *"]
 
-# Workers Logs (docs/kit/observability.md). An [env.<name>.observability] block replaces this one whole,
+# Workers Logs (packages/otel/README.md). An [env.<name>.observability] block replaces this one whole,
 # without merging nested fields; an env that omits it inherits it. Repeated in [env.production].
 [observability]
 enabled = true
 head_sampling_rate = 1
 
 # The serving version's id / tag / timestamp; /health reports the tag as `versionTag`, which Deploy
-# verify compares with the promoted commit (docs/kit/deploy-verify.md). A binding, so
+# verify compares with the promoted commit (docs/kit/deploy-cloudflare.md). A binding, so
 # non-inheritable: repeated in [env.production].
 [version_metadata]
 binding = "CF_VERSION_METADATA"

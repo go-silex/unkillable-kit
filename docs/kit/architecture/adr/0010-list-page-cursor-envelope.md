@@ -6,7 +6,7 @@ date: 2026-08-21
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
-  - docs/kit/ui-kit.md
+  - packages/ui/README.md
 summary: 'Shared list-page cursor envelope'
 ---
 

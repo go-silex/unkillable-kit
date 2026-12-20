@@ -48,7 +48,6 @@
     ".nvmrc",
     "pnpm-workspace.yaml",
     "docs/agents/issue-tracker.md",
-    ".claude/settings.json",
     ".github/PULL_REQUEST_TEMPLATE.md",
     ".github/ISSUE_TEMPLATE/config.yml",
     ".github/ISSUE_TEMPLATE/bug.yml",

@@ -1,168 +1,52 @@
 # `@kit/otel`
 
-Multi-tenant OpenTelemetry ingestion (OTLP/HTTP JSON and binary protobuf), write-only organization ingest keys, D1 schema, and org-scoped telemetry query repositories ([ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md)).
+Multi-tenant OTLP/HTTP ingestion (JSON and binary protobuf), write-only `otlp_` keys, and organization-scoped query repositories ([ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md)). gRPC is not accepted.
 
 ## Subpaths
 
-- `@kit/otel`: types, `otlp_` ingest key helpers, OTLP/HTTP JSON parsers, and attribute sanitizers.
-- `@kit/otel/schema`: `otelDrizzleSchema` matching opt-in catalog set `otel` (`0035_otel.sql`), `otelTracesDrizzleSchema` matching set `otel_traces` (`0041_otel_traces.sql`), and `otelMetricLossesDrizzleSchema` matching set `otel_metric_losses` (`0043_otel_metric_losses.sql`).
-- `@kit/otel/repos`: organization-scoped D1 repositories for key lifecycle, org settings, atomic ingestion, cursor-paginated listing, trace lookup, summary aggregations, and bounded retention purge.
-- `@kit/otel/hono`: `createOtelIngestApp` mountable Hono app (`POST /v1/logs`, `POST /v1/metrics`, and `POST /v1/traces` on opt-in).
+- `@kit/otel`: types, ingest-key helpers, parsers, attribute sanitizers.
+- `@kit/otel/schema`: sets `otel`, `otel_traces` and `otel_metric_losses`.
+- `@kit/otel/repos`: keys, settings, atomic ingest, listing, traces, purge.
+- `@kit/otel/hono`: `createOtelIngestApp` (`POST /v1/logs`, `/v1/metrics`, and `/v1/traces` when opted in).
 
 ## Adoption
 
-1. Sync the opt-in SQL schema set into your Product API:
-
-```bash
-bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
-  scripts/kit/kit-schema-sync.ts --app apps/<product>-api --modules core,audit,otel
-```
-
-2. Compose `otelDrizzleSchema` into your app Drizzle schema.
-3. Mount `createOtelIngestApp` on your Worker (e.g. `app.route('/', createOtelIngestApp({ getDb: (c) => c.env.DB }))`).
-4. Issue an `otlp_` ingest key via `createOtelIngestKey` and configure exporters with:
-   - `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` or `http/protobuf`
-   - `OTEL_EXPORTER_OTLP_ENDPOINT=https://<host>`
-   - `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer otlp_<secret>`
-
-   The endpoints accept `application/json` and `application/x-protobuf` with identity or gzip
-   encoding. Responses use the request format. gRPC is not accepted.
-5. Schedule retention: call `purgeExpiredTelemetry(db, { nowMs })` from a Cron trigger and repeat while the result has `hasMore: true`.
-6. Optional traces: see [Traces (opt-in)](#traces-opt-in).
-7. Optional loss markers: see [Metric loss markers (opt-in)](#metric-loss-markers-opt-in).
-8. Optional record selection: see [Record selection (opt-in)](#record-selection-opt-in).
+Sync `core,audit,otel` with `scripts/kit/kit-schema-sync.ts`, compose `otelDrizzleSchema`, and mount `createOtelIngestApp({ getDb })`. Exporters use `http/json` or `http/protobuf`, the host as endpoint, and `Authorization=Bearer otlp_<secret>`. Identity or gzip; the response matches the request format. Schedule `purgeExpiredTelemetry` and repeat while `hasMore`.
 
 ## Traces (opt-in)
 
-Traces stay off until a Product opts in; existing log and metric consumers need no change.
+Sync `otel_traces` and mount `{ traces: true }`, or `/v1/traces` is 404 and nothing reads `otel_spans`. Before that migration, a trace export answers 500 and writes nothing. Stored fields are ids, times, kind, status, service, release and environment when each is a technical token. Names, URLs, attributes, events and links are dropped. Send times as decimal strings. A quoted exponent is rejected with its span; a bare JSON number keeps only double precision. `getOtelTrace` returns at most 1,000 spans. Purge with `purgeExpiredTraces`.
 
-1. Sync `--modules core,audit,otel,otel_traces`, apply the synced migration, and compose
-   `otelTracesDrizzleSchema`. Before the migration is applied, an export that stores spans
-   answers 500 and writes nothing.
-2. Mount with `createOtelIngestApp({ getDb, traces: true })`. Without `traces`, `/v1/traces`
-   answers 404 and nothing reads `otel_spans`.
-3. Read with `getOtelTrace(db, { orgId, traceId })` (at most 1,000 spans, ordered by start, with
-   `truncated`) or `listOtelSpans` (cursor pages, filters on service, environment, status and
-   root spans).
-4. Schedule `purgeExpiredTraces(db, { nowMs })` next to `purgeExpiredTelemetry` and repeat while
-   `hasMore` is true. It uses the same per-Organization retention.
-
-Each span keeps its ids, microsecond start and end, kind, status code, service, release
-(`service.version`) and environment when each is a plain technical token (letters, digits, `.`,
-`_`, `+`, `-`, plus the SDK default `unknown_service:<executable>` for the service; anything else
-is stored as unknown), operation family, HTTP method and HTTP status code. Span names, status
-messages, URLs, query text, other attributes, events and links are never stored. Spans with
-missing, malformed or zero ids, a self parent, missing times, a start after the end or an unknown
-kind or status are rejected through `partialSuccess.rejectedSpans`. A retried span is stored once.
-
-Send span times as decimal strings, as OTLP exporters do. A quoted time written with an exponent
-is rejected with its span; a bare JSON number, exponent included, keeps only double precision, so
-its fraction is truncated and two times within its rounding step compare as equal.
+A log record's well-formed non-zero OTLP trace and span ids are stored as `trace_id` and `span_id`. `listOtelEvents(db, { orgId, traceId })` finds them, including `kit.exception` records. A trace id is a lookup aid inside one Organization, never an authorization.
 
 ## Metric loss markers (opt-in)
 
-Metric points rejected by the batch cap or without a usable value leave no row. With the
-`otel_metric_losses` set applied, the ingest also records where they were lost, so a reader can
-tell a period it holds every point of from one that lost points
-([ADR-0030 D7](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md#d7--opt-in-metric-loss-markers)).
-
-1. Sync `--modules core,audit,otel,otel_metric_losses`, apply the synced migration, and compose
-   `otelMetricLossesDrizzleSchema` if you query it with Drizzle. No code change: the ingest
-   detects the table and then writes markers in the same transaction as the accepted points.
-   Without the set, storage and responses are unchanged.
-2. Schedule `purgeExpiredMetricLosses(db, { nowMs })` next to `purgeExpiredTelemetry` and repeat
-   while `hasMore` is true. It uses the same per-Organization retention.
-
-A marker holds the Organization, service, `deployment.environment.name`, metric name, the
-5-minute bucket of its first lost time, the first and last lost times and a count; never a
-value. A request writes at most 32 markers: past 32 scopes, the first 31 keep theirs and the
-others fold into one marker with empty service, environment and metric that covers every scope
-of the Organization, and close times merge. The environment is the one the point's stored
-`attributes_json` would have kept; a lost point without a service or an environment is not
-recorded. The set also adds
-`otel_metrics.loss_tracked`: this receiver stores its points with `1`, in the same transaction
-as their request's markers; existing rows and writers that do not record losses (an earlier
-version, a rollback, `insertOtelMetrics` without `losses`) keep `0`. Until it sees the set, the
-receiver checks for it at most once per 5 minutes, and on every request that rejects points.
-Read the markers of a scope and of every scope of its Organization with
-`first_at <= to AND last_at > from`, and the Organization's latest untracked receipt with
-`max(received_at) … WHERE org_id = ? AND loss_tracked = 0`, in the same D1 batch as the points;
-treat every time up to your exporter clock tolerance and one bucket after it, and every window
-holding an untracked point of the scope, as possibly lost.
+With `otel_metric_losses` applied, points lost to the batch cap or a missing value leave a marker in the same transaction: at most 32, then one empty-scope marker for the rest. Schedule `purgeExpiredMetricLosses`. Writers that do not record losses keep `loss_tracked = 0`. Treat untracked receipts, and one bucket past exporter clock skew, as possibly lost.
 
 ## Record selection (opt-in)
 
-Without `select`, every accepted log record and metric point is stored. With it, your rule
-decides per row
-([ADR-0030 D8](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md#d8--opt-in-record-selection-for-logs-and-metric-points)):
-
-```ts
-createOtelIngestApp({
-  getDb,
-  select: {
-    // Same severity, different signal: keep failures only for one Organization.
-    logs: (record) => record.orgId !== quietOrgId || record.errorType !== null,
-    metrics: (point) => point.metricName !== 'synthetic.noise',
-  },
-})
-```
-
-- Each predicate is synchronous and receives one frozen row as it would be stored: privacy-filtered,
-  with `orgId` from the authenticated key. It never sees the raw payload, the request or the key,
-  and cannot rewrite the row. Return `true` to keep it, `false` to exclude it.
-- The batch cap applies first and an excluded record keeps its slot. Kept rows are written in
-  order, in the same atomic batch and admission recheck as before; a request whose records were
-  all excluded reads admission in its write transaction and answers 401 when it was lost. Spans
-  are never selected.
-- Exporter-visible consequence: excluded records count in `partialSuccess.rejectedLogRecords` or
-  `rejectedDataPoints`, once each, next to other rejections, and the message names the excluded
-  count. Exporters may log a warning for each such response; do not export those warnings back to
-  the same receiver.
-- With the `otel_metric_losses` set, excluded points are marked as lost like rejected ones, so
-  windows that miss them are not read as complete. Excluded log records leave no trace.
-- Failure: a predicate that throws or returns a non-boolean answers HTTP 500
-  (`Failed to select OTLP <signal>`) and stores nothing; exporters do not retry it.
-- Opt out: remove `select` (or the signal's predicate). Nothing else changes; no schema or data
-  depends on it.
-
-## Trace links on log records
-
-A log record's OTLP `traceId` and `spanId` (hex in JSON, bytes in protobuf) are stored as the
-`trace_id` and `span_id` attributes when they are well formed and non-zero; other values are
-dropped. `listOtelEvents(db, { orgId, traceId })` returns the Organization's records linked to
-that trace, for example `kit.exception` records next to `getOtelTrace`. No schema change: the
-lookup reads `attributes_json`.
+`select.logs` and `select.metrics` see one frozen stored row, not the raw payload or the key. `false` excludes the row but it still takes a batch slot and counts in `partialSuccess`. A throw or a non-boolean is HTTP 500 and stores nothing; do not retry that response. Spans are never selected.
 
 ## Attribute truncation
 
-`attributes_json` is capped by `maxAttributesBytes` (default 16 KiB; resource attributes, repeated
-on every row, to 2 KiB of it). When a log record's attributes do not fit, the receiver keeps, in
-order and each only if it fits with those already kept:
+`attributes_json` defaults to 16 KiB, of which resource attributes may use 2 KiB. On overflow the receiver keeps, in order: `deployment.environment.name`, `kit.fingerprint`, `kit.runtime`, then `trace_id` and `span_id`, then `"_truncated": true`, then the smallest remaining attributes. The trace link never displaces a query attribute, so a traced `kit.exception` stays visible to scheduled application alerts.
 
-1. the attributes Kit queries select and count log records by: `deployment.environment.name`,
-   `kit.fingerprint` and `kit.runtime` (scheduled application alerts read them), from the record
-   or, when the record lacks one, its resource. On the resource they are outside its 2 KiB share,
-   so only the row cap decides;
-2. the trace link, `trace_id` then `span_id`;
-3. `"_truncated": true`, then the smallest other attributes that still fit.
+## Limits and privacy
 
-The trace link never takes the room of a query attribute, so a traced `kit.exception` stays
-selected by the alert query. A query attribute larger than the cap on its own is dropped. Metric
-data points keep the smallest attributes first.
+An oversized body is 413. Malformed input is 400. Neither writes rows. Organizations start with `captureContent: false`: prompts, tool inputs and outputs, and shell commands are dropped. Credential attributes are always dropped. See ADR-0030 D3–D5.
 
-## Request limits
+## Workers Logs
 
-Both formats use the same body, batch and privacy limits. An oversized received or decompressed
-body returns 413. Malformed or over-nested input returns 400. Neither error writes rows. A valid
-batch with more records than the batch limit returns OTLP partial success for the rejected records.
+Cloudflare Workers Logs are separate from this ingest. An `[env.<name>.observability]` block replaces the top-level block whole; nested fields are not merged. An environment that omits the block inherits it. Set `redact_query_string = true` wherever query strings must not be stored.
 
-## Log event names
+## Exception capture
 
-A log record's explicit `eventName` takes precedence, except for Rust `tracing` source locations
-of the form `event <path>.rs:<line>`. The parser skips these default names and tries the
-`event.name` and `name` record attributes in that order. Without a name, the record uses `log`
-unless content capture is on and the body is a valid event name.
+Opt-in [`@kit/observability`](../observability/README.md#exception-capture) adds one `kit.exception` OTLP/HTTP JSON log per handled server exception or browser error. It does not replace structured logs or Workers Logs. Without configuration nothing is captured and no request leaves the Worker. Records carry service, version, environment, `error.type`, `kit.runtime`, `kit.fingerprint` and an optional server-approved `kit.location`. They never carry a message, stack, URL, header, body, or user, session or Organization id. The browser posts `{ errorType, location? }` to a session-guarded relay and never holds the ingest key. A relay `404` stops capture for the page; `429` pauses it.
 
-## Privacy
+## Request tracing
 
-Organizations start with `captureContent: false`: prompts, responses, tool inputs, outputs and parameters, and shell commands are dropped before storage. Credential attributes are always dropped, and stored strings have bearer tokens and key assignments redacted. Histogram and summary points keep their sum and count only. See [ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md) D3–D5 for the full contract.
+Opt-in traces from [`@kit/observability`](../observability/README.md#request-tracing) share one W3C trace id across a browser call, its handler, and explicit `trace.db` / `trace.fetch` calls. This package stores the spans only when [traces](#traces-opt-in) are enabled. The server ignores the sender's sampled flag and samples from an HMAC of the trace id. `trace.fetch` is not a `fetch` substitute: `redirect: 'manual'`, and `traceparent` only for origins in `propagateTo`. Spans hold no URL, SQL or payload. Nothing patches `fetch`.
+
+## Scheduled application alerts
+
+Nothing runs until `APPLICATION_ALERTS_CONFIG` is set. Apply the `application_alerts` schema set first. The example API calls `scheduledApplicationAlerts` from `@kit/production-alerts/application` on `*/5 * * * *`. The evaluator reads `kit.exception` tokens and bounded worker metrics for the configured targets. It never reads raw request logs.

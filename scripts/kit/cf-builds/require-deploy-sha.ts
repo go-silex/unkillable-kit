@@ -32,7 +32,7 @@ export function requireDeploySha(root: string): string {
     const status = readGit(root, 'status', '--porcelain', '--untracked-files=all')
     if (status.status !== 0 || commandOutput(status.stdout)) {
       refuse(`error: refusing — the worktree has uncommitted changes (or git status failed): HEAD ${head} would not name the deployed code.
-  Deploy from a clean checkout of deploy/<branch>. docs/kit/deploy-verify.md § Version tag.`)
+  Deploy from a clean checkout of deploy/<branch>. docs/kit/deploy-cloudflare.md § Version tag.`)
     }
   }
   console.error(`cf-builds: version tag ${head}`)

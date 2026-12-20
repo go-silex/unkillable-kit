@@ -14,7 +14,7 @@
  *   - claim monorepo-wide env completeness.
  *
  * SSoT: apps/example-api/src/env.schema.ts
- * See docs/kit/testing/critical-path.md — CP-ENV (DX, example-api scoped).
+ * See docs/kit/testing.md — env:check (DX, example-api scoped).
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -165,7 +165,7 @@ async function main() {
   if (errors.length > 0) {
     console.error(
       carried
-        ? 'env:check failed. Fix schema / .dev.vars.example drift (see docs/kit/testing/critical-path.md CP-ENV).'
+        ? 'env:check failed. Fix schema / .dev.vars.example drift (see docs/kit/testing.md).'
         : 'env:check failed. Fix root .env.example.',
     )
     process.exit(1)

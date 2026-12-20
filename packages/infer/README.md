@@ -1,50 +1,7 @@
-# `@kit/infer`
+# @kit/infer
 
-Server-side inference through a Cloudflare AI Gateway dynamic route. [ADR-0029](../../docs/kit/architecture/adr/0029-inference-connector-ai-gateway.md) is accepted and binding.
+Server-side inference through a Cloudflare AI Gateway dynamic route. [ADR-0029](../../docs/kit/architecture/adr/0029-inference-connector-ai-gateway.md) is binding. `complete` sends a profile name; the route `dynamic/<name>` owns provider order, fallback, timeout, retries and budget. The package does not pick a provider or retry by switching one.
 
-The connector sends a profile name. The route `dynamic/<name>` owns the provider order, the fallback, the timeout, the retries and the budget. The package does not choose a provider and does not retry by switching one.
+`env.AI` must satisfy `InferenceBinding`. `config.gatewayId` names the gateway, not a provider key. `configuredProfile` applies the same server rule without a call. `InferError.message` is the code and nothing else. `fallback` is true only when `cf-aig-step` is an integer greater than 0.
 
-## Call
-
-```ts
-import { complete } from '@kit/infer'
-
-const result = await complete(env.AI, config, {
-  profile: 'low',
-  prompt: 'Summarise the note.',
-  maxTokens: 200,
-})
-// result = { text, tokens, fallback }
-```
-
-`env.AI` must satisfy the structural `InferenceBinding` (`run` with `returnRawResponse: true`). `config` is server-owned:
-
-| Field       | Meaning                                                                                                                |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `gatewayId` | Gateway that owns the route. Not a provider key.                                                                       |
-| `profiles`  | Allowed names. Each name is the route segment. `collectLog: false` asks the binding not to collect that request's log. |
-
-`configuredProfile(config, name)` applies the same server rule without a call: it returns the configured `{ name, collectLog }` or throws the `InferError` `complete` would (`CONFIG_INVALID` for a bad gateway id or a bad or duplicated profile entry, `PROFILE_UNKNOWN` for an illegal name or one the list does not hold). Callers that bound their own use of a profile, such as `@kit/instructions` trials, check it before charging anything.
-
-A product Workflow step calls `complete` and applies its own token ceiling to `tokens`. A flows run adapts the same call to the existing `infer` port (`{ text, tokens }`); `apps/example-api` does that. Hard ceilings for plan runs stay in `@kit/flows` `infer-step`.
-
-## Failure codes
-
-`InferError.message` is the code. Nothing else is included.
-
-| Code                | Meaning                                                             |
-| ------------------- | ------------------------------------------------------------------- |
-| `PROFILE_UNKNOWN`   | Name is not a configured single route segment. No gateway call.     |
-| `CONFIG_INVALID`    | Missing or illegal gateway id, or illegal `maxTokens`.              |
-| `BUDGET_REFUSED`    | HTTP 429.                                                           |
-| `TIMEOUT`           | HTTP 408 or 504, or `TimeoutError` / `AbortError`.                  |
-| `MALFORMED_ANSWER`  | HTTP 200 that is not a chat completion with integer `total_tokens`. |
-| `GATEWAY_EXHAUSTED` | Any other non-success. The route ended without an answer.           |
-
-`fallback` is true only when the gateway sets `cf-aig-step` to an integer greater than 0. A provider header is not a fallback signal.
-
-Grants mint profile names as model ids. Plans only narrow them. The connector does not re-check the grant.
-
-## Credentials
-
-Workers AI binding and gateway id only. Provider keys stay in the gateway. Do not put a key in a plan, a step output or a log. The connector does not log the prompt or the response body.
+Workers AI binding and gateway id only. Provider keys stay in the gateway. Do not put a key in a plan, a step output or a log. The connector does not log the prompt or the response body, and does not re-check a grant that minted the profile name.

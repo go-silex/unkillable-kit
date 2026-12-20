@@ -44,7 +44,7 @@ r2_bucket_name = "example-api-prod"
 # Optional queue (kit demo)
 queue_name = "example-api-demo"
 
-# ── Email (see docs/kit/email-cf-runbook.md) ───────────────────────────
+# ── Email (see docs/kit/deploy-cloudflare.md) ───────────────────────────
 # production: EMAIL_TRANSPORT=cf preferred; domain must be onboarded on this account.
 email_from = "noreply@example.com"
 email_from_name = "Kit"

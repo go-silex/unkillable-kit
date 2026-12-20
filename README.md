@@ -59,7 +59,7 @@ For individual app startup, MCP smoke, email behavior and the complete quality g
 | User interface                 | `@kit/ui`, `@kit/i18n`, `@kit/api-client`, `@kit/changelog` |
 | Shared contracts and utilities | `@kit/core`, `@kit/types`, `@kit/production-alerts`         |
 
-Each Package except `@kit/production-alerts` states its entry points, composition rules and limits in its own `README.md`; production alerts are documented in [observability](docs/kit/observability.md#production-alerts). Packages marked incubating may still change shape.
+Each Package except `@kit/production-alerts` states its entry points, composition rules and limits in its own `README.md`; production alerts are decided in [ADR-0028](docs/kit/architecture/adr/0028-production-alerts-heartbeat.md). Packages marked incubating may still change shape.
 
 Stack: TypeScript, Bun workspaces and Turborepo; Hono on Cloudflare Workers with D1, R2, Queues and Workflows; React with TanStack Router, Query and Form, Tailwind and shadcn on Base UI; Better Auth; FastMCP.
 
@@ -99,7 +99,7 @@ Packages never import Apps, and Product domain never enters a Package or an Exam
 ## Build a Product on the Kit
 
 1. Create an empty repository for the Product that allows merge commits only, so upgrades keep the Kit's history. Do not use the GitHub Fork button: the Product stays independent of the Kit's fork network.
-2. Before running the generator, install the GitHub CLI and authenticate it with access to that repository (`gh auth status`). The generator rewrites the remotes before it sets the `gh` default repository; if it stops after that step, follow the [day-0 checklist](docs/kit/playbooks/start-product.md#day-0-checklist) instead of rerunning it in the same clone.
+2. Before running the generator, install the GitHub CLI and authenticate it with access to that repository (`gh auth status`). The generator rewrites the remotes before it sets the `gh` default repository; if it stops after that step, follow the [day-0 checklist](docs/kit/product-consumer-contract.md#day-0-checklist) instead of rerunning it in the same clone.
 3. Clone the Kit into a fresh directory and run the day-0 generator. It records the inherited Kit tip, turns the Kit remote into a fetch-only `upstream`, adds your repository as `origin`, copies `apps/starter-api` to `apps/<product>-api` (`--web` also copies the web starter, `--mcp` adds an MCP App) and runs the Kit and Product gates. It never pushes.
 
    ```bash
@@ -111,7 +111,7 @@ Packages never import Apps, and Product domain never enters a Package or an Exam
 4. Add your domain only in Product-owned paths such as `apps/<product>-*`. `bun run zero-edit` checks that Kit-owned paths still match the inherited Kit tip.
 5. Pull Kit upgrades with `bun run kit-upgrade`. It merges the new Kit tip into a clean Product clone, never pushes, and runs `zero-edit` after the merge.
 
-Read the [start-a-product playbook](docs/kit/playbooks/start-product.md) for the full day-0 checklist, the [theme recipe](docs/kit/ui-kit.md#product-theme-recipe) for Product identity, and the [consumer contract](docs/kit/product-consumer-contract.md) for path ownership, exceptions and upgrades.
+Read the [day-0 checklist](docs/kit/product-consumer-contract.md#day-0-checklist), the [theme recipe](packages/ui/README.md) for Product identity, and the [consumer contract](docs/kit/product-consumer-contract.md) for path ownership, exceptions and upgrades.
 
 ## Repository shape
 
@@ -127,15 +127,15 @@ Read the [start-a-product playbook](docs/kit/playbooks/start-product.md) for the
 
 ## Documentation and governance
 
-| Goal                                                         | Home                                                                                                                              |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| Learn the vocabulary this repository uses                    | [`GLOSSARY.md`](GLOSSARY.md)                                                                                                      |
-| Understand documentation authority and find any kit document | [`docs/kit/README.md`](docs/kit/README.md)                                                                                        |
-| Understand stack and architecture                            | [`docs/kit/standards/stack.md`](docs/kit/standards/stack.md) · [`docs/kit/architecture/index.md`](docs/kit/architecture/index.md) |
-| Test or verify a change                                      | [`docs/kit/testing.md`](docs/kit/testing.md)                                                                                      |
-| Configure environments and deploy                            | [`docs/kit/environments.md`](docs/kit/environments.md) · [`docs/kit/deploy-cloudflare.md`](docs/kit/deploy-cloudflare.md)         |
-| Contribute, or report a defect or vulnerability              | [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md)                                                               |
-| Develop safely with agents                                   | [`docs/kit/processes/dev-process.md`](docs/kit/processes/dev-process.md) · [`AGENTS.md`](AGENTS.md)                               |
+| Goal                                                         | Home                                                                |
+| ------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Learn the vocabulary this repository uses                    | [`GLOSSARY.md`](GLOSSARY.md)                                        |
+| Understand documentation authority and find any kit document | [`docs/kit/README.md`](docs/kit/README.md)                          |
+| Understand stack and architecture                            | [`docs/kit/architecture/index.md`](docs/kit/architecture/index.md)  |
+| Test or verify a change                                      | [`docs/kit/testing.md`](docs/kit/testing.md)                        |
+| Configure environments and deploy                            | [`docs/kit/deploy-cloudflare.md`](docs/kit/deploy-cloudflare.md)    |
+| Contribute, or report a defect or vulnerability              | [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md) |
+| Develop safely with agents                                   | [`AGENTS.md`](AGENTS.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)     |
 
 ## Quality and security
 

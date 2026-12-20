@@ -5,7 +5,7 @@
  *
  * `packages/config/` is a tooling-asset directory, not a Package: no manifest, no
  * `@kit/config`, no runtime, no tests. Both assets here are consumed by relative
- * path — see `docs/kit/standards/stack.md` § H (decision Roxabi/roxabi-boilerplate-cf#245).
+ * path — see `docs/kit/testing.md` (decision Roxabi/roxabi-boilerplate-cf#245).
  *
  * TypeScript on purpose: Vite/Vitest transpile the config graph before loading
  * it, so a `.mts` helper needs no build step, and `typecheck:tooling` opens

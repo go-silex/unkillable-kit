@@ -13,7 +13,7 @@
 # Existing Products: keep Product-specific setup and checks; use the pinned Node
 # setup and inherited install step below. Do not edit Kit files.
 #
-# See: docs/kit/product-consumer-contract.md · docs/kit/playbooks/start-product.md#day-0-checklist
+# See: docs/kit/product-consumer-contract.md#day-0-checklist
 name: Product CI
 
 on:

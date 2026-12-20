@@ -141,7 +141,7 @@ jobs:
           APP_ID: ${{ vars.CI_APP_ID }}
         run: |
           if [ -z "$APP_ID" ]; then
-            echo "::error title=kit-ci App not configured::deploy/${SOURCE_BRANCH} cannot move without repo-level CI_APP_ID / CI_APP_PRIVATE_KEY (docs/kit/ci-app-setup.md)."
+            echo "::error title=kit-ci App not configured::deploy/${SOURCE_BRANCH} cannot move without repo-level CI_APP_ID / CI_APP_PRIVATE_KEY (docs/kit/testing.md#reviewed-head-authorization)."
             exit 1
           fi
 
@@ -150,7 +150,7 @@ jobs:
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          # client-id takes the numeric App ID too (same auth path as deprecated app-id) — docs/kit/ci-app-setup.md
+          # client-id takes the numeric App ID too (same auth path as deprecated app-id) — docs/kit/testing.md#reviewed-head-authorization
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           permission-contents: write

@@ -332,7 +332,7 @@ async function main(): Promise<void> {
     for (const error of parsed.errors)
       console.error(commandInert(`deploy-verify: ${CONFIG_PATH}: ${error}`))
     refuse(
-      `${CONFIG_PATH} at deploy/${branch} is invalid (docs/kit/deploy-verify.md § Configuration)`,
+      `${CONFIG_PATH} at deploy/${branch} is invalid (docs/kit/deploy-cloudflare.md § Deploy verify)`,
     )
   }
   const { timeoutMinutes } = parsed.config

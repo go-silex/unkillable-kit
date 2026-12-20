@@ -6,7 +6,7 @@
 # gate must pass on the exact current main tip. To retry that tip, dispatch on
 # main with no sha. A proposal neither replaces CI nor authorizes a deploy.
 #
-# Follow docs/kit/ci-app-setup.md#trust-and-setup in the Product repository:
+# Follow docs/kit/testing.md#reviewed-head-authorization in the Product repository:
 # set vars.CI_APP_ID to the App's Client ID, secrets.CI_APP_PRIVATE_KEY to
 # its PEM and vars.HEAD_AUTH_BOT_USER_ID to its numeric bot user ID. The
 # installed App needs Contents, Workflows and Pull requests write permissions.

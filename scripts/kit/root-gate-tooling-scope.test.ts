@@ -1154,7 +1154,6 @@ const accountedOmittedEnumFiles = new Set([
 // Any newly introduced `readdirSync(` helper (such as a live `apps/` walker) fails this audit.
 const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/check-adr-frontmatter.ts',
-  'scripts/kit/check-bar-ssot.ts',
   'scripts/kit/check-debt.ts',
   'scripts/kit/check-migrations-contract.ts',
   'scripts/kit/check-typescript-major.ts',
@@ -1190,7 +1189,6 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/skin/skin-sync-edges.test.ts',
   'scripts/kit/skin/skin-sync-guards.test.ts',
   'scripts/kit/skin/skin-tree.ts',
-  'scripts/kit/test-check-bar-ssot.ts',
   'scripts/kit/test-coverage.ts',
   'scripts/kit/test-create-product-templates.ts',
   'scripts/kit/test-dogfood-zero-edit.ts',
@@ -1208,10 +1206,9 @@ const accountedOmittedReaddirFiles = new Set([
 // Audited files reachable from omitted validate:tooling tasks that match `cwd: root|ROOT|repo...`
 // or `preflight(root)`. Every listed test passes an explicit `*_ROOT` fixture override, clones
 // `upstreamCommit` (not Product HEAD), uses a temp `root`/`repo` parameter, runs against stubs,
-// or checks solely Kit-owned files (`check-bar-ssot.ts`). Any new omitted test invoking a live
+// or checks solely Kit-owned files. Any new omitted test invoking a live
 // checkout subprocess (such as `preflight(root)`) fails this audit immediately.
 const accountedOmittedRootCwdFiles = new Set([
-  'scripts/kit/check-bar-ssot.ts',
   'scripts/kit/check-debt.ts',
   'scripts/kit/check-lock-ranges.ts',
   'scripts/kit/check-tsconfig-orphans.ts',
@@ -1241,7 +1238,6 @@ const accountedOmittedRootCwdFiles = new Set([
   'scripts/kit/run-kit-app-task.ts',
   'scripts/kit/select-tooling.test.ts',
   'scripts/kit/select-tooling.ts',
-  'scripts/kit/test-check-bar-ssot.ts',
   'scripts/kit/test-create-product-templates.ts',
   'scripts/kit/test-deps-guard.ts',
   'scripts/kit/test-e2e-ci.ts',

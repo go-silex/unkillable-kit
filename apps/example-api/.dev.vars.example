@@ -60,7 +60,7 @@ PRESIGN_MODE=mock
 # OBSERVABILITY_TRACE_SAMPLE_RATIO=0.1
 # Comma-separated origins that receive traceparent on traced outbound calls (none by default).
 # OBSERVABILITY_TRACE_PROPAGATE_ORIGINS=
-# Opt-in scheduled application alerts on the */5 Cron (docs/kit/observability.md). Unset = off.
+# Opt-in scheduled application alerts on the */5 Cron (packages/otel/README.md). Unset = off.
 # Apply the application_alerts schema set first. Use fictitious targets and a test channel locally.
 # APPLICATION_ALERTS_CONFIG={"evaluator":"example","targets":[{"orgId":"org_example","service":"example-api","environment":"staging","application":"Example App","environmentLabel":"staging"}]}
 # APPLICATION_ALERTS_DRY_RUN=true

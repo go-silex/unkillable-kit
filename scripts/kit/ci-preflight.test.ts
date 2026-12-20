@@ -1048,15 +1048,7 @@ function outerProofDiffs() {
     }
     for (const [paths, expected] of [
       [[], 'false'],
-      [
-        [
-          'packages/ui/src/fixture.ts',
-          'docs/kit/fixture.md',
-          'config/kit/doc-hygiene-baseline.json',
-          'README.md',
-        ],
-        'false',
-      ],
+      [['packages/ui/src/fixture.ts', 'docs/kit/fixture.md', 'README.md'], 'false'],
       [['packages/auth/src/fixture.ts'], 'false'],
       [['scripts/kit/fixture.ts'], 'true'],
       [['.github/workflows/fixture.yml'], 'true'],

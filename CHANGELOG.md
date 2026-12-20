@@ -4,6 +4,22 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Documentation
+
+- **Product action:** The Kit documentation now holds only entrypoints, external contracts and
+  runbooks, and decision records. The `kit-upgrade` merge deletes the retired Kit paths; resolve
+  a modify/delete conflict on one by deleting it: `.claude/settings.json`
+  (no longer a protected file), `config/kit/doc-hygiene-baseline.json`,
+  `scripts/kit/check-bar-ssot.ts`, the `docs/kit/testing/`, `docs/kit/playbooks/`,
+  `docs/kit/processes/` and `docs/kit/standards/` guides, and ADRs 0007, 0023, 0024 and 0025.
+  Repoint Product-owned links to the merged homes: `docs/kit/product-consumer-contract.md`
+  (schema sync, start a product, day 0), `docs/kit/deploy-cloudflare.md` (environments, deploy
+  verify, email, one-Worker site), `docs/kit/testing.md` (testing guides, CI App, supply chain,
+  debt) and the package `README.md` files (UI kit, observability, request tracing, auth abuse
+  response). Keep a Product `.claude/settings.json` only as a Product-owned file. `doc:check`
+  no longer gates prose size; `docs/kit/architecture/index.md` is the only ADR list; the
+  `check:bar-ssot` and `test:bar-ssot` scripts are gone (go-silex/unkillable-kit#889).
+
 ### Design
 
 - Install, compare, update or remove a pinned local Skin. Adoption requires the preview's ID,
@@ -31,7 +47,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   root tool configs, App manifests, `.gitattributes`/`.gitmodules`, coverage/lock configs, Kit
   upgrades, symlinks, omission or exception edits, and invalid or out-of-scope carried exceptions
   plan the full recipe
-  ([ADR-0024 D5](docs/kit/architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023),
+  ([ADR-0034](docs/kit/architecture/adr/0034-public-kit-contract-vs-internal-delivery-tooling.md),
   go-silex/unkillable-kit#584).
 
 - Merge on Green holds a granted pull request that GitHub tracks in a stack instead of reporting
@@ -39,8 +55,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `gh stack unstack <number>`, then dispatch Merge on Green on the default branch; retargeting
   alone does not dissolve a stack. The gate never unstacks or merges asynchronously, because
   unstacking changes every pull request in the stack; exact-head receipts are unchanged
-  ([merge residual](docs/kit/testing/ops-model.md#merge-residual-github-free-private),
-  go-silex/unkillable-kit#541).
+  ([merge residual](docs/kit/testing.md), go-silex/unkillable-kit#541).
 
 ### Observability
 

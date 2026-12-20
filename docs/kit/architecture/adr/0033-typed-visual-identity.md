@@ -7,7 +7,7 @@ axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/architecture/adr/0022-minimal-starter-apps.md
-  - docs/kit/ui-kit.md
+  - packages/ui/README.md
   - 'go-silex/unkillable-kit#791'
 summary: 'One typed visual identity resolves to standalone data and CSS at build time'
 ---

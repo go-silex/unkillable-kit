@@ -33,7 +33,7 @@ export default {
         cron: controller.cron,
         scheduledTime: controller.scheduledTime,
       })
-      // Retention of rate-limit rows (docs/kit/auth-abuse-response.md § Residual risks, Retention).
+      // Retention of rate-limit rows (packages/auth/README.md § Abuse response / residual risks).
       await purgeExpiredRateLimits(createDb(env.DB, schema))
     } else if (controller.cron === '*/5 * * * *') {
       // Independent jobs: a failure of one neither skips nor hides the other. Maintenance runs

@@ -1,5 +1,5 @@
 /*
- * Product tokens (Kit theme recipe, docs/kit/ui-kit.md#product-theme-recipe).
+ * Product tokens (Kit theme recipe, packages/ui/README.md#product-theme-recipe).
  * The shell ships neutral Kit defaults. Redeclare tokens here: light values on :root,
  * dark values on .dark, for example --primary, --radius, --font-sans and --sidebar.
  * Import Product fonts from index.css before this file.

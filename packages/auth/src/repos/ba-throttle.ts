@@ -28,7 +28,7 @@ import { assertRateLimit, rateLimitWindowStart } from './rate-limit'
  *   end sessions ({@link BA_SESSION_ENDING_PATHS}), keyed by the session id, not the account. A
  *   second session of the same account cannot spend this budget, so it cannot block the owner's
  *   password change. Those POSTs still spend the address bucket, so a full address bucket blocks
- *   them too (see `docs/kit/auth-abuse-response.md` § Residual risks).
+ *   them too (see `packages/auth/README.md` § Abuse response / residual risks).
  *
  * Paths come from `request.url`, the raw pathname Better Auth routes on — never a framework's
  * percent-decoded path.

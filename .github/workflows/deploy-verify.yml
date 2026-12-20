@@ -5,7 +5,7 @@ name: Deploy verify
 # deploy is tagged with its commit (`wrangler deploy --tag`, scripts/kit/cf-builds/require-deploy-sha.ts)
 # and its public health response reports that tag as `versionTag`. The targets come from
 # config/product/deploy-verify.json at deploy/<branch>; no such file, nothing verified (opt-in).
-# Runbook: docs/kit/deploy-verify.md.
+# Runbook: docs/kit/deploy-cloudflare.md.
 #
 # Which branch: a Deploy gate run started by workflow_run always runs on the default branch, so its
 # run does not say which source branch it evaluated. Every gate run that evaluated one (one of its

@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import { checkStackDocStatus } from './lib/stack-doc-status'
 
 /**
  * Key-level contract for product-owned `.dev/stack.yml` (Roxabi/roxabi-boilerplate-cf#260).
@@ -344,7 +343,6 @@ function main(): void {
 
   const markerPath = join(ROOT, INHERITANCE)
   if (!existsSync(markerPath)) {
-    checkStackDocStatus(ROOT, report)
     finish('kit')
     return
   }

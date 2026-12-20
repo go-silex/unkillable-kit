@@ -421,7 +421,7 @@ function reportUntagged(untagged: Finding[], mode: string): boolean {
     console.error(`  ${f.file}:${f.line}: ${f.text}`)
   }
   console.error('  Fix: append " — DEBT:your-slug" (optional #issue) or remove the suppression.')
-  console.error('  See docs/kit/debt-tracking.md')
+  console.error('  See docs/kit/testing.md')
   return mode === 'fail'
 }
 

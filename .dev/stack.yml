@@ -108,23 +108,19 @@ quality_gates:
     product_exemptions_file: config/product/import-boundary-exemptions.txt
 standards:
   agent_rules: AGENTS.md
-  stack: docs/kit/standards/stack.md
-  backend: docs/kit/standards/stack.md
-  frontend: docs/kit/standards/stack.md
   testing: docs/kit/testing.md
-  code_review: docs/kit/processes/dev-process.md
+  code_review: CONTRIBUTING.md
   product_contract: docs/kit/product-consumer-contract.md
-  observability: docs/kit/observability.md
+  observability: packages/otel/README.md
   architecture: docs/kit/architecture/
   architecture_index: docs/kit/architecture/index.md
-  product_onboarding: docs/kit/playbooks/start-product.md
+  product_onboarding: docs/kit/product-consumer-contract.md
   glossary: GLOSSARY.md
-  platform_direction: docs/kit/architecture/platform-direction.md
-  configuration: docs/kit/environments.md
+  configuration: docs/kit/deploy-cloudflare.md
   deployment: docs/kit/deploy-cloudflare.md
-  dev_process: docs/kit/processes/dev-process.md
-  issue_management: docs/kit/processes/dev-process.md
-  contributing: README.md
+  dev_process: CONTRIBUTING.md
+  issue_management: docs/agents/issue-tracker.md
+  contributing: CONTRIBUTING.md
   docs_index: docs/kit/README.md
   agent_entry: AGENTS.md
 
