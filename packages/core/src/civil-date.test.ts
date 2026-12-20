@@ -1,3 +1,4 @@
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { addCivilDays, instantToCivilDate, isCivilDate } from './index'
 
@@ -46,6 +47,22 @@ describe('addCivilDays', () => {
     ['0001-01-01', 0, '0001-01-01'],
   ])('adds a signed offset: %s + %s days = %s', (value, days, expected) => {
     expect(addCivilDays(value, days)).toBe(expected)
+  })
+
+  it('reaches the second date from the signed offset between two UTC day indices', async () => {
+    const msPerUtcDay = 86_400_000
+    const day = fc.integer({
+      min: Date.parse('0001-01-01T00:00:00Z') / msPerUtcDay,
+      max: Date.parse('9999-12-31T00:00:00Z') / msPerUtcDay,
+    })
+    const civilDate = (utcDay: number) => new Date(utcDay * msPerUtcDay).toISOString().slice(0, 10)
+
+    await fc.assert(
+      fc.property(day, day, (startDay, destinationDay) => {
+        const offset = destinationDay - startDay
+        expect(addCivilDays(civilDate(startDay), offset)).toBe(civilDate(destinationDay))
+      }),
+    )
   })
 
   it.each([
