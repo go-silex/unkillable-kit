@@ -415,9 +415,13 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
     untrusted PR code.
   - _Fail-closed:_ missing, revoked, edited, unreadable-history or mismatched-scope receipt fails
     the required check (no time-based expiry is assumed from current rules); Dependabot auto-merge
-    refuses non-lockfile, cross-owner or release-age violations.
+    refuses non-lockfile, cross-owner or release-age violations; removing `merge-on-green.yml`,
+    `dependabot-automerge.yml`, `dependabot-alert-slack.yml`, `pr-title.yml` and
+    `close-linked-issues.yml` leaves zero dangling `zero-edit-zones.json` or `workflow_run` entries.
   - _Product workflows:_ `landing.mode: native` verified on Kit and Product clones with an upgrade
-    runbook before removing `merge-on-green.yml` from `zero-edit-zones.json`.
+    runbook before removing `merge-on-green.yml`, `dependabot-automerge.yml`,
+    `dependabot-alert-slack.yml`, `pr-title.yml` and `close-linked-issues.yml` from
+    `zero-edit-zones.json`.
 - **Step 2 (Contributor fast path on pre-push):**
   - _Head protection:_ `ci` still enforces the full Root gate before merge (zero checks removed
     from `.github/workflows/ci.yml`).
