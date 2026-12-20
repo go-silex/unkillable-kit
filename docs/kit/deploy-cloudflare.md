@@ -43,17 +43,39 @@ Earlier pushes are not replayed. Builds stay on `main` until the switch.
 A deleted `deploy/<branch>` (`Deploy branch deleted`) is not this case. Restore the named SHA with a fast-forward push, not `--force-with-lease`.
 Push refused after a green mint (`Repository not found`): recompute. `gh api repos/<owner>/<repo>/actions/workflows/deploy-gate.yml --jq .state` must be `active`. From a fresh clone of `deploy/<branch>`, `GITHUB_REPOSITORY=<owner>/<repo> SOURCE_BRANCH=<branch> bun scripts/kit/promote-deploy.ts` must print `promote=<sha>` and `target=deploy/<branch>`. Fast-forward that SHA. Non-fast-forward: stop.
 
-### Staging pin
+### Staging pin (opt-in)
 
-`config/product/staging-pin.json` on `main` is exactly `{"enabled": true}`. `HEAD_AUTH_BOT_USER_ID` is the CI App bot's numeric user id. Only that bot's `deploy/main` pushes qualify. No file skips; invalid config or missing `staging` fails. Create `staging` from an admitted commit first.
+On `main`, add Product-owned `config/product/staging-pin.json` with `{"enabled": true}`
+(go-silex/unkillable-kit#281) and set `HEAD_AUTH_BOT_USER_ID` to the CI App bot's numeric
+user ID. Only that bot's `deploy/main` pushes qualify before checkout; break-glass
+pushes and deletions do not propagate.
 
-1. Contains `deploy/main`: no-op. 2. Ancestor: fast-forward. 3. Diverged, same tree: merge with `staging` first. 4. Conflict or a different tree: no push; reconcile by hand, do not rewrite history.
+No declaration skips; invalid config or missing `staging` fails. Create `staging` from
+an admitted commit before opting in. Staging-trains must not opt in.
 
-The pin rechecks `deploy/main` before minting and in the pre-push hook. The two refs are not atomic. Re-run the latest Staging pin for the current promotion, not an older run.
+1. `staging` contains `deploy/main`: no-op.
+2. `staging` is its ancestor: fast-forward.
+3. Diverged, with the same merged tree as `deploy/main`: push a merge with `staging` first.
+4. Conflict or a different tree: no push or PR. Admit intended changes on `main` or
+   reconcile `staging` manually without rewriting history.
+
+The pin checks `deploy/main` before minting and in the pre-push hook. A superseded
+source writes nothing; an eligible promotion starts its own run. A plain push
+refuses a changed or deleted `staging` tip; normal checks still gate `deploy/staging`.
+Git cannot tie the two refs atomically: in the brief window between the hook check
+and the server update, the pin can still push an already-admitted commit.
+
+Re-run the latest **Staging pin** for the current promotion, if any, or wait for the next
+promotion. Re-running an old run can evict a newer pending run.
+
+GitHub loads the pushed YAML: these checks prevent accidental propagation, not a
+malicious writer.
 
 ## 2. Account and secrets
 
 No default account. Copy the example profile to gitignored `config/kit/deploy.cf.local.toml`. Required: `cf_account_id`, `cf_account_label`, `environment` (`staging`|`production`), `zone_name`, `api_hostname`, `web_hostname`, `worker_name_api`, `d1_database_name`, `d1_database_id`, `r2_bucket_name`, `cors_origins`, `better_auth_url`. No secrets in that file. `bunx wrangler whoami` must match `cf_account_id`.
+
+Before any secret command below, follow the [Worker routing check](#routing-after-a-worker-secret-change).
 
 ```bash
 export CLOUDFLARE_ACCOUNT_ID=…   # token via CLOUDFLARE_API_TOKEN; never commit it
@@ -61,7 +83,7 @@ cd apps/example-api && bunx wrangler d1 create boilerplate-api && bunx wrangler 
 printf '%s' "$(openssl rand -hex 32)" | bunx wrangler secret put BETTER_AUTH_SECRET --env production
 ```
 
-`BETTER_AUTH_SECRET` is distinct per Worker, ≥32 bytes, not a placeholder. `secret put` / `delete` / `bulk`, dashboard Deploy, and `deploy --secrets-file` deploy immediately. Record the new version id; `wrangler deployments status --name <exact worker>` lists only that id at 100%. An uncached request on every live ingress must show it. A commit tag cannot separate two versions of one build. First bootstrap: no custom domain, route, workers.dev, Preview, or Version URL may serve until that check passes. `versions secret put` stages only; confirm live ids unchanged before `versions deploy`.
+`BETTER_AUTH_SECRET` is distinct per Worker, ≥32 bytes, not a placeholder. Every secret change, including the first bootstrap and `versions secret put`, follows the [Worker routing check](#routing-after-a-worker-secret-change) end to end.
 Showcase `[env.production]`: `ENVIRONMENT=production`, `EMAIL_TRANSPORT=cf`, onboarded `EMAIL_FROM`, `BETTER_AUTH_URL`, `CORS_ORIGINS`. Missing origins or auth URL fail outside development/test. Leave `ALLOW_PUBLIC_SIGNUP` unset unless the product opts in. First deploy creates workflow `boilerplate-api-flow-run` (Workers Paid). Set `placement.region` near the D1 primary; check `served_by_primary`.
 One laptop deploy, then Builds only: `KIT_SHOWCASE_DEPLOY=1 bun run cf:showcase:deploy-api` on `deploy/main`. SPA: `VITE_API_URL=https://api.example.com bun run cf:showcase:build-web`, then `cd apps/example-web && bunx wrangler pages deploy dist --project-name=boilerplate --branch=deploy/main`.
 
@@ -166,7 +188,7 @@ _Full_:
    as a human in a TTY. Wrangler skips confirmation without a TTY. Save the printed undo bookmark.
 5. **Check the remote journal** — `bunx wrangler d1 execute boilerplate-api --remote --env production --command "SELECT name FROM d1_migrations ORDER BY id"` must not list the restored-away files.
    For Better Auth with User generations, [reconcile them](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore)
-   before authenticated smoke checks (§7) or reopening. Verify every serving version first.
+   before authenticated smoke checks ([Smoke](#smoke)) or reopening. Verify every serving version first.
 6. **Unfreeze** — land the revert (here the migration files go too: the restore un-applied them) or the fix on `main` as commit `R`, and wait until `R`'s CI and Secret scan are green. Then `gh workflow enable "Deploy gate"`, `gh workflow run "Deploy gate" -f branch=main`, and check that `deploy/main` is now `R` or a newer green commit on top of it (`git merge-base --is-ancestor R $(git ls-remote origin refs/heads/deploy/main | cut -f1)`). Anything else: freeze again.
 
 **What is lost:** every write to the database after the bookmark, in **all** tables, not only the migrated ones. Other stores are **not** restored: R2 objects, queue messages, Workflows instances and sent emails that refer to dropped rows stay, and restored `AUTOINCREMENT` / rowid values can be reused for new rows — reconcile them. **Window:** Workers Paid 30 days, Free 7 days; at most 10 restores per 10 minutes per database (Cloudflare D1 limits). Time Travel restores the whole database; it cannot restore one table.
