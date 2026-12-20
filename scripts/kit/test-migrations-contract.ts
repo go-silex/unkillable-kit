@@ -1140,7 +1140,7 @@ DROP TABLE "notes";`,
 try {
   fixtures()
   mixedOmission()
-  suite.finish()
+  await suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

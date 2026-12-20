@@ -35,10 +35,45 @@
     "rules": {
       "preset": "recommended",
       "suspicious": {
-        "noExplicitAny": "error"
+        "noExplicitAny": "error",
+        "noDrizzleDeleteWithoutWhere": "error",
+        "noDrizzleUpdateWithoutWhere": "error",
+        "noImportCycles": "error",
+        "noReactForwardRef": "error",
+        "noFocusedTests": "error",
+        "noSkippedTests": "error",
+        "noDuplicateTestHooks": "error",
+        "noIdenticalTestTitle": "error",
+        "noExportsInTest": "error",
+        "useErrorMessage": "error"
+      },
+      "correctness": {
+        "noUndeclaredDependencies": "error",
+        "noNestedComponentDefinitions": "error",
+        "noComponentHookFactories": "error",
+        "noReactPropAssignments": "error"
+      },
+      "security": {
+        "noBlankTarget": "error",
+        "noScriptUrl": "error"
+      },
+      "nursery": {
+        "noDrizzleDbObjectInsideTransaction": "error",
+        "noFloatingPromises": "error",
+        "noMisusedPromises": "error",
+        "useAwaitThenable": "error",
+        "usePromiseRejectErrors": "error",
+        "noAsyncPromiseFinally": "error",
+        "useTanstackQueryExhaustiveDependencies": "error",
+        "noTanstackQueryRestDestructuring": "error",
+        "noTanstackQueryUnstableDeps": "error",
+        "noTanstackQueryVoidQueryFn": "error",
+        "useTanstackQueryStableQueryClient": "error",
+        "noReactObjectTypeAsDefaultProp": "error"
       },
       "complexity": {
         "preset": "all",
+        "noExcessiveNestedTestSuites": "error",
         "noPlaywrightUselessAwait": {
           "level": "info",
           "fix": "none"
@@ -55,7 +90,11 @@
         "noImplicitCoercions": "off"
       },
       "style": {
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "off",
+        "useTestHooksOnTop": "error",
+        "useTestHooksInOrder": "error",
+        "noParameterAssign": "error",
+        "noEnum": "error"
       }
     }
   },
@@ -98,6 +137,26 @@
             "noDocumentCookie": "off",
             "noDoubleEquals": "off",
             "noArrayIndexKey": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "apps/example-web/src/routes/**/*.tsx",
+        "apps/example-web/src/components/**/*.tsx"
+      ],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noRestrictedElements": {
+              "level": "error",
+              "options": {
+                "elements": {
+                  "select": "Use the `@kit/ui` `Select` (with `items`): the example App shows the Kit component, not a native `<select>`."
+                }
+              }
+            }
           }
         }
       }

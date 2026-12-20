@@ -692,7 +692,35 @@ import '@kit/core/tool/exact'
   rmSync(join(inner, '.git'), { recursive: true })
   put(inner, 'packages/core/src/bad.ts', forbidden)
   assertCase('12j root below the top of a work tree → 2', 2, inner, 'is not the top of its Git')
+
+  // --- R8 example-api routes reach repos only through services ---
+  const r8 = join(tmp, 'r8')
+  seedWorkspace(r8)
+  put(r8, 'apps/example-api/src/repos/journal.ts', 'export const list = () => []\n')
+  put(r8, 'apps/example-api/src/routes/journal.ts', "import { list } from '../repos/journal'\n")
+  assertCase(
+    '13a R8 example-api route→repo → 1',
+    1,
+    r8,
+    '^R8 apps/example-api/src/routes/journal.ts:1 → ',
+  )
+  const r8ok = join(tmp, 'r8ok')
+  seedWorkspace(r8ok)
+  put(r8ok, 'apps/example-api/src/repos/journal.ts', 'export const list = () => []\n')
+  put(r8ok, 'apps/example-api/src/services/journal.ts', "export { list } from '../repos/journal'\n")
+  put(
+    r8ok,
+    'apps/example-api/src/routes/journal.ts',
+    "import { list } from '../services/journal'\n",
+  )
+  put(r8ok, 'apps/starter-api/package.json', '{ "name": "@kit/starter-api", "private": true }\n')
+  put(r8ok, 'apps/starter-api/src/repos/journal.ts', 'export const list = () => []\n')
+  put(r8ok, 'apps/starter-api/src/routes/journal.ts', "import { list } from '../repos/journal'\n")
+  put(r8ok, 'apps/acme-api/package.json', '{ "name": "@acme/api", "private": true }\n')
+  put(r8ok, 'apps/acme-api/src/repos/journal.ts', 'export const list = () => []\n')
+  put(r8ok, 'apps/acme-api/src/routes/journal.ts', "import { list } from '../repos/journal'\n")
+  assertCase('13b route→service, starter and Product route→repo allowed → 0', 0, r8ok)
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
-suite.finish()
+await suite.finish()

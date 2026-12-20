@@ -620,7 +620,7 @@ ${bunStep}`,
     { expected: 0 },
   )
 
-  suite.finish()
+  await suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

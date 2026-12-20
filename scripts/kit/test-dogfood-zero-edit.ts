@@ -43,7 +43,7 @@ try {
     writeFileSync(join(gates, name), `console.log(${JSON.stringify(name)})\n`)
   }
 
-  await suite.test('live no_push proof honors global and numbered Git URL rewrites', () => {
+  suite.test('live no_push proof honors global and numbered Git URL rewrites', () => {
     const runProduct = (env: NodeJS.ProcessEnv) =>
       run(process.execPath, [...entry, '--generated-product', tree], { env, mergeOutput: true })
     const safe = runProduct(fixtureEnv)
@@ -77,11 +77,11 @@ try {
     }
   })
 
-  await suite.test('live Product refuses ambiguous cd operands before running gates', () => {
+  suite.test('live Product refuses ambiguous cd operands before running gates', () => {
     dogfoodOperandCases(tmp, tree, fixtureEnv, entry)
   })
 
-  await suite.test('relative generated Product follows the logical cwd through a symlink', () => {
+  suite.test('relative generated Product follows the logical cwd through a symlink', () => {
     const physical = join(tmp, 'physical/working')
     const logical = join(tmp, 'logical/working')
     mkdirSync(physical, { recursive: true })
@@ -131,7 +131,7 @@ try {
   })
 
   if (process.platform === 'linux') {
-    await suite.test('relative dogfood refuses malformed logical and stale PWD', () => {
+    suite.test('relative dogfood refuses malformed logical and stale PWD', () => {
       const cwd = join(tmp, 'raw-pwd')
       const product = join(cwd, 'physical/product')
       mkdirSync(join(cwd, 'physical/working'), { recursive: true })
@@ -183,7 +183,7 @@ exec "$@"`,
       assert.ok(existsSync(join(product, 'gate-ran')))
     })
 
-    await suite.test('relative Product does not resolve into a U+FFFD neighbour', () => {
+    suite.test('relative Product does not resolve into a U+FFFD neighbour', () => {
       const cwd = join(tmp, 'cwd')
       const neighbour = join(cwd, 'bad-\uFFFD/product')
       mkdirSync(join(neighbour, 'scripts/kit'), { recursive: true })

@@ -65,13 +65,13 @@ export function createGoogleAdmission(
     if (typeof sub !== 'string' || typeof email !== 'string' || email_verified !== true)
       return false
     try {
-      if (
-        (await hook({
+      const allowed = await Promise.resolve(
+        hook({
           claims: { sub, email, email_verified, ...(typeof hd === 'string' ? { hd } : {}) },
           request,
-        })) !== true
+        }),
       )
-        return false
+      if (allowed !== true) return false
     } catch {
       // Do not leak product errors through the OAuth redirect or the auth logger.
       return false

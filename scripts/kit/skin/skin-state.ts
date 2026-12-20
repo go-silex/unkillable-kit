@@ -126,12 +126,13 @@ export function installedSkinManifest(manifestPath: string): string | undefined 
 }
 
 function localDirectory(root: string, directory: string) {
+  let current = root
   for (const part of directory.split('/')) {
-    root = join(root, part)
-    if (!lstatSync(root).isDirectory())
-      throw new Error(`Skin sync: ${root} must be a local directory`)
+    current = join(current, part)
+    if (!lstatSync(current).isDirectory())
+      throw new Error(`Skin sync: ${current} must be a local directory`)
   }
-  return root
+  return current
 }
 
 /** Fingerprint the remaining payload when the manifest is missing. */

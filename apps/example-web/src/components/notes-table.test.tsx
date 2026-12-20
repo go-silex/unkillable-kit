@@ -13,7 +13,7 @@ function note(id: string, title: string, body: string): Note {
 
 function LoadedNotesTable({ notes, selectedNoteId }: { notes: Note[]; selectedNoteId?: string }) {
   const query = useQuery({
-    queryKey: ['notes-table-test'],
+    queryKey: ['notes-table-test', notes],
     queryFn: () => Promise.resolve({ notes }),
   })
   return (

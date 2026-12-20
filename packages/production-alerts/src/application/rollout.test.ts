@@ -315,7 +315,7 @@ describe('scheduled application alerts: release transitions', () => {
       if (window13 === undefined) await failing(C)(db, at(13))
       else await points(db, ORG_A, at(13), { release: A, tracked: window13, receivedAt })
       for (let index = 14; index <= 24; index++) await failing(C)(db, at(index))
-      await extra?.(db, at(13))
+      if (extra) await extra(db, at(13))
       await tick(db, at(24), s.fetch, { config: SETTINGS })
       return s.texts.filter((text) => text.includes('📉'))
     }

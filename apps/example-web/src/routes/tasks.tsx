@@ -36,7 +36,7 @@ export function TasksPage() {
   )
 
   const tasks = useQuery({
-    queryKey: ['tasks', activeOrgId],
+    queryKey: ['tasks', activeOrgId, orgHeaders],
     enabled: Boolean(activeOrgId),
     queryFn: () =>
       apiFetch<{ tasks: TaskRow[] }>('/api/tasks', {
@@ -45,7 +45,7 @@ export function TasksPage() {
   })
 
   const stages = useQuery({
-    queryKey: ['task-stages', activeOrgId],
+    queryKey: ['task-stages', activeOrgId, orgHeaders],
     enabled: Boolean(activeOrgId),
     queryFn: () =>
       apiFetch<{ stages: StageRow[] }>('/api/tasks/stages', {
@@ -54,7 +54,7 @@ export function TasksPage() {
   })
 
   const comments = useQuery({
-    queryKey: ['task-comments', activeOrgId, selectedId],
+    queryKey: ['task-comments', activeOrgId, selectedId, orgHeaders],
     enabled: Boolean(activeOrgId && selectedId),
     queryFn: () =>
       apiFetch<{ comments: { id: string; body: string; visibility: string; createdAt: number }[] }>(
@@ -96,7 +96,10 @@ export function TasksPage() {
         body: JSON.stringify({ body: body.trim(), visibility: 'shared' }),
       }),
     onSuccess: async (_result, { orgId, taskId, body }) => {
-      await qc.invalidateQueries({ queryKey: ['task-comments', orgId, taskId], exact: true })
+      await qc.invalidateQueries({
+        queryKey: ['task-comments', orgId, taskId, { 'X-Org-Id': orgId }],
+        exact: true,
+      })
       setCommentDrafts((drafts) => {
         const key = draftKey(orgId, taskId)
         if (drafts[key] !== body) return drafts

@@ -30,7 +30,7 @@ export function ChangePasswordForm({
   fetch: authFetch,
   copy,
   notify = silentNotify,
-  fallbackError = () => copy.error,
+  fallbackError,
 }: {
   fetch: AuthFormFetch
   copy: ChangePasswordCopy
@@ -71,7 +71,10 @@ export function ChangePasswordForm({
         formApi.reset()
         setRevokeOtherSessions(true)
       } catch (e) {
-        notify.error(copy.error, changePasswordErrorMessage(e, copy, fallbackError))
+        notify.error(
+          copy.error,
+          changePasswordErrorMessage(e, copy, fallbackError ?? (() => copy.error)),
+        )
         formApi.setFieldValue('newPassword', '')
         formApi.setFieldValue('confirm', '')
       }

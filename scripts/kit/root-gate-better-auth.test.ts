@@ -1331,7 +1331,7 @@ export default { fetch: (request, env) => alternateIssuer(env).handler(request) 
 
   // Resolution can also target a package export directly, with no shared wrapper.
   const aliasSource = '@fixture/alternate-issuer/ordinary'
-  function useReleaseImport(source: string, name: string) {
+  function writeReleaseImport(source: string, name: string) {
     put(
       `${app}/src/release.ts`,
       `import { ${name} as selected } from ${JSON.stringify(source)}
@@ -1339,7 +1339,7 @@ export default { fetch: () => Response.json(typeof selected) }
 `,
     )
   }
-  function useReleaseAlias(entry: string) {
+  function writeReleaseAlias(entry: string) {
     put(
       `${app}/wrangler.toml`,
       `${distinctRelease}\n[alias]\n"${aliasSource}" = ${JSON.stringify(entry)}\n`,
@@ -1353,8 +1353,8 @@ export default { fetch: () => Response.json(typeof selected) }
     ['better-auth', 'getBaseURL', undefined],
     ['@kit/auth/factory', 'hashVerificationIdentifier', undefined],
   ] as const) {
-    useReleaseImport(aliasSource, imported)
-    useReleaseAlias(Bun.resolveSync(specifier, join(root, app)))
+    writeReleaseImport(aliasSource, imported)
+    writeReleaseAlias(Bun.resolveSync(specifier, join(root, app)))
     await core(error)
   }
   put(`${app}/wrangler.toml`, distinctRelease)
@@ -1362,11 +1362,11 @@ export default { fetch: () => Response.json(typeof selected) }
     ['better-auth', 'getBaseURL'],
     ['@kit/auth/factory', 'hashVerificationIdentifier'],
   ] as const) {
-    useReleaseImport(specifier, helper)
+    writeReleaseImport(specifier, helper)
     await core()
   }
 
-  function useNamespace(source: string, expression: string, helpers = '') {
+  function writeReleaseNamespace(source: string, expression: string, helpers = '') {
     put(
       `${app}/src/release.ts`,
       `import * as sdk from ${JSON.stringify(source)}
@@ -1381,14 +1381,14 @@ export default { fetch: () => Response.json(${expression}) }
     ['@kit/auth/factory', 'hashVerificationIdentifier'],
   ] as const) {
     put(`${app}/wrangler.toml`, distinctRelease)
-    useNamespace(specifier, `typeof sdk.${helper}`)
+    writeReleaseNamespace(specifier, `typeof sdk.${helper}`)
     await core()
-    useReleaseAlias(Bun.resolveSync(specifier, join(root, app)))
-    useNamespace(aliasSource, `typeof sdk[${JSON.stringify(helper)}]`)
+    writeReleaseAlias(Bun.resolveSync(specifier, join(root, app)))
+    writeReleaseNamespace(aliasSource, `typeof sdk[${JSON.stringify(helper)}]`)
     await core()
   }
   put(`${app}/wrangler.toml`, distinctRelease)
-  useNamespace(
+  writeReleaseNamespace(
     'better-auth',
     'typeof sdk.getBaseURL + parameter({ betterAuth: 1 }) + local()',
     `function parameter(sdk) { return sdk.betterAuth }
@@ -1397,7 +1397,7 @@ function local() {
 }`,
   )
   await core()
-  useReleaseAlias(Bun.resolveSync('@kit/auth/factory', join(root, app)))
+  writeReleaseAlias(Bun.resolveSync('@kit/auth/factory', join(root, app)))
   // With the Kit alias, statically reading the factory,
   // passing the namespace to another function or computing the key are all unsafe.
   for (const expression of [
@@ -1405,7 +1405,7 @@ function local() {
     'Object.keys(sdk)',
     "sdk[new URL('https://example.invalid/get').pathname.slice(1)]",
   ]) {
-    useNamespace(aliasSource, expression)
+    writeReleaseNamespace(aliasSource, expression)
     await core(missingDependency)
   }
 
@@ -1455,8 +1455,8 @@ export default { fetch: (request) => betterAuth({}).handler(request) }
   const workspaceOutput = 'packages/alternate-issuer/dist/worker.mjs'
   mkdirSync(dirname(join(root, workspaceOutput)), { recursive: true })
   copyFileSync(join(root, app, 'dist/worker.mjs'), join(root, workspaceOutput))
-  useReleaseImport(aliasSource, 'default')
-  useReleaseAlias(join(root, workspaceOutput))
+  writeReleaseImport(aliasSource, 'default')
+  writeReleaseAlias(join(root, workspaceOutput))
   await core(/Cannot inventory opaque Worker inputs: .* is a deployed workspace output/)
   put(`${app}/wrangler.toml`, `${workerConfig}\n[build]\ncommand = "touch build-ran"\n`)
   await core({

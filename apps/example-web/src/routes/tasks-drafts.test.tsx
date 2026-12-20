@@ -104,7 +104,7 @@ it('updates stage labels without losing the selected task draft', async () => {
   })
 
   act(() => {
-    queryClient.setQueryData(['task-stages', 'org-a'], {
+    queryClient.setQueryData(['task-stages', 'org-a', { 'X-Org-Id': 'org-a' }], {
       stages: [{ id: 'stage', label: 'In progress', boardKey: 'board', isTerminal: false }],
     })
   })
@@ -159,7 +159,7 @@ it('refreshes only the submitted target and preserves a draft written after swit
   })
   await waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ['task-comments', 'org-a', 'a'],
+      queryKey: ['task-comments', 'org-a', 'a', { 'X-Org-Id': 'org-a' }],
       exact: true,
     }),
   )
