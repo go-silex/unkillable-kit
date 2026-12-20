@@ -95,7 +95,7 @@ Preflight failure leaves the clone untouched and does not resume. A failed `gh` 
 
 2. After local validation, `git push -u origin main`. Do not create a landing branch named `staging`.
 3. Copy env examples to gitignored files only. Signup defaults off; the local example sets `ALLOW_PUBLIC_SIGNUP=true`. `CORS_ORIGINS` is required outside `development|test` (never `*` or `null`).
-4. CI App for merge-on-green: a target-only GitHub App on the Product org (or an approved shared-App exception). Repository secrets `CI_APP_PRIVATE_KEY` and `CI_APP_ID`. Variables `HEAD_AUTH_REPOSITORY_ID`, `HEAD_AUTH_OPERATOR_IDS`, `HEAD_AUTH_APP_ID`, `HEAD_AUTH_BOT_USER_ID` — numeric identities, not logins. Do not reuse a Kit org key. A verified-absent `CI_APP_ID` permits separately authorized manual merge; a missing key or partial policy is not inactive mode. See [Reviewed-head authorization](./testing.md#reviewed-head-authorization). Then `gh repo set-default <org>/<product>` and `issue-triage init` (dry-run first). Without the default, `gh` prefers `upstream` and init writes to the parent.
+4. CI App for merge-on-green: a target-only GitHub App on the Product org (or an approved shared-App exception). Repository secret `CI_APP_PRIVATE_KEY`. Variables `CI_APP_ID` (the App Client ID), `HEAD_AUTH_REPOSITORY_ID`, `HEAD_AUTH_OPERATOR_IDS`, `HEAD_AUTH_APP_ID`, `HEAD_AUTH_BOT_USER_ID` — numeric identities, not logins. Do not reuse a Kit org key. A verified-absent `CI_APP_ID` permits separately authorized manual merge; a missing key or partial policy is not inactive mode. See [Reviewed-head authorization](./testing.md#reviewed-head-authorization). Then `gh repo set-default <org>/<product>` and `issue-triage init` (dry-run first). Without the default, `gh` prefers `upstream` and init writes to the parent.
 5. Choose root `LICENSE` terms. Later Apps: stage each `package.json`, regenerate Dependabot, `bun run zero-edit`.
 6. Cloudflare: fill gitignored `config/kit/deploy.cf.local.toml` from [`deploy.cf.example.toml`](../../config/kit/deploy.cf.example.toml). Connect Builds/Pages to `deploy/main` or `deploy/staging`, not `main`/`staging`. Commit `config/product/deploy-gate.json`. Cutover: [deploy-cloudflare.md](./deploy-cloudflare.md).
 
@@ -121,7 +121,7 @@ Root `db:migrate` / `db:seed` target `example-api` only. Product: `cd apps/<prod
 `createBetterAuth` disables Better Auth's limiter. Limit the mount:
 
 1. Sync and apply `core,audit` before mounting. Without `rate_limit_buckets` (`audit`), non-exempt requests fail closed with 500. `@kit/auth` 1.7 needs catalog module `better_auth_1_7_additive` applied first (`no such column: issuer` otherwise).
-2. On `/api/auth/*`: `isBaOrganizationRoute(pathname)` from `@kit/auth` on the raw pathname, 404 before charging (all `/api/auth/organization/` paths). Then `throttleBetterAuthRequest(db, { request, ip, sessionId })` from `@kit/auth/repos/ba-throttle`, then `auth.handler(c.req.raw)`. See `apps/example-api/src/routes/auth.ts`.
+2. On `/api/auth/*`, mount the App's `authorization.betterAuthMount` (from `createRequestAuthorization` in `@kit/auth/hono`) first, then `createBetterAuthHandler()` from `@kit/auth/hono`. The guard refuses Kit API-key bearers, hosted MCP claims and Impersonation sessions other than recovery on the native mount; never mount Better Auth without it. The handler 404s organization routes (`isBaOrganizationRoute`) before charging, runs `throttleBetterAuthRequest(db, { request, ip, sessionId })`, calls `auth.handler(c.req.raw)` and settles. See `apps/example-api/src/routes/auth.ts`.
 3. `request` is `c.req.raw`. `ip` is `clientIp(c.req)` from `@kit/auth/repos/rate-limit`, passed as returned (`string | null`). `sessionId` returns `auth.api.getSession({ headers, query: { disableRefresh: true } })` session id, or null — never the account id, token, or a constant.
 4. No side door: `auth.fetch`, direct `auth.api.*`, and other mounts do not spend a budget. A product route never sends caller input to them. A server read with the request's own headers is allowed.
 5. Address deny-by-default, e-mail and session-ending sets, and `BA_THROTTLE_LIMIT` / `BA_THROTTLE_WINDOW_MS` are Kit-owned. Tighten via a Kit PR or a Cloudflare edge rule.
@@ -138,7 +138,7 @@ Copy, do not run from kit CI. The workflow name `Product CI` is what merge-on-gr
 
 PRs land on `main`, not `staging`. Do not edit `ci.yml`. Optional staging pin: `config/product/staging-pin.json` `{"enabled": true}` plus `HEAD_AUTH_BOT_USER_ID`. Not a staging-train. See [deploy-cloudflare.md](./deploy-cloudflare.md).
 
-## Kit upgrade
+## Pulling kit upgrades
 
 Clean product clone, no open merge, never pushes. `refs/remotes/upstream/main` must exist (`git fetch upstream` first).
 

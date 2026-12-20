@@ -33,7 +33,7 @@ Precedence is neutral, then Skin, then Document, then local `overrides`. A missi
 
 ## Product theme recipe
 
-Do not edit `packages/ui` or Kit Apps for a Product brand. Put styles under `apps/<product>-web/src/`, assets under `public/`, and compositions under `src/components/`. That is an accepted design override and keeps `bun run zero-edit` ([product consumer contract](../../docs/kit/product-consumer-contract.md#design-overrides-accepted--no-exception-needed)).
+Do not edit `packages/ui` or Kit Apps for a Product brand. Put styles under `apps/<product>-web/src/`, assets under `public/`, and compositions under `src/components/`. That is an accepted design override and keeps `bun run zero-edit` ([product consumer contract](../../docs/kit/product-consumer-contract.md#zones)).
 
 A `--web-shell` app loads `@kit/ui/base.css`, the typed projection from `src/identity/identity.ts`, then `src/identity/tokens.css`. Redeclare tokens there: light values on `:root`, dark values on `.dark` (`--primary`, `--radius`, `--font-sans`, `--sidebar`). Import Product fonts from `index.css` before the projection and set `--font-sans` here to override typography. The same identity supplies the title, optional logo, favicon and storage keys. The build injects same-origin `/theme-boot.js`; do not copy the key into that script.
 

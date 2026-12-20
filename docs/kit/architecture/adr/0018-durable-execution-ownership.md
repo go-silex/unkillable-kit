@@ -10,7 +10,7 @@ summary: 'One durable owner per durable execution'
 
 # ADR-0018 — One durable owner per durable execution
 
-[ADR-0005 D2](./0005-flows-platform-agentic-workflows.md#d2--cloudflare-workflows) forbids reimplementing a durable engine, including when Workflows do not suffice. A Workflow on top of a runtime that already owns an execution would be two owners. A Product cannot amend the inherited rule.
+[ADR-0005 D2](./0005-flows-platform-agentic-workflows.md#decision) forbids reimplementing a durable engine, including when Workflows do not suffice. A Workflow on top of a runtime that already owns an execution would be two owners. A Product cannot amend the inherited rule.
 
 ## Decision
 

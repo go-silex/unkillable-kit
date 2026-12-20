@@ -48,6 +48,12 @@ A new authorization from a registered client replaces that User's earlier grant 
 
 Raising a User's credential generation retires that User's earlier hosted MCP grants. It ends Better Auth sessions only on builds that check the [session stamp](../auth/README.md#session-credential-generation). Confirm the `credential_generation` migration is applied. Do this per Deployment, staging then production, only after the updated identity ticket API (if used) and the hosted MCP Worker serve all traffic, and before clients authorize again.
 
+### Verify MCP routing and D1
+
+Run this for every retirement, cutover, rollback and D1 recovery. Inventory every live entrance to hosted MCP (custom domains, routes, relays, active `workers.dev`, Preview or Version URLs). For each Worker behind an entrance that is live or will reopen, confirm a single-version deployment under its exact resolved name, match the expected version ID with an uncached check, and confirm the build enforces hosted grant generations. Read each version's `DB` binding ID with `wrangler versions view <version-id> --name <worker> --json`: it must equal the remote D1 where generations are raised, not just its name. On any mismatch stop before raising generations or reopening. Keep unverified entrances closed and deploys paused; repeat after any switch, before reopening.
+
+### HTTP witness
+
 Before the pause, confirm `200` from a read-only `/mcp` call such as `tools/list` for a dedicated test client. Record issuance time and `expires_in`, not the token. After the update, that token must fail and a fresh authorization must succeed before reopening. KV deletion is best-effort; the D1 generation check is authoritative.
 
 ## Probes

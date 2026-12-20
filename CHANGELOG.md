@@ -63,7 +63,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   metric point before storage, per Organization, through synchronous predicates. Excluded records
   count in OTLP `partialSuccess`, excluded points get D7 loss markers, a failing predicate stores
   nothing, and spans are never selected. Without `select` nothing changes
-  ([ADR-0030 D8](docs/kit/architecture/adr/0030-otel-otlp-ingestion.md#d8--opt-in-record-selection-for-logs-and-metric-points),
+  ([ADR-0030](docs/kit/architecture/adr/0030-otel-otlp-ingestion.md),
   go-silex/unkillable-kit#877).
 
 - Scheduled application alerts read the evaluated windows with their own budget, newest first,

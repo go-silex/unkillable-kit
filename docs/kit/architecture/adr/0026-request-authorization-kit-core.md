@@ -36,3 +36,4 @@ Extending the pre-dispatch planner and Product read language. Calling native `ge
 - Freshness is next-request: sign-out, revocation, disable, membership removal, suspension and grant removal apply to the next load.
 - No Kit fact is returned or logged on a Kit refusal. A Product fact never mints or widens a Capability Grant.
 - A parsed Bearer never falls back to a cookie. Impersonation does not borrow the actor's Platform Role or bypass.
+- The native Better Auth mount sits behind the Kit `betterAuthMount` guard, which refuses Kit API keys, hosted MCP claims and non-recovery Impersonation there.

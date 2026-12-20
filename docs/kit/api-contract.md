@@ -81,7 +81,7 @@ used as error messages. Network failures are not `HttpError`. See the
 
 ## Notifications HTTP composition
 
-The E3 interface follows the exact routes and DTOs in [ADR-0019 D6](./architecture/adr/0019-notifications-rules-inbox-and-delivery.md#d6--http-interface). All 17 endpoints are session-only: missing credentials return 401; an authenticated `sk_` returns 403 before resource authorization. The pure Package and repositories do not authenticate a request.
+The E3 interface follows [ADR-0019](./architecture/adr/0019-notifications-rules-inbox-and-delivery.md); the routes and DTOs live in `apps/example-api/src/routes/notifications/`. All 17 endpoints are session-only: missing credentials return 401; an authenticated `sk_` returns 403 before resource authorization. The pure Package and repositories do not authenticate a request.
 
 | Surface                                   | Authorization and projection                                                                                               |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
