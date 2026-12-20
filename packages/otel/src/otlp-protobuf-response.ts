@@ -2,11 +2,12 @@ const utf8 = new TextEncoder()
 const EMPTY_EXPORT_RESPONSE = new Uint8Array(0)
 
 function appendVarint(bytes: number[], value: number): void {
-  while (value >= 128) {
-    bytes.push((value % 128) + 128)
-    value = Math.floor(value / 128)
+  let rest = value
+  while (rest >= 128) {
+    bytes.push((rest % 128) + 128)
+    rest = Math.floor(rest / 128)
   }
-  bytes.push(value)
+  bytes.push(rest)
 }
 
 /** Status and both export PartialSuccess messages use tag 1 for the number, 2 for the text. */

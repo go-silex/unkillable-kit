@@ -103,8 +103,12 @@ function assertConfig() {
   assertLocalSchema(parsed.$schema, errors)
   if (anyLevel !== 'error') errors.push(`noExplicitAny is ${show(anyLevel)}, want error`)
   checkComplexity(complexity, errors)
-  if (nursery != null)
-    errors.push(`nursery must stay unset (noise not tenable), got ${show(nursery)}`)
+  // Nursery rules are opted in one by one: a group preset would enable every new nursery rule
+  // on each Biome bump. biome.json alone names the rules.
+  if (nursery != null && (typeof nursery !== 'object' || Array.isArray(nursery)))
+    errors.push(`nursery group must be an object of named rules, got ${show(nursery)}`)
+  else if (nursery != null && 'preset' in nursery)
+    errors.push(`nursery must not set a preset, got ${show(nursery.preset)}`)
   assert.equal(errors.length, 0, errors.join('\n'))
 }
 
@@ -137,6 +141,13 @@ export const x: any = 1
     join(tmp, 'void.ts'),
     `export function discard(p: Promise<unknown>): void {
   void p
+}
+`,
+  )
+  writeFileSync(
+    join(tmp, 'floating.ts'),
+    `export function drop(p: Promise<unknown>): void {
+  p.then(() => undefined)
 }
 `,
   )
@@ -181,11 +192,15 @@ export const x: any = 1
   suite.test('noVoid stays off', () =>
     assert.ok(!voidOutput.includes('lint/complexity/noVoid'), voidOutput),
   )
+  const floating = check('an unmarked floating promise is an error', 1, 'floating.ts')
+  suite.test('floating-promise diagnostic category', () =>
+    assert.ok(floating.includes('lint/nursery/noFloatingPromises'), floating),
+  )
   const params = check('5 isolation-style params are allowed', 0, 'params.ts')
   suite.test('useMaxParams stays off', () =>
     assert.ok(!params.includes('lint/complexity/useMaxParams'), params),
   )
-  suite.finish()
+  await suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

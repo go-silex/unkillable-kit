@@ -311,10 +311,10 @@ function mergeRange(base: string, head: string) {
   if (git(['rev-parse', '--is-shallow-repository']).trim() !== 'false')
     throw new Error('shallow repository')
   if (!base) git(['symbolic-ref', '--quiet', 'HEAD'])
-  base ||= git(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).trim()
-  head ||= 'HEAD'
-  const baseSha = git(['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`]).trim()
-  const headSha = git(['rev-parse', '--verify', '--end-of-options', `${head}^{commit}`]).trim()
+  const baseRef = base || git(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).trim()
+  const headRef = head || 'HEAD'
+  const baseSha = git(['rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`]).trim()
+  const headSha = git(['rev-parse', '--verify', '--end-of-options', `${headRef}^{commit}`]).trim()
   if (headSha !== git(['rev-parse', '--verify', 'HEAD^{commit}']).trim())
     throw new Error('head does not match checkout')
   const mergeBase = git(['merge-base', baseSha, headSha]).trim()

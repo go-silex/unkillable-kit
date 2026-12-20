@@ -134,8 +134,8 @@ function toolCandidate(entry: string | Buffer, name: string, prefix: string): st
 
 export function resolveTool(name: string, cwd = physicalPath('.')): string | undefined {
   // Do not collapse ..: its parent is determined after the kernel follows symlinks.
-  if (!cwd.startsWith('/')) cwd = `${physicalPath('.')}/${cwd}`
-  const prefix = cwd.endsWith('/') ? cwd : `${cwd}/`
+  const directory = cwd.startsWith('/') ? cwd : `${physicalPath('.')}/${cwd}`
+  const prefix = directory.endsWith('/') ? directory : `${directory}/`
   let denied: string | Buffer | undefined
   for (const [index, entry] of pathEntries().entries()) {
     const candidate = toolCandidate(entry, name, prefix)

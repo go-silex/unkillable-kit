@@ -777,6 +777,10 @@ describe('hosted worker routing', () => {
 })
 
 describe('hosted authorization-server contract', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('keeps MCP discovery and the code exchange when OIDC is mounted in fallthrough', async () => {
     vi.stubGlobal('Cloudflare', { compatibilityFlags: { global_fetch_strictly_public: true } })
     const statement = {
@@ -984,10 +988,6 @@ describe('hosted authorization-server contract', () => {
     expect(await accepted.text()).toContain(user.id)
   })
 
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
   it('advertises S256-only PKCE, the code response type and no token exchange', async () => {
     vi.stubGlobal('Cloudflare', { compatibilityFlags: { global_fetch_strictly_public: true } })
     const kv = new MemoryKv()
@@ -1090,6 +1090,10 @@ describe('hosted authorization-server contract', () => {
 })
 
 describe('hosted consent', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('refuses stale consent after re-enablement with one live D1 check', async () => {
     const kv = new MemoryKv()
     const hosted = worker({ identityPort: livePort(kv, DEMO) })
@@ -1215,10 +1219,6 @@ describe('hosted consent', () => {
     expect(await readConsent(namespace, request(`${id}x`))).toBeNull()
     await kv.delete(key)
     expect(await readConsent(namespace, request(id))).toBeNull()
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
   })
 
   it('renders a localized invalid request without reflecting authorization parameters', async () => {

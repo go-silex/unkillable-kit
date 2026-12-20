@@ -2481,7 +2481,7 @@ function runMutations(tmp: string) {
   }
 }
 
-function main() {
+async function main() {
   suite = createSuite('release-prepare self-test')
   const tmp = tempDir('release-prepare-')
   try {
@@ -2511,8 +2511,8 @@ function main() {
     runMutations(tmp)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
-    suite.finish()
+    await suite.finish()
   }
 }
 
-if (import.meta.main) main()
+if (import.meta.main) await main()

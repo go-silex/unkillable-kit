@@ -22,10 +22,6 @@ vi.mock('../lib/api', async () => {
 
 const fetchMock = vi.mocked(apiFetch)
 
-afterEach(() => {
-  fetchMock.mockReset()
-})
-
 beforeEach(() => {
   localStorage.setItem('kit.locale', 'en')
   fetchMock.mockImplementation(
@@ -33,6 +29,10 @@ beforeEach(() => {
       .on('GET', '/api/items', () => ({ items: [] }))
       .on('POST', '/api/items', () => ({ item: { id: 'i1' } })).fetch,
   )
+})
+
+afterEach(() => {
+  fetchMock.mockReset()
 })
 
 function wrap(me: MeResponse, ui: ReactElement) {

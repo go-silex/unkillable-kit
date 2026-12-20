@@ -270,7 +270,7 @@ export function createRequestState<E extends Env>(
     const snapshot = pending ? first : await scoped(c, state, first, selected)
     if (typeof decision === 'function' && mode === 'organization')
       state.deferred ??= decision(snapshot, selected)
-    if (state.deferred) delegationMode = await state.deferred
+    if (state.deferred !== undefined) delegationMode = await state.deferred
     const platformRole =
       delegationMode || (claim && !claim.platformRole) ? undefined : snapshot.platformRole
     return { state, snapshot, selection: selected, delegationMode, platformRole, pending }

@@ -166,5 +166,5 @@ if (process.argv[2] === '--check-bundle') await checkBundle(process.env.ZOD_ENTR
 else {
   const suite = createSuite('Zod entry init self-test')
   suite.test('test-zod-entry-init: OK', bundleAndCheck)
-  suite.finish()
+  await suite.finish()
 }

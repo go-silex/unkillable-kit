@@ -1,7 +1,5 @@
 import { OpenAPIHono } from '@hono/zod-openapi'
-import { baOrganization } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
-import { sql } from 'drizzle-orm'
 import { resolveEmailPort } from '../lib/email-port'
 import { invalidRequest } from '../lib/openapi'
 import { corsAllowlist } from '../lib/session-env'
@@ -61,29 +59,9 @@ orgsRoutes.openapi(
 
 orgsRoutes.openapi(getOrg, async (c) => {
   const admitted = authorization.view(c).organization!
-  const { id, kind, status, role, bypass } = admitted
-  const { name, slug, logo, metadata, createdAt, updatedAt } = baOrganization
   // Product detail, scoped to the already admitted Organization. Do not reread Kit facts.
   try {
-    const detail = await c
-      .get('db')!
-      .select({ name, slug, logo, metadata, createdAt, updatedAt })
-      .from(baOrganization)
-      .where(
-        sql`typeof(${baOrganization.id}) = 'text' and ${baOrganization.id} = ${id} collate binary`,
-      )
-      .get()
-    if (!detail) throw new Error('Admitted organization detail missing')
-    const org = {
-      ...detail,
-      id,
-      kind,
-      status,
-      role,
-      bypass,
-      createdAt: detail.createdAt.toISOString(),
-      updatedAt: detail.updatedAt?.toISOString() ?? null,
-    }
+    const org = await orgsService.readAdmittedOrganizationDetail(c.get('db')!, admitted)
     return c.json({ org, requestId: c.get('requestId') })
   } catch {
     throw new AppError('INTERNAL_ERROR', 'Authorization unavailable', 503)

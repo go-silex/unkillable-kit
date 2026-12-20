@@ -172,8 +172,9 @@ type Transform = (text: string) => string
 const replace =
   (...pairs: [string, string][]): Transform =>
   (text) => {
-    for (const [from, to] of pairs) text = text.replace(from, () => to)
-    return text
+    let result = text
+    for (const [from, to] of pairs) result = result.replace(from, () => to)
+    return result
   }
 const replaceAll =
   (from: string, to: string): Transform =>
@@ -189,7 +190,7 @@ function rewrite(tree: string, path: string, transform?: Transform) {
   else unlinkSync(file)
 }
 
-function fixtures() {
+async function fixtures() {
   const kit = initRepo('kit')
   writeStack(kit, upstream)
   mkdirSync(join(kit, 'docs/kit/standards'), { recursive: true })
@@ -493,11 +494,11 @@ function fixtures() {
     'stack-contract:check',
     'check-stack-contract: yaml is not installed; run bun install',
   )
-  suite.finish()
+  await suite.finish()
 }
 
 try {
-  fixtures()
+  await fixtures()
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

@@ -146,6 +146,7 @@ async function main() {
       .insert(organizationRepresentationApps)
       .values({ id: EXAMPLE_APP_ID, enabled: true })
       .onConflictDoNothing()
+      .run()
 
     if (JSON_OUT) {
       console.log(JSON.stringify({ ok: true, db: path, ...result }, null, 2))

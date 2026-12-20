@@ -79,10 +79,11 @@ function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
 
 function varint(value: number): Uint8Array {
   const bytes: number[] = []
+  let rest = value
   do {
-    bytes.push((value % 128) | (value >= 128 ? 128 : 0))
-    value = Math.floor(value / 128)
-  } while (value)
+    bytes.push((rest % 128) | (rest >= 128 ? 128 : 0))
+    rest = Math.floor(rest / 128)
+  } while (rest)
   return Uint8Array.from(bytes)
 }
 

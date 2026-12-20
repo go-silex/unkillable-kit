@@ -22,13 +22,13 @@ vi.mock('../../lib/api', async () => {
 
 const fetchMock = vi.mocked(apiFetch)
 
+beforeEach(() => {
+  localStorage.setItem('kit.locale', 'en')
+})
+
 afterEach(() => {
   cleanup()
   fetchMock.mockReset()
-})
-
-beforeEach(() => {
-  localStorage.setItem('kit.locale', 'en')
 })
 
 function meWith(orgs: MeResponse['orgs']): MeResponse {

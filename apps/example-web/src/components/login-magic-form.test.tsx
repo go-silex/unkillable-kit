@@ -27,14 +27,14 @@ vi.mock('sonner', () => ({
 const fetchMock = vi.mocked(apiFetch)
 const submitName = /Send magic link|Envoyer le lien/
 
+beforeEach(() => {
+  localStorage.setItem('kit.locale', 'en')
+})
+
 afterEach(() => {
   fetchMock.mockReset()
   vi.mocked(toast.error).mockReset()
   vi.mocked(toast.message).mockReset()
-})
-
-beforeEach(() => {
-  localStorage.setItem('kit.locale', 'en')
 })
 
 function wrap(ui: ReactElement) {

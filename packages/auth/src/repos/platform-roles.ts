@@ -43,8 +43,12 @@ export async function setPlatformRole(
   role: PlatformRole,
   updatedAt = Date.now(),
 ): Promise<void> {
-  await db.insert(userPlatformRoles).values({ userId, role, updatedAt }).onConflictDoUpdate({
-    target: userPlatformRoles.userId,
-    set: { role, updatedAt },
-  })
+  await db
+    .insert(userPlatformRoles)
+    .values({ userId, role, updatedAt })
+    .onConflictDoUpdate({
+      target: userPlatformRoles.userId,
+      set: { role, updatedAt },
+    })
+    .run()
 }

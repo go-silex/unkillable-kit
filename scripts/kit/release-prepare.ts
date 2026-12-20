@@ -1117,12 +1117,13 @@ function requireGate(gate: string | undefined, gates: string[]): string {
 
 function readFlags(args: string[], product: boolean) {
   let rev: string | undefined
+  let productFlag = product
   const gates: string[] = []
   for (let i = 0; i < args.length; i++) {
     switch (args[i]) {
       case '--product':
-        if (product) throw new Error('duplicate --product')
-        product = true
+        if (productFlag) throw new Error('duplicate --product')
+        productFlag = true
         break
       case '--sha':
         if (rev) throw new Error('duplicate --sha')
@@ -1136,7 +1137,7 @@ function readFlags(args: string[], product: boolean) {
         throw new Error(`unexpected argument: ${args[i]}`)
     }
   }
-  return { rev, product, gates: gates.length ? gates : requiredWorkflows }
+  return { rev, product: productFlag, gates: gates.length ? gates : requiredWorkflows }
 }
 
 function readArgs(args: string[]) {
