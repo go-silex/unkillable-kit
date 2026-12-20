@@ -38,10 +38,10 @@ Product pushes).
 
 This coupling carries three compounding costs:
 
-1. **Code and maintenance surface:** at commit `31d8e241`, `scripts/kit/` contains **335 code
-   files (`103,697` LOC, including `79` test files / `54,623` test LOC)** and
-   `.github/workflows/` contains **17 workflows (`2,324` LOC)** — comparable in size to all
-   `@kit/*` runtime packages combined.
+1. **Code and maintenance surface:** at commit `31d8e241`, `scripts/kit/` contains **336
+   executable code files (`.ts`/`.sh`/`.cjs`, `103,700` LOC, including `79` `test-*` / `*.test.ts`
+   files / `54,623` test LOC)** and `.github/workflows/` contains **17 workflows (`2,324` LOC)**
+   — comparable in size to all `@kit/*` runtime packages combined.
 2. **Contributor feedback loop:** excluding deletion-only pushes (`pre-push-validate.ts`) and
    Product pushes eligible for narrowed local coverage (`ADR-0024` D7), local pushes run
    `validate:full` (35 tasks, including full 30-workspace coverage) plus `validate:tooling` (58
@@ -61,12 +61,12 @@ historical reference samples.
 
 ### Repository surface (`31d8e241`)
 
-| Surface                             |        Count |     LOC | Notes                                                       |
-| ----------------------------------- | -----------: | ------: | ----------------------------------------------------------- |
-| `scripts/kit/` (all code files)     |    335 files | 103,697 | 256 runtime/helper (`49,074` LOC) + 79 tests (`54,623` LOC) |
-| `.github/workflows/*.yml`           | 17 workflows |   2,324 | Includes `ci.yml` (`475` L), `merge-on-green.yml` (`270` L) |
-| `validate:full` (`package.json`)    |     35 tasks |       — | Serial Root Core tasks + 30-workspace Vitest coverage       |
-| `validate:tooling` (`package.json`) |     58 tasks |       — | 21 `product-compat` probes + 37 Kit-only self-tests         |
+| Surface                                        |        Count |     LOC | Notes                                                                                                   |
+| ---------------------------------------------- | -----------: | ------: | ------------------------------------------------------------------------------------------------------- |
+| `scripts/kit/` (`.ts`/`.sh`/`.cjs` code files) |    336 files | 103,700 | 257 runtime/helper (`49,077` LOC, incl. 3-L `.cjs` launcher) + 79 `test-*` / `*.test.ts` (`54,623` LOC) |
+| `.github/workflows/*.yml`                      | 17 workflows |   2,324 | Includes `ci.yml` (`475` L), `merge-on-green.yml` (`270` L)                                             |
+| `validate:full` (`package.json`)               |     35 tasks |       — | Root Core (eligible readers batched 2-at-a-time on complete checkouts, rest serial) + 30-workspace cov  |
+| `validate:tooling` (`package.json`)            |     58 tasks |       — | 21 `product-compat` probes + 37 remaining self-tests (full-bar Product PRs currently still run all 58)  |
 
 ### Local pre-push wall-clock (Kit checkout, Lefthook pre-push)
 
@@ -80,7 +80,8 @@ Measured on full Kit pushes with `validate:full` and `validate:tooling` running 
 
 In both runs, `deny-upstream.sh` (`~10 ms`) and two-pass `trufflehog.sh` (`~2.2–2.5 s`) are
 negligible; **>75 % of local pre-push wall-clock** is full-monorepo `test:coverage` across all 30
-workspaces plus full serial Root Core checks.
+workspaces plus the full Root Core check suite (which batches eligible read-only tasks two at a
+time on complete checkouts before running remaining serial tasks; `scripts/kit/root-gate-tasks.ts`).
 
 ### GitHub Actions CI per PR and push (`go-silex/unkillable-kit`, `ci.yml`)
 
@@ -117,19 +118,19 @@ Every Kit delivery mechanism is classified into one of four buckets:
 
 ### Classification table
 
-| #   | Mechanism                                           | Surface (`31d8e241`)                                                                              | Consumers                              | Classification                                                                                |
-| --- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------- |
-| 1   | **Core quality & security gates**                   | `ci.yml`, `coverage-app.yml`, `secret-scan.yml`, core `validate:full`                             | Kit + all Products                     | **Kit contract**                                                                              |
-| 2   | **Pre-push gate & local hooks**                     | 23 files, `5,808` LOC (`lefthook.yml`, `.lefthook/`, `pre-push-validate.ts`)                      | Kit + all Products                     | **Kit contract — contributor fast path**                                                      |
-| 3a  | **Code-hygiene & link gates**                       | Subset of 15 files (`3,885` LOC): `file_length`, `folder_size`, `debt:check`, links               | Kit + all Products                     | **Kit contract**                                                                              |
-| 3b  | **Process documentation gates**                     | Remaining `doc:check` (`doc-hygiene-baseline`, `qualified-refs`, `adr`, `changelog`)              | Primarily Kit process                  | **Maintainer tooling (move out)**                                                             |
-| 4a  | **Product-checkout contract probes**                | 21-task `productCompatToolingTasks` (`scripts/kit/lib/tooling-shards.ts`)                         | Products (live checkout) + Kit         | **Kit contract** _(preserve live Product-checkout execution; relocate out of Tooling shards)_ |
-| 4b  | **Kit-internal Tooling self-tests & `outer-proof`** | 18 orchestrator files (`8,483` LOC) + 37 Kit-only `validate:tooling` tasks                        | Kit maintainers                        | **Maintainer tooling (move out)**                                                             |
-| 5   | **Merge gate, Head auth & Dependabot**              | 28 files, `15,327` LOC (`merge-on-green.yml`, `lib/merge-gate*.ts`, `lib/head-authorization*.ts`) | Kit + Free-private Products            | **Maintainer tooling (move out / replace)**                                                   |
-| 6   | **Release preparation**                             | 4 files, `4,258` LOC (`release-prepare.yml`, `release-prepare.ts`)                                | Kit; optional for Products             | **Optional Product capability**                                                               |
-| 7   | **Deploy & staging promotion**                      | 21 files, `7,281` LOC (`deploy-gate*`, `deploy-verify*`, `staging-pin*`, alerts)                  | Optional per Product                   | **Optional Product capability**                                                               |
-| 8   | **Kit showcase & browser E2E**                      | 7 files, `1,028` LOC (`e2e.yml`, `e2e-ci.ts`, `smoke-quickstart.ts`, E2E tests)                   | Kit only (inherited no-op in Products) | **Maintainer tooling (Kit-only; move out of Product paths)**                                  |
-| 9   | **Retired `deploy-main.yml` stub**                  | 1 file, `34` LOC (`.github/workflows/deploy-main.yml`)                                            | None (no-op notice)                    | **Retired (remove)**                                                                          |
+| #   | Mechanism                                           | Surface (`31d8e241`)                                                                              | Consumers                                                           | Classification                                                                                |
+| --- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 1   | **Core quality & security gates**                   | `ci.yml`, `coverage-app.yml`, `secret-scan.yml`, core `validate:full`                             | Kit + all Products                                                  | **Kit contract**                                                                              |
+| 2   | **Pre-push gate & local hooks**                     | 23 files, `5,808` LOC (`lefthook.yml`, `.lefthook/`, `pre-push-validate.ts`)                      | Kit + all Products                                                  | **Kit contract — contributor fast path**                                                      |
+| 3a  | **Code-hygiene & link gates**                       | Subset of 15 files (`3,885` LOC): `file_length`, `folder_size`, `debt:check`, links               | Kit + all Products                                                  | **Kit contract**                                                                              |
+| 3b  | **Process documentation gates**                     | Remaining `doc:check` (`doc-hygiene-baseline`, `qualified-refs`, `adr`, `changelog`)              | Primarily Kit process                                               | **Maintainer tooling (move out)**                                                             |
+| 4a  | **Product-checkout contract probes**                | 21-task `productCompatToolingTasks` (`scripts/kit/lib/tooling-shards.ts`)                         | Products (live checkout) + Kit                                      | **Kit contract** _(preserve live Product-checkout execution; relocate out of Tooling shards)_ |
+| 4b  | **Kit-internal Tooling self-tests & `outer-proof`** | 17 orchestrator/proof files (`6,832` LOC) + 37 non-`product-compat` tasks (`ci.yml` dispatch)     | Kit maintainers _(full-bar Product PRs currently still run all 58)_ | **Maintainer tooling (move out)**                                                             |
+| 5   | **Merge gate, Head auth & Dependabot**              | 28 files, `15,327` LOC (`merge-on-green.yml`, `lib/merge-gate*.ts`, `lib/head-authorization*.ts`) | Kit + Free-private Products                                         | **Maintainer tooling (move out / replace)**                                                   |
+| 6   | **Release preparation**                             | 4 files, `4,258` LOC (`release-prepare.yml`, `release-prepare.ts`)                                | Kit; optional for Products                                          | **Optional Product capability**                                                               |
+| 7   | **Deploy & staging promotion**                      | 21 files, `7,281` LOC (`deploy-gate*`, `deploy-verify*`, `staging-pin*`, alerts)                  | Optional per Product                                                | **Optional Product capability**                                                               |
+| 8   | **Kit showcase & browser E2E**                      | 7 files, `1,028` LOC (`e2e.yml`, `e2e-ci.ts`, `smoke-quickstart.ts`, E2E tests)                   | Kit only (inherited no-op in Products)                              | **Maintainer tooling (Kit-only; move out of Product paths)**                                  |
+| 9   | **Retired `deploy-main.yml` stub**                  | 1 file, `34` LOC (`.github/workflows/deploy-main.yml`)                                            | None (no-op notice)                                                 | **Retired (remove)**                                                                          |
 
 ### Per-mechanism inventory (guarantees, tests, consumers)
 
@@ -201,21 +202,32 @@ Every Kit delivery mechanism is classified into one of four buckets:
 - _Guarantee:_ exercises the actual Product checkout's lockfile, installed dependencies, root
   tool configs and Better Auth runtime resolution — guarantees that synthetic Kit fixtures
   alone cannot prove.
-- _Consumers:_ eligible hosted Product PRs and Kit CI.
+- _Current execution vs proposed ownership:_ under `ADR-0024` D5, eligible hosted Product PRs
+  currently execute these 21 tasks via `ci.yml` Tooling shards, while full-bar Product PRs (e.g.,
+  touching `bun.lock`, manifests, exemptions or root tool configs) still run all 58 tasks.
+  Proposed ownership keeps required live Product-checkout probes in the Kit contract (relocated
+  out of Tooling shards). Note that `test:ci-preflight` currently reads
+  `.github/workflows/coverage-app-proof.yml` unconditionally
+  (`scripts/kit/ci-preflight.test.ts:44-53`), which Step 4 must decouple before removing that
+  Kit-only workflow from Products.
 
-4b. **Kit-internal Tooling self-tests & synthetic `outer-proof` (`Maintainer tooling — move out`):**
+4b. **Kit-internal Tooling self-tests, `outer-proof` & Kit-only `coverage-app-proof.yml` (`Maintainer tooling — move out`):**
 
-- _Surface:_ `.github/workflows/coverage-app-proof.yml`, `scripts/kit/select-tooling.ts`,
+- _Surface:_ `.github/workflows/coverage-app-proof.yml` (`43` LOC — Kit-only `apps/mcp-example`
+  partition proof, not a Product Tooling shard producer; ordinary and synthetic Tooling shards
+  dispatch in `.github/workflows/ci.yml`), `scripts/kit/select-tooling.ts`,
   `scripts/kit/root-gate-tooling.ts`, `scripts/kit/root-gate-tooling-scope.ts`,
   `scripts/kit/outer-proof.ts`, `scripts/kit/lib/tooling-shards.ts`,
   `scripts/kit/lib/outer-proof-receipts.ts`, `scripts/kit/check-bar-ssot.ts`,
-  `scripts/kit/lib/self-test.ts`, and the remaining 37 Kit-only `validate:tooling` tasks.
-- _Guarantee:_ verifies Kit script invariants, CI workflow contracts, shard packing and
-  synthetic Product parity; adds overhead when inherited by Products that never edit
-  `scripts/kit/`.
-- _Runnable self-tests:_ `test:tooling-selector`, `test:ci-preflight`, `test:ci-join-no-node`,
-  `test:bar-ssot`, `test:self-test-runner`, `test:root-gate-ci-context`, and the remaining
-  Kit-only `validate:tooling` suites.
+  `scripts/kit/lib/self-test.ts`, and the remaining 37 non-`product-compat` `validate:tooling`
+  tasks.
+- _Guarantee:_ verifies Kit script invariants, CI workflow contracts, shard packing, Kit
+  `apps/mcp-example` partition proof, and synthetic Product parity. Under current `ADR-0024` D5,
+  full-bar Product PRs still run all 58 tasks; proposed ownership moves these 37 tasks,
+  `coverage-app-proof.yml`, and Tooling shard orchestration to Kit CI only.
+- _Runnable self-tests:_ `test:tooling-selector`, `test:ci-join-no-node`, `test:bar-ssot`,
+  `test:self-test-runner`, `test:root-gate-ci-context`, and the remaining 32 non-`product-compat`
+  `validate:tooling` suites (`test:ci-preflight` stays in `4a`).
 
 5. **Merge gate, Head authorization & Dependabot automation (`Maintainer tooling — move out`):**
    - _Surface:_ `.github/workflows/{merge-on-green,dependabot-automerge,dependabot-alert-slack}.yml`,
@@ -285,9 +297,13 @@ The proposed target replaces that machinery with:
    independent review receipt. A small standalone status check (configured as a required Ruleset
    check outside Kit-owned Product paths) verifies that a valid `kit-head-authorization:v1` receipt
    exists for the exact current PR head SHA and preserves all current invalidation rules from
-   `scripts/kit/lib/head-authorization-core.ts` and `docs/kit/ci-app-setup.md`: head movement,
-   expiry, revocation/edit, Dependabot target-base advance at the same head SHA, and PR reopen,
-   force-push or head-delete/restore at the same head SHA.
+   `scripts/kit/lib/head-authorization-core.ts` and `docs/kit/ci-app-setup.md` (which do not use a
+   time-based expiry field): head movement, explicit revocation/withdrawal, comment edit,
+   Dependabot target-base advance at the same head SHA, and PR reopen, force-push or
+   head-delete/restore at the same head SHA. Because GitHub evaluates required checks by commit
+   SHA — unlike `scripts/kit/lib/merge-gate.ts:960-977`, which rereads authorization and lifecycle
+   synchronously right before merging — the Step 1 design must also close the stale-green window
+   when a receipt is invalidated without changing the head SHA.
 
 ### D2 — Contributor fast path on local pre-push
 
@@ -314,10 +330,11 @@ monorepo gate on non-narrowed pushes to a fast, high-signal contributor loop:
   `config/product/`), `folder_size` (40-file cap), `debt:check` (structured `DEBT:<slug>` on
   suppressions) and broken internal Markdown link checking. Together these run in `<0.5 s` and
   prevent AI-generated monoliths and silent lint/type suppressions.
-- **Move out of Product contract (Kit maintainer tooling / retire):** retire the 400-byte Markdown
-  line-length and 60 KB file-size ratchet (`config/kit/doc-hygiene-baseline.json`), scope
+- **Move out of Product contract (keep in Kit maintainer tooling):** move the 400-byte Markdown
+  line-length and 60 KB file-size ratchet (`config/kit/doc-hygiene-baseline.json`) out of the
+  Product contract into Kit maintainer tooling (preserving the Kit check), scope
   `check-qualified-refs.ts` and `check-adr-frontmatter.ts` to the Kit repository only, and decouple
-  `release-prepare.ts --check-changelog` from `doc:check` unless a repository opts into
+  `release-prepare.ts --check-changelog` from Product `doc:check` unless a repository opts into
   `release-prepare`.
 
 ### D4 — Split Product-checkout probes from Kit-internal Tooling self-tests
@@ -330,12 +347,14 @@ that a synthetic Kit fixture cannot prove.
 
 Therefore D4 separates the two concerns instead of dropping Product-checkout proof blindly:
 
-- **Move to Kit-only (out of Product inheritance):** the 37 Kit-internal self-tests (testing Kit
-  scripts on synthetic fixtures), `coverage-app-proof.yml` Product tooling shards, `e2e.yml`, and
-  the manual shard-packing / `root-gate-tooling-scope` routing built solely to contain Kit
-  self-tests on Products. Progressively migrate pure Kit unit self-tests from custom subprocess
-  runners (`scripts/kit/lib/self-test.ts`) to in-process `bun test` suites so Kit Tooling runs in a
-  single fast job without manual sharding.
+- **Move to Kit-only (out of Product inheritance):** the 37 non-`product-compat` self-tests,
+  `ci.yml`'s Product Tooling shard dispatch and synthetic `outer-proof`, Kit-only
+  `coverage-app-proof.yml` (partition proof for `apps/mcp-example`, after decoupling
+  `test:ci-preflight`'s unconditional read of that file), `e2e.yml`, and the manual shard-packing /
+  `root-gate-tooling-scope` routing built solely to contain Kit self-tests on Products.
+  Progressively migrate pure Kit unit self-tests from custom subprocess runners
+  (`scripts/kit/lib/self-test.ts`) to in-process `bun test` suites so Kit Tooling runs in a single
+  fast job without manual sharding.
 - **Preserve on live Product checkouts:** every Product-checkout contract probe required by
   accepted ADRs — specifically the Better Auth probes (`ADR-0027` / `ADR-0025` D4) and any live
   lock/config/dependency probes from `productCompatToolingTasks` not already covered by
@@ -371,16 +390,20 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
 - **Step 1 (Rulesets + standalone exact-head receipt check + native Auto-merge):**
   - _Head protection:_ live Ruleset proof verifying each required check context (`ci`,
     `TruffleHog`, `product-validate`, and the standalone receipt check) and its exact producer job;
-    direct push, force-push, delete, red check, and missing/stale receipt blocked server-side;
-    receipt invalidated on **(a)** new head commit, **(b)** Dependabot PR target-base advance at an
-    unchanged head SHA (`baseSha` mismatch), and **(c)** PR reopen, force-push return or
-    head-delete/restore at an unchanged head SHA (receipt must be strictly newer than the latest
-    timeline event, matching `head-authorization-core.ts` and `ci-app-setup.md`).
+    direct push, force-push, delete, red check, and missing/stale receipt blocked server-side.
+    Because GitHub evaluates required checks by commit SHA (unlike `merge-gate.ts:960-977`'s
+    synchronous pre-merge reread), same-SHA invalidation proof must **start from an already-green
+    receipt check on head SHA `X`**, trigger invalidation without changing `X` — **(a)** explicit
+    withdrawal comment or edit, **(b)** Dependabot PR target-base advance (`baseSha` mismatch), and
+    **(c)** PR reopen, force-push return or head-delete/restore (receipt must be strictly newer
+    than the latest timeline event, matching `head-authorization-core.ts` and `ci-app-setup.md`) —
+    plus new head commit push, and prove that **landing / auto-merge is blocked before any
+    replacement check completes**.
   - _Permissions:_ least-privilege GitHub App / workflow token scopes; no write token exposed to
     untrusted PR code.
-  - _Fail-closed:_ missing, revoked, edited, expired, unreadable-history or mismatched-scope
-    receipt fails the required check; Dependabot auto-merge refuses non-lockfile, cross-owner or
-    release-age violations.
+  - _Fail-closed:_ missing, revoked, edited, unreadable-history or mismatched-scope receipt fails
+    the required check (no time-based expiry is assumed from current rules); Dependabot auto-merge
+    refuses non-lockfile, cross-owner or release-age violations.
   - _Product workflows:_ `landing.mode: native` verified on Kit and Product clones with an upgrade
     runbook before removing `merge-on-green.yml` from `zero-edit-zones.json`.
 - **Step 2 (Contributor fast path on pre-push):**
@@ -394,23 +417,27 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
     Product pre-push fixtures pass; post-change wall-clock measured against baseline (`195–239 s`).
 - **Step 3 (Doc & hygiene split — D3):**
   - _Head protection:_ `file_length`, `folder_size`, `debt:check` and broken internal link checking
-    remain blocking in `validate:full`.
+    remain blocking in `validate:full`; the Kit retains the 400-byte / 60 KB Markdown ratchet in
+    Kit maintainer tooling.
   - _Permissions:_ read-only local/CI scripts unchanged.
   - _Fail-closed:_ malformed `config/product/*_exemptions.txt` and broken links fail closed.
   - _Product workflows:_ Product clones pass `doc:check` without `doc-hygiene-baseline.json`,
     cross-repo `#N` rules, Kit ADR index or `release-prepare` changelog grammar.
 - **Step 4 (Relocate Product-checkout probes, drop Kit-only Tooling/`e2e.yml` & consolidate Kit self-tests — D4):**
-  - _Head protection:_ Kit PRs still prove the Root Core/Coverage contract and all Kit self-tests
-    before merge; **live Product checkouts still execute every required `ADR-0027` / `ADR-0025` D4
-    Better Auth probe and live Product-checkout guard from `productCompatToolingTasks` in their new
-    home** (documented and proven on a real Product checkout, not only synthetic Kit fixtures).
+  - _Head protection:_ Kit PRs still prove the Root Core/Coverage contract, `coverage-app-proof.yml`
+    for `apps/mcp-example`, and all Kit self-tests before merge; **live Product checkouts still
+    execute every required `ADR-0027` / `ADR-0025` D4 Better Auth probe and live Product-checkout
+    guard from `productCompatToolingTasks` in their new home** (documented and proven on a real
+    Product checkout, not only synthetic Kit fixtures).
   - _Permissions:_ `ci.yml` retains read-only scopes and no-Node join invariants.
   - _Fail-closed:_ `validate:full` (`better-auth:check`, `zero-edit`, `lock-provenance`,
     `test:coverage`) and relocated Product-checkout probes fail closed on real dependency-resolution
-    drift; `ci-preflight` and `ci-join-no-node` remain fail-closed.
-  - _Product workflows:_ Product upgrade drops Kit-only `validate:tooling` shards and `e2e.yml`
-    cleanly without breaking `zero-edit`, `product-validate` or live Better Auth proof; Kit Tooling
-    wall-clock verified under budget before retiring shard weight tables.
+    drift; `test:ci-preflight` is decoupled from Kit-only `coverage-app-proof.yml` before that
+    workflow leaves Products, and both `ci-preflight` and `ci-join-no-node` remain fail-closed.
+  - _Product workflows:_ Product upgrade drops `ci.yml` Product Tooling shards,
+    `coverage-app-proof.yml`, and `e2e.yml` cleanly without breaking `zero-edit`, `test:ci-preflight`,
+    `product-validate`, or live Better Auth proof; Kit Tooling wall-clock verified under budget
+    before retiring shard weight tables.
 - **Step 5 (Opt-in templates for `release-prepare` & active `deploy-*` / `staging-pin`, retire `deploy-main.yml` — D5):**
   - _Head protection:_ opted-in repositories retain exact-SHA promotion (`deploy-gate`) and live
     commit verification (`deploy-verify`).
