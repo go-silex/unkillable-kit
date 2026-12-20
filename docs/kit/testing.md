@@ -13,10 +13,11 @@ boundary cases, negative paths and known regressions. Every generated failure mu
 reproducible counterexample.
 
 For small domains, consider checking every value. For generated cases in Vitest, use `fast-check` as a
-dev dependency of the workspace under test. Keep runs bounded and the seed variable. Replay the reduced
-case with `{ seed, path, endOnFailure: true }` from the failure report. Keep each confirmed bug as a
-deterministic regression. [Civil dates](../../packages/core/src/civil-date.test.ts) illustrate why the
-expected destination matters: a round trip alone passes even if the offset is ignored.
+dev dependency of the workspace under test. Keep runs bounded and the seed variable. When reporting
+a failure, include the reduced input and the original `seed` and `path`. To replay it, pass
+`{ seed, path, endOnFailure: true }` to `fc.assert` with the same generator. Keep each confirmed bug
+as a deterministic regression. [Civil dates](../../packages/core/src/civil-date.test.ts) illustrate why
+the expected destination matters: a round trip alone passes even if the offset is ignored.
 
 ## Doctrine (one screen)
 
