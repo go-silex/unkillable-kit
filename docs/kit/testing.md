@@ -201,17 +201,17 @@ run, isolation, merge floors and one receipt per App do not change.
 
 ---
 
-| What it answers                                        | Section                                                          |
-| ------------------------------------------------------ | ---------------------------------------------------------------- |
-| How local gates and CI divide responsibility           | [Ops model — local first, CI guardrail](./testing/ops-model.md)  |
-| Which test floors apply by risk tier                   | [Risk tiers (floors + expectations)](./testing/risk-tiers.md)    |
-| Who owns tests across the primary axis                 | [Ownership (axial — PRIMARY = packages)](./testing/ownership.md) |
-| Which authentication seams and regressions to test     | [Auth test seams (ADR-0002)](./testing/auth-seams.md)            |
-| Which critical paths are covered and where gaps remain | [Critical path inventory (CP-*)](./testing/critical-path.md)     |
-| What makes an effective test                           | [What a good test looks like](./testing/good-tests.md)           |
-| How coverage is measured                               | [Coverage tooling (reference)](./testing/coverage.md)            |
-| What a pull request must demonstrate                   | [PR expectations](./testing/pr-expectations.md)                  |
-| When optional tooling applies                          | [Phased tooling](./testing/phased-tooling.md)                    |
+| What it answers                                       | Section                                                          |
+| ----------------------------------------------------- | ---------------------------------------------------------------- |
+| How local gates and CI divide responsibility          | [Ops model — local first, CI guardrail](./testing/ops-model.md)  |
+| Which test floors apply by risk tier                  | [Risk tiers (floors + expectations)](./testing/risk-tiers.md)    |
+| Which layer owns a test, its suite and its non-claims | [Ownership (axial — PRIMARY = packages)](./testing/ownership.md) |
+| Which authentication seams and regressions to test    | [Auth test seams (ADR-0002)](./testing/auth-seams.md)            |
+| Which check guards a risk and what it does not prove  | [Critical path inventory (CP-*)](./testing/critical-path.md)     |
+| What makes an effective test                          | [What a good test looks like](./testing/good-tests.md)           |
+| How coverage is measured                              | [Coverage tooling (reference)](./testing/coverage.md)            |
+| What a pull request must demonstrate                  | [PR expectations](./testing/pr-expectations.md)                  |
+| When optional tooling applies                         | [Phased tooling](./testing/phased-tooling.md)                    |
 
 For [local startup and demo users](../../README.md#quickstart), use the root README. For coverage of design decisions, see [ADR-0015: hosted MCP OAuth](./architecture/adr/0015-mcp-remote-oauth-worker.md) and [ADR-0007: tasks and comments](./architecture/adr/0007-tasks-comments-kernel.md).
 
