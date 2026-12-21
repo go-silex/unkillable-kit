@@ -384,6 +384,12 @@ monorepo gate on non-narrowed pushes to a fast, high-signal contributor loop:
   Broken internal links, Kit index coverage, ADR frontmatter, the generated ADR index and
   qualified references stay blocking. The inventory and step counts above keep their measured
   `31d8e241` values.
+- **Amendment (`2026-12-21`, `go-silex/unkillable-kit#883`):** ADR frontmatter, the generated ADR
+  index, qualified references and the Kit `CHANGELOG.md` grammar stay blocking in the Kit only. In
+  a Product tree, classified by the inheritance marker, `doc:check` keeps broken internal links,
+  required root documents, Kit index coverage and `.dev/stack.yml` targets blocking, and starts
+  neither those Kit-only checks, `adr:index` nor `release-prepare.ts`. The Step 3 ratchet proof is
+  superseded by the amendment above.
 
 ### D4 — Split Product-checkout probes from Kit-internal Tooling self-tests
 

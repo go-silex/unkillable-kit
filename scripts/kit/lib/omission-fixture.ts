@@ -11,12 +11,18 @@ export const LOADER_FILES = [
   'scripts/kit/resolve-tree-identity.ts',
 ]
 
-/**
- * Copies LOADER_FILES from the checkout `source` into `tree`. Every one sits under
- * `scripts/kit/`, a Tooling input class, so the Tooling selector loses no checkout input.
- */
+/** Copies LOADER_FILES from the checkout `source` into `tree`. */
 export function copyLoader(source: string, tree: string): void {
-  for (const file of LOADER_FILES) {
+  copyTooling(source, tree, LOADER_FILES)
+}
+
+/**
+ * Copies `files` from the checkout `source` into `tree`. Each must sit under `scripts/kit/` or
+ * `config/kit/`, Tooling input classes, so the Tooling selector loses no checkout input.
+ */
+export function copyTooling(source: string, tree: string, files: readonly string[]): void {
+  for (const file of files) {
+    if (!/^(?:scripts|config)\/kit\//.test(file)) throw new Error(`not a Tooling input: ${file}`)
     mkdirSync(dirname(join(tree, file)), { recursive: true })
     cpSync(join(source, file), join(tree, file))
   }
