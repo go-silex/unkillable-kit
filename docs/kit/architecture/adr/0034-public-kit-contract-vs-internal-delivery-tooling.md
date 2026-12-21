@@ -257,8 +257,8 @@ Every Kit delivery mechanism is classified into one of four buckets:
   `validate:tooling` lane and gives the 37 non-`product-compat` tasks a disjoint disposition:
   **30 Kit-only suites** (29 Kit-internal / Kit-contract self-tests plus Row 8 `test:e2e-ci-runner`) move
   exclusively to Kit CI (Step 4), **2 Row 5 suites** (`test:merge-gate`,
-  `test:dependabot-alert-slack`) stay in place with the merge gate while Row 5 removal is on hold
-  (D1 as amended `2026-12-21`), and **5 Row 6/7 suites** (`test:release-prepare`, `test:promote-deploy`,
+  `test:dependabot-alert-slack`) keep running on Product PRs wherever they run today while Row 5
+  removal is on hold (D1 as amended `2026-12-21`), and **5 Row 6/7 suites** (`test:release-prepare`, `test:promote-deploy`,
   `test:pin-staging`, `test:deploy-verify`, `test:production-alerts`) stay available as opt-in
   capability self-tests for opted-in Products under Step 5 (while remaining tested in Kit CI).
 - _Runnable self-tests:_ `test:tooling-selector`, `test:ci-join-no-node`, `test:bar-ssot`,
@@ -462,8 +462,10 @@ Therefore D4 separates the two concerns instead of dropping Product-checkout pro
 
 - **Remove from mandatory Product Tooling inheritance:** 35 of the 37 non-`product-compat`
   self-tests (moving the **30 Kit-only suites** exclusively to Kit CI and keeping the **5 Row 6/7
-  suites** available as opt-in capability self-tests under D5 / Step 5; the **2 Row 5 suites** stay
-  in place while Row 5 removal is on hold under D1 as amended `2026-12-21`), `ci.yml`'s Product
+  suites** available as opt-in capability self-tests under D5 / Step 5; while Row 5 removal is on
+  hold under D1 as amended `2026-12-21`, the **2 Row 5 suites** keep running on Product PRs
+  wherever they run today, so their execution moves to another mandatory Product job before the
+  shard dispatch and `validate:tooling` leave Products), `ci.yml`'s Product
   Tooling shard dispatch and synthetic `outer-proof`, Kit-only
   `coverage-app-proof.yml` (partition proof for `apps/mcp-example`, after decoupling
   `test:ci-preflight`'s unconditional read of that file), `e2e.yml` plus Row 8 E2E/quickstart
@@ -524,19 +526,22 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
     `product-validate` on a Product) is bound to its real producer job, and a producer is not
     treated as workflow identity, so the gate's own check attribution stays required; a writer
     cannot merge a green PR once the update ruleset is active; an admitted, green, non-draft PR
-    lands through the gate. The gate's same-SHA invalidation stays proven: starting from an
-    already-green evaluation on head SHA `X`, invalidation without changing `X` — **(a)** explicit
-    withdrawal comment or edit, **(b)** Dependabot target-base advance (`baseSha` mismatch), and
-    **(c)** PR reopen, force-push return or head-delete/restore (receipt must be strictly newer
-    than the latest timeline event, matching `head-authorization-core.ts` and `ci-app-setup.md`) —
-    plus a new head commit push, including when the invalidation happens before `ci` completes,
-    leaves `X` unmerged at the gate's final reread.
+    lands through the gate, and an eligible real Dependabot PR lands through its own lane at each
+    stage where the lane applies. The gate's same-SHA invalidation stays proven, starting from an
+    already-green receipt evaluation on head SHA `X`, for invalidation without changing `X` —
+    **(a)** explicit withdrawal comment or edit, **(b)** Dependabot target-base advance (`baseSha`
+    mismatch), and **(c)** PR reopen, force-push return or head-delete/restore (receipt must be
+    strictly newer than the latest timeline event, matching `head-authorization-core.ts` and
+    `ci-app-setup.md`) — plus a new head commit push, in two separately evidenced cases:
+    invalidation before `ci` completes leaves `X` unmerged; and a candidate already queued green,
+    then invalidated before landing, is refused by the final reread at landing (shown by the
+    gate's `test:merge-gate` cases on the activated code, or by a controlled exercise).
   - _Permissions:_ the base ruleset has no bypass entry; the update ruleset's only bypass is the
     configured CI App in pull-request mode; least-privilege App and workflow token scopes, no write
     token exposed to untrusted PR code; Step 1 adds no token, permission or authorization path.
   - _Fail-closed:_ the gate still holds a missing, revoked, edited, unreadable-history or
     mismatched-scope receipt (no time-based expiry is assumed from current rules); the Dependabot
-    lane is exercised on a real Dependabot PR and still refuses non-lockfile, cross-owner or
+    lane, exercised on real Dependabot PRs, still refuses non-lockfile, cross-owner or
     release-age violations; a demonstration in which the App's bypass lifts a base rule, or in
     which a required positive test fails, stops activation; refusals are real, authorized write
     attempts recorded with their outcome, not inferred from a ruleset read; rollback and manual
@@ -592,8 +597,9 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
     `root-gate.ts`) before those files or commands leave Products; and both `ci-preflight` and
     `ci-join-no-node` remain fail-closed.
   - _Product workflows:_ Product upgrade drops `ci.yml` Product Tooling shards (removing the 35
-    Kit-only and Row 6/7 non-`product-compat` suites from mandatory Product Tooling, keeping the
-    2 Row 5 suites while D1 holds their removal, without blocking opt-in Row 6/7
+    Kit-only and Row 6/7 non-`product-compat` suites from mandatory Product Tooling, with the
+    2 Row 5 suites proven to still run on the Product PRs that run them today while D1 holds their
+    removal, without blocking opt-in Row 6/7
     availability under Step 5), `coverage-app-proof.yml`, `e2e.yml`, the 17 Row 4b Tooling
     orchestrators/proof files (keeping shared `scripts/kit/ci-job-budget.ts` and
     `scripts/kit/lib/{self-test,self-test-launch-audit}.ts` available unless all callers are
