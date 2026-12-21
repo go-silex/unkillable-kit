@@ -45,10 +45,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   links into omitted Kit Apps, a missing `AGENTS.md` or `README.md`, an unindexed non-ADR Kit
   document and a missing `.dev/stack.yml` target. It no longer runs the ADR frontmatter and ADR
   index checks, the bare issue reference check or `release-prepare.ts`, and `adr:index` no longer
-  rewrites the Kit ADR index. The Kit still runs all of them, now through `doc:check:kit`; a
-  checkout classified as neither, such as a Kit clone under an origin missing from
-  `kit_origin_allowlist`, now fails `doc:check` as it fails `zero-edit`. A Product's own
-  CHANGELOG grammar stays opt-in through `--check-changelog --product`
+  rewrites the Kit ADR index. A checkout without the Product marker, a Kit fork included, still
+  runs all of them, now through `doc:check:kit`. A Product's own CHANGELOG grammar stays opt-in
+  through `--check-changelog --product`
   ([ADR-0034 D3](docs/kit/architecture/adr/0034-public-kit-contract-vs-internal-delivery-tooling.md#d3--surgical-split-of-documentation-and-code-hygiene-gates),
   go-silex/unkillable-kit#883).
 

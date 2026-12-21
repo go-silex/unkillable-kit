@@ -122,6 +122,7 @@ const notes = 'docs/product/notes.md'
 const commonCases: Case[] = [
   ['broken link fails', appendTo('README.md', '[x](nope.md)\n'), 1, 'link: nope.md'],
   ['no AGENTS.md fails', (t) => unlinkSync(join(t, 'AGENTS.md')), 1, 'Markdown file is missing'],
+  ['no README.md fails', (t) => unlinkSync(join(t, 'README.md')), 1, 'README.md:1: required'],
   ['unindexed Kit doc fails', writeTo('docs/kit/orphan.md', '# O\n'), 1, 'not referenced by'],
   ['missing standard fails', appendTo(stack, '  absent: absent.md\n'), 1, 'absent target'],
 ]
@@ -183,7 +184,10 @@ try {
   const kitCommit = git(kit, 'rev-parse', 'HEAD')
   const kitIndex = readFileSync(join(kit, adrIndex), 'utf8')
   const marker = JSON.stringify({ upstreamCommit: kitCommit })
-  const fork = (t: string) => git(t, 'remote', 'set-url', 'origin', 'https://github.com/fork/kit')
+  const fork = (t: string) => {
+    git(t, 'remote', 'set-url', 'origin', 'https://github.com/fork/kit')
+    write(t, notes, bare)
+  }
   assertCases('Kit', kit, [
     ['clean tree passes', () => {}, 0, 'check-qualified-refs: OK', 'CHANGELOG grammar OK'],
     ...commonCases,
@@ -193,7 +197,7 @@ try {
     ['CHANGELOG grammar fails', writeTo('CHANGELOG.md', '# Changelog\n'), 1, '## Unreleased'],
     ['marker on a Kit origin fails', writeTo(inheritance, marker), 1, 'kit-allowlisted origin'],
     // Last Kit case: the next test restores the origin.
-    ['unclassified tree fails', fork, 1, 'kit-only: cannot classify repo'],
+    ['fork without marker runs Kit-only rules', fork, 1, `${notes}:1: bare issue reference`],
   ])
   suite.test('Kit: every Kit-only command starts', () => {
     git(kit, 'remote', 'set-url', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
@@ -219,11 +223,11 @@ try {
   const product = productTree('product', kit)
   declareOmission(product, kitCommit, ['starter-web'])
   commit(product, 'Product omits starter-web')
-  const notRun = 'kit-only: Product tree; not run: bun run doc:check:kit'
+  const notRun = 'run doc:check:kit\n'
   const omitted = 'omitted Kit App starter-web'
   const missing = 'apps/starter-web/x.md'
   assertCases('Product', product, [
-    ['Kit-only rules are not run', () => {}, 0, omitted, 'check-doc-hygiene: OK', notRun],
+    ['Kit-only rules are not run', () => {}, 0, omitted, 'kit-only: Product tree', notRun],
     ...commonCases,
     ['missing omitted App target fails', appendTo('README.md', `[x](${missing})\n`), 1, missing],
   ])
@@ -243,7 +247,7 @@ try {
   write(plain, inheritance, marker)
   commit(plain, 'Product without omission')
   assertCases('Product without omission', plain, [
-    ['Kit-only rules are not run', () => {}, 0, 'check-doc-hygiene: OK', notRun],
+    ['Kit-only rules are not run', () => {}, 0, 'kit-only: Product tree', notRun],
     commonCases[0],
   ])
 
