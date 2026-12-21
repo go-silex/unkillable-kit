@@ -126,10 +126,13 @@ Chaque PR suit les [exigences de revue du tier](../../agents/issue-tracker.md#ti
 
 ### 8. Checklist « session IA safe » (copier avant grosse tâche)
 
-Secrets, frame, `lint` / `typecheck` / `test`, CI verte et revue auth : [règles dures](#2-configuration-agents-ssot), [§ 5](#5-review-du-code-généré-par-ia) et [AGENTS.md](../../../AGENTS.md#hard-agent-rules).
-
+- [ ] Pas de fichier secret ouvert / collé dans le chat
+- [ ] Frame + AGENTS lus si touch auth/storage/MCP
 - [ ] Branche feature, pas commit direct main sans process
+- [ ] Après code : lint + typecheck + test
 - [ ] Diff relu (surtout nouveaux endpoints)
+- [ ] PR + CI verte avant merge
+- [ ] Auth/storage → preuve ciblée + revue par agent indépendant de l’implémentation
 
 ### 9. Commits, PR et références d'issues
 

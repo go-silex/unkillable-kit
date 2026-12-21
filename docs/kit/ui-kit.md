@@ -308,13 +308,7 @@ Supply App i18n `labels`: `submit`, optional `pending`, `cancel`, `close`, `disc
 
 ### Tasks-related primitives (shadcn, 2026-08)
 
-Names are the `@kit/ui` barrel ([`src/index.ts`](../../packages/ui/src/index.ts)), not a second inventory.
-
-- `DatePicker`: due dates; pass `placeholder` from App i18n. It is a Kit composition (Popover + Calendar), not a base-nova registry item.
-- `LocaleSwitcher`: auth chips, settings and the shell menu. Pass `locales` from `@kit/i18n`. It renders nothing for a single locale.
-- `Combobox` (including `ComboboxChips`): multi-select, such as assignees.
-
-Add more via `bun run --filter @kit/ui ui:add <name>`.
+`DatePicker`, `LocaleSwitcher` and `Combobox` usage rules, and adding primitives: [`@kit/ui` usage rules](../../packages/ui/README.md#usage-rules).
 
 ### Command palette
 
@@ -364,9 +358,7 @@ There is no ambient registry. Remount the palette when its Organization changes.
 
 ### Sidebar 07 block (shadcn)
 
-`bunx --bun shadcn@latest add sidebar-07` in `packages/ui` generates Acme chrome (`AppSidebar`, `NavMain`, `NavProjects`, `TeamSwitcher`); delete after install: it is not `@kit/ui` API and must stay out.
-
-`NavUser` is the footer user menu: pass `user`, optional `children` items and `onLogout`. Other sidebar primitives are the same barrel ([`src/index.ts`](../../packages/ui/src/index.ts)).
+Installing `sidebar-07` and `NavUser`: [`@kit/ui` usage rules](../../packages/ui/README.md#usage-rules).
 
 `example-web` composes `Sidebar` + `OrgSwitcher` + `NavUser`.
 
