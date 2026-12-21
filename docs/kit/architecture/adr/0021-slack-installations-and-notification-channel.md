@@ -3,7 +3,7 @@ title: 'ADR-0021 — Installations Slack et Channel de notifications'
 status: accepted
 normative: true
 date: 2026-10-22
-amended: 2026-12-13
+amended: 2026-12-21
 axial: false
 related:
   - AGENTS.md
@@ -29,517 +29,784 @@ supersedes_notes: >
   2026-12-10: Vérification bornée de l’audience d’un canal Slack. Amendement accepté.
   2026-12-09: Lecture bornée de l'historique Slack, scopes history opt-in. Amendement accepté.
   2026-12-04: Composition Slack, colonnes des destinations et résolution DM alignées sur le code.
+  2026-12-21: Editorial condensation; listings duplicated by current sources removed; no decision changed (go-silex/unkillable-kit#899).
 ---
 
 # ADR-0021 — Installations Slack et Channel de notifications
 
-Le Kit fournit `@kit/slack` pour connecter une Organization à un workspace Slack, lier les Users et envoyer des notifications sans recopier OAuth, OIDC ou le stockage de credentials dans chaque App. Le Package cache ces mécanismes derrière une interface serveur ; l’App conserve ses routes, ses accès, ses Notification types et ses Durable owners.
-
-Le contrat exige `jose` direct, un token chiffré désactivé conservé si la déconnexion est indéterminée, des destinations indépendantes du nombre de Users et un Workflow complet par Delivery. Le dépôt contient `packages/slack` ; sa présence ne prouve ni le parcours fournisseur ni le déploiement.
-
-Les notes de conception liées sont non normatives ; les décisions restent contraignantes.
-
-## Mention d’un User
-
-Le Package permet à une Organization destination de mentionner un User ; l’App d’exemple ne l’utilise pas.
-Le Channel reçoit la référence User stable de l’App, relue dans la tentative, jamais un identifiant Slack ou un checkpoint comme adresse.
-
-Dans la même tentative, la liaison OIDC explicite prime sur l’email vérifié du workspace.
-Les deux branches de mention appellent `users.info` ; le DM ne l’appelle que pour un hint email.
-Un compte désactivé ou une identité rejetée n’est pas mentionné. Un 429 ou une panne transitoire reste `retryable`, sans POST.
-Seule une identité absente ou définitivement rejetée donne le nom échappé, jamais l’email, comme fallback.
-L’email n’entre ni dans le post, le fallback, les blocs, les libellés, le journal ou l’audit.
-Seul un identifiant revalidé devient `<@U…>` ; le texte non fiable est échappé.
-Les mentions de masse ou de groupe, avec ou sans libellé, ne sont jamais émises.
-La mention révèle l’identité Slack aux lecteurs du canal, invités et membres Slack Connect compris.
-L’audit enregistre la mention et la génération, jamais l’email.
-
-## Contexte et décision
-
-| Choix          | Décision                                                                                                                                                                  |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Connexion      | Une app Slack par Deployment, distribution publique non listée, OAuth v2 confidentiel serveur ; une Slack installation par Organization et un workspace par Organization. |
-| Destinations   | Plusieurs Organization destinations ; DM aux Users par email vérifié ou liaison OIDC explicite prioritaire.                                                               |
-| Credentials    | Bot token chiffré AES-256-GCM, clé dédiée avec identifiant et trousseau courant/précédent ; pas de rotation des tokens Slack en V0.                                       |
-| Surface        | `@kit/slack` serveur, `@kit/slack/schema`, Channel `@kit/slack/notifications` important notifications **en types seulement**.                                             |
-| Hors périmètre | Webhooks entrants, Events API, interactivité Slack, Enterprise Grid, GovSlack, login App par Slack et refresh autonome.                                                   |
-
-Scopes bot : `chat:write`, `chat:write.public`, `channels:read`, `groups:read`, `im:write`, `users:read`, `users:read.email`. Le flux OIDC séparé demande `openid`, sans scope bot ou `incoming-webhook`. Le bot doit être invité aux canaux privés ; changer de canal ne nécessite pas de réinstallation. Certains workspaces refusent les apps non Marketplace : la distribution non listée ne contourne pas cette politique. `auth.revoke` désactive le bot et retire ses memberships ; ce n’est pas une désinstallation complète de l’app Slack.
-
-`channels:history` et `groups:history` ne sont pas dans cette liste. Elles sont opt-in : voir Lecture d'historique.
-
-### Propriétaires et invariants
-
-- **`@kit/slack`** : State/nonce, OAuth/OIDC, coffre, liaisons/cache email, appels Slack typés, transitions conditionnelles d’installation et événements d’audit structurés.
-- **`@kit/slack/schema`** : Tables Slack et FKs internes org-scopées, composées par l’App selon ADR-0012. Aucune table dans `@kit/db`.
-- **`@kit/slack/notifications`** : Bornes/rendu Slack et adaptation vers le `Channel`/`ChannelResult` du cœur notifications.
-- **App** : Routes/guards/OpenAPI ; Notification producer ; service de création des Notifications ; catalogues/locale ; configuration générique des Organization destinations ; audit persisté ; bindings/secrets/migrations.
-- **Workflow de Delivery** : Exécution complète à ID stable : préflight, rendu/résolution, tentative Channel, reprises natives, statut terminal. Aucun retry, sleep, publication de remplacement ou Cron de reprise dans le Package Slack.
-
-1. **Organization obligatoire.** Chaque opération porte `orgId` et l’installation ; aucun registre global ou credential ambiant.
-2. **Accès → Inbox toujours → Channels externes.** Une DM ne remplace jamais la Notification de l’Inbox. Aucune Delivery `in_app` n’est produite ou suivie.
-3. **Credentials confinés.** Aucun token persisté, journalisé, exposé par route ou passé dans le payload durable en clair. Le plaintext existe nécessairement pendant OAuth et l’appel HTTPS sortant, dans la mémoire de la tentative seulement.
-4. **Identité prouvée.** Liaison explicite : session App préexistante, state consommable une fois, signature et claims OIDC valides, workspace égal à l’installation. Un email ne remplace pas cette preuve.
-5. **Un seul Durable owner.** Le Workflow complet possède la Delivery ; l’adapter ne fait que classer une tentative. Pas de Queue/DLQ notifications et pas d’extraction `@kit/jobs` dans ce périmètre. ADR-0018 reste autoritaire.
-
-## Contrat public
-
-Le Package expose ces interfaces côté serveur. Le browser utilise les routes App, jamais ce Package ou son schéma.
-
-### Racine `@kit/slack`
-
-Implementation signatures: [non-normative design note](../design-notes/0021-slack.md#racine-kitslack).
-
-Preconditions: [non-normative design note](../design-notes/0021-slack.md#préconditions).
-
-`sessionId` est lu côté serveur Better Auth ; `userId` est celui de cette session pour une liaison. Aucun User ID browser/state ne remplace cette autorité. L’App vérifie session, Organization active, membership et capability avant l’opération HTTP.
-
-Un ID seul ne donne aucune autorité cross-org.
-
-Requêtes avec timeout 10 s, hôtes/endpoints fixes et `redirect:'error'`. Aucun claim/paramètre client ne choisit une URL de fetch.
-
-Erreurs attendues dans `SlackOutcome` ; `providerCode` filtré `[a-z0-9_]{1,64}` ou `unknown_error`, jamais texte/corps provider/email/token.
-
-`resolveUser` ne crée ni Notification ni Delivery ; `postMessage` ne choisit pas le User d’App ni une règle.
-
-Pour `kind:'user'`, il reçoit le User App courant, résout/revalide lui-même l’identité immédiatement avant `conversations.open`/POST ; un `slackUserId` issu d’un ancien préflight n’est pas accepté comme adresse autoritaire. Identité devenue indisponible après préflight → `permanent/identity_unavailable`, aucun POST ; sinon le bot de l’installation poste vers l’identité courante validée.
-
-`completeAuthorization` fournit `linkedSlackUserId` seulement pour `user_link`. Construction : configuration OAuth complète, redirect URIs HTTPS exactes et trousseau valide requis. L’App ne sérialise jamais ces options dans ses erreurs.
-
-### Lecture d'historique
-
-Amendement accepté le 2026-12-09. `readChannelHistory` lit une page d'un Slack channel accepté par `checkChannel`, dans `[oldest, latest)` : `oldest` inclus, `latest` exclu.
-
-`conversations.history` est appelé avec `inclusive=true`, puis tout message dont `ts < oldest` ou `ts >= latest` est écarté. La page fait 100 messages par défaut et 200 au plus. Le curseur suivant est scellé sur le Deployment, l'Organization, l'installation et la génération. Un curseur d'une autre installation, ou un curseur de liste, ne part pas chez Slack.
-
-Pour chaque message de cette page dont `reply_count` est positif, un appel `conversations.replies` de la même taille ramène les réponses du fil qui sont dans la fenêtre. Le curseur de réponses n'est pas suivi. Une réponse dont le parent est hors fenêtre n'est pas découverte.
-
-La sortie porte horodatage, fil, subtype, auteur Slack, texte, nombre de réponses et identifiants de fichiers, jamais leur contenu ni le corps fournisseur. Une métadonnée ne porte que type et identifiant opaque.
-
-`postMessage` accepte une métadonnée optionnelle : `eventType` (`[A-Za-z0-9_-]{1,64}`) et `id` (`[A-Za-z0-9_-]{1,128}`). Le corps envoyé est `{ event_type, event_payload: { id } }`. Aucun autre champ.
-
-`channels:history` et `groups:history` sont demandées et exigées seulement si `history: true`. Sinon la lecture répond `permanent/missing_scope` sans appel. Une Slack installation antérieure doit être réinstallée. `missing_scope` et `not_in_channel` restent permanents. Un 429 reste `retryable` avec `Retry-After`. Le texte n'entre ni dans les journaux, ni dans les erreurs, ni dans l'audit.
-
-Pas de lecture cross-org : l'installation est rechargée par Organization, identifiant et génération. Le token reste dans le coffre. Events API, édition, suppression et téléchargement de fichiers restent hors périmètre.
-
-### Vérification de l’audience d’un canal Slack
-
-Pour un envoi interne, l’App appelle `checkChannelAudience` dans la tentative avec les mêmes
-Organization, génération d’installation et canal ; seul `internal_only` permet de continuer.
-`postMessage` ne le lance pas. Sans nouveau scope ni réinstallation, `channels:read`,
-`groups:read` et `users:read` suffisent.
-
-Canal partagé ou en cours de partage : `external_member`. Au plus trois pages
-`conversations.members` et 25 `users.info`, sans cache ; curseur restant ou plus de 25 membres :
-`audience_too_large`. Invité : `guest_member` ; membre d’un autre workspace : `external_member` ;
-lecture incomplète ou en échec : `audience_unreadable`. 429 reste retryable,
-`missing_scope` et `not_in_channel` permanents. Aucune identité de membre ne sort.
-
-Par défaut seuls les membres à part entière et le bot de l’installation sont admis.
-Amendement 2026-12-12 : `{ audiencePolicy: 'private_workspace_bots' }` en second argument
-laisse les managers choisir les apps d’un canal privé ; valeur inconnue refusée sans appel.
-Un canal public donne `audience_unreadable`, même sans autre bot. Les autres comptes doivent
-être marqués bots du workspace de l’installation ; supprimés, invités et externes sont refusés.
-Cela ne prouve ni l’exploitant ni le lieu de traitement du bot. Les autres contrôles et résultats
-restent inchangés ; un champ homonyme dans l’entrée n’est pas lu.
-
-Le verdict porte sur les membres listés, pas tous les lecteurs possibles d’un canal public.
-Lecture et envoi ne sont pas atomiques ; l’App ne conserve pas le verdict entre tentatives.
-
-### Accès personnel aux huddles
-
-Amendement accepté le 2026-12-13. `@kit/slack/huddles` est serveur et opt-in, sans changement
-des scopes bot ou OIDC ni migration Kit. L'App possède session, state OAuth expirant à usage
-unique, consentements, stockage et droits de destination. Le Package échange le code sur
-l'origine Slack fixe, vérifie app, équipe, identité et scopes utilisateur, et ne retourne qu'un
-token chiffré lié au Deployment, à l'Organization, à l'installation et sa génération, au
-workspace, au User, User Slack, membership et consentement. La révocation ne touche que ce token.
-
-Les scopes sont `files:read`, et `read` et `history` pour `im`, `mpim`, `channels` et `groups`.
-L'App vérifie le grant actif avant chaque appel de découverte ou relecture ; une révocation
-concurrente ne rappelle pas un appel déjà parti. La découverte bornée retourne des références ;
-la relecture exige le canevas exact, sa transcription liée, la conversation et une preuve
-fournisseur complète de présence, à défaut celle d'un huddle terminé lié au canevas.
-Preuve absente ou ambiguë : aucun document ; aucun texte de message ordinaire ne sort.
-Tests sur fournisseur simulé, sans parcours sur compte réel attesté.
-
-### `@kit/slack/notifications` : interface spécialisée, cœur minimal
-
-Adapter signatures: [non-normative design note](../design-notes/0021-slack.md#kitslacknotifications).
-
-Le contrat partagé reste exactement :
-
-```ts
-type Channel<Input extends { orgId: string }> = Readonly<{
-  send(input: Input): Promise<ChannelResult>
-}>
-type ChannelResult =
-  | Readonly<{ status: 'sent' }>
-  | Readonly<{ status: 'retryable'; code: string; retryAfterSeconds?: number }>
-  | Readonly<{ status: 'permanent'; code: string }>
-```
-
-Aucun champ Slack n’est imposé au cœur ; tous les imports de `@kit/notifications` sont `import type`. L’adapter utilise `orgId` du même input que l’installation, impose le rendu et retourne les trois résultats partagés. `deliveryId` sert à corréler, pas à dédupliquer chez Slack.
-
-Preflight and result details: [non-normative design note](../design-notes/0021-slack.md#préflight-et-résultats).
-
-DM sans identité Slack : l’App passe le User relu et la génération courante au Channel.
-`postMessage` résout l’identité avant le DM. Si elle est introuvable, l’App traduit
-`permanent/identity_unavailable` en `skipped`. Une panne transitoire reste `retryable`.
-
-Le Workflow reçoit la référence stable `{orgId,kind:'user'|'organization',id}` de la Delivery, pas ce grand input ni un token. **Dans le callback de chaque tentative du step d’envoi, y compris retry natif**, l’App relit le User/email/emailVerified et les accès/règles courants, puis appelle le Channel ; Slack résout/revalide l’identité dans ce même chemin juste avant DM. Un résultat d’adresse, permission ou email obtenu dans un ancien step/checkpoint ne peut pas être réutilisé pour envoyer. En revanche, une reprise de persistance après un step d’envoi réussi ne doit pas reconstruire/réémettre cet effet réussi.
-
-### Exports et dépendances
-
-Export details: [non-normative design note](../design-notes/0021-slack.md#exports).
-
-| Export | Surface                                                                                                                 |
-| ------ | ----------------------------------------------------------------------------------------------------------------------- |
-| Privé  | AES-GCM, parsing/validation OAuth/OIDC/JWKS, repositories et plaintext. Aucun export `getToken` ou `call(method,args)`. |
-
-Package manifest details: [non-normative design note](../design-notes/0021-slack.md#manifest).
-
-`jose` est direct pour JWS/JWKS ; aucun SDK Slack/Bolt, framework OIDC complet ou Package jobs supplémentaire.
-
-## Schéma et lifecycle
-
-### Tables de `./schema`
-
-Schema details: [non-normative design note](../design-notes/0021-slack.md#tables-de-schema).
-
-Aucun email ou token OIDC.
-
-Pas de FK vers User, membership, source Product ou table notifications : les FKs sont internes et org-scopées. L’App compose le schéma, applique le SQL via le catalogue selon ADR-0008/0012 et purge les données Slack au lifecycle User/Organization. Les transactions OAuth expirées sont inertes ; leur nettoyage ne réveille aucune exécution.
-
-`team_id UNIQUE` vaut dans ce Deployment/DB, pas entre Deployments indépendants. `revoked` et `disconnecting` réservent encore leur workspace, jusqu’à déconnexion terminée.
-
-### Configuration des Organization destinations : un seul propriétaire
-
-`@kit/notifications/schema` possède `kit_notification_destinations(org_id,channel,external_id,selector_kind,selector_value,…)`. `selector` est recomposé dans le DTO. Slack n’a **pas** de seconde table.
-
-- Pour `channel='slack'`, `external_id = JSON.stringify(['slack',installationId,slackChannelId])`. Tuple déterministe, sans credential ou génération ; la génération est résolue courante à chaque tentative.
-- Une ligne = une adresse et un sélecteur type/catégorie/`*`, avec UNIQUE `(org_id,channel,external_id)` : plusieurs destinations distinctes sont possibles, pas plusieurs subscriptions de la même adresse. Un changement de sélecteur remplace celui de cette adresse.
-- Changement de sélecteur conserve l’identité ; changement de canal/installation est **suppression+création**, pas redirection d’une ancienne Delivery.
-- À la tentative, recharger la référence encore configurée et son installation actuelle. Une destination pointant vers une installation supprimée est `unavailable`, puis `skipped`, jamais ressuscitée par une connexion de nouvel ID.
-- Les Deliveries historiques restent conservées par notifications ; aucun cycle FK notifications ↔ Slack.
-
-### Transitions
-
-Lifecycle transitions: [non-normative design note](../design-notes/0021-slack.md#transitions-du-lifecycle).
-
-- Installation initiale acceptée : Nouvel ID, génération 1, token chiffré, `active` ; unicités org/team appliquées au commit.
-- Réinstallation du même workspace dans la même Organization : Même ID, `generation+1`, nouveau token/chiffré/AAD, `active` ; caches email et transactions en attente invalidés. Les liaisons OIDC du même workspace peuvent rester.
-- `token_revoked` prouvé, compte/workspace définitivement inactif ou token expiré : CAS `(orgId,id,generation,status='active')→revoked`, reason respectivement `token_revoked`, `account_inactive` ou `token_expired` ; seul le premier prouve une révocation distante. Credential définitivement inutilisable écarté, pas de refresh. Une réponse d’ancienne génération ne modifie jamais la nouvelle.
-- `invalid_auth` ambigu sur n’importe quel appel bot : CAS `active→disconnecting`, `statusReason:'auth_indeterminate'`, **sans changer génération/AAD ni supprimer le chiffré**. Credential suspendu localement, conservé pour révocation seulement ; aucun envoi ou retry autonome, révocation admin encore possible après correction IP. Ce n’est pas la preuve d’une révocation Slack.
-- Déconnexion demandée : CAS vers `disconnecting`, `statusReason:'revocation_requested'`, **sans changer la génération liée à l’AAD** ; aucun nouvel envoi. Chiffré gardé pour révocation seulement ; réinstallation refusée tant que déconnexion non terminée.
-- Révocation confirmée : Supprimer token/connexion, liaisons/caches/transactions internes ; historique notifications conservé et unicité team libérée. Un retry admin terminé ne cible jamais une nouvelle connexion.
-
-Changer de workspace demande déconnexion puis nouvel ID d’installation. Aucun ancien Slack user ID ou canal n’est réinterprété dans l’autre workspace. Les actions admin portent l’ID et la génération attendus.
-
-Les noms d’état existants sont conservés, mais `revoked` décrit un état local désactivé : le DTO/UI utilise obligatoirement `statusReason` pour ne pas affirmer une révocation distante sur compte inactif ou expiration. `disconnecting/auth_indeterminate` s’affiche « connexion suspendue, authentification indéterminée ; token conservé pour révocation », avec action admin de correction/réessai de révocation, pas « révoquée chez Slack ». Aucun nouvel état caché ou réactivation automatique.
-
-## OAuth v2 confidentiel et state
-
-OAuth flow: [non-normative design note](../design-notes/0021-slack.md#parcours-oauth).
-
-1. State CSPRNG de 32 octets, base64url, TTL 600 s. Stocker son SHA-256 avec purpose, Organization, User et hash du `session.id` Better Auth. Consommer atomiquement une fois, refus utilisateur compris. Un seul callback concurrent peut réussir. Ni state signé réutilisable ni autorité client.
-2. Le `SessionPort` fournit le `sessionId` Better Auth lu côté serveur, jamais un hash de cookie refreshable.
-3. Endpoints fixes `https://slack.com/oauth/v2/authorize` puis `POST https://slack.com/api/oauth.v2.access` (`client_secret_basic`, corps form-urlencoded). Même redirect URI HTTPS aux deux étapes ; aucun secret côté SPA.
-4. Exiger HTTP réussi, `ok`, forme valide, `token_type` bot, token non vide, `app_id` attendu, `team.id` et scopes requis. Refuser toute Grid (`is_enterprise_install` doit être `false`, `enterprise` explicitement `null`), ainsi que `expires_in` ou `refresh_token`.
-5. L’unicité workspace tranche entre Organizations sans exposer l’autre Organization. Ne jamais révoquer un token refusé : il peut appartenir à la connexion légitime. Après consommation du state, repartir d’un nouveau parcours, sans replay.
-
-### Autorité au commit
-
-L’App conserve ses guards HTTP. Dans l’écriture initiale ou de réinstallation, le Kit vérifie
-que la session liée au User actif n’est ni révoquée ni expirée selon D1, que sa génération de
-credential est courante et que le User reste `owner` ou `admin` de l’Organization active.
-Les tables Kit et Slack partagent le D1 primaire ; aucun aller-retour D1 en plus.
-
-Perte d’autorité : `permanent/installer_authority_lost`, sans persister ni révoquer le credential
-ni modifier l’installation existante. Émettre une fois `slack.installation_refused` après le refus :
-User lié, Organization, installation (`null` au premier essai) et `{reason:'installer_authority_lost'}`.
-Pas d’ID de session dans l’audit.
-
-### PKCE
-
-Mode choisi : client **confidentiel Worker**, redirect HTTPS et secret serveur. Le mode PKCE documenté par Slack marque l’app comme public client, est irréversible sans support et comporte des contraintes de redirects/rotation. Il n’est **pas activé en V0**.
-
-Un paramètre `code_verifier` documenté ne prouve pas un mode S256 confidentiel sans cette activation. State et nonce restent obligatoires ; aucun downgrade silencieux ni refresh n’est introduit. Toute activation future doit prouver le mode Slack exact avant évolution du contrat.
-
-## Liaison OIDC explicite
-
-### Parcours et provenance
-
-- Session App préexistante, propre User, `purpose='user_link'`. State et nonce indépendants de **32 octets**, TTL 600 s, transaction liée à session/User/org/installation/génération/workspace.
-- `https://slack.com/openid/connect/authorize`, `response_type=code`, `scope=openid`, hint `team` de l’installation et redirect URI distincte. Mode callback **query**, conforme à la discovery Slack courante et `SameSite=Lax`.
-- Échange serveur `POST https://slack.com/api/openid.connect.token`, `grant_type=authorization_code`, client authentifié et même redirect URI. N’accepter que l’`id_token` de **cette réponse directe**, jamais un JWT du browser, d’un événement ou d’un cache désigné par le client.
-- Le token OIDC utilisateur n’est pas le bot token. Aucun token OIDC n’est conservé après validation, aucun compte/session App n’est créé. Email/nom/avatar ne déterminent pas l’identité.
-
-### Validation obligatoire avant écriture
-
-OIDC validation details: [non-normative design note](../design-notes/0021-slack.md#validation-oidc).
-
-- `jose`, **RS256** seulement, JWKS fixe `https://slack.com/openid/connect/keys`. Rejeter JWT malformé, `none`/HS256/autre algorithme, clé invérifiable et extension critique non supportée. `jku`/`x5u`/issuer du token ne pilotent aucun fetch.
-- `iss` : String exactement `https://slack.com`, pas suffix matching ou normalisation.
-- `aud`/`azp` : String `clientId`, ou array contenant seulement cet unique public attendu ; aucune audience additionnelle non approuvée. `azp` présent doit être une string égale au client. `jwtVerify` seul ne refuse pas toutes les audiences supplémentaires.
-- `exp`/`iat`/`nbf` : `exp` et `iat` requis, entiers NumericDate finis en secondes ; `exp>iat`. Tolérance 60 s ; non expiré, `iat≤now+60`, `iat≥now−660`, `iat≥transaction.createdAt/1000−60`. Vérifier `nbf` si présent.
-- `nonce` : String requise, hash égal au nonce envoyé, comparaison sûre, avec state lié/consommé une seule fois. Signature valide sans nonce correct = refus.
-- `sub` : ASCII non vide, ≤255 caractères ; identité `(issuer,teamId,sub)`. Slack documente `sub` comme ID User : `slackUserId` prend cette valeur validée. Aucun fallback email/claim annexe si `sub` manque ; ne pas imposer l’égalité avec un autre claim dont les exemples Slack divergent.
-- `https://slack.com/team_id` : String non vide, exactement workspace de l’installation **et** transaction ; état/génération rechargés au commit. Le hint `team` n’est pas une preuve.
-- `auth_time`/`at_hash` : Aucun `max_age`/`acr` demandé. `auth_time` présent doit être numérique valide. Si `at_hash` présent, vérifier SHA-256/moitié gauche/base64url de l’access token de cette réponse ; `jwtVerify` ne le fait pas pour nous.
-
-Configurer `jwtVerify` avec issuer, audience, `algorithms:['RS256']`, claims requis, date courante et tolérance. Le Package complète nonce, workspace, multi-audience, `iat` lié à la transaction et `at_hash` ; schéma des claims validé avant usage métier.
-
-JWKS : fetch injecté à URL fixe, redirects refusés, cache maximal 10 min, cooldown 30 s, timeout 5 s. Cache sans credential, non Durable owner. Aucune clé vérifiable → aucune liaison ; pas de fallback `decodeJwt` ou de désactivation de signature.
-
-**TLS ne supprime pas la validation.** OIDC Core §3.1.3.7(6) permet, dans le seul cas d’un ID token reçu directement du token endpoint, d’utiliser la validation TLS du serveur à la place de la signature. Les claims/audience/temps/nonce/sujet/workspace/session restent obligatoires. Cette ADR n’utilise pas la dérogation : **signature et claims** sont vérifiés.
-
-**Preuve fournisseur encore requise :** token réel de test obtenu avec `openid` seul et portant le claim workspace requis. Les exemples Slack emploient aussi `profile email` sans garantir ce jeu minimal. S’il manque, échouer fermé ; ne pas élargir les scopes ou inférer le workspace depuis le hint sans évolution explicite du contrat.
+`@kit/slack` connects one Organization to one Slack workspace, links Users and sends
+notifications without copying OAuth, OIDC or credential storage into each App. The Package
+hides those mechanisms behind a server interface. The App keeps its routes, access checks,
+Notification types and Durable owners.
+
+The contract requires a direct `jose` dependency, a disabled encrypted token kept when
+disconnect is indeterminate, Organization destinations independent of User count, and one
+complete Workflow per Delivery. The presence of `packages/slack` proves neither the provider
+path nor a deployment.
+
+## Context
+
+One Slack app per Deployment, unlisted public distribution, confidential server OAuth v2.
+One Slack installation per Organization, and one workspace per Organization. Several
+Organization destinations. A direct message uses a verified email or, in priority, an
+explicit OIDC link. The bot token is AES-256-GCM under a dedicated key with current and
+previous identifiers. There is no Slack token rotation in V0.
+
+Surfaces: server `@kit/slack`, `@kit/slack/schema`, and Channel
+`@kit/slack/notifications`, which imports `@kit/notifications` as types only. Out of scope:
+incoming webhooks, the Events API, Slack interactivity, Enterprise Grid, GovSlack, App login
+through Slack, and autonomous refresh.
+
+Bot scopes are `chat:write`, `chat:write.public`, `channels:read`, `groups:read`,
+`im:write`, `users:read` and `users:read.email`. The separate OIDC flow asks `openid` only,
+with no bot scope and no `incoming-webhook`. The bot must be invited to private channels;
+changing channel does not require reinstall. Unlisted distribution does not bypass a
+workspace that refuses non-Marketplace apps. `auth.revoke` disables the bot and removes its
+memberships; it is not a full uninstall of the Slack app. `channels:history` and
+`groups:history` are not in that list. They are opt-in: see Slack channel history.
+Declared in [`packages/slack/src/config.ts`](../../../../packages/slack/src/config.ts).
+
+## Decision
+
+### Owners and invariants
+
+- **`@kit/slack`**: state and nonce, OAuth and OIDC, the vault, links and the email cache,
+  typed Slack calls, conditional installation transitions, and structured audit events.
+- **`@kit/slack/schema`**: Slack tables and internal Organization-scoped foreign keys,
+  composed by the App under [ADR-0012](./0012-kernel-persistence-request-context.md). No
+  Slack table in `@kit/db`.
+- **`@kit/slack/notifications`**: Slack bounds and rendering, and adaptation to the
+  notifications `Channel` and `ChannelResult`.
+- **App**: routes, guards and OpenAPI; the Notification producer and Notification creation;
+  catalogs and locale; generic Organization destination configuration; persisted audit;
+  bindings, secrets and migrations.
+- **Delivery Workflow**: the whole execution at a stable id — preflight, render and
+  resolution, the Channel attempt, native retries, and the terminal status. No retry, sleep,
+  replacement publication or catch-up Cron in the Slack Package.
+
+1. **Organization required.** Every operation carries `orgId` and the installation. No
+   global registry and no ambient credential.
+2. **Access, then Inbox, then external Channels.** A direct message never replaces the
+   Inbox Notification. No `in_app` Delivery is produced or tracked.
+3. **Credentials confined.** No token is persisted, logged, exposed by a route, or placed
+   in a durable payload in plaintext. Plaintext exists only in attempt memory, during OAuth
+   and the outbound HTTPS call.
+4. **Identity proven.** An explicit link requires a preexisting App session, state consumed
+   once, a valid OIDC signature and claims, and a workspace equal to the installation. An
+   email does not replace that proof.
+5. **One Durable owner.** The Workflow owns the Delivery; the adapter only classifies one
+   attempt. No notification Queue or DLQ, and no `@kit/jobs` extraction in this scope.
+   [ADR-0018](./0018-durable-execution-ownership.md) remains authoritative.
+
+The browser uses App routes, never this Package or its schema. Signatures:
+[`packages/slack/src/types.ts`](../../../../packages/slack/src/types.ts). Operational
+guarantees already implemented: [package README](../../../../packages/slack/README.md#guarantees).
+
+`sessionId` is read server-side from Better Auth. For a link, `userId` is that session's
+User. No browser or state User id replaces that authority. The App checks session, active
+Organization, membership and capability before the HTTP operation. An id alone grants no
+cross-Organization authority. Requests use a 10 s timeout, fixed hosts and endpoints, and
+`redirect: 'error'`. No client claim or parameter chooses a fetch URL. Persisted times are
+epoch milliseconds. JWT times and `retryAfterSeconds` are seconds.
+
+Expected failures are `SlackOutcome` values. The stable codes are `rate_limited`,
+`provider_unavailable`, `network_error`, `invalid_response`, `auth_revoked`,
+`auth_indeterminate`, `token_expired`, `installation_unavailable`,
+`installer_authority_lost`, `destination_invalid`, `identity_unavailable`,
+`payload_invalid`, `missing_scope`, `configuration_invalid`, `secret_unavailable`,
+`flow_invalid`, `workspace_conflict`, `workspace_unsupported`, `identity_invalid` and
+`provider_error`. `providerCode` is filtered to `[a-z0-9_]{1,64}` or `unknown_error`, never
+provider text, a body, an email or a token. Unexpected database or programming errors stay
+exceptions. `resolveUser` creates neither a Notification nor a Delivery. `postMessage` does
+not choose the App User or a Notification rule. A receipt `ts` is a string, not an
+idempotence proof.
+
+For `kind: 'user'`, `postMessage` receives the current App User and resolves and revalidates
+that identity immediately before `conversations.open` and the POST. A `slackUserId` from an
+earlier preflight is not an authoritative address. If the identity is then unavailable, the
+result is `permanent` / `identity_unavailable` and there is no POST. Otherwise the
+installation bot posts to the identity just validated. `completeAuthorization` returns
+`linkedSlackUserId` only for `user_link`. Construction requires a complete OAuth
+configuration, exact HTTPS redirect URIs and a valid keyring. The App never serializes those
+options into its errors. There is no exported `getToken` and no generic `call(method, args)`.
+
+### Slack mention
+
+The Package can name one User inside a post to an Organization destination. The example App
+does not use it. The Channel receives the stable App User reference, reread in the attempt,
+never a Slack id or a checkpoint as the address.
+
+In the same attempt an explicit OIDC link wins over the workspace's verified email. Both
+mention branches call `users.info`. A direct message calls it only for an email hint. A
+disabled account or a rejected identity is not mentioned. A 429 or a transient failure stays
+`retryable`, with no POST. Only an absent or permanently rejected identity falls back to the
+escaped name, never the email. The email enters neither the post, the fallback, the blocks,
+the labels, the log nor the audit. Only a revalidated id becomes `<@U…>`. Untrusted text is
+escaped. Mass and group mentions, with or without a label, are never emitted. The mention
+reveals the Slack identity to readers of the Slack channel, including guests and Slack
+Connect members. Audit records the mention and the generation, never the email.
+
+### Slack channel history
+
+Accepted 2026-12-09. `readChannelHistory` reads one page of a Slack channel accepted by
+`checkChannel`, in `[oldest, latest)`: `oldest` included, `latest` excluded.
+`conversations.history` is called with `inclusive=true`, then any message with `ts < oldest`
+or `ts >= latest` is dropped. The page is 100 messages by default and 200 at most. The next
+cursor is sealed to the Deployment, the Organization, the installation and the generation. A
+cursor from another installation, or a list cursor, is not sent to Slack.
+
+For each message on that page with a positive `reply_count`, one `conversations.replies` call
+of the same size returns thread replies inside the window. The replies cursor is not
+followed. A reply whose parent is outside the window is not discovered.
+
+The output carries timestamp, thread, subtype, Slack author, text, reply count and file
+identifiers, never file content or the provider body. Metadata carries only a type and an
+opaque id. `postMessage` accepts optional metadata: `eventType` matching
+`[A-Za-z0-9_-]{1,64}` and `id` matching `[A-Za-z0-9_-]{1,128}`. The body sent is
+`{ event_type, event_payload: { id } }`. No other field.
+
+`channels:history` and `groups:history` are requested and required only when `history: true`.
+Otherwise the read returns `permanent` / `missing_scope` with no call. An earlier Slack
+installation must be reinstalled. `missing_scope` and `not_in_channel` stay permanent. A 429
+stays `retryable` with `Retry-After`. Text enters neither logs, errors nor audit. There is
+no cross-Organization read: the installation is reloaded by Organization, id and generation.
+The token stays in the vault. The Events API, edits, deletes and file downloads stay out of
+scope. Implementation: [`packages/slack/src/history.ts`](../../../../packages/slack/src/history.ts).
+
+### Slack channel audience
+
+For an internal send, the App calls `checkChannelAudience` in the attempt with the same
+Organization, installation generation and Slack channel. Only `internal_only` may continue.
+`postMessage` does not start the check. No new scope and no reinstall: `channels:read`,
+`groups:read` and `users:read` suffice.
+
+A shared Slack channel, or one being shared, is `external_member`. At most three
+`conversations.members` pages and 25 `users.info` calls, with no cache. A remaining cursor,
+or more than 25 members, is `audience_too_large`. A guest is `guest_member`. A member of
+another workspace is `external_member`. An incomplete or failed read is `audience_unreadable`.
+A 429 stays retryable. `missing_scope` and `not_in_channel` are permanent. No member
+identity leaves the Package.
+
+By default only full members and the installation bot are admitted. Amendment 2026-12-12:
+`{ audiencePolicy: 'private_workspace_bots' }` as the second argument lets managers choose
+the apps of a private Slack channel. An unknown value is refused with no call. A public
+Slack channel is `audience_unreadable`, even with no other bot. Other accounts must be
+marked bots of the installation workspace. Deleted, guest and external accounts are refused.
+This does not prove the bot's operator or where it processes data. A field of the same name
+on the input is not read. The verdict covers listed members, not every possible reader of a
+public Slack channel. The read and the send are not atomic. The App does not keep the verdict
+between attempts.
+
+### Personal huddle access
+
+Accepted 2026-12-13. `@kit/slack/huddles` is server-only and opt-in. It changes neither bot
+nor OIDC scopes and adds no Kit migration. The App owns the session, the expiring one-use
+OAuth state, consents, storage and destination rights. The Package exchanges the code on the
+fixed Slack origin, checks the app, team, identity and user scopes, and returns only an
+encrypted token bound to the Deployment, the Organization, the installation and its
+generation, the workspace, the User, the Slack User, membership and consent. Revocation
+touches only that token.
+
+User scopes are `files:read`, plus `read` and `history` for `im`, `mpim`, `channels` and
+`groups`. The App checks the active grant before each discovery or reread call. A concurrent
+revocation does not recall a call already sent. Bounded discovery returns references. A
+reread requires the exact canvas, its linked transcript, the conversation, and complete
+provider proof of presence, or else proof of a finished huddle linked to that canvas. Absent
+or ambiguous proof yields no document. Ordinary message text does not leave the Package.
+These flows are tested against a simulated provider, not an attested live account. Call
+sequence: [package README](../../../../packages/slack/README.md#personal-huddle-access).
+
+### Notification Channel
+
+The shared contract stays a `send` returning `sent`, `retryable` with optional
+`retryAfterSeconds`, or `permanent`. No Slack field is imposed on the notifications core.
+Every import of `@kit/notifications` is `import type`. The adapter uses the `orgId` of the
+same input as the installation, imposes rendering, and returns the three shared results.
+`deliveryId` correlates. It does not deduplicate at Slack. `sent` means the transport
+accepted the POST, not that the User read it. An invalid render is no POST and `permanent` /
+`payload_invalid`. The App renderer and its catalog own the content.
+
+The Workflow receives the stable Delivery reference
+`{ orgId, kind: 'user' | 'organization', id }`, not the large input and not a token. **In
+the callback of every attempt of the send step, including a native retry**, the App rereads
+the current User, email, `emailVerified`, access and rules, then calls the Channel. Slack
+resolves and revalidates the identity on that same path, immediately before a direct
+message. An address, permission or email result from an older step or checkpoint cannot be
+reused to send. A persistence resume after a successful send step must not rebuild or
+re-emit that successful effect. Direct-message resolution is [below](#email-et-unlink).
+Adapter inputs: [`packages/slack/src/notifications.ts`](../../../../packages/slack/src/notifications.ts).
+
+### Schema and lifecycle
+
+The four tables are Slack installations, User links, email hints and OAuth transactions.
+Columns, checks and indexes: [`packages/db/kit-schema/0030_slack.sql`](../../../../packages/db/kit-schema/0030_slack.sql),
+applied by [`apps/example-api/migrations/0030_slack.sql`](../../../../apps/example-api/migrations/0030_slack.sql).
+No email, OIDC token or plaintext credential column. No foreign key to User, membership, a
+Product source or a notifications table. The App composes the schema, applies the SQL
+through the catalog under [ADR-0008](./0008-kit-schema-identity-product-compose.md) and
+[ADR-0012](./0012-kernel-persistence-request-context.md), and purges Slack data on the User
+and Organization lifecycle. Expired OAuth transactions are inert. Cleaning them wakes no
+execution.
+
+`team_id` uniqueness holds in this Deployment's database, not across independent
+Deployments. `revoked` and `disconnecting` still reserve their workspace until disconnect
+completes.
+
+`@kit/notifications/schema` owns `kit_notification_destinations`. Slack has no second table.
+For `channel='slack'`, `external_id` is
+`JSON.stringify(['slack', installationId, slackChannelId])`: a deterministic tuple, with no
+credential and no generation. The current generation is resolved on each attempt. One row is
+one address and one selector (type, category or `*`), unique on `(org_id, channel, external_id)`.
+Several distinct destinations are allowed. Several subscriptions of the same address are not.
+Changing the selector replaces that address's selector and keeps its identity. Changing the
+Slack channel or the installation is delete plus create, not a redirect of an old Delivery.
+On the attempt, reload the reference still configured and its current installation. A
+destination pointing at a deleted installation is `unavailable`, then `skipped`, never
+revived by a connection with a new id. Historical Deliveries stay with notifications. There
+is no foreign-key cycle between notifications and Slack.
+
+Lifecycle, fenced on `(orgId, id, generation)`:
+
+- First accepted installation: new id, generation 1, encrypted token, `active`. Organization
+  and workspace uniqueness apply at commit.
+- Reinstall of the same workspace in the same Organization: same id, generation incremented,
+  new token, ciphertext and AAD, `active`. Email caches and pending transactions are
+  invalidated. OIDC links of the same workspace may remain.
+- Proven `token_revoked`, a permanently inactive account or workspace, or an expired token:
+  compare-and-swap from `active` to `revoked`, with reason `token_revoked`,
+  `account_inactive` or `token_expired`. Only the first proves a remote revocation. The
+  unusable credential is dropped. There is no refresh. A response for an older generation
+  never modifies the newer one.
+- Ambiguous `invalid_auth` on any bot call: compare-and-swap from `active` to
+  `disconnecting`, reason `auth_indeterminate`, without changing the generation or the AAD
+  and without deleting the ciphertext. The credential is suspended locally and kept for
+  revocation only. No send and no autonomous retry. An admin revocation remains possible
+  after an IP correction. This is not proof of a Slack revocation.
+- Disconnect requested: compare-and-swap to `disconnecting`, reason `revocation_requested`,
+  without changing the generation bound to the AAD. No new send. The ciphertext is kept for
+  revocation only. Reinstall is refused until disconnect completes.
+- Revocation confirmed: delete the token and the connection, and the internal links, caches
+  and transactions. Notification history is kept and workspace uniqueness is released. A
+  finished admin retry never targets a new connection.
+
+Changing workspace requires disconnect, then a new installation id. No old Slack user id or
+Slack channel is reinterpreted in the other workspace. Admin actions carry the expected id
+and generation. State names stay, but `revoked` is a local disabled state. The DTO and UI
+must use `statusReason` and must not claim a remote revocation for an inactive account or an
+expiry. `disconnecting` with `auth_indeterminate` is shown as a suspended connection,
+authentication indeterminate, token kept for revocation, with an admin correction and
+revocation retry — not as revoked at Slack. No hidden state and no automatic reactivation.
+
+### OAuth, authority and PKCE
+
+State is 32 CSPRNG bytes, base64url, TTL 600 s. Store its SHA-256 with purpose,
+Organization, User and a hash of the Better Auth `session.id`. Consume it atomically once,
+including a user refusal. Only one concurrent callback can succeed. No reusable signed state
+and no client authority. `SessionPort` supplies the server-read Better Auth `sessionId`,
+never a hash of a refreshable cookie.
+
+Fixed endpoints: `https://slack.com/oauth/v2/authorize`, then
+`POST https://slack.com/api/oauth.v2.access` with `client_secret_basic` and a
+form-urlencoded body. The same HTTPS redirect URI at both steps. No secret in the SPA.
+Require a successful HTTP response, `ok`, a valid shape, bot `token_type`, a non-empty
+token, the expected `app_id`, `team.id` and the required scopes. Refuse every Grid install:
+`is_enterprise_install` must be `false` and `enterprise` explicitly `null`. Refuse any
+`expires_in` or `refresh_token`. Workspace uniqueness decides between Organizations without
+exposing the other. Never revoke a refused token: it may belong to the legitimate
+connection. After the state is consumed, start a new flow. Do not replay.
+
+The App keeps its HTTP guards. On the initial write or a reinstall, the Kit checks, in that
+write, that the session bound to the active User is neither revoked nor expired according to
+the primary D1, that its
+credential generation is current, and that the User is still `owner` or `admin` of the
+active Organization. Kit and Slack tables share the primary D1. There is no extra D1 round
+trip. Loss of authority is `permanent` / `installer_authority_lost`, without persisting or
+revoking the credential and without changing an existing installation. Emit
+`slack.installation_refused` once after the refusal: the bound User, the Organization, the
+installation (`null` on a first attempt) and `{ reason: 'installer_authority_lost' }`. No
+session id in the audit.
+
+PKCE is not enabled in V0. The chosen mode is a confidential Worker client, an HTTPS
+redirect and a server secret. Slack's documented PKCE mode marks the app as a public client,
+is irreversible without support, and constrains redirects and rotation. A documented
+`code_verifier` parameter does not prove a confidential S256 mode without that activation.
+State and nonce stay mandatory. No silent downgrade and no refresh. Any future activation
+must prove the exact Slack mode before the contract changes.
+
+### OIDC link
+
+A preexisting App session, the User's own identity, and `purpose='user_link'`. State and
+nonce are independent 32-byte values, TTL 600 s. The transaction is bound to session, User,
+Organization, installation, generation and workspace. Authorize at
+`https://slack.com/openid/connect/authorize` with `response_type=code`, `scope=openid`, a
+`team` hint of the installation, and a distinct redirect URI. Callback mode is query,
+matching current Slack discovery, with `SameSite=Lax`. The server exchanges at
+`POST https://slack.com/api/openid.connect.token`, `grant_type=authorization_code`, an
+authenticated client, and the same redirect URI. Accept only the `id_token` of that direct
+response, never a JWT from the browser, an event, or a client-designated cache. The user
+OIDC token is not the bot token. No OIDC token is kept after validation. No App account or
+session is created. Email, name and avatar do not determine identity.
+
+Before any write, with `jose`, RS256 only, JWKS fixed at
+`https://slack.com/openid/connect/keys`:
+
+- Reject a malformed JWT, `none`, HS256, any other algorithm, an unverifiable key, and an
+  unsupported critical extension. `jku`, `x5u` and the token issuer drive no fetch.
+- `iss` is the string `https://slack.com` exactly. No suffix match and no normalization.
+- `aud` is the string `clientId`, or an array containing only that one expected audience.
+  No extra unapproved audience. A present `azp` must be a string equal to the client.
+  `jwtVerify` alone does not refuse every extra audience.
+- `exp` and `iat` are required finite integer NumericDate seconds, with `exp > iat`.
+  Tolerance is 60 s: not expired, `iat` at most `now + 60`, `iat` at least `now − 660`, and
+  `iat` at least `transaction.createdAt / 1000 − 60`. Check `nbf` when present.
+- `nonce` is a required string whose hash equals the nonce sent, compared in constant time,
+  with state bound and consumed once. A valid signature without the correct nonce is a
+  refusal.
+- `sub` is non-empty ASCII, at most 255 characters. Identity is `(issuer, teamId, sub)`.
+  Slack documents `sub` as the User id, so `slackUserId` takes that validated value. No
+  email or extra-claim fallback if `sub` is missing. Do not require equality with another
+  claim whose Slack examples diverge.
+- `https://slack.com/team_id` is a non-empty string, exactly the workspace of the
+  installation and of the transaction. State and generation are reloaded at commit. The
+  `team` hint is not proof.
+- No `max_age` or `acr` is requested. A present `auth_time` must be a valid number. If
+  `at_hash` is present, check the base64url left half of SHA-256 over the access token of
+  this response. `jwtVerify` does not do that.
+
+Configure `jwtVerify` with issuer, audience, `algorithms: ['RS256']`, required claims, the
+current date and the tolerance. The Package adds nonce, workspace, multi-audience,
+transaction-bound `iat` and `at_hash`, and validates the claim schema before any business
+use. JWKS is fetched through the injected `fetch` at the fixed URL, redirects refused, cache
+at most 10 minutes, cooldown 30 s, timeout 5 s. The cache holds no credential and is not a
+Durable owner. No verifiable key means no link. No `decodeJwt` fallback and no signature
+disable.
+
+TLS does not remove validation. OIDC Core allows, only for an ID token received directly
+from the token endpoint, using the server's TLS validation instead of the signature. Claims,
+audience, time, nonce, subject, workspace and session stay mandatory. This ADR does not use
+that exception: signature and claims are both checked.
+
+A real test token obtained with `openid` alone and carrying the required workspace claim is
+still required. Slack examples also use `profile email` and do not guarantee this minimal
+set. If it is missing, fail closed. Do not widen scopes or infer the workspace from the hint
+without an explicit contract change. Checks beyond `jwtVerify`:
+[`packages/slack/src/oidc.ts`](../../../../packages/slack/src/oidc.ts).
 
 ## Email et unlink
 
-Email matching details: [non-normative design note](../design-notes/0021-slack.md#correspondance-email).
+An OIDC link wins even when the emails differ. A failed direct message never falls back to
+email toward another person. Unlink and link again explicitly. Without a link, the App
+supplies the persisted User after its guards: `emailVerified === true`, a non-empty email,
+and the current `trim().toLowerCase()` normalization of `@kit/auth`, with no alias, Gmail or
+domain heuristic.
 
-- Liaison OIDC : Prioritaire même si emails différents. Un échec DM ne permet jamais un fallback email vers une autre personne ; délier/relier explicitement.
-- Sans liaison : User persisté fourni par App après guards ; `emailVerified===true`, email non vide, normalisation `trim().toLowerCase()` actuelle de `@kit/auth`, sans heuristique alias/Gmail/domaine.
-- Lookup courant : `users.lookupByEmail` avec bot de l’installation ; vérifier `user.id`, `team_id` attendu, `deleted:false`, `is_bot:false`, `is_app_user:false` et `profile.email` normalisé égal à l’email App courant vérifié. Réponse absente/incomplète n’autorise aucun DM. `users_not_found` couvre aussi désactivé → `unmapped` puis `skipped` au préflight. Réseau/429 reste `retryable`.
-- Cache-hint : Positif, installation/org/User + génération et SHA-256 du tuple `(orgId,installationId,userId,emailNormalisé)` ; TTL **5 min maximum** depuis `resolved_at`, date future/expirée invalide. Le fingerprint reste une donnée personnelle et ne constate **pas** un changement d’email côté Slack. Même un hint frais ne peut autoriser un POST sans revalidation fournisseur courante. Changement email App/perte de vérification/réinstallation invalide le hint ; aucun cache négatif durable.
-- Déliaison : Supprimer liaison explicite **et** cache du User courant, puis matching email de nouveau possible. Aucun `auth.revoke` sur le bot ; audit `slack.user_unlinked`. Ce n’est pas un opt-out Slack.
+`users.lookupByEmail` uses the installation bot. Check `user.id`, the expected `team_id`,
+`deleted: false`, `is_bot: false`, `is_app_user: false`, and `profile.email` normalized
+equal to the current verified App email. An absent or incomplete response authorizes no
+direct message. `users_not_found`, which also covers a disabled User, is `unmapped`, then
+`skipped` at preflight. That absence is not a provider failure. Network failure and 429 stay
+`retryable`. A lookup outage is not a refusal and is not treated as validation.
 
-Avant **chaque** tentative DM par email, `postMessage` recharge la liaison/cache de son installation et revalide le hint avec `users.info(user=cachedSlackUserId)` : ID attendu, workspace, humain actif et `profile.email` normalisé égal à l’email App vérifié courant. Les scopes `users:read` et `users:read.email` déjà requis couvrent cette lecture. Cache absent/expiré, réponse d’identité absente/inactive, email changé/manquant ou mismatch team → invalider le hint et effectuer **au plus un** lookup email frais avant tout POST ; seule une identité actuelle entièrement validée peut recevoir le DM. Une panne/429 de revalidation donne `retryable`, jamais validation par défaut ni fallback déclenché par une panne.
+The cache is a positive hint only, keyed by installation, Organization, User, generation and
+the SHA-256 of `(orgId, installationId, userId, normalized email)`. TTL is 5 minutes maximum
+from `resolved_at`. A future or expired date is invalid. The fingerprint is personal data
+and does not observe an email change on the Slack side. Even a fresh hint cannot authorize a
+POST without a current provider revalidation. An App email change, loss of verification, or
+a reinstall invalidates the hint. There is no durable negative cache.
 
-Si l’email App `e` passe de Slack `S1` à `S2`, `users.info(S1)` révélant son nouvel email interdit le POST à `S1`, même si ce compte est actif et accepterait le message ; le lookup actuel peut fournir `S2`. Les 5 min ne sont **pas** une fenêtre autorisant une identité périmée : elles bornent seulement la réutilisation du hint, chaque réutilisation étant revalidée. Une course fournisseur entre cette dernière lecture et le POST reste non atomique ; aucune garantie instantanée inter-services n’est prétendue.
+Before every email direct message, `postMessage` reloads the link and cache of its
+installation and revalidates the hint with `users.info` for the cached Slack user id:
+expected id, workspace, active human, and `profile.email` normalized equal to the current
+verified App email. The already required `users:read` and `users:read.email` scopes cover
+that read. If the cache is absent or expired, the identity is absent or inactive, the email
+changed or is missing, or the team mismatches, invalidate the hint and do at most one fresh
+email lookup before any POST. Only a fully validated current identity may receive the direct
+message. A revalidation outage or 429 is `retryable`, never validation by default and never
+a fallback triggered by the failure.
 
-Après une erreur d’identité du POST, invalider le hint sans second POST ou relookup/resend en boucle pendant cette tentative. Seule une nouvelle tentative du Workflow peut relire tous les accès et résoudre à nouveau. Ni 429 ni 5xx n’invalident seuls une identité, et une liaison OIDC explicite ne bascule jamais sur email ; ses emails peuvent intentionnellement différer.
+If App email `e` moves from Slack user `S1` to `S2`, `users.info` on `S1` revealing `S1`'s
+new email forbids a POST to `S1`, even if that account is active and would accept the
+message. The current lookup may supply `S2`. The five minutes are not a window that
+authorizes a stale identity. They only bound reuse of the hint, and every reuse is
+revalidated. A provider race between that last read and the POST is not atomic. No instant
+cross-service guarantee is claimed.
 
-L’UI explique « délier ; la correspondance email automatique reprend ». Couper le Channel utilise une Notification rule, sous locks. Unicité par `(installation,User)` seulement ; aucune unicité inverse implicite Slack user ID. `emailVerified` vaut la preuve produite par l’App : la création admin actuelle peut prévalider un User ; ce contrat ne prétend pas prouver universellement la possession de sa boîte et ne refond pas auth.
+After an identity error on the POST, invalidate the hint with no second POST and no relookup
+or resend loop in that attempt. Only a new Workflow attempt may reread every access check
+and resolve again. Neither a 429 nor a 5xx alone invalidates an identity. An explicit OIDC
+link never switches to email. Those emails may differ on purpose.
 
-## Coffre AES-GCM
+Unlink deletes the explicit link and the current User's cache. Email matching is then
+possible again. No `auth.revoke` of the bot. Audit `slack.user_unlinked`. This is not a
+Slack opt-out. The UI says that unlinking resumes automatic email matching. Turning the
+Channel off uses a Notification rule, under locks. Uniqueness is per installation and User
+only. There is no implied inverse uniqueness on the Slack user id. `emailVerified` is the
+proof the App produced. Current admin creation may pre-validate a User. This contract does
+not claim to prove mailbox possession universally and does not redo auth.
 
-Ciphertext representation: [non-normative design note](../design-notes/0021-slack.md#ciphertext).
+If the direct message has no Slack identity, the App passes the reread User and the current
+generation to the Channel. `postMessage` resolves the identity before the direct message. If
+it is not found, the App translates `permanent` / `identity_unavailable` into `skipped`.
 
-Vault implementation details: [non-normative design note](../design-notes/0021-slack.md#coffre-aes-gcm).
+### Credential vault
 
-AES-GCM 256 bits CSPRNG dédiée, import non extractible encrypt/decrypt ; IDs courant/précédent distincts. Aucun dérivé de `client_secret` ou `BETTER_AUTH_SECRET`. L’App mappe les secrets Worker vers le trousseau ; aucun binding global lu par le Package.
+AES-256-GCM, a dedicated CSPRNG key, imported non-extractable for encrypt and decrypt.
+Current and previous ids are distinct. No derivation from `client_secret` or
+`BETTER_AUTH_SECRET`. The App maps Worker secrets onto the keyring. The Package reads no
+global binding.
 
-IV **12 octets** CSPRNG neuf à chaque chiffrement/rechiffrement/réinstallation ; tag **128 bits**. Aucun IV dérivé de timestamp/orgId.
+The IV is 12 fresh CSPRNG bytes on every encryption, re-encryption and reinstall. The tag is
+128 bits. No IV is derived from a timestamp or `orgId`. Additional authenticated data is the
+UTF-8 of `JSON.stringify(['@kit/slack', 1, 'bot-token', deploymentId, orgId, installationId, teamId, generation, kid])`,
+in that order, rebuilt from the expected coordinates, not from the blob alone. A copy to
+another Organization, installation, team, generation or Deployment fails. `kid` selects one
+exact key, not a try-all. Invalid version, algorithm, `kid`, IV, tag or AAD is `permanent` /
+`secret_unavailable`, with no send and a redacted diagnostic. It is not a supposed Slack
+revocation.
 
-UTF-8 `JSON.stringify(['@kit/slack',1,'bot-token',deploymentId,orgId,installationId,teamId,generation,kid])`, ordre fixé. Reconstituer depuis les coordonnées attendues, pas seulement celles du blob. Copier vers autre org/install/team/génération/Deployment échoue.
+Write with the current key. Read with the previous. The previous key is removed only after
+compare-and-swap re-encryption or reconnection of the rows, and after required backups are
+accounted for. Finish that pass before the next rotation. No extra Cron, rotation engine or
+catch-up. Vault rotation is not Slack token rotation. Loss of the keys means reinstall.
+AES-GCM does not protect a compromised Worker that holds the secrets, or a complete rollback
+of still-valid data. No plaintext in a process cache, a durable payload, a URL, an
+exception, a fetch cause or trace, audit or the UI. Only non-extractable keys may be reused
+across calls. No mutable multi-Organization token cache. Envelope:
+[`packages/slack/src/vault.ts`](../../../../packages/slack/src/vault.ts).
 
-`kid` sélectionne une clé exacte, pas un essai de toutes. Version/alg/kid/IV/tag/AAD invalides → `permanent/secret_unavailable`, aucun envoi, diagnostic redacted ; pas une révocation supposée chez Slack.
+### Attempt classification
 
-Écrire courante, lire précédente. La précédente n’est retirée qu’après rechiffrement CAS/reconnexion des lignes et prise en compte des backups requis ; finir ce passage avant rotation suivante. Pas de Cron/moteur de rotation/reprise supplémentaire.
+HTTP status and a Slack body `ok: false` are checked separately. An unknown infrastructure
+exception is never turned into a permanent error by guessing from its message. Which
+provider codes stay retryable for the attempt is the classification below. The sets are in
+[`packages/slack/src/failures.ts`](../../../../packages/slack/src/failures.ts).
 
-Rotation coffre ≠ rotation token Slack. Perte des clés → réinstallation. AES-GCM ne protège pas d’un Worker compromis disposant des secrets ou d’un rollback complet de données valides. Aucun plaintext dans cache process, payload durable, URL, exception/cause/trace fetch/audit/UI ; seules les clés non extractibles peuvent être réutilisées entre appels. Aucun cache mutable de tokens multi-Organization.
+- HTTP 2xx, JSON `ok: true`, and valid `channel` and `ts`: success receipt, then `sent`.
+  HTTP 200 alone is not enough. An invalid 2xx or a missing receipt is `retryable` /
+  `invalid_response`, never `sent`.
+- HTTP 429 or `ok: false` with `error: 'ratelimited'`: `retryable` / `rate_limited`. Do not
+  invalidate an identity or a destination.
+- 5xx, 408, network, timeout, `service_unavailable`, `internal_error` or `fatal_error`:
+  `retryable`. The remote effect may be ambiguous, and the next POST may duplicate.
+- `channel_not_found`, `is_archived`, `not_in_channel`, `restricted_action`,
+  `no_permission`, or an invalid User: `permanent` / `destination_invalid`. The Delivery is
+  `failed`, with a destination diagnostic. No global revocation and no automatic join.
+  Email invalidation follows only the contract above.
+- `missing_scope`: `permanent` / `missing_scope`. Configuration or reinstall, not a
+  revocation.
+- `invalid_blocks`, `invalid_arguments`, `no_text`, or a locally invalid render:
+  `permanent` / `payload_invalid`. Zero network if the rejection is local. Do not retry the
+  same malformed payload.
+- Any other 4xx or unknown code: `permanent` / `provider_error`, filtered code or
+  `unknown_error`, with a visible diagnostic. No infinite loop and no silent `skipped`.
 
-## Classification et déconnexion
+Authentication outcomes:
 
-### Une tentative
-
-Attempt classification details: [non-normative design note](../design-notes/0021-slack.md#classification-des-tentatives).
-
-- `invalid_auth` sur tout appel **bot** : `permanent/auth_indeterminate` pour la tentative ; CAS de cette génération `active→disconnecting`, reason `auth_indeterminate`, token chiffré conservé et désactivé pour révocation admin seulement ; audit `slack.auth_disabled` une fois, prochaines Deliveries `skipped` au préflight. Une restriction IP peut laisser ce token valide ailleurs : ni suppression ni affirmation de révocation distante. Erreur OIDC ≠ état du bot.
-- `token_revoked`, `account_inactive` : `permanent/auth_revoked`, CAS `active→revoked` avec reason exacte et credential inutilisable écarté ; `token_revoked` peut produire `slack.revoked`, l’inactivité produit `slack.auth_disabled`, pas une fausse preuve de révocation distante. Prochaines Deliveries `skipped`.
-- `token_expired` : `permanent/token_expired`, désactivation/revoked local, reason `token_expired`, audit `slack.auth_disabled` ; pas de refresh ou claim de révocation distante.
-
-HTTP et corps Slack `ok:false` sont vérifiés séparément. Une exception infrastructure inconnue n’est jamais transformée en erreur permanente en devinant depuis son message.
+- `invalid_auth` on any bot call: `permanent` / `auth_indeterminate` for the attempt.
+  Compare-and-swap that generation from `active` to `disconnecting`, reason
+  `auth_indeterminate`. The ciphertext is kept and disabled for admin revocation only. Audit
+  `slack.auth_disabled` once. Later Deliveries are `skipped` at preflight. An IP restriction
+  can leave this token valid elsewhere: do not delete it and do not claim a remote
+  revocation. An OIDC error is not the bot's state.
+- `token_revoked` and `account_inactive`: `permanent` / `auth_revoked`. Compare-and-swap
+  from `active` to `revoked` with the exact reason, and drop the unusable credential.
+  `token_revoked` may emit `slack.revoked`. Inactivity emits `slack.auth_disabled`, not a
+  false proof of remote revocation. Later Deliveries are `skipped`.
+- `token_expired`: `permanent` / `token_expired`, local disable to `revoked`, reason
+  `token_expired`, audit `slack.auth_disabled`. No refresh and no claim of remote
+  revocation.
 
 ### `Retry-After` et Workflow
 
-- L’adapter ne dort pas, ne rappelle pas `send`, ne choisit pas le nombre de reprises et ne publie pas d’exécution de remplacement. **Le Workflow complet de Delivery est l’unique Durable owner**, avec ses steps/checkpoints/retries/sleeps natifs.
-- Le hint Slack n’a pas de plafond fournisseur 24 h établi. Un `Retry-After` valide est un **minimum**, jamais clampé vers une tentative plus tôt. Si l’owner borne ses attentes à 24 h et reçoit `retryAfterSeconds>86400`, il termine `failed` avec diagnostic `retry_after_exceeds_budget`, sans nouvel envoi, sans remise en admission ou chaîne d’instances pour contourner le budget.
-- Slack limite méthode/workspace/app et `chat.postMessage` généralement 1 message/s par canal. Le `Retry-After` affecte cette méthode/workspace, pas tous les workspaces. Aucun ordonnanceur global durable 1/s n’est promis par ce Package ; les 429 restent autoritaires.
-- Le receipt réussi et la finalisation D1 sont des étapes distinctes du Workflow ; un échec de finalisation ne doit pas rejouer un POST déjà checkpointé. Si Slack a accepté puis que la tentative perd sa réponse/checkpoint, un doublon reste possible.
-- Aucun argument public de déduplication n’est documenté pour `chat.postMessage`. `deliveryId`/`ts` ne donnent pas exactly-once. L’ID stable du Workflow supprime la double admission de la même Delivery, pas l’ambiguïté d’un effet fournisseur déjà accepté sans preuve persistée.
+The adapter does not sleep, does not call `send` again, does not choose the retry count, and
+does not publish a replacement execution. It does not truncate a valid hint. The complete
+Delivery Workflow is the only Durable owner, with its native steps, checkpoints, retries and
+sleeps.
 
-### Déconnexion admin
+`Retry-After` is strict decimal digits, a safe integer of at least 0. `0` becomes 1 s.
+Absent or invalid is omitted. The value is never clamped. Slack has not established a 24 h
+ceiling on the hint. A valid `Retry-After` is a minimum, never clamped toward an earlier
+attempt. If the owner bounds its waits at 24 h and receives `retryAfterSeconds` greater than
+86400, it finishes `failed` with diagnostic `retry_after_exceeds_budget`, with no further
+send, no return to admission, and no chain of instances to bypass the budget.
 
-Disconnection details: [non-normative design note](../design-notes/0021-slack.md#déconnexion-admin).
+Slack limits by method, workspace and app. `chat.postMessage` is generally one message per
+second per Slack channel. `Retry-After` affects that method and workspace, not every
+workspace. This Package promises no global durable one-per-second scheduler. 429s remain
+authoritative.
 
-- `auth.revoke → ok:true,revoked:true` : Confirmation, suppression token/connexion et audit de déconnexion terminée.
-- Token déjà révoqué ou compte/workspace définitivement inactif : Terminaison locale idempotente ; pas de réactivation ou retry de credential inutilisable.
-- 429/réseau/timeout/5xx : Garder le token **chiffré et désactivé**, usage révocation uniquement ; retour d’échec, UI `disconnecting`, nouvelle tentative admin explicite. Aucun retry autonome.
-- `invalid_auth` ou réponse non concluante : Ne pas annoncer révocation distante : restriction IP possible. Garder `disconnecting`, reason `auth_indeterminate` si ce code est observé, chiffré désactivé et diagnostic borné pour correction/réessai admin. Même règle de rétention sur tous les appels bot, pas seulement `auth.revoke`.
+The successful receipt and the D1 finalization are distinct Workflow steps. A finalization
+failure must not replay a POST already checkpointed. If Slack accepted and the attempt then
+lost its response or checkpoint, a duplicate remains possible. No public deduplication
+argument is documented for `chat.postMessage`. `deliveryId` and `ts` do not give
+exactly-once. The Workflow's stable id removes a double admission of the same Delivery, not
+the ambiguity of a provider effect already accepted without persisted proof.
 
-Déchiffrer `disconnecting` est autorisé uniquement pour cette révocation, jamais pour poster. Un retry HTTP après suppression locale ne peut viser un nouvel ID de connexion. Aucun effacement local n’est présenté comme révocation distante pendant une panne indéterminée.
+### Admin disconnect
 
-## Block Kit et rendu
+After the local move to `disconnecting`:
 
-Sous-ensemble **fixé** : `section`, `header`, `context` textuel, `divider`. Aucun passthrough `unknown[]`, image/fichier, interactivité/modal/bouton d’approbation Slack. Le lien mène à l’App et ses guards.
+- `auth.revoke` with `ok: true` and `revoked: true`: confirmation, delete the token and the
+  connection, and audit the completed disconnect.
+- Token already revoked, or account or workspace permanently inactive: idempotent local end.
+  No reactivation and no retry of an unusable credential.
+- 429, network, timeout or 5xx: keep the token encrypted and disabled, for revocation only.
+  Return failure, show `disconnecting`, and wait for an explicit admin retry. No autonomous
+  retry.
+- `invalid_auth` or an inconclusive response: do not announce a remote revocation. An IP
+  restriction is possible. Keep `disconnecting`, reason `auth_indeterminate` when that code
+  is observed, ciphertext disabled, and a bounded diagnostic for admin correction and retry.
+  The same retention applies to every bot call, not only `auth.revoke`.
 
-Block Kit field bounds: [non-normative design note](../design-notes/0021-slack.md#bornes-block-kit).
+Decrypting a `disconnecting` installation is allowed only for that revocation, never to
+post. An HTTP retry after local deletion cannot target a new connection id. No local erase
+is presented as a remote revocation during an indeterminate outage.
 
-| Champ      | Borne                                                                           |
-| ---------- | ------------------------------------------------------------------------------- |
-| `block_id` | Si présent, non vide et **≤255**, unique dans le message, sans secret/autorité. |
+### Block Kit
 
-Rendering implementation details: [non-normative design note](../design-notes/0021-slack.md#rendu-block-kit).
+The fixed subset is `section`, `header`, textual `context` and `divider`. No `unknown[]`
+passthrough, no image or file, and no Slack interactivity, modal or approval button. The
+link leads to the App and its guards. Any other type or property is a local
+`payload_invalid`. Schema: [`packages/slack/src/blocks.ts`](../../../../packages/slack/src/blocks.ts).
 
-Structures vides/malformées après normalisation : rejet, pas confiance dans la troncature Slack.
+Bounds are counted in final escaped UTF-16 units, with no cut surrogate pair and no JSON
+truncation. Message `text` is 1 to 4 000: the Kit bound. Slack recommends 4 000 and
+truncates past 40 000, which is not a universal Block Kit limit. At most 50 blocks, the last
+reserved for the link, so content is at most 49 blocks plus the link. `section.text` is 1 to
+3 000, and a section needs text or valid fields. `section.fields`, when present, is 1 to 10,
+each 1 to 2 000. `header.text` is `plain_text` only, 1 to 150. `context.elements` is 1 to 10
+texts, each 1 to 3 000. `block_id`, when present, is non-empty, at most 255, unique in the
+message, and carries no secret or authority. Do not import the RTM 16 KiB limit into HTTP.
+Empty or malformed structures after normalization are rejected. Do not trust Slack
+truncation.
 
-Lien séparé : href HTTPS absolu sur origin App allowlistée, sans credentials/query de capability/token ; label catalogue.
+The App renders in its default locale at the attempt, from its catalog. No business or
+localized text lives in the Package. The link is separate: an absolute HTTPS href on an
+allowlisted App origin, with no credentials and no capability or token query, and a catalog
+label. Reserve the mrkdwn link, the separator and the ellipsis before truncation. Add the
+fallback and the last section even when there are no other blocks. A link too long for a
+3 000-character section is an error, never a cut URL and never a dropped link. Remove an
+incomplete terminal Slack token before the ellipsis or the link. `escapeSlackText` escapes
+`&`, `<` and `>` of untrusted values before mrkdwn interpolation. Send `verbatim: true`,
+`parse: 'none'`, `unfurl_links: false` and `unfurl_media: false`. Those flags alone do not
+neutralize a raw mass mention. Render:
+[`packages/slack/src/notifications.ts`](../../../../packages/slack/src/notifications.ts).
 
-Retirer un jeton Slack `<…>` terminal incomplet avant ellipse/lien.
+### Organization destinations
 
-5. `escapeSlackText` échappe `&`, `<`, `>` des valeurs non fiables avant interpolation mrkdwn. Envoyer `verbatim:true`, `parse:'none'`, `unfurl_links:false`, `unfurl_media:false` ; ces flags ne neutralisent pas seuls une mention brute `<!channel>`.
+Shared collective rules, including that `tasks.assigned` never opts in, are in
+[ADR-0019](./0019-notifications-rules-inbox-and-delivery.md). Slack adds the following.
 
-## Organization destinations et ceiling
+A direct message uses server User ids after the object ACL at emission. The Organization is
+active. Membership and Module are effective. The Inbox is always created, then external
+Channels are resolved. The address follows the rules. An Organization destination fans out
+independently, once per emission and target, even when zero Users are admissible. No fake
+User and no Inbox. The Notification type declares Slack and `organizationDestinations: true`.
+The destination and selector are present, the Organization is active, and the Module is
+available and activated.
 
-Destination admission details: [non-normative design note](../design-notes/0021-slack.md#admission-des-destinations).
+The most specific Deployment ceiling wins: type, then category, then `*`. A locked-off Slack
+rule forbids the collective send. An unlocked off is a User default, not a veto of the
+collective opt-in. Locked-on creates neither a destination, an opt-in, nor Module access.
+Organization and User rules do not govern this collective target. Do not pick an author, an
+admin or a first User in order to apply that person's preferences. Direct messages follow
+the three notification rule levels.
 
-| Cible                    | Admission/recheck                                                                                                                                                                                                                                   |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DM User                  | User IDs serveur après ACL objet à l’émission ; Organization active, membership et Module effectifs ; Inbox toujours créée puis résolution des Channels externes. Adresse après règles.                                                             |
-| Organization destination | Fan-out **indépendant, une fois par émission/cible, même zéro User admissible** ; aucun faux User ou Inbox. Type déclare Slack et `organizationDestinations:true`, destination/sélecteur présents, Organization active et Module disponible/activé. |
-| Plafond Deployment       | Règle la plus spécifique type > catégorie > `*`. Locked-off Slack interdit le collectif ; off non locked est un défaut User, pas veto contre l’opt-in collectif. Locked-on ne crée ni destination/opt-in ni accès Module.                           |
-| Autres rules             | Organization/User rules des Users ne gouvernent pas cette cible collective. Ne pas choisir un auteur/admin/premier User pour lui appliquer ses préférences. Les DM suivent les trois niveaux de règles du contrat notifications.                    |
+On the attempt, reload the destination, installation, status and generation, the type,
+opt-in and Channel, the selector, the Module and the current ceiling. A prohibition observed
+at the last recheck is `skipped`. A D1 transaction does not cancel a POST already accepted.
 
-- Tentative : Recharger destination/installation/statut/génération, type/opt-in/Channel, sélecteur, Module et plafond courants. Interdiction observée au dernier recheck → `skipped`. Une transaction D1 n’annule pas un POST déjà accepté.
+The Notification producer supplies only authorized User ids and the source, never a
+destination. Fan-out is not an effect of the first Inbox and is deduplicated when the
+emission is replayed. `actorId`, only when supplied, excludes that User, never the
+collective. For `flows.approval_requested` there is no `actorId`: the owner who starts a
+solo run is not excluded implicitly.
 
-Le Notification producer fournit seulement User IDs/source autorisés, jamais une destination. Le fan-out n’est pas un effet de la première Inbox et est dédupliqué lors du replay de l’émission. `actorId`, seulement s’il est fourni, exclut ce User, jamais le collectif. Pour `flows.approval_requested`, aucun actorId : l’owner qui lance un run solo n’est pas exclu implicitement.
+Opt-in is a collective disclosure. Guests and Slack Connect members can read, with no App
+membership and no per-reader Slack ACL. `tasks.assigned` is never eligible, including
+through a category or `*`. `flows.approval_requested` is eligible with minimal content,
+without arguments, tools, prompts, receipts or secrets. The click requires an App session
+and authorization. At read and send, membership and Module are current. The object ACL is
+not reread. The snapshot authorized at emission may stay visible and be sent after that ACL
+is lost, with a 404 on click. Slack does not add that check implicitly.
 
-Opt-in est une exposition collective : invités et Slack Connect peuvent lire, sans membership App ni ACL par lecteur Slack. `tasks.assigned` n’est **jamais** éligible, y compris via catégorie/`*` ; `flows.approval_requested` l’est avec contenu minimal, sans arguments/outils/prompts/receipts/secrets. Le clic requiert session/autorisation App.
+### Routes, guards and audit
 
-À lecture/envoi, membership/Module sont courants ; l’ACL objet n’est pas relue. Le snapshot autorisé à l’émission peut rester visible/envoyé après perte de cette ACL, avec clic 404. Slack n’ajoute pas ce contrôle implicitement.
+App routes live under `/api/orgs/{orgId}/slack`, with `createRoute`, strict schemas and
+OpenAPI. Lists are `{ items, nextCursor, requestId }`. Other JSON includes `requestId`.
+Callbacks are 303. Kit errors: 400 validation, 401 missing session, 403 credential or
+capability, 404 out of scope, 409 workspace or generation conflict, 500 scrubbed
+infrastructure. No new public endpoint for emission, login or replay. Shapes:
+[`apps/example-api/src/routes/slack.schemas.ts`](../../../../apps/example-api/src/routes/slack.schemas.ts).
 
-## Routes, guards et audit
+Organization destinations use only the generic notification-destination routes, with
+session, Organization, `manage_notifications`, and Origin on mutations. There is no second
+Slack destinations route and no Slack PATCH. Creation decodes and validates `externalId`,
+requires the active installation of that Organization, and calls `checkChannel`. Type opt-in
+and the ceiling are checked on the server. A duplicate `(orgId, channel, externalId)` is
+409. A foreign resource is 404. History is kept. Generic shapes:
+[`apps/example-api/src/routes/notification-destinations.ts`](../../../../apps/example-api/src/routes/notification-destinations.ts).
 
-### HTTP App
+The Slack check uses the bot of the same installation through `conversations.info`. It
+refuses an archived Slack channel, an IM or MPIM, or a private Slack channel the bot cannot
+access. A public Slack channel may use `chat:write.public` without an invitation. No Slack
+channel or secret comes from an unvalidated client name or URL. Displayed availability is
+derived from the installation and the local diagnostic, with no provider probe loop on every
+list.
 
-Base `S=/api/orgs/{orgId}/slack`. `createRoute`, schémas stricts et OpenAPI. Listes `{items,nextCursor,requestId}`, autres JSON avec `requestId`, callbacks 303 et erreurs documentés. Erreurs Kit : 400 validation, 401 session absente, 403 credential/capability, 404 hors scope, 409 conflit workspace/génération, 500 infrastructure scrubbed. Aucun nouveau endpoint public d’émission/login/replay.
+`selector` is `{ kind: 'type', value }`, `{ kind: 'category', value }` or `{ kind: 'all' }`
+from the notifications core. The server proposes and accepts only available opt-in types.
+Admission and recheck also filter categories and `*`, not only the screen. Persisted
+destinations use a list query, limit 1 to 100, default 50, cursor at most 512, and an exact
+keyset `{ createdAt, id }` descending after the Organization scope. Slack channel cursors
+are opaque, validated, and contain the installation, the generation and the Slack cursor. A
+stale reference is refused and never chooses a token. Relay one page of `conversations.list`
+for public and private channels, archived excluded, without loading the whole list to invent
+a keyset. An empty page may still have a provider next cursor. A repeated parameter is 400.
+A personal link read returns source `oidc`, `email` or `none`, never the email, and requires
+a real session and membership, not an admin capability and not a support bypass. Unlink
+takes no client User id.
 
-Installation route shapes: [non-normative design note](../design-notes/0021-slack.md#routes-dinstallation).
+Guards to extend, not replace:
 
-| Route installation   | Entrée | Sortie / autorité                    |
-| -------------------- | ------ | ------------------------------------ |
-| `GET S/installation` | —      | `{installation:SlackInstallationView | null,requestId}` ; session/org/`manage_notifications`, sans chiffré/kid. |
+- `requireAuth` then `requireSession`, including GET. The second requires
+  `authMethod === 'session'` and does not itself resolve an identity. No `sk_` on Slack
+  routes in V0.
+- Admin: `requireOrgContext` plus `requireOrgCapability('manage_notifications')`, minimum
+  `admin`. Add that capability to `OrgCapability` and `CAPABILITY_MIN`, and to the literal
+  unions in `@kit/auth/hono` and the App wrapper `middleware/org-context.ts`. Do not migrate
+  only one surface.
+- A cross-Organization or foreign resource is 404. An inactive Organization follows the
+  existing refusal. `member` and `reader` are 403 on admin routes. `staff` does not gain
+  Organization access from the Platform Role alone.
+- Support `super_admin` reads only through the existing explicit opt-in and logging, and
+  writes only through the existing break-glass, never a new client parameter. A callback GET
+  writes. It does not receive read authority through `isSafeMethod` or `allowSuperAdmin`.
+  Apply an explicit mutation policy, or require real membership with no bypass.
+- A User link uses the User's own session and a real membership. No new `slack` Module. The
+  Module of the Notification types remains the ceiling for emission and send, never an
+  external Inbox lock.
 
-Les Organization destinations utilisent uniquement les routes génériques ci-dessous, session/org/`manage_notifications` et Origin sur mutations. **Aucune seconde route `S/destinations` ou PATCH Slack**. La création décode/valide `externalId`, exige l’installation active de cette Organization et appelle `checkChannel` ; type opt-in et plafond sont vérifiés serveur. Doublon `(orgId,channel,externalId)` →409, ressource étrangère →404, historique conservé.
+Browser mutations use the existing Origin guard. GET callbacks use session and state, and do
+not require a Slack Origin. Do not disable CSRF or widen cookies for an old `form_post`
+example. Redirects and App origins come from server configuration, not from client `Host`,
+`Origin` or `returnTo`. Personal data has no public cache. The callback sends
+`Cache-Control: no-store` and `Referrer-Policy: no-referrer`, loads no third-party resource
+before the redirect, and does not log the query `code` or `state`.
 
-Generic destination route shapes: [non-normative design note](../design-notes/0021-slack.md#routes-génériques-des-destinations).
+Audit actions and metadata allowlist. Extend both the actions and each App `META_ALLOW`. An
+action missing from the current map does not have the expected strict allowlist. Never put a
+token, ciphertext, email, state, nonce, code, JWT or provider body in metadata, an error or
+the final URL.
 
-Le contrôle Slack utilise le bot de la même installation via `conversations.info`, refuse canal archivé, IM/MPIM ou privé inaccessible au bot ; un canal public peut utiliser `chat:write.public` sans invitation. Aucun canal ou secret ne provient d’un nom/URL client non validé. La disponibilité affichée est dérivée de l’installation et du diagnostic local, sans boucle de probes fournisseur à chaque liste.
+- `slack.connected`, `slack.disconnect_requested`, `slack.disconnected`: the real admin
+  User; Organization and installation in dedicated columns; `{ generation, reason? }`.
+- `slack.revoked`: actor null; compare-and-swap by generation; only a proven provider
+  revocation; one emission; `{ generation, reason, statusReason }`. An old response never
+  targets a new connection.
+- `slack.auth_disabled`: actor null; local suspension on `invalid_auth`, inactivity or
+  expiry; compare-and-swap and audit once; `{ generation, reason, statusReason }`. Never a
+  synonym of remote revocation.
+- `slack.installation_refused`: as stated under authority at commit. No session id.
+- `slack.destination_created`, `slack.destination_updated`, `slack.destination_deleted`:
+  the real admin User; destination as target;
+  `{ installationId, slackChannelId, selectorKind, selectorValue? }`.
+- `slack.user_linked` and `slack.user_unlinked`: the session User as subject; installation
+  as target; `{ installationId, subjectUserId, method }`. An email cache is not a fictional
+  explicit consent.
+- `slack.user_mentioned` and `slack.mention_unavailable`: the mention and the generation,
+  never the email.
 
-Personal route shapes: [non-normative design note](../design-notes/0021-slack.md#routes-personnelles).
+OAuth, OIDC, link and revocation transitions keep the App audit model as best-effort. They
+do not claim an atomic Slack, D1 and audit transaction. `audit` is called after the local
+transition, and its failure never repeats the Slack effect. Log the action, `requestId` and
+a scrubbed error, with no exception dump that contains credentials.
 
-| Route personnelle  | Entrée | Sortie / autorité                                                        |
-| ------------------ | ------ | ------------------------------------------------------------------------ |
-| `GET S/me/link`    | —      | `{source:'oidc'                                                          | 'email' | 'none',slackUserId?,reason?,requestId}` ; session + membership réelle ; pas email, capability admin ou bypass support. |
-| `DELETE S/me/link` | —      | `{unlinked:true,requestId}` ; même scope + Origin, aucun User ID client. |
+Local exception: Organization destination configuration belongs to notifications, and its D1
+mutation is atomic with its mandatory audit, as for admin Notification rules. Repository
+ports receive the audit in `put` and `delete`. No destination write is followed by a
+best-effort `appendAudit`. An effective mutation without audit cannot be committed. A no-op
+creates no fictional event. The destination actions above are produced by that App
+composition, not by the network callback `SlackOptions.audit`.
 
-`selector` reprend `{kind:'type',value:string}`, `{kind:'category',value:string}` ou `{kind:'all'}` du cœur notifications. Le serveur ne propose/accepte que les types opt-in disponibles ; admission/recheck filtrent aussi les catégories/`*`, pas seulement l’écran.
+The audit list is `super_admin` only. The current Organization bypass is a structured
+console log, not automatically an `audit_events` row. The Organization admin consults
+Delivery metadata of their scope, not content, email, or another Organization.
 
-Destinations persistées : `ListQuery`, limite 1…100/default50, cursor≤512, keyset exact `{createdAt,id}` décroissant après scope org. Canaux : cursor opaque validé contenant installation/génération et cursor Slack ; référence périmée refusée, jamais choix de token. Relayer une page `conversations.list(public_channel,private_channel,exclude_archived:true)`, sans charger toute la liste pour fabriquer un keyset. Une page vide peut avoir un next cursor provider. Paramètre répété →400.
+## Alternatives rejected
 
-### Guards actuels à prolonger
+An incoming webhook alone does not cover a direct message and freezes one Slack channel.
+Refused. Two modes, webhook plus OAuth, have no validated need.
 
-- `requireAuth` puis `requireSession`, y compris GET : le second exige `authMethod==='session'`, il ne résout pas lui-même une identité. Aucune `sk_` sur routes Slack V0.
-- Admin : `requireOrgContext` + `requireOrgCapability('manage_notifications')`, minimum `admin`. Ajouter cette capability à `OrgCapability/CAPABILITY_MIN` **et** aux unions littérales `@kit/auth/hono` et wrapper App `middleware/org-context.ts` ; pas une seule surface migrée.
-- Cross-org/ressource étrangère →404 ; Organization inactive suit refus existant ; `member`/`reader` →403 admin ; `staff` ne gagne pas un accès org par son seul Platform Role.
-- Support `super_admin` : lecture uniquement par opt-in explicite et journalisation existants ; écriture par mécanisme break-glass existant, jamais un nouveau paramètre client. **Callback GET écrit** : il ne reçoit pas l’autorité de lecture via `isSafeMethod/allowSuperAdmin` ; appliquer policy mutation explicite ou exiger membership réelle sans bypass.
-- Liaison User : propre session et membership réelle. Aucun nouveau Module `slack` inventé ; le Module des Notification types reste le plafond d’émission/envoi, jamais un verrou Inbox externe.
+Slack only inside an App, or inside notifications, would repeat OAuth and the vault or
+contaminate the core. A dedicated Package is kept. This ADR justifies promoting it with a
+single consumer, under the rule of two consumers or an accepted ADR in
+[ADR-0001](./0001-primary-axis-packages-compose-apps.md).
 
-Mutations browser sous Origin guard existant. Callbacks GET : session+state, pas d’exigence Origin Slack ; ne pas désactiver CSRF ou élargir cookies pour un ancien exemple `form_post`. Redirects/origins App depuis configuration serveur, pas `Host`/`Origin`/`returnTo` client. Données personnelles sans cache public ; callback `Cache-Control:no-store`, `Referrer-Policy:no-referrer`, aucune resource tierce avant redirection et aucun log de query code/state.
+A Slack or Bolt SDK, or a full OIDC framework, is unnecessary for this HTTP subset and
+removes neither guards, the vault, nor rules. `fetch` is enough for transport.
 
-### Audit
+With no JWS library, WebCrypto could carry a homegrown protocol, but the Kit would then own
+JWS parsing, `alg`, `kid`, JWKS and key handling. That risk does not disappear by deleting a
+dependency line.
 
-Audit event details: [non-normative design note](../design-notes/0021-slack.md#événements-daudit).
+TLS without a signature is the narrow OIDC exception, and every claim would still be
+required. Not taken, to avoid a policy that is fragile to where the JWT came from.
 
-- `slack.connected`, `slack.disconnect_requested`, `slack.disconnected` : User admin réel ; org/installation en colonnes dédiées ; `{generation,reason?}`.
-- `slack.revoked` : Acteur null ; CAS par génération, uniquement révocation fournisseur prouvée, une émission ; `{generation,reason,statusReason}`, jamais nouvelle connexion visée par ancienne réponse.
-- `slack.auth_disabled` : Acteur null ; suspension locale sur `invalid_auth`, inactivité ou expiration, CAS/audit une fois ; `{generation,reason,statusReason}`. Jamais synonyme de révocation distante.
+Direct `jose`: declare and lock the dependency, rather than relying on a transitive one.
+Check Worker compatibility and the license terms of the version used. `jose` verifies JWS
+and JWKS, not session, Organization, state, nonce, workspace, AAD, guards, multi-audience
+or `at_hash`. None of those checks is replaced by the mere presence of a library. Documented
+Worker compatibility is not a smoke run for the consumer's compatibility date. Manifest:
+[`packages/slack/package.json`](../../../../packages/slack/package.json).
 
-| Actions                                                                               | Acteur / meta allowlist                                                                                  |
-| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `slack.destination_created`, `slack.destination_updated`, `slack.destination_deleted` | User admin réel ; destination en target ; `{installationId,slackChannelId,selectorKind,selectorValue?}`. |
+## Consequences
 
-- `slack.user_linked`, `slack.user_unlinked` : User session/subject ; installation en target ; `{installationId,subjectUserId,method}`. Un cache email n’est pas un consentement explicite fictif.
+A small reusable interface still means a vault, two auth flows, dedicated tables and a key,
+and a direct security dependency to maintain. Without the Events API, revocation and a
+broken Slack channel are detected at send time, not in real time, and the workspace stays
+reserved until disconnect. Unlink resumes email matching. It is not a fictional opt-out, and
+Slack rules and locks are shown separately. A stable complete Workflow means no second owner
+and no Delivery Queue. Provider ambiguity can still duplicate an accepted post that has no
+persisted proof. An indeterminate disconnect means no new local send, the encrypted token
+kept while revocation is unknown, and an explicit admin retry. Bounded history is one page
+and one replies page per thread, with no Events API and no download.
 
-Étendre actions **et** chaque `META_ALLOW` App : une action absente de la map actuelle n’a pas l’allowlist stricte attendue. Jamais token/chiffré/email/state/nonce/code/JWT/corps provider dans meta/erreur/URL finale.
+The UI shows `active`, `revoked` and `disconnecting` with a mandatory `statusReason`.
+Indeterminate authentication is distinct from a proven revocation. After an IP correction,
+an admin revocation retry must not lose the token. Reconnection is only after disconnect
+completes. A private Slack channel must be invited. Grid, a workspace conflict and an
+expired state are refused.
 
-Les transitions OAuth/OIDC, liaison et révocation Slack conservent le modèle d’audit App **best-effort**, sans prétendre à une transaction atomique Slack/D1/audit. `audit` est appelé après transition locale et son échec ne répète jamais l’effet Slack ; log action/requestId et erreur scrubbed, sans dump d’exception contenant des credentials.
+Integration proofs remain required. Accepting this contract, or passing E0 checks, does not
+prove a Slack or Workflow deployment. Replayed or foreign state, a Grid refusal, an
+indeterminate disconnect, email revalidation before a direct message, `invalid_auth`
+retention, and the history window stay required evidence. Package tests do not replace an
+independent review of authority, isolation, credentials and the Durable owner, under
+`AGENTS.md`, without lowering the repository gates.
 
-**Exception locale explicite :** la configuration des Organization destinations appartient à notifications et sa mutation D1 est atomique avec son audit obligatoire, comme les Notification rules admin. Ses repository ports reçoivent l’audit dans `put/delete` ; aucune écriture de destination suivie d’un simple `appendAudit` best-effort. Une mutation effective sans audit ne peut être commitée ; un no-op ne crée pas d’événement fictif. Les actions destination du tableau sont produites par cette composition App, pas par le callback réseau `SlackOptions.audit`.
+## References
 
-Audit listable au `super_admin` seulement. Le bypass org actuel est un log console structuré, pas automatiquement une ligne `audit_events`. L’admin Organization consulte les métadonnées Delivery de son scope, pas contenu/email ou autre Organization. UI : active/revoked/disconnecting avec `statusReason` obligatoire, suspension auth indéterminée distincte de révocation prouvée, correction IP puis retry admin de révocation sans perte du token, reconnexion seulement après déconnexion terminée, canal privé à inviter, refus Grid/conflit workspace/state expiré, unlink avec reprise email.
-
-## Dépendance de sécurité et alternatives
-
-| Option                                   | Conséquence / décision                                                                                                                                                                          |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Incoming webhook seul                    | Ne couvre pas DM et fige un canal ; refusé. Deux modes webhook+OAuth n’ont pas de besoin validé.                                                                                                |
-| App-only / Slack dans notifications      | Répéter OAuth/coffre ou contaminer le cœur ; Package dédié retenu. Cette ADR justifie sa promotion avec un seul consommateur, selon la règle « deux consommateurs ou ADR acceptée » d’ADR-0001. |
-| SDK Slack/Bolt ou framework OIDC complet | Pas nécessaire pour ce sous-ensemble HTTP ; n’élimine ni guards/coffre/règles. `fetch` suffit au transport.                                                                                     |
-| Zéro bibliothèque JWS                    | WebCrypto permettrait le protocole maison, mais Kit posséderait alors parsing JWS, alg/kid/JWKS et gestion de clés ; ce risque ne disparaît pas en supprimant une ligne de dépendance.          |
-| TLS sans signature                       | Exception OIDC étroite, toujours tous les claims ; non retenue pour éviter une policy fragile à la provenance du JWT.                                                                           |
-
-**`jose` direct** : déclarer et verrouiller explicitement la dépendance, plutôt que de compter sur une dépendance transitive. Vérifier la compatibilité Worker et les conditions de licence pour la version utilisée.
-
-`jose` vérifie JWS/JWKS, pas session/org/state/nonce/workspace/AAD/guards/multi-audience/`at_hash`. Aucun de ces contrôles n’est remplacé par la seule présence d’une bibliothèque. Compatibilité Worker documentée ≠ smoke exécuté pour la compat date du consumer.
-
-## Conséquences et preuves
-
-| Conséquence                   | Limite assumée                                                                                                   |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Petite interface réutilisable | Coffre, deux flux auth, tables/clé dédiée et dépendance sécurité directe à maintenir.                            |
-| Sans Events API               | Révocation/canal cassé détectés à l’envoi, pas temps réel ; workspace réservé jusqu’à déconnexion.               |
-| Unlink reprend email          | Pas d’opt-out fictif ; rules Slack/locks affichés séparément.                                                    |
-| Workflow complet stable       | Pas de double owner ou Queue Delivery ; ambiguity fournisseur peut encore dupliquer un post accepté sans preuve. |
-| Déconnexion indéterminée      | Aucun nouvel envoi local, token chiffré retenu tant que révocation inconnue, réessai admin explicite nécessaire. |
-| Historique borné              | Une page et une page de réponses par fil ; pas d'Events API ni de téléchargement.                                |
-
-### Preuves requises avant livraison
-
-| Groupe                             | Critères observables                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OAuth/OIDC                         | State rejoué/expiré/concurrent/autre session/org/purpose refusé ; membership/capability retirée avant callback refusée. Signature/alg/kid/iss/aud/azp/exp/iat/nbf/nonce/sub/team faux/absents ; JWKS indisponible fermé. Token de test `openid` seul avec team requis. Browser JWT seul ne crée pas une liaison.                                                                                                                                                                                                                    |
-| Coffre/lifecycle                   | Courante/précédente, IV neuf, mauvais tag/kid/AAD org/install/team/génération/Deployment ; aucun plaintext DB/log/audit/payload durable. Conflit workspace concurrent sans révoquer la connexion légitime ; toute Grid refusée ; réponse ancienne génération sans impact nouveau token ; `auth.revoke` en panne garde `disconnecting` sans envoi/retry autonome.                                                                                                                                                                    |
-| Accès/exposition                   | CP-IDOR/CP-UNAUTH par ressource, `sk_` refusées lectures/callbacks, member/reader/staff/support/break-glass exercés ; GET callback sans bypass lecture pour écrire. Type opt-in filtré serveur, catégorie/`*` ne rend pas tasks collectif ; fan-out une fois même zéro User, Inbox sans Delivery in_app, pas d’exclusion implicite de l’initiateur flows.                                                                                                                                                                           |
-| Channel/rendu                      | 429/hints valides/invalides/>86400 sans envoi prématuré ; HTTP200 `ok:false`, receipt manquante, réseau/5xx ambigu, auth CAS/audit unique, destination invalide sans révocation globale. Email absence≠panne, OIDC jamais substitué. N/N+1 pour chaque borne, 50/51 blocs, section/fields/header/context, Unicode/mentions et lien conservé ; aucun import runtime notifications.                                                                                                                                                   |
-| Composition/parcours               | Exports et schéma App, migration/catalogue, runtime Worker `jose` compatible ; étapes réussies Workflow non répétées à l’échec de finalisation ; OpenAPI/enveloppes/requestId ; navigateur installation/destinations/lien/unlink/reconnect/disconnect. Revue indépendante auth/isolation/credentials et Durable owner selon `AGENTS.md`, gates applicables du dépôt sans en réduire les exigences.                                                                                                                                  |
-| Identité email — finding High      | Amorcer hint frais `e→S1`, changer seulement l’email Slack de S1 et attribuer `e` à S2 sans changer App/fingerprint/génération ; S1 reste actif et son POST accepterait. Avant DM, `users.info(S1)` invalide le hint : aucun POST S1, au plus un lookup courant, seul S2 validé peut recevoir. Couvrir TTL 300000 ms/expiration, email absent, team/bot/deleted, 429/timeout sans POST et sans fallback panne ; retry natif après ancien checkpoint doit recharger User et revalider dans le step d’envoi.                          |
-| Auth indéterminée — finding Medium | Injecter `invalid_auth` sur `users.info`, lookup, DM et `auth.revoke` avec token encore valide depuis IP autorisée : CAS `disconnecting/auth_indeterminate`, chiffré inchangé et lisible avec son AAD, aucun nouvel envoi/refresh/retry autonome ; audit/UI sans claim remote-revoked. Après correction IP, l’admin peut appeler `auth.revoke` avec ce même credential puis l’effacer après confirmation ; réponse tardive ancienne génération sans impact nouvelle. Comparer `token_revoked` prouvé et ses reason/audit distincts. |
-| Historique                         | Fenêtre `[oldest, latest)`, page bornée, réponses de fil, refus cross-org, `missing_scope`, 429, texte absent des logs et erreurs.                                                                                                                                                                                                                                                                                                                                                                                                  |
-
-Les preuves d’intégration ci-dessus restent requises. Ni l’acceptation du contrat ni les contrôles E0 ne prouvent un déploiement Slack ou Workflow.
-
-## Références
-
-### Architecture et décisions
-
-- [ADR-0001](./0001-primary-axis-packages-compose-apps.md), [ADR-0003](./0003-multi-tenant-rbac-modules.md), [ADR-0008](./0008-kit-schema-identity-product-compose.md), [ADR-0012](./0012-kernel-persistence-request-context.md), [ADR-0018](./0018-durable-execution-ownership.md).
-- [GLOSSARY](../../../../GLOSSARY.md), [Stack](../../standards/stack.md), [contrat HTTP](../../api-contract.md), [processus de revue](../../processes/dev-process.md).
-- [Roxabi/roxabi-boilerplate-cf#461](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/461), [Roxabi/roxabi-boilerplate-cf#462](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/462), [Roxabi/roxabi-boilerplate-cf#458](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/458), [Roxabi/roxabi-boilerplate-cf#457](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/457).
-
-### Sources fournisseur
-
-- OAuth/OIDC/scopes : [Sign in with Slack](https://docs.slack.dev/authentication/sign-in-with-slack/),
+- [ADR-0001](./0001-primary-axis-packages-compose-apps.md),
+  [ADR-0003](./0003-multi-tenant-rbac-modules.md),
+  [ADR-0008](./0008-kit-schema-identity-product-compose.md),
+  [ADR-0012](./0012-kernel-persistence-request-context.md),
+  [ADR-0018](./0018-durable-execution-ownership.md),
+  [ADR-0019](./0019-notifications-rules-inbox-and-delivery.md).
+- [GLOSSARY](../../../../GLOSSARY.md), [Stack](../../standards/stack.md),
+  [HTTP contract](../../api-contract.md),
+  [review process](../../processes/dev-process.md).
+- [Sign in with Slack](https://docs.slack.dev/authentication/sign-in-with-slack/),
   [openid.connect.token](https://docs.slack.dev/reference/methods/openid.connect.token/),
   [oauth.v2.access](https://docs.slack.dev/reference/methods/oauth.v2.access/),
   [discovery](https://slack.com/.well-known/openid-configuration).
-- Validation ID token/TLS : [OIDC Core §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation),
+- [OIDC Core §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation),
   [§3.1.3.8](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowTokenValidation).
-- PKCE/révocation : [PKCE](https://docs.slack.dev/authentication/using-pkce/),
-  [auth.revoke](https://docs.slack.dev/reference/methods/auth.revoke/).
-- Identité/canaux/envoi : [users.lookupByEmail](https://docs.slack.dev/reference/methods/users.lookupByEmail/),
-  [users.info et email](https://docs.slack.dev/reference/methods/users.info/),
-  [conversations.list](https://docs.slack.dev/reference/methods/conversations.list/),
-  [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage/),
-  [rate limits](https://docs.slack.dev/apis/web-api/rate-limits/).
-- Auth indéterminée : [Slack IP allowlist et `invalid_auth`](https://docs.slack.dev/concepts/security/#restrict-ip-addresses).
-  Cette réponse peut signaler une IP refusée sans invalider le token.
-- Bornes Block Kit : [Blocks](https://docs.slack.dev/reference/block-kit/blocks/),
-  [Section](https://docs.slack.dev/reference/block-kit/blocks/section-block/),
-  [Header](https://docs.slack.dev/reference/block-kit/blocks/header-block/),
-  [Context](https://docs.slack.dev/reference/block-kit/blocks/context-block/),
-  [Text object](https://docs.slack.dev/reference/block-kit/composition-objects/text-object/).
-- Sécurité/runtime : [Cloudflare WebCrypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/),
-  [registre jose](https://registry.npmjs.org/jose/latest), [jose](https://github.com/panva/jose),
-  [jwtVerify](https://github.com/panva/jose/blob/v6.2.13/docs/jwt/verify/functions/jwtVerify.md),
-  [RemoteJWKSetOptions](https://github.com/panva/jose/blob/v6.2.13/docs/jwks/remote/interfaces/RemoteJWKSetOptions.md).
-- Historique : [conversations.history](https://docs.slack.dev/reference/methods/conversations.history/),
+- [PKCE](https://docs.slack.dev/authentication/using-pkce/),
+  [auth.revoke](https://docs.slack.dev/reference/methods/auth.revoke/),
+  [IP allow lists and `invalid_auth`](https://docs.slack.dev/concepts/security/#restrict-ip-addresses).
+- [conversations.history](https://docs.slack.dev/reference/methods/conversations.history/),
   [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/),
-  [metadata](https://docs.slack.dev/messaging/message-metadata/).
-- Audience : [conversations.members](https://docs.slack.dev/reference/methods/conversations.members/),
-  [profil utilisateur](https://docs.slack.dev/reference/objects/user-object/),
-  [Slack Connect](https://docs.slack.dev/apis/slack-connect/).
+  [message metadata](https://docs.slack.dev/messaging/message-metadata/).
+- [Blocks](https://docs.slack.dev/reference/block-kit/blocks/),
+  [rate limits](https://docs.slack.dev/apis/web-api/rate-limits/).

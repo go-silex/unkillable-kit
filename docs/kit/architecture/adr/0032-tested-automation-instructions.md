@@ -3,6 +3,7 @@ title: 'ADR-0032 — Tested automation instructions: immutable history, bounded 
 status: accepted
 normative: true
 date: 2026-12-14
+amended: 2026-12-21
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -20,6 +21,8 @@ related:
   - 'go-silex/unkillable-kit#752'
   - 'go-silex/unkillable-kit#753'
 summary: 'Tested automation instructions: immutable history, capped trials, pinned selection'
+supersedes_notes: >
+  2026-12-21: Editorial condensation; listings duplicated by current sources removed; no decision changed (go-silex/unkillable-kit#899).
 ---
 
 # ADR-0032 — Tested automation instructions
@@ -47,12 +50,8 @@ Three failures follow when each Product improvises this:
 
 The rules that prevent them are generic: immutable history, compare-and-set, one shared daily
 quota, evidence that only a real trial creates, and a choice frozen at admission. They are state
-transitions over the App's D1 plus one `@kit/infer` call, with no Product domain.
-
-The operator decided the shape recorded here: generic instructions per Organization and
-Automation, immutable history, capped trials, activation only after a successful trial, and a
-choice frozen at admission. The Product keeps its data, ACL, prompts and schemas, human
-confirmation, UI, MCP and publication.
+transitions over the App's D1 plus one `@kit/infer` call, with no Product domain. The Product
+keeps its data, ACL, prompts and schemas, human confirmation, UI, MCP and publication.
 
 ## Decision
 
@@ -61,7 +60,6 @@ confirmation, UI, MCP and publication.
 The capability is a new Package, `@kit/instructions`. The first implementing change creates it
 with working operations, tests and catalog SQL, never as an empty skeleton
 ([ADR-0005](./0005-flows-platform-agentic-workflows.md) D6).
-
 [ADR-0001](./0001-primary-axis-packages-compose-apps.md) promotes a cross-cutting capability with
 two call sites or an ADR. This record is that ADR; it claims no second deployed consumer.
 
@@ -74,16 +72,13 @@ two call sites or an ADR. This record is that ADR; it claims no second deployed 
 
 The Package depends on `@kit/db`, `@kit/infer` and the ADR-0010 page helpers of `@kit/core` and
 `@kit/types`. No Package depends on it and no App composes it at runtime; the Example API
-exercises it in tests only.
+exercises it in tests only. What each entry point holds is
+[Entry points](../../../../packages/instructions/README.md#entry-points).
 
-| Entry point                | Holds                                                                            |
-| -------------------------- | -------------------------------------------------------------------------------- |
-| `@kit/instructions`        | Automation definitions, refusal reasons, error codes and types; no SQL           |
-| `@kit/instructions/schema` | Drizzle declarations of the `instructions` set, composed by the App (D9)         |
-| `@kit/instructions/repos`  | The operations of D4–D7 over the App's D1 and, for trials, its inference binding |
-
-Operation names, refusal reasons and error codes below are contract. The implementing change
-fixes their exported TypeScript spelling in the Package README without changing their meaning.
+Operation names, refusal reasons and error codes are contract. The implementing change fixes
+their exported TypeScript spelling in the Package README
+[Interface](../../../../packages/instructions/README.md#interface) section without changing their
+meaning.
 
 ### D2 — Scope and Automation definitions
 
@@ -94,20 +89,17 @@ revision, trial or pin of another scope reads exactly as an absent one. The Kit 
 nothing (D8).
 
 **Definitions.** The App declares each Automation in server code and passes the validated set,
-built once by `defineInstructionAutomations`, to every operation that needs it:
-
-| Field       | Meaning                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------- |
-| `key`       | Stable key: 1 to 64 characters of `[a-z0-9._-]`, starting with a letter; unique in the set                    |
-| `inference` | The Profile and server ceiling the Automation runs with: `profile`, `attempts`, `outputTokens`, `totalTokens` |
-| `default`   | The Product default: an explicit `version` (1 to 64 characters of `[A-Za-z0-9._-]`) and its `content`         |
-
-`profile` is an [ADR-0029](./0029-inference-connector-ai-gateway.md) profile name. `attempts`,
-`outputTokens` and `totalTokens` are positive integers. An invalid definition throws
-`DEFINITION_INVALID` when the set is built. Append, trial and admission take the definitions and
-throw `AUTOMATION_UNKNOWN` for an undeclared key before any read. Reads and resolution take none:
-they read only stored rows, so they keep working after a definition changes or is removed. No
-operation accepts a Profile, a ceiling or default content from its caller.
+built once by `defineInstructionAutomations`, to every operation that needs it. A `key` is 1 to
+64 characters of `[a-z0-9._-]`, starting with a letter, and unique in the set. `inference` is the
+Profile and server ceiling the Automation runs with: an
+[ADR-0029](./0029-inference-connector-ai-gateway.md) `profile` name, and positive integers
+`attempts`, `outputTokens` and `totalTokens`. `default` is the Product default: a `version` of 1
+to 64 characters of `[A-Za-z0-9._-]` and its `content`. Exported spellings are the Interface
+section. An invalid definition throws `DEFINITION_INVALID` when the set is built. Append, trial
+and admission take the definitions and throw `AUTOMATION_UNKNOWN` for an undeclared key before
+any read. Reads and resolution take none: they read only stored rows, so they keep working after
+a definition changes or is removed. No operation accepts a Profile, a ceiling or default content
+from its caller.
 
 **Content.** Instructions are non-empty UTF-8 text of at most 16,384 bytes, stored as given. The
 same bound applies to Product default content.
@@ -156,18 +148,8 @@ the finish committed, even if the caller saw an error (D5).
 
 ### D4 — Immutable history
 
-| Operation                                   | Input                                                                               | Result                                                                                              |
-| ------------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `listInstructionRevisions`                  | scope, page request                                                                 | `ListPage` of revision metadata, newest first, and the head id                                      |
-| `readInstructionRevision`                   | scope, revision id                                                                  | The revision with its content, or `revision-not-found`                                              |
-| `appendInstructionRevision`                 | scope, expected head id or `null`, content or a default copy, actor id, definitions | The new revision, `head-conflict` or `content-invalid`                                              |
-| `planAppendInstructionRevision`             | the same input                                                                      | Bound statements, the revision id and its commit-time condition, not executed, or `content-invalid` |
-| `interpretAppendInstructionRevisionResults` | the results of those statements                                                     | The new revision or `head-conflict`                                                                 |
-
-A revision holds a Kit-minted opaque id, unique in the store; its sequence in the scope (1, then
-one more per append); its parent, the head it was appended against (`null` for the first); its
-content; its origin, `edit` or `default-copy` with the copied default version; the actor id the
-App supplies from the authenticated principal; and its creation time. Listing follows the
+Operation signatures and the revision's stored fields are the
+[Interface](../../../../packages/instructions/README.md#interface) section. Listing follows the
 [ADR-0010](./0010-list-page-cursor-envelope.md) page envelope and returns no content.
 
 1. The head is the revision with the highest sequence. An empty history has no head.
@@ -187,7 +169,8 @@ App supplies from the authenticated principal; and its creation time. Listing fo
    operation throws the database error: the Kit neither reads its text nor turns it into a
    refusal, and the App re-checks its own policy to answer. The assertion carries the Product's
    policy, such as an authorization that may change between the App's check and the commit; the
-   Kit decides none.
+   Kit decides none. Caller placement is
+   [Guard an append with a precondition](../../../../packages/instructions/README.md#guard-an-append-with-a-precondition).
 7. **Planned form.** The planner follows the
    [`planAdmitNotifications`](../../../../packages/notifications/README.md#composing-admission-with-app-writes)
    pattern: same binding, statements contiguous and in order, results sliced to the plan. It
@@ -201,23 +184,22 @@ App supplies from the authenticated principal; and its creation time. Listing fo
 
 ### D5 — Trials
 
-**Ceilings.**
+One row per reserved trial is the Organization's charge for its UTC day, kept on every outcome. A
+row starts unfinished and records its outcome once. No trial row holds instructions, input,
+prompt, output, preview or error text, and no trial row is deleted.
 
-| Ceiling       | Value                                                                  | Applies to                                                          |
-| ------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Trials        | 5 per UTC day                                                          | One Organization: all Automations, Apps and entry points on that D1 |
-| Attempts      | The definition's `attempts`                                            | One trial                                                           |
-| Output tokens | The definition's `outputTokens`, sent as `maxTokens`                   | One attempt                                                         |
-| Total tokens  | The definition's `totalTokens`, over every attempt's reported `tokens` | One trial                                                           |
+**Ceilings.** 5 trials per UTC day for one Organization: all Automations, Apps and entry points on
+that D1. One trial takes at most the definition's `attempts`. Each attempt sends `maxTokens` as
+the smaller of `outputTokens` and the remaining total; `totalTokens` caps the sum of every
+attempt's reported `tokens`. The daily limit is a Kit constant; changing it requires an amendment.
+The UTC day is that of the reservation instant on the server clock, never a request value. A trial
+reserved before 00:00 UTC counts for that day whenever it ends.
 
-The daily limit is a Kit constant; changing it requires an amendment. The UTC day is that of the
-reservation instant on the server clock, never a request value. A trial reserved before 00:00 UTC
-counts for that day whenever it ends.
-
-**Operation.** `runInstructionTrial` takes the scope, a revision id, the App's input, two App
-functions `buildPrompt` and `validate`, the actor id, the definitions, an optional precondition
-and the dependencies: the D1 binding, the inference binding and the ADR-0029 server config. It
-proceeds in this order:
+`runInstructionTrial` takes the scope, a revision id, the App's input, `buildPrompt` and
+`validate`, the actor id, the definitions, an optional precondition, and the D1 binding, the
+inference binding and the ADR-0029 server config. Result shapes are the
+[Interface](../../../../packages/instructions/README.md#interface) section. It proceeds in this
+order:
 
 1. **Check.** The definition's `profile` must be a configured profile under the connector's own
    rule, or the operation throws `DEFINITION_INVALID`. The revision is read in the scope; an absent
@@ -233,15 +215,15 @@ proceeds in this order:
    precondition is an assertion that server code prepares with `prepareD1BatchAssertion` on the
    same binding, as in D4. The batch runs it first, before the count and the record. When it
    aborts, the batch rolls back: no count changes, no trial exists and no call follows. The
-   operation throws `TRIAL_UNCONFIRMED` (below) without reading the database error. A reservation
-   batch carries no App write.
-4. **Attempt.** Each attempt is one `complete` call through the definition's Profile, with a
+   operation throws `TRIAL_UNCONFIRMED` without reading the database error. A reservation batch
+   carries no App write.
+4. **Attempt.** Each attempt is one `complete` call through the definition's Profile only, with a
    server config reduced to that Profile with `collectLog: false`, and with `maxTokens` the smaller
-   of `outputTokens` and the remaining total. The route keeps its provider order, fallback,
-   timeout, retries and budget. After a call, its `tokens` are added; a total above
-   `totalTokens` ends the trial as `ceiling-exceeded` and discards the output. Otherwise
-   `validate({ input, output })` returns `{ valid: true, preview }` or `{ valid: false }`. A throw
-   from `validate` ends the trial as `validator-error`.
+   of `outputTokens` and the remaining total. At most `attempts` calls; reported usage is checked
+   after each. The route keeps its provider order, fallback, timeout, retries and budget. After a
+   call, its `tokens` are added; a total above `totalTokens` ends the trial as `ceiling-exceeded`
+   and discards the output. Otherwise `validate({ input, output })` returns `{ valid: true, preview }`
+   or `{ valid: false }`. A throw from `validate` ends the trial as `validator-error`.
 5. **Next.** A valid output ends the trial as a success. After an invalid output, or an
    `InferError` `TIMEOUT` or `GATEWAY_EXHAUSTED`, the next attempt starts only when one remains
    and reported usage is still below `totalTokens`; otherwise the trial fails with that attempt's
@@ -251,51 +233,35 @@ proceeds in this order:
    it. Every attempt uses the same Profile; the Kit never switches Profile, raises a ceiling or
    reserves again.
 6. **Finish.** One write records the outcome, conditional on the trial still being started. A
-   success writes the evidence.
+   success writes the evidence. Only a Kit-run attempt whose output `validate` accepts records
+   success evidence.
 
 Denials in steps 1 to 3 make no call and charge nothing. Once reserved, the charge stays on any
 outcome; there is no refund operation. The Kit never propagates, logs, stores or wraps an error
 thrown by `buildPrompt` or `validate`, since it may carry content; an App that needs its own
-error captures it inside the function.
-
-| Result                                                 | Meaning                    |
-| ------------------------------------------------------ | -------------------------- |
-| `{ ok: false, reason }`                                | Denied before reservation  |
-| `{ ok: true, trialId, outcome: 'succeeded', preview }` | Charged; evidence recorded |
-| `{ ok: true, trialId, outcome: 'failed', failure }`    | Charged; no evidence       |
-
-`failure` is one of `inference-failed` (an `InferError` other than `BUDGET_REFUSED`),
-`budget-refused`, `output-invalid`, `validator-error` or `ceiling-exceeded`.
+error captures it inside the function. A denial before reservation is `{ ok: false, reason }`. A
+charged success is `{ ok: true, trialId, outcome: 'succeeded', preview }`. A charged failure is
+`{ ok: true, trialId, outcome: 'failed', failure }`, where `failure` is `inference-failed` (an
+`InferError` other than `BUDGET_REFUSED`), `budget-refused`, `output-invalid`, `validator-error`
+or `ceiling-exceeded`.
 
 **Interruption.** From the reservation batch on, a storage failure, an aborted precondition or
 an error from the inference call other than an `InferError` makes the operation throw
 `TRIAL_UNCONFIRMED` with the trial's id and nothing else, and no preview. The stored trial is then
-the only outcome, and `readInstructionTrial(scope, trialId)` returns it:
-
-| Stored state            | When                                                                          | Charge | Evidence            |
-| ----------------------- | ----------------------------------------------------------------------------- | ------ | ------------------- |
-| `trial-not-found`       | The reservation rolled back, or its precondition aborted; nothing was charged | No     | No                  |
-| `unfinished`            | The finish rolled back or never ran, including an interruption                | Yes    | No                  |
-| `succeeded` or `failed` | The finish committed, even with its acknowledgement lost                      | Yes    | Only on `succeeded` |
-
-The Kit never re-checks an App condition after the reservation commits: a precondition that
-would fail later discards neither the charge nor the trial's outcome.
-
-An `unfinished` trial is never evidence and nothing resumes or completes it. A trial is not a
+the only outcome, and `readInstructionTrial(scope, trialId)` returns it: `trial-not-found` when
+the reservation rolled back or its precondition aborted (nothing charged); `unfinished` when the
+finish rolled back or never ran, including an interruption (charged, no evidence); `succeeded` or
+`failed` when the finish committed, even with its acknowledgement lost (charged; evidence only on
+`succeeded`). The Kit never re-checks an App condition after the reservation commits. An
+`unfinished` trial is never evidence and nothing resumes or completes it. A trial is not a
 durable execution and has no durable owner ([ADR-0018](./0018-durable-execution-ownership.md) D1).
 No exported operation finishes a trial. An App reads the trial before trying again.
 
-**Evidence.** A trial row holds its id, scope, revision id, actor id, UTC day, reservation and
-finish times, outcome (`succeeded`, `failed`, or none: `unfinished`), failure, attempts made,
-reported total tokens, Profile and ceiling. It never holds instructions, input, prompt, output,
-preview, gateway id, provider headers or error text. `readInstructionTrial` returns one row of the
-scope by id, or `trial-not-found`. `listInstructionTrials` returns these rows for a scope,
-optionally for one revision, in the ADR-0010 envelope.
-
-Success evidence is a trial row whose outcome is `succeeded`. It binds exactly one Organization,
-Automation and revision. Only step 6 writes it, after a Kit-run bounded inference over that
-revision's content and the App's acceptance of that output. No operation accepts an outcome, a
-success flag or evidence from its caller.
+**Evidence.** Success evidence is a trial row whose outcome is `succeeded`. It binds exactly one
+Organization, Automation and revision. Only step 6 writes it, after a Kit-run bounded inference
+over that revision's content and the App's acceptance of that output. No operation accepts an
+outcome, a success flag or evidence from its caller. `listInstructionTrials` returns trial rows
+for a scope, optionally for one revision, in the ADR-0010 envelope.
 
 **Preview.** The preview exists only in the successful result. The Kit never stores, logs or
 returns it elsewhere. The App returns it only to the caller it authorized.
@@ -307,18 +273,17 @@ App's obligation.
 
 ### D6 — Tested activation and rollback
 
-| Operation                                     | Input                                                    | Result                                                                                                               |
-| --------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `readInstructionSelection`                    | scope                                                    | Active revision id or `null`, selection version, and the last activation's actor and time                            |
-| `activateInstructionRevision`                 | scope, revision id, expected selection version, actor id | The new selection version, or a refusal                                                                              |
-| `planActivateInstructionRevision`             | the same input                                           | Bound statements, the target revision id, the proposed selection version and its commit-time condition, not executed |
-| `interpretActivateInstructionRevisionResults` | the results of those statements                          | The new selection version, or a refusal                                                                              |
+A selection names the scope's Active revision under a version that grows by one per activation
+and never clears. Only a revision with success evidence in the scope
+becomes active. Operation signatures are the
+[Interface](../../../../packages/instructions/README.md#interface) section.
 
 1. The selection version is 0 while no revision has ever been active. Each committed activation
-   adds 1; the version never decreases or repeats.
+   adds 1; the version never decreases or repeats. Nothing returns the scope to version 0.
 2. One batch commits an activation only when the revision exists in the scope, success evidence
    for it exists in the scope, the expected version is current and the target is not already
-   active. It records the target, the new version, the actor and the time.
+   active. It records the target, the new version, the actor and the time. The planned activation,
+   executed as a batch of its own, has the same refusals.
 3. A switch away and back adds 2, so a request prepared before it fails with `selection-conflict`.
    Of concurrent activations with the same expected version, one commits.
 4. Rollback is an activation of an earlier tested revision, such as the one active before. It has
@@ -345,14 +310,12 @@ App's obligation.
 
 ### D7 — Admission pin and replay
 
-| Operation                             | Input                             | Result                                                                                |
-| ------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------- |
-| `planAdmitInstructionPin`             | scope, admission key, definitions | Bound statements for the App's own batch, not executed, or `default-version-conflict` |
-| `interpretAdmitInstructionPinResults` | the results of those statements   | The pin and whether this batch created it                                             |
-| `admitInstructionPin`                 | scope, admission key, definitions | The same, executed as a batch of its own                                              |
-| `resolveInstructionPin`               | scope, admission key              | The pinned source and its content, or `pin-not-found`                                 |
-
-The planner follows the [`planAdmitNotifications`](../../../../packages/notifications/README.md#composing-admission-with-app-writes)
+A pin freezes, per admission key, the Active revision at admission or, while none is active, the
+current Product default version. A default row records one Product default version's content per
+scope, once. Default rows and pins never change, and no row of this module is deleted. Operation
+signatures are the [Interface](../../../../packages/instructions/README.md#interface) section. The
+planner follows the
+[`planAdmitNotifications`](../../../../packages/notifications/README.md#composing-admission-with-app-writes)
 pattern: same binding, contiguous statements in order, results sliced to the plan. A pin is
 `{ source: 'revision', revisionId }` or `{ source: 'default', defaultVersion }`.
 
@@ -360,13 +323,13 @@ pattern: same binding, contiguous statements in order, results sliced to the pla
    its admission row id, Workflow instance id, job id or plan run id: 1 to 128 printable ASCII
    characters (U+0020 to U+007E), unique in the scope and reused by every retry of that admission.
 2. **Default row.** The batch records the definition's current Product default for the scope when
-   that version is absent. When the scope already holds that version with other content, planning
-   returns `default-version-conflict` and no statement, even for a key that already has a pin;
-   planning reads nothing else. A conflicting row recorded between planning and commit aborts
-   the batch, which then throws. A recorded default version never changes.
+   that version is absent. Planning reads only that version's row: when the scope already holds it
+   with other content, planning returns `default-version-conflict` and no statement, even for a
+   key that already has a pin. A conflicting row recorded between planning and commit aborts the
+   batch, which then throws. A recorded default version never changes.
 3. **Pin.** When the key has no pin, the batch inserts one: the Active revision at commit if there
    is one, otherwise the current default version. When the key has a pin, the batch leaves it and
-   returns it.
+   returns it. The planned admission, executed as a batch of its own, does the same.
 4. **Atomicity.** In the planned form, the pin commits only with an App admission that commits.
    The App places its admission write first, then a guard prepared with `prepareD1BatchAssertion`
    that aborts the batch when that write admitted nothing, such as `changes() <> 1`, then the
@@ -384,8 +347,6 @@ pattern: same binding, contiguous statements in order, results sliced to the pla
 7. **No active revision.** Until the first activation, every new admission pins the Product
    default version current at that admission. Tested revisions in the history are not used until
    one is activated.
-
-Pins and default rows are immutable; no operation deletes them.
 
 The caller's existing durable owner carries the admission key, and each step resolves it. The Kit
 adds no execution, owner, runner, resume or retry. A governed plan run may use its run id as the
@@ -414,17 +375,12 @@ never authority: they cannot widen a grant, a permit or a tool registry.
 
 The schema is the opt-in set `instructions` in the catalog
 ([ADR-0008](./0008-kit-schema-identity-product-compose.md) D4), not part of `core` or the default
-`core,audit` selection. Each implementing change adds its own additive module ids to the set:
-history (`instruction_history`), then trials (`instruction_trials`), then selection with pins and
-default rows (`instruction_selection`). No published module changes.
-
-A Product adopts it in this order:
-
-1. Run [schema sync](../../kit-schema-sync.md) with `--modules core,<recorded sets>,instructions`.
-   Later Kit versions append the set's new ids at the next sync, because the set is recorded.
-2. Apply the appended files to the Deployment's D1 before deploying code that calls the operations.
-3. Compose `@kit/instructions/schema` into the App's Drizzle schema and call the operations from
-   server code under the Product's own authorization (D8).
+`core,audit` selection. The App composes the Drizzle declarations from `@kit/instructions/schema`.
+Each implementing change adds its own additive module ids to the set: history
+(`instruction_history`), then trials (`instruction_trials`), then selection with pins and default
+rows (`instruction_selection`). No published module changes. The adoption order, and that a later
+sync appends new ids of a recorded set, is
+[Adopt the set](../../../../packages/instructions/README.md#adopt-the-set).
 
 A Product that does not adopt the set syncs nothing, gains no dependency and sees no change.
 Opting out deletes the set from `sets`; applied rows stay. An operation whose module is not
@@ -441,28 +397,30 @@ Fixture: Automations `example.summary` and `example.title`, each with default `v
 `trial`, ceiling 2 attempts, 64 output tokens and 256 total tokens; Organizations `org-a` and
 `org-b`; synthetic marker strings in every instruction, input and output. Steps 1 to 9 run in
 order on one store; each of steps 10 to 18 starts from a copy of the store after step 9, on a new
-UTC day.
+UTC day. Expected outcomes are asserted in
+[`scenario.ts`](../../../../packages/instructions/src/test/scenario.ts),
+[`trial-scenario.test.ts`](../../../../packages/instructions/src/trial-scenario.test.ts) and
+[`selection-scenario.test.ts`](../../../../packages/instructions/src/selection-scenario.test.ts).
 
-| Step | Action                                                                                                                                               | Expected                                                                                                                                                       |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | Sync `instructions` on a fresh and an upgraded store                                                                                                 | Both apply; existing consumers' tests unchanged                                                                                                                |
-| 2    | Admit `job-1` in `org-a`, then again                                                                                                                 | Default `v1` pinned, then the same pin, not created                                                                                                            |
-| 3    | Append r1 against `null`; a second writer against `null`; r2 against r1                                                                              | r1; `head-conflict`; r2 with parent r1                                                                                                                         |
-| 4    | Activate r1 at version 0                                                                                                                             | `revision-not-tested`                                                                                                                                          |
-| 5    | Trial r1: first output invalid, second valid                                                                                                         | Succeeded on attempt 2 with preview; 2 calls; no marker in trial rows, errors or logs                                                                          |
-| 6    | Activate r1 at version 0; admit `job-2`                                                                                                              | Version 1; `job-2` pins r1                                                                                                                                     |
-| 7    | Ship default `v2`, resolve `job-1`; admit under definitions reusing `v1` for other content                                                           | `v1` content; `default-version-conflict`                                                                                                                       |
-| 8    | Try and activate r2 at version 1; activate r1 at 2; retry a request made at 1                                                                        | Versions 2 and 3; `selection-conflict`                                                                                                                         |
-| 9    | Append a default copy as r3, try it, activate it                                                                                                     | r3 has origin `v2`; selection moves to r3                                                                                                                      |
-| 10   | Use the day's 5 trials across both Automations in `org-a`, then one more                                                                             | `trial-quota-exhausted`, call count unchanged; `org-b` unaffected; allowed after 00:00 UTC                                                                     |
-| 11   | Race two requests for the last slot                                                                                                                  | Exactly one reserves                                                                                                                                           |
-| 12   | Report usage above 256; return 429                                                                                                                   | `ceiling-exceeded` without evidence; `budget-refused` after one call                                                                                           |
-| 13   | Read r1, resolve `job-1` from `org-b`                                                                                                                | `revision-not-found`; `pin-not-found`                                                                                                                          |
-| 14   | Fail the App's statement in a planned admission batch                                                                                                | Neither pin nor App row                                                                                                                                        |
-| 15   | On two fresh untested revisions, try both at once: roll back one finish, lose the other's acknowledgement after commit; then roll back a reservation | Three `TRIAL_UNCONFIRMED` with distinct ids; reads give `unfinished` (charged, not activatable), `succeeded` (activatable) and `trial-not-found` (not charged) |
-| 16   | Planned admission whose guarded App write admits nothing                                                                                             | Batch aborts; neither pin nor App row; a later admission pins the then-current selection                                                                       |
-| 17   | Race an admission against an activation                                                                                                              | The pin names the old or the new revision, matching commit order                                                                                               |
-| 18   | `buildPrompt` throws; `validate` throws, each with a marker in its message                                                                           | `PROMPT_FAILED` with no charge; failed `validator-error`, charged; no marker in any result or error                                                            |
+1. Sync `instructions` on a fresh and an upgraded store.
+2. Admit `job-1` in `org-a`, then again.
+3. Append r1 against `null`; a second writer against `null`; r2 against r1.
+4. Activate r1 at version 0.
+5. Trial r1: first output invalid, second valid.
+6. Activate r1 at version 0; admit `job-2`.
+7. Ship default `v2`, resolve `job-1`; admit under definitions reusing `v1` for other content.
+8. Try and activate r2 at version 1; activate r1 at 2; retry a request made at 1.
+9. Append a default copy as r3, try it, activate it.
+10. Use the day's 5 trials across both Automations in `org-a`, then one more.
+11. Race two requests for the last slot.
+12. Report usage above 256; return 429.
+13. Read r1, resolve `job-1` from `org-b`.
+14. Fail the App's statement in a planned admission batch.
+15. On two fresh untested revisions, try both at once: roll back one finish, lose the other's
+    acknowledgement after commit; then roll back a reservation.
+16. Planned admission whose guarded App write admits nothing.
+17. Race an admission against an activation.
+18. `buildPrompt` throws; `validate` throws, each with a marker in its message.
 
 Behavioral tests do not prove a deployment.
 
@@ -483,16 +441,17 @@ Behavioral tests do not prove a deployment.
 
 go-silex/unkillable-kit#751 created the Package with D2–D4, the planned append and its
 precondition, and the `instruction_history` module, proven by D10 steps 1, 3, 9 (the copy) and 13
-(the revision read) on fresh and upgraded stores; the [Package README](../../../../packages/instructions/README.md)
-records the exported spelling. go-silex/unkillable-kit#752 added D5, its reservation precondition
-and the `instruction_trials` module, proven by D10 steps 1 (the trials module), 5, 8 and 9 (their
-trials), 10, 11, 12, 13 (the trial reads), 15 and 18 on fresh and upgraded stores, plus a native
-D1 run of the guarded reservation. go-silex/unkillable-kit#753 added D6 with its precondition and
-planned form, D7 and the `instruction_selection` module, proven by D10 steps 1 to 9 in order with
-every module, 13 (the pin resolution), 14, 15 (activation of the interrupted trials' revisions),
-16 and 17 on fresh and upgraded stores, plus native D1 runs of the guarded activation and
-rollback, the planned activation with an App event and the guarded admission; the Package README
-records the full adoption. Each change keeps the names, reasons and codes of this record.
+(the revision read) on fresh and upgraded stores; the
+[Package README](../../../../packages/instructions/README.md) records the exported spelling.
+go-silex/unkillable-kit#752 added D5, its reservation precondition and the `instruction_trials`
+module, proven by D10 steps 1 (the trials module), 5, 8 and 9 (their trials), 10, 11, 12, 13, 15
+and 18 on fresh and upgraded stores, plus a native D1 run of the guarded
+reservation. go-silex/unkillable-kit#753 added D6 with its precondition and planned form, D7 and
+the `instruction_selection` module, proven by D10 steps 1 to 9 in order with every module, 13 (the
+pin resolution), 14, 15 (activation of the interrupted trials' revisions), 16 and 17 on fresh and
+upgraded stores, plus native D1 runs of the guarded activation and rollback, the planned
+activation with an App event and the guarded admission; the Package README records the full
+adoption. Each change keeps the names, reasons and codes of this record.
 
 ## Known limits
 
