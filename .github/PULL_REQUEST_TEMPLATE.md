@@ -93,7 +93,7 @@ See [`docs/kit/testing.md`](../docs/kit/testing.md) (local-first gates, CP-\* pa
 
 ## Independent targeted review required?
 
-Tick every scope that requires targeted proof and review by an agent independent of implementation. Operator authorization is distinct from technical review. The list follows [`AGENTS.md`](../AGENTS.md) § Hard agent rules.
+Tick every scope that requires targeted proof and review by an agent independent of implementation. Operator authorization is distinct from technical review. The list follows [`AGENTS.md`](../AGENTS.md) § Security review.
 
 - [ ] Auth / cookies / API keys
 - [ ] ACL / Organization isolation

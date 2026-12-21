@@ -12,8 +12,8 @@ This index locates the authoritative home for each rule and the operational guid
 | Home                                                         | Authority                                                                                   |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | [This index](./README.md)                                    | Navigation only; it does not create policy                                                  |
-| [`AGENTS.md`](../../AGENTS.md)                               | Auto-loaded constitution: mission, precedence, seven invariants and hard rules              |
-| [Agent invariants](./agent-invariants.md)                    | Part of the root agent constitution                                                         |
+| [`AGENTS.md`](../../AGENTS.md)                               | Sole AI-assistant instructions: mission, precedence, invariants, hard rules and routing     |
+| [Flow invariants](../../packages/flows/README.md#invariants) | Plan, run, grant, approval and agent-tool invariants that extend `AGENTS.md`                |
 | [Architecture index](./architecture/index.md)                | ADR authority model and complete list; each ADR frontmatter owns its status and normativity |
 | [Standards](#normative-standards-and-contracts)              | Normative when named as a source of truth by the constitution or an accepted ADR            |
 | [Processes and runbooks](#processes-operations-and-security) | Required operating procedure within their scope; they do not override constitution or ADRs  |
@@ -51,6 +51,7 @@ This index locates the authoritative home for each rule and the operational guid
 ## Processes, operations and security
 
 - [Development process and AI safety](./processes/dev-process.md) — change workflow, secrets, machine gates, independent-agent review and operator supervision.
+- [Kit release procedure](./processes/release.md) — maintainer release preparation, changelog grammar and tagging.
 - [Contributing and publication](../../CONTRIBUTING.md#public-safe-publication) — public permissions and the public-safe publication procedure. Disclosure contact: [SECURITY.md](../../SECURITY.md).
 - [Auth abuse response](./auth-abuse-response.md) — rate-limit and audit response procedure.
 - [GitHub App `kit-ci` setup](./ci-app-setup.md) — operator setup for merge automation without a PAT.

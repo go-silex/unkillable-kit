@@ -69,7 +69,7 @@ A record that prevents a repeated effect stays a receipt when the owner's own re
 
 A queue with retries and a dead-letter queue is a supplied owner for a job message. Cron is a trigger, never an owner.
 
-No Kit gate checks this criterion. The review by an agent independent of implementation that [`AGENTS.md`](../../../../AGENTS.md) § Hard agent rules requires for durable execution ownership changes checks it, a Product ADR written under D5 included.
+No Kit gate checks this criterion. The review by an agent independent of implementation that [`AGENTS.md`](../../../../AGENTS.md) § Security review requires for durable execution ownership changes checks it, a Product ADR written under D5 included.
 
 ### D3 — Distinct executions compose
 
@@ -119,5 +119,5 @@ Another owner for governed plan runs requires a new Kit ADR. A Product records e
 ## Refs
 
 - Kit issue [Roxabi/roxabi-boilerplate-cf#412](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/412)
-- [`AGENTS.md`](../../../../AGENTS.md) § Seven invariants, invariant 6
+- [`AGENTS.md`](../../../../AGENTS.md) § Invariants, invariant 3
 - [ADR-0005](./0005-flows-platform-agentic-workflows.md) D2

@@ -10,6 +10,17 @@ Run `@kit/starter-api` on port 8787, with its database and authentication config
 - Typecheck: `bun run --filter @kit/starter-web typecheck`
 - Build: `bun run --filter @kit/starter-web build`
 
+## Where to add
+
+In a Product, these paths apply to your generated copy of this starter. Product domain stays out of the Kit starter ([ADR-0022](../../docs/kit/architecture/adr/0022-minimal-starter-apps.md)).
+
+| To add          | Edit                                                         |
+| --------------- | ------------------------------------------------------------ |
+| Screen or route | `src/app.tsx` (`createRoute`, mounted by `createAppRouter`). |
+| API client call | `src/api.ts`.                                                |
+| Entry           | `src/main.tsx`.                                              |
+| Test            | `src/app.test.tsx`. DOM setup is `src/test/setup.ts`.        |
+
 ## API contract
 
 The App uses `POST /api/auth/sign-in/email` with `{ email, password }`, `POST /api/auth/sign-out`, and authenticated `GET /api/me`. The identity response must satisfy `@kit/api-client/me`'s `parseMe` contract. Authentication failures return 401; other failures remain visible and do not masquerade as sign-out. Cookie, origin and CSRF configuration must match the API deployment.
