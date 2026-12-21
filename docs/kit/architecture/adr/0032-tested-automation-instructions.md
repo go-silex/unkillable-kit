@@ -397,30 +397,28 @@ Fixture: Automations `example.summary` and `example.title`, each with default `v
 `trial`, ceiling 2 attempts, 64 output tokens and 256 total tokens; Organizations `org-a` and
 `org-b`; synthetic marker strings in every instruction, input and output. Steps 1 to 9 run in
 order on one store; each of steps 10 to 18 starts from a copy of the store after step 9, on a new
-UTC day. Expected outcomes are asserted in
-[`scenario.ts`](../../../../packages/instructions/src/test/scenario.ts),
-[`trial-scenario.test.ts`](../../../../packages/instructions/src/trial-scenario.test.ts) and
-[`selection-scenario.test.ts`](../../../../packages/instructions/src/selection-scenario.test.ts).
+UTC day.
 
-1. Sync `instructions` on a fresh and an upgraded store.
-2. Admit `job-1` in `org-a`, then again.
-3. Append r1 against `null`; a second writer against `null`; r2 against r1.
-4. Activate r1 at version 0.
-5. Trial r1: first output invalid, second valid.
-6. Activate r1 at version 0; admit `job-2`.
-7. Ship default `v2`, resolve `job-1`; admit under definitions reusing `v1` for other content.
-8. Try and activate r2 at version 1; activate r1 at 2; retry a request made at 1.
-9. Append a default copy as r3, try it, activate it.
-10. Use the day's 5 trials across both Automations in `org-a`, then one more.
-11. Race two requests for the last slot.
-12. Report usage above 256; return 429.
-13. Read r1, resolve `job-1` from `org-b`.
-14. Fail the App's statement in a planned admission batch.
-15. On two fresh untested revisions, try both at once: roll back one finish, lose the other's
-    acknowledgement after commit; then roll back a reservation.
-16. Planned admission whose guarded App write admits nothing.
-17. Race an admission against an activation.
-18. `buildPrompt` throws; `validate` throws, each with a marker in its message.
+| Step | Action                                                                                                                                               | Expected                                                                                                                                                       |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Sync `instructions` on a fresh and an upgraded store                                                                                                 | Both apply; existing consumers' tests unchanged                                                                                                                |
+| 2    | Admit `job-1` in `org-a`, then again                                                                                                                 | Default `v1` pinned, then the same pin, not created                                                                                                            |
+| 3    | Append r1 against `null`; a second writer against `null`; r2 against r1                                                                              | r1; `head-conflict`; r2 with parent r1                                                                                                                         |
+| 4    | Activate r1 at version 0                                                                                                                             | `revision-not-tested`                                                                                                                                          |
+| 5    | Trial r1: first output invalid, second valid                                                                                                         | Succeeded on attempt 2 with preview; 2 calls; no marker in trial rows, errors or logs                                                                          |
+| 6    | Activate r1 at version 0; admit `job-2`                                                                                                              | Version 1; `job-2` pins r1                                                                                                                                     |
+| 7    | Ship default `v2`, resolve `job-1`; admit under definitions reusing `v1` for other content                                                           | `v1` content; `default-version-conflict`                                                                                                                       |
+| 8    | Try and activate r2 at version 1; activate r1 at 2; retry a request made at 1                                                                        | Versions 2 and 3; `selection-conflict`                                                                                                                         |
+| 9    | Append a default copy as r3, try it, activate it                                                                                                     | r3 has origin `v2`; selection moves to r3                                                                                                                      |
+| 10   | Use the day's 5 trials across both Automations in `org-a`, then one more                                                                             | `trial-quota-exhausted`, call count unchanged; `org-b` unaffected; allowed after 00:00 UTC                                                                     |
+| 11   | Race two requests for the last slot                                                                                                                  | Exactly one reserves                                                                                                                                           |
+| 12   | Report usage above 256; return 429                                                                                                                   | `ceiling-exceeded` without evidence; `budget-refused` after one call                                                                                           |
+| 13   | Read r1, resolve `job-1` from `org-b`                                                                                                                | `revision-not-found`; `pin-not-found`                                                                                                                          |
+| 14   | Fail the App's statement in a planned admission batch                                                                                                | Neither pin nor App row                                                                                                                                        |
+| 15   | On two fresh untested revisions, try both at once: roll back one finish, lose the other's acknowledgement after commit; then roll back a reservation | Three `TRIAL_UNCONFIRMED` with distinct ids; reads give `unfinished` (charged, not activatable), `succeeded` (activatable) and `trial-not-found` (not charged) |
+| 16   | Planned admission whose guarded App write admits nothing                                                                                             | Batch aborts; neither pin nor App row; a later admission pins the then-current selection                                                                       |
+| 17   | Race an admission against an activation                                                                                                              | The pin names the old or the new revision, matching commit order                                                                                               |
+| 18   | `buildPrompt` throws; `validate` throws, each with a marker in its message                                                                           | `PROMPT_FAILED` with no charge; failed `validator-error`, charged; no marker in any result or error                                                            |
 
 Behavioral tests do not prove a deployment.
 

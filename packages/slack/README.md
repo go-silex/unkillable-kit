@@ -1,6 +1,6 @@
 # @kit/slack
 
-Server-only Slack capability for one deployment: an Organization connects one Slack workspace, Users link their Slack identity, and the App lists channels and posts messages. With `history: true`, it can also read one bounded page of a Slack channel that installation already can use. It owns no route, page or Notification Delivery; its optional typed adapter supports a Notification Channel. See [ADR-0021](../../docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md) and its [design note](../../docs/kit/architecture/design-notes/0021-slack.md).
+Server-only Slack capability for one deployment: an Organization connects one Slack workspace, Users link their Slack identity, and the App lists channels and posts messages. With `history: true`, it can also read one bounded page of a Slack channel that installation already can use. It owns no route, page or Notification Delivery; its optional typed adapter supports a Notification Channel. See [ADR-0021](../../docs/kit/architecture/adr/0021-slack-installations-and-notification-channel.md).
 
 ## Entry points
 

@@ -83,11 +83,12 @@ attribute strings are decoded so the same key rules apply inside them; a string 
 decode (over 64 KiB) is dropped rather than stored unfiltered. The key matcher and the preserved
 identifiers are [`sanitize.ts`](../../../../packages/otel/src/sanitize.ts). Every stored string,
 normalized columns and `error_message` included, has NULs removed, then bearer tokens, known key
-formats and credential assignments redacted, then capped (default 2,048 characters). Redaction
+formats and credential assignments redacted, then its length capped. Redaction
 cannot recognise a credential an exporter deliberately obfuscates; only holders of the
 Organization's ingest keys can write, and the structural guarantees remain key dropping and
-capture off. Truncation, including
-the query attributes kept ahead of the trace link, is the
+capture off.
+Individual attribute strings are truncated to a strict character cap (default 2,048 chars).
+Truncation of `attributes_json`, including the query attributes kept ahead of the trace link, is in the
 [README](../../../../packages/otel/README.md#attribute-truncation). `purgeExpiredTelemetry`
 deletes rows whose `received_at` precedes each Organization's cutoff, for one Organization or
 every Organization that has issued an ingest key, at most `limit` rows per table per call

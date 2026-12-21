@@ -166,7 +166,14 @@ The guarantee is durable at-least-once processing **after successful admission**
 
 The final recheck is not atomic with an external POST: a decision or rule may change in flight. Guarantee no new attempt after a recheck **observes** denial or resolution, not the absence of an external message after the wall-clock instant of the decision. A failed resolution callback can leave a stale notice. Source routes always enforce current authority regardless.
 
-Delivery still requires the root gate and the targeted proofs in [testing ownership](../../testing/ownership.md#notifications-pure-core). Those proofs do not establish live deployment.
+At implementation delivery, the root gate and these targeted proofs are required:
+
+- Pure interface: lock/specificity table, email lock rejection, Inbox independence, destination ceiling, opt-in and zero-User cases; no I/O.
+- SQL/repos: concurrent active uniqueness, Notification+Delivery admission rollback, admission after resolution, independent read/resolved axes, owner/User/global scopes, cross-org composite-FK negatives, admission CAS/monotonicity, fair org-page contract and purge.
+- Producers: added/removed ids, recipient ACL, optional actor exclusion, sole owner notification, closed approval replay with no fresh rows/owner refs, post-notify close race, independent approvals, failed-wake replay guard, bounded callback failure retries and reassignment after resolution.
+- HTTP/security: CP-IDOR/CP-UNAUTH per resource, session-only, no Inbox bypass, metadata-only admin, unaudited User rules, atomic admin audit, exact keysets/OpenAPI and API/web catalogue parity.
+- Cursor proofs: maximum-length ASCII keysets round-trip through cursor≤512; Unicode identifier keys rejected without restricting localized content; invalid newId rejected before batch write.
+- Delivery/crash: repeated notify, terminal replay, lost provider receipt duplication, observed access/rule/resolution skips, no redirect after destination removal/replacement, admission ambiguity and retention boundaries; independent durable-ownership review.
 
 ## Existing seams and alternatives
 
