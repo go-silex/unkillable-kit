@@ -12,6 +12,18 @@ For a same-origin SPA and API on one Worker, see the [one Worker playbook](../..
 
 API keys require the independent `read` scope for both endpoints. The `keyScope` hook in `src/platform/auth.ts` allows only the listed route registrations; the Better Auth mount refuses API keys. Public routes do not load or use credentials. The scopes migration preserves legacy keys with `read,write,admin`; newly created keys must receive explicit scopes.
 
+## Where to add
+
+| To add                      | Edit                                                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| HTTP route                  | A route file in `src/modules/<name>/routes.ts`, mounted from `src/app.ts`. The member list is `src/modules/members/routes.ts`. |
+| Service                     | `src/modules/<name>/service.ts` (member listing: `src/modules/members/service.ts`).                                            |
+| Persistence                 | `src/modules/<name>/repository.ts` (member listing: `src/modules/members/repository.ts`).                                      |
+| Middleware or API key scope | `src/platform/auth.ts` (`platformMiddleware`, `keyScope`, `requireOrg`).                                                       |
+| Domain migration            | A new file in `migrations/` at `1000_` or above. Do not edit applied Kit migrations.                                           |
+| Module test                 | A colocated `*.test.ts` (member listing: `src/modules/members/members.test.ts`).                                               |
+| D1 HTTP test                | `src/test/d1-route-fixture.ts` (`createStarterHttpFixture`). Round-trip budgets are in `src/test/d1-budgets/`.                 |
+
 ## Private liveness
 
 The named `Health` entrypoint serves only `GET /health`. It proves that the receiving Worker

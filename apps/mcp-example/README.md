@@ -34,3 +34,14 @@ Then `/mcp` in the agent. The stored token is **Worker-issued**. Do not paste a 
 Probe: `apps/mcp-example/src/http-oauth.test.ts` (**CP-MCP-HTTP-OAUTH**), run via package `test`. Shell consent and fallthrough: `packages/mcp` hosted tests. Not folded into `smoke:mcp`.
 
 Do **not** put Cloudflare Access in front of `/mcp`.
+
+## Where to add
+
+| To add                          | Edit                                                                                                                                |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Tool on stdio and HTTP          | `src/catalogue.ts` (`createExampleCatalogue`).                                                                                      |
+| Stdio registration              | `src/index.ts` (`catalogue.registerAll`). Do not call `server.addTool` outside `registerAll`.                                       |
+| Hosted-only tool                | The `register` callback in `src/create-mcp-worker.ts` (the `organization` tool is the sample). The Worker entry is `src/worker.ts`. |
+| Identity port                   | `src/identity-port.ts`, passed from `src/worker.ts`.                                                                                |
+| Catalogue test                  | `src/index.test.ts`. Names must match `REGISTERED_TOOL_NAMES`.                                                                      |
+| HTTP, identity, or refusal test | `src/http-oauth.test.ts`, `src/identity-port.test.ts`, `src/refusal-transport.test.ts`.                                             |

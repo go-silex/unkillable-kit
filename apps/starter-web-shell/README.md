@@ -29,6 +29,19 @@ or a session.
 
 Add a page under `src/pages/`, register its route below the shell layout in `src/router.tsx`, then list it in `src/navigation.tsx`, which defines the sidebar sections and items. Navigation is never authorization. Pages below the shell read the session with `useSignedInSession()` and the current Organization with `useActiveOrganization()`. Overview and Members are neutral samples to replace.
 
+## Where to add
+
+| To add                 | Edit                                                                                                                        |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Page                   | A file in `src/pages/`, registered below the shell layout in `src/router.tsx`, then listed in `src/navigation.tsx`.         |
+| API client call        | `src/api.ts`.                                                                                                               |
+| Organization query     | `organizationQueryKey` in `src/organization.tsx`. The member list in `src/pages/members.tsx` is the sample.                 |
+| Session                | `src/session.ts` (`useSignedInSession`).                                                                                    |
+| FR/EN catalogue string | `src/messages/en.ts` and `src/messages/fr.ts`, wired in `src/messages/index.ts`. One catalogue hides the language switcher. |
+| UI component           | Shell slots in `src/shell/`. Shared primitives come from `@kit/ui` ([UI kit](../../docs/kit/ui-kit.md)).                    |
+| Name or brand          | `src/identity/identity.ts` and `src/identity/tokens.css`.                                                                   |
+| Test                   | A colocated `*.test.tsx`. Setup is `src/test/setup.ts`; fixtures are `src/test/fixtures.tsx`.                               |
+
 ## Organization data
 
 The active Organization is one of the session's active memberships, remembered in the browser; a remembered ID outside them is ignored, and a suspended Organization is not offered. Switching Organization cancels every App query except the session, discards late responses, drops cached App data and remounts the page, so data for the previous Organization is refetched before it is shown again. Key every Organization query with `organizationQueryKey(organizationId, ...)` and send that same Organization in the request, as `src/pages/members.tsx` does. Sign-in and sign-out clear the whole cache.

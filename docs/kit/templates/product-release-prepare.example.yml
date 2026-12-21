@@ -12,7 +12,7 @@
 # installed App needs Contents, Workflows and Pull requests write permissions.
 #
 # Keep Product notes in docs/product/CHANGELOG.md. Follow the Kit changelog
-# grammar (CONTRIBUTING.md#preparing-a-kit-release), using the Product's
+# grammar (docs/kit/processes/release.md#preparing-a-kit-release), using the Product's
 # release.component from .dev/stack.yml, distinct from the inherited Kit's.
 # Relative links and images resolve from docs/product/. The Product validation
 # template (docs/kit/templates/product-validate.example.sh) checks the changelog

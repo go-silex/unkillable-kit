@@ -119,5 +119,5 @@ Another owner for governed plan runs requires a new Kit ADR. A Product records e
 ## Refs
 
 - Kit issue [Roxabi/roxabi-boilerplate-cf#412](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/412)
-- [`AGENTS.md`](../../../../AGENTS.md) § Seven invariants, invariant 6
+- [`AGENTS.md`](../../../../AGENTS.md) § Invariants, invariant 3
 - [ADR-0005](./0005-flows-platform-agentic-workflows.md) D2

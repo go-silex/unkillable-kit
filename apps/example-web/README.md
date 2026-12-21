@@ -64,5 +64,14 @@ the maintenance and web shell surfaces, run the root [surface gallery](../../scr
 
 ## Where to add
 
-- Routes: `src/routes/`; mount them in `src/routeTree.tsx`.
-- Tests: `src/test/` and colocated tests in `src/`.
+| To add                 | Edit                                                                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Page or route          | A route file in `src/routes/`, registered in `src/routeTree.tsx`.                                                                   |
+| Navigation item        | `src/components/shell-nav.tsx`.                                                                                                     |
+| Document title         | A pathname rule in `src/components/shell-title.ts`.                                                                                 |
+| Command palette entry  | `src/components/shell-command-palette.tsx`.                                                                                         |
+| API client call        | `src/lib/api.ts`.                                                                                                                   |
+| UI component           | App composition in `src/components/`. Shared primitives come from `@kit/ui` ([UI kit](../../docs/kit/ui-kit.md)), not a local copy. |
+| FR/EN catalogue string | `src/messages/fr.ts` and `src/messages/en.ts`, wired in `src/lib/i18n.ts`.                                                          |
+| Unit or component test | A colocated `*.test.tsx`. Support and the Vitest setup file are in `src/test/` (`src/test/setup.ts`).                               |
+| Browser journey        | A script in `scripts/` (entry `scripts/e2e-design-system.ts`, package script `test:e2e:design-system`).                             |

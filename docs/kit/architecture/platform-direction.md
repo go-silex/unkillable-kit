@@ -1,6 +1,6 @@
 # Platform direction — multi-tenant capability kernel
 
-This direction is subordinate to the mission, precedence and seven invariants in [AGENTS.md](../../../AGENTS.md) and to accepted normative ADRs. It is not an implementation backlog.
+This direction is subordinate to the mission, precedence and invariants in [AGENTS.md](../../../AGENTS.md) and to accepted normative ADRs. It is not an implementation backlog.
 
 ## Purpose and evidence
 
