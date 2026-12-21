@@ -1,11 +1,11 @@
 # Local quality gates — PRIMARY gate (CI is guardrail only).
-# SSoT: docs/kit/testing.md · AGENTS.md § Root gate · docs/kit/product-consumer-contract.md
+# SSoT: docs/kit/testing.md · AGENTS.md § Gates techniques · docs/kit/product-consumer-contract.md
 #
 # Install authority: package.json `prepare` only. It runs `lefthook install` when `core.hooksPath`
 # is unset (fresh clone); when hooksPath is set (org/personal shared hooks), prepare is a no-op.
 # The lefthook npm postinstall (`lefthook install -f`, which skips the v2 hooksPath guard —
 # upstream evilmartians/lefthook#1475) no longer runs: package.json `trustedDependencies` is `[]`,
-# so Bun runs no dependency lifecycle script (docs/kit/testing.md § Supply chain).
+# so Bun runs no dependency lifecycle script (docs/kit/security-dependabot.md § Install-time layers).
 # Keep the vendored lefthook dep so this repo's lefthook.yml can run.
 # Agents never skip hooks (AGENTS.md). A human may skip one only in an emergency, with the reason in the PR; never deny-upstream.
 # Policy: fix red HERE — do not push hoping CI will catch it.

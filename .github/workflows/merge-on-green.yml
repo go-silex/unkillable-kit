@@ -1,5 +1,5 @@
 # Merge-on-green — Free private org cannot use native branch protection.
-# This is process, not enforcement: see docs/kit/testing.md § Merge residual.
+# This is process, not enforcement: see docs/kit/testing/ops-model.md#merge-residual-github-free-private § Merge residual.
 # Gate reads use GITHUB_TOKEN; writes use the current-repository CI App installation.
 name: Merge on Green
 
@@ -122,7 +122,7 @@ jobs:
       - name: Report inactive kit-ci
         if: env.CI_APP_ENABLED != 'true'
         run: |
-          echo "::notice title=kit-ci not configured::Auto-merge OFF. Evaluation requires a complete head-authorization policy and does not run when that policy is absent. Operator-authorized merge after normal current-head review admission and quality CI still works. Install App + set repo-level CI_APP_ID and CI_APP_PRIVATE_KEY (required on Free private; org values do not reach private repos on Free) — docs/kit/testing.md#reviewed-head-authorization"
+          echo "::notice title=kit-ci not configured::Auto-merge OFF. Evaluation requires a complete head-authorization policy and does not run when that policy is absent. Operator-authorized merge after normal current-head review admission and quality CI still works. Install App + set repo-level CI_APP_ID and CI_APP_PRIVATE_KEY (required on Free private; org values do not reach private repos on Free) — docs/kit/ci-app-setup.md"
           echo "::warning title=Manual merge required::Normal current-head review admission remains required; label reviewed will NOT auto-merge until kit-ci is set up."
 
       # Completion resolves the receiver's default branch at checkout, never the source run's SHA.
@@ -258,7 +258,7 @@ jobs:
               echo "- **kit-ci:** App ID configured"
             else
               echo "- **kit-ci:** **not configured** (auto-merge OFF — operator-authorized merge after normal admission)"
-              echo "- Setup: \`docs/kit/testing.md#reviewed-head-authorization\`"
+              echo "- Setup: \`docs/kit/ci-app-setup.md\`"
             fi
             if [ "$EVALUATE_OUTCOME" = "success" ]; then
               echo "- Candidates: \`${TO_MERGE:-[]}\`"

@@ -6,19 +6,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Documentation
 
-- **Product action:** The Kit documentation now holds only entrypoints, external contracts and
-  runbooks, and decision records. The `kit-upgrade` merge deletes the retired Kit paths; resolve
-  a modify/delete conflict on one by deleting it: `.claude/settings.json`
-  (no longer a protected file), `config/kit/doc-hygiene-baseline.json`,
-  `scripts/kit/check-bar-ssot.ts`, the `docs/kit/testing/`, `docs/kit/playbooks/`,
-  `docs/kit/processes/` and `docs/kit/standards/` guides, and ADRs 0007, 0023, 0024 and 0025.
-  Repoint Product-owned links to the merged homes: `docs/kit/product-consumer-contract.md`
-  (schema sync, start a product, day 0), `docs/kit/deploy-cloudflare.md` (environments, deploy
-  verify, email, one-Worker site), `docs/kit/testing.md` (testing guides, CI App, supply chain,
-  debt) and the package `README.md` files (UI kit, observability, request tracing, auth abuse
-  response). Keep a Product `.claude/settings.json` only as a Product-owned file. `doc:check`
-  no longer gates prose size; `docs/kit/architecture/index.md` is the only ADR list; the
-  `check:bar-ssot` and `test:bar-ssot` scripts are gone (go-silex/unkillable-kit#889).
+- **Product action:** Kit guides are condensed and some are retired; operator runbooks keep their
+  paths. The `kit-upgrade` merge deletes the retired Kit paths; resolve a modify/delete conflict on
+  one by deleting it: `.claude/settings.json` (no longer a protected file),
+  `config/kit/doc-hygiene-baseline.json`, `scripts/kit/check-bar-ssot.ts`, `docs/kit/ui-kit.md`,
+  `docs/kit/debt-tracking.md`, `docs/kit/architecture/platform-direction.md`,
+  `docs/kit/processes/dev-process.md`, `docs/kit/standards/stack.md`, the `docs/kit/testing/`
+  guides except `ops-model.md`, the design-document and migrate-request-authorization playbooks,
+  and ADRs 0007, 0023, 0024 and 0025. Repoint Product-owned links: testing guides to
+  `docs/kit/testing.md`, the UI kit to `packages/ui/README.md`, the stack standard to
+  `.dev/stack.yml`. Keep a Product `.claude/settings.json` only as a Product-owned file.
+  `doc:check` no longer gates prose size; `docs/kit/architecture/index.md` is the only ADR list;
+  the `check:bar-ssot` and `test:bar-ssot` scripts are gone (go-silex/unkillable-kit#889).
 
 ### Lint
 

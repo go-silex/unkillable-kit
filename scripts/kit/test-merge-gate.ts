@@ -4869,7 +4869,7 @@ test('always merge summary reports real queue and unreadable outputs on success,
     assert.equal(runSummary(steps, true, false, true), configured + hints)
     assert.equal(
       runSummary({ evaluate: { outcome: 'failure' } }, false, true, true),
-      '## Merge on Green\n\n- **kit-ci:** **not configured** (auto-merge OFF — operator-authorized merge after normal admission)\n- Setup: `docs/kit/testing.md#reviewed-head-authorization`\n- Evaluation: failure\n- Held, unreadable: evaluate=`[]` merge=`[]`\n' +
+      '## Merge on Green\n\n- **kit-ci:** **not configured** (auto-merge OFF — operator-authorized merge after normal admission)\n- Setup: `docs/kit/ci-app-setup.md`\n- Evaluation: failure\n- Held, unreadable: evaluate=`[]` merge=`[]`\n' +
         hints,
     )
   } finally {
@@ -6192,7 +6192,7 @@ test('publication and compensation read past the decision bound, so a withdrawal
 })
 
 // A Product in staging-train opens PRs against `staging`; the Kit never has that branch
-// (docs/kit/deploy-cloudflare.md), so these hermetic cases are its staging-base proof. The staging
+// (docs/kit/environments.md), so these hermetic cases are its staging-base proof. The staging
 // tip BASE_B differs from main's BASE_A, so a read of the wrong base shows up in the calls.
 const STAGING_EVENTS: Array<[string, EventPayload]> = [
   ['dispatched', { inputs: { pr: '7' } }],

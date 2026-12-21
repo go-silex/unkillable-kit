@@ -99,7 +99,7 @@ Packages never import Apps, and Product domain never enters a Package or an Exam
 ## Build a Product on the Kit
 
 1. Create an empty repository for the Product that allows merge commits only, so upgrades keep the Kit's history. Do not use the GitHub Fork button: the Product stays independent of the Kit's fork network.
-2. Before running the generator, install the GitHub CLI and authenticate it with access to that repository (`gh auth status`). The generator rewrites the remotes before it sets the `gh` default repository; if it stops after that step, follow the [day-0 checklist](docs/kit/product-consumer-contract.md#day-0-checklist) instead of rerunning it in the same clone.
+2. Before running the generator, install the GitHub CLI and authenticate it with access to that repository (`gh auth status`). The generator rewrites the remotes before it sets the `gh` default repository; if it stops after that step, follow the [day-0 checklist](docs/kit/playbooks/create-product-day0.md#failures-and-handoff) instead of rerunning it in the same clone.
 3. Clone the Kit into a fresh directory and run the day-0 generator. It records the inherited Kit tip, turns the Kit remote into a fetch-only `upstream`, adds your repository as `origin`, copies `apps/starter-api` to `apps/<product>-api` (`--web` also copies the web starter, `--mcp` adds an MCP App) and runs the Kit and Product gates. It never pushes.
 
    ```bash
@@ -111,7 +111,7 @@ Packages never import Apps, and Product domain never enters a Package or an Exam
 4. Add your domain only in Product-owned paths such as `apps/<product>-*`. `bun run zero-edit` checks that Kit-owned paths still match the inherited Kit tip.
 5. Pull Kit upgrades with `bun run kit-upgrade`. It merges the new Kit tip into a clean Product clone, never pushes, and runs `zero-edit` after the merge.
 
-Read the [day-0 checklist](docs/kit/product-consumer-contract.md#day-0-checklist), the [theme recipe](packages/ui/README.md) for Product identity, and the [consumer contract](docs/kit/product-consumer-contract.md) for path ownership, exceptions and upgrades.
+Read the [day-0 checklist](docs/kit/playbooks/start-product.md#day-0-checklist), the [theme recipe](packages/ui/README.md) for Product identity, and the [consumer contract](docs/kit/product-consumer-contract.md) for path ownership, exceptions and upgrades.
 
 ## Repository shape
 

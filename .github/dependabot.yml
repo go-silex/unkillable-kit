@@ -6,7 +6,7 @@
 #
 # Bun supports VERSION updates, NOT native security-update PRs.
 # Keep alerts enabled; Slack's alert snapshot is manual, not continuous monitoring.
-# See docs/kit/testing.md § Supply chain for manual remediation and Kit escalation.
+# See docs/kit/security-dependabot.md for manual remediation and Kit escalation.
 #
 # Grouping policy (kit deps waves 2026-08):
 # - patch/minor bun → bun-dependencies
@@ -20,13 +20,13 @@
 #   app's `typecheck`) fails after a Wrangler bump until regenerated. A maintainer replaces the PR with a branch from
 #   main: the same manifest bumps, bun.lock regenerated from the base lock, `bun run types` in every Worker App that
 #   commits its declarations, then independent review before normal authorized landing
-#   (docs/kit/testing.md § Supply chain).
+#   (docs/kit/security-dependabot.md § Procedure for a wrangler PR).
 # - better-auth + @better-auth/* — leave the group: one PR of their own, any update type, so the packages move
 #   together. The opt-in OIDC provider requires them at the exact version tested by the Kit (`kit-oidc-version` in
 #   packages/auth/src/oidc/oidc-provider.ts), so a bump fails the OIDC suite until that pin and the README are updated.
 #   Never auto-authorized: a human reviews session cookie signing and getSession changes before landing.
 #
-# Supply-chain layers around these PRs (docs/kit/testing.md § Supply chain):
+# Supply-chain layers around these PRs (docs/kit/security-dependabot.md § Install-time layers, § Auto-merge guard):
 # - cooldown below = bunfig.toml `minimumReleaseAge` (259200 s = 3 d). Keep both equal: check-deps-guard.ts reads the
 #   bunfig value as the guard's age threshold, and test:deps-guard fails when they drift from `default-days` here.
 # - deps-automerge is only applied after scripts/kit/check-deps-guard.ts passes (provenance, publisher, install
@@ -46,7 +46,8 @@
 #   git checkout origin/main -- bun.lock && bun install &&
 #   git commit --only -m "chore(deps): regenerate Bun lockfile" -- bun.lock && git push
 # Pre-push then runs lock-provenance:check and lock-ranges:check on that commit. Review the entire
-# lock diff in that maintainer-owned PR (docs/kit/testing.md § Supply chain). Bypass neither check.
+# lock diff in that maintainer-owned PR (docs/kit/security-dependabot.md § Bun updates that drop
+# lock metadata). Bypass neither check.
 version: 2
 updates:
   - package-ecosystem: bun

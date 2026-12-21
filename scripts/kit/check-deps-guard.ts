@@ -11,7 +11,7 @@
  *
  * Human mode exit: 0 PASS · 2 WITHHOLD · 1 error. Machine mode: 0 for a verdict, 1 for error.
  * Launch with `bun --no-env-file --config=config/kit/bunfig.gates.toml` like every kit gate.
- * Rules and rationale: docs/kit/testing.md § Supply chain.
+ * Rules and rationale: docs/kit/security-dependabot.md § Auto-merge guard.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

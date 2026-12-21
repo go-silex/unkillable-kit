@@ -1,5 +1,5 @@
 # Bun install policy (supply chain). Read by `bun install` / `bun add` / `bun update` / `bun remove`
-# in this tree. Docs: docs/kit/testing.md § Supply chain.
+# in this tree. Docs: docs/kit/security-dependabot.md § Install-time layers.
 #
 # `bun run` / `bun test` / gate launchers are unaffected: gates run with
 # `--config=config/kit/bunfig.gates.toml` (deliberately empty) and this file only sets [install].

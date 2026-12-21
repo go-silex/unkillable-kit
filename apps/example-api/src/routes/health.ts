@@ -24,7 +24,7 @@ const healthSchema = z
     /**
      * Tag of the Worker version serving this request (`wrangler deploy --tag <commit SHA>`), read
      * from the `CF_VERSION_METADATA` binding; null without that binding or tag. Deploy verify
-     * compares it with the promoted commit (docs/kit/deploy-cloudflare.md).
+     * compares it with the promoted commit (docs/kit/deploy-verify.md).
      */
     versionTag: z.string().nullable(),
     demoLogin: z

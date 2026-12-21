@@ -16,9 +16,14 @@ Markdown here holds only what code cannot express: entrypoints and non-lintable 
 
 ## Contracts and runbooks
 
-- [Product consumer contract](./product-consumer-contract.md) — create, compose and upgrade a Product on the Kit.
-- [Cloudflare deploy](./deploy-cloudflare.md) — environments, secrets, bindings, deploy and verification.
-- [Testing and gates](./testing.md) — gates, coverage, test ownership, CI app and merge.
+- [Product consumer contract](./product-consumer-contract.md) — compose and upgrade a Product on the Kit.
+  - [Start a Product](./playbooks/start-product.md), [day-0 generator](./playbooks/create-product-day0.md) and [kit schema sync](./kit-schema-sync.md).
+- [Cloudflare deploy](./deploy-cloudflare.md) — account, secrets, bindings, deploy and migrations.
+  - [Environments](./environments.md), [deploy verify](./deploy-verify.md), [email](./email-cf-runbook.md) and [one-Worker site](./playbooks/one-worker-site.md).
+- [Testing and gates](./testing.md) — properties, coverage, test ownership and debt.
+  - [Ops model](./testing/ops-model.md), [CI App setup](./ci-app-setup.md) and [Dependabot and supply chain](./security-dependabot.md).
+- [Observability](./observability.md) and [request tracing](./request-tracing.md) — capture, tracing and production alerts.
+- [Auth abuse response](./auth-abuse-response.md) — endpoint protection, audit events and response playbook.
 - [API contract](./api-contract.md) — the published `example-api` OpenAPI document.
 - [Third-party notices](./third-party-notices.md).
 

@@ -13,7 +13,7 @@ export default {
   }),
 
   // Hourly `[triggers]` Cron: retention of the rate-limit rows the Better Auth throttle writes
-  // (packages/auth/README.md § Abuse response / residual risks).
+  // (docs/kit/auth-abuse-response.md § Residual risks, Retention).
   async scheduled(_controller: ScheduledController, env: Env) {
     await purgeExpiredRateLimits(createDb(env.DB, schema))
   },

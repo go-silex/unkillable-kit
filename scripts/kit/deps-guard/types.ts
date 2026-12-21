@@ -1,4 +1,4 @@
-/** Shared shapes of the dependency supply-chain guard (docs/kit/testing.md § Supply chain). */
+/** Shared shapes of the dependency supply-chain guard (docs/kit/security-dependabot.md). */
 
 export type ReasonCode =
   | 'PROVENANCE_DOWNGRADE'

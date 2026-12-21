@@ -18,7 +18,7 @@ Anyone may fork or clone the public Kit and may push branches on a fork they con
 
 The pull-request limit is a GitHub repository setting, not a rule this file can apply: **Settings → General → Features → Pull requests → Collaborators only**. In an organization repository, a collaborator is a user with the write, maintain, or admin role. There is no pull-request-only collaborator role. Granting write so someone can open a pull request also grants canonical branch push and merge, except where a protection the repository actually enforces withholds them. The pull-request tab stays visible. Issues stay enabled. This file does not turn the setting on, and a missing or later change of that setting leaves GitHub's own default in force. This file does not create branch protection or a ruleset. Write access can still bypass an unenforced process; see [testing.md](docs/kit/testing.md) § _Merge residual_.
 
-Merge automation follows a current exact-head authorization receipt. Labels, including `reviewed` and `deps-automerge`, are hints, not authorization. External issue or pull-request authorship does not grant merge authority. Receipts, withdrawal, and the shared-App owner exception stay in [Reviewed-head authorization](docs/kit/testing.md#reviewed-head-authorization). Do not copy operational inventory into a public write.
+Merge automation follows a current exact-head authorization receipt. Labels, including `reviewed` and `deps-automerge`, are hints, not authorization. External issue or pull-request authorship does not grant merge authority. Receipts, withdrawal, and the shared-App owner exception stay in [Reviewed-head authorization](docs/kit/ci-app-setup.md#reviewed-head-authorization). Do not copy operational inventory into a public write.
 
 The private Kit source stays private. Historical issues are not copied into the public repository. This contract adds no operations repository. Archiving private history is a later operator decision, not an automatic publication step.
 
@@ -138,7 +138,7 @@ Read [AGENTS.md](AGENTS.md) before changing Kit-owned paths. The root gate is th
 
 ## Preparing a Kit release
 
-After `CI` and `Secret scan` pass on the same push to `main`, **Release preparation** opens or refreshes `release/unkillable-kit` with the dated CHANGELOG section. The workflow uses the [CI App](docs/kit/testing.md#reviewed-head-authorization). Reconciliation is eventual: `main` can advance after the tip check, and a stale manual dispatch can displace a pending run. Dispatch on `main` without `sha` to reconcile the latest tip.
+After `CI` and `Secret scan` pass on the same push to `main`, **Release preparation** opens or refreshes `release/unkillable-kit` with the dated CHANGELOG section. The workflow uses the [CI App](docs/kit/ci-app-setup.md#reviewed-head-authorization). Reconciliation is eventual: `main` can advance after the tip check, and a stale manual dispatch can displace a pending run. Dispatch on `main` without `sha` to reconcile the latest tip.
 
 The release heading date is the UTC committer date of the source commit on `main`, not the date the workflow runs.
 

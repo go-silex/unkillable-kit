@@ -24,7 +24,7 @@ binding = "DB"
 database_name = "example-api-local"
 database_id = "local-example-api"
 
-# Workers Logs (packages/otel/README.md).
+# Workers Logs (docs/kit/observability.md).
 [observability]
 enabled = true
 head_sampling_rate = 1

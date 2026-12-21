@@ -3,7 +3,7 @@
  * means, the polling loop and the Slack alert text behind `scripts/kit/deploy-verify.ts`. Every
  * side effect goes through `VerifyIo`, so the self-test drives the loop with a fake clock.
  *
- * Contract (docs/kit/deploy-cloudflare.md § Deploy verify): a verified Worker answers
+ * Contract (docs/kit/deploy-verify.md § Contract): a verified Worker answers
  * each health URL listed for its source branch with a JSON object whose `versionTag` field is the
  * Worker version tag — the full commit SHA its Workers Build deployed — or `null` when the version
  * carries no tag.
@@ -16,7 +16,7 @@ const SOURCE_BRANCHES = ['main', 'staging'] as const
 export type SourceBranch = (typeof SOURCE_BRANCHES)[number]
 /**
  * Minutes from promotion to alert when the config sets none, including build queue time.
- * See docs/kit/deploy-cloudflare.md § Deploy verify.
+ * See docs/kit/deploy-verify.md § Default timeout.
  */
 export const DEFAULT_TIMEOUT_MINUTES = 20
 const MAX_TIMEOUT_MINUTES = 60
@@ -311,6 +311,6 @@ export function alertText(context: AlertContext): string {
   lines.push(`Waited ${context.timeoutMinutes} min from ${since}.`)
   const links = [`<${context.runUrl}|Deploy verify run>`]
   if (context.gateRunUrl) links.unshift(`<${context.gateRunUrl}|Deploy gate run>`)
-  lines.push(`${links.join(' · ')} · runbook: docs/kit/deploy-cloudflare.md`)
+  lines.push(`${links.join(' · ')} · runbook: docs/kit/deploy-verify.md`)
   return `${lines.join('\n')}\n`
 }

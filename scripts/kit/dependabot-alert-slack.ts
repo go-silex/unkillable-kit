@@ -140,7 +140,7 @@ async function getAlerts(repo: string, token: string): Promise<Alert[] | undefin
       console.log(
         '::warning::Dependabot Alerts API 403 (Resource not accessible by integration). ' +
           'Add GitHub App permission **Dependabot alerts: Read** on kit-ci ' +
-          '(+ re-approve install), see docs/kit/testing.md#reviewed-head-authorization. ' +
+          '(+ re-approve install), see docs/kit/ci-app-setup.md. ' +
           'Security Dependabot *PR* notifications still work without this.',
       )
       return

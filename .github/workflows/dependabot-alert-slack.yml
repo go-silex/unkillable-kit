@@ -49,7 +49,7 @@ jobs:
         if: steps.cfg.outputs.app == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          # client-id takes the numeric App ID too (same auth path as deprecated app-id) — docs/kit/testing.md#reviewed-head-authorization
+          # client-id takes the numeric App ID too (same auth path as deprecated app-id) — docs/kit/ci-app-setup.md
           client-id: ${{ vars.CI_APP_ID }}
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           # The job only reads Dependabot alerts; without a permission-* input the token

@@ -10,7 +10,7 @@ useShowcasePath()
 if (process.env.KIT_SHOWCASE_DEPLOY !== '1') {
   refuse(`error: refusing deploy — set KIT_SHOWCASE_DEPLOY=1 (kit showcase only).
   Products: use apps/<product>-* wrangler + your own CF Builds / product-deploy.yml.
-  See docs/kit/deploy-cloudflare.md § Product consumer — deploy your product.`)
+  See docs/kit/deploy-cloudflare.md § product / fork.`)
 }
 requireDeployBranch(ROOT, 'deploy')
 const sha = requireDeploySha(ROOT)

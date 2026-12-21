@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs'
 
 const configPath = 'config/product/staging-pin.json'
 const manualSync =
-  'Manual sync: create or reconcile staging by hand without rewriting its history; see docs/kit/deploy-cloudflare.md.'
+  'Manual sync: create or reconcile staging by hand without rewriting its history; see docs/kit/environments.md.'
 const bot = 'github-actions[bot]'
 const email = '41898282+github-actions[bot]@users.noreply.github.com'
 
