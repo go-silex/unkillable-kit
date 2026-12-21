@@ -31,23 +31,34 @@ Payload filters skip irrelevant events; trusted preflight rereads protocol comme
 
 This is an operator-only rollout, not an assertion that a ruleset is installed. Public repositories can use branch rulesets; check availability and effective inherited rules for each repository. Keep the maintained gate and Dependabot lane enabled. Confirm the configured App installation and current exact-head policy work before changing settings; otherwise the ruleset can stop all landing. Coordinate a quiet window, drain in-flight gate jobs and check open PRs before applying: a ruleset changes live merge behavior. Do not run the following commands as part of an ordinary PR.
 
-The `update` restriction is essential: PR and green-check requirements alone still allow a writer to merge a green but unadmitted PR. Only the configured App can bypass the ruleset and only through a pull request; on that path it bypasses the PR and check rules as well. Protect its key and workflow provenance. The gate must continue to enforce admission, non-draft, checks and Dependabot base/head evidence. Administrators and App managers can change this policy or credentials; this is not protection against them. GitHub-native approval cannot substitute for the receipt protocol: an author cannot approve their own PR, and native rules do not encode the protocol's issuer, withdrawal, exact selected receipt or Dependabot evaluated-base binding.
+The target is two cumulative rulesets on `main` ([ADR-0034 D1](./architecture/adr/0034-public-kit-contract-vs-internal-delivery-tooling.md#d1--server-rulesets-around-the-merge-gate-which-stays-the-only-lander)):
 
-**Before activating on `main`**, use an explicitly authorized disposable test repository or branch with the same App installation, equivalent rules and `pull_request` Integration bypass to demonstrate that the actual App token can merge an admitted PR through `pulls.merge`. Also test a Dependabot lane where applicable. GitHub's behavior for this Integration actor has not been established by this runbook; if either required positive test fails or cannot be performed, stop and do not activate. A test branch needs the equivalent target ref and a separate test ruleset, not the production `main` ruleset below. Other inherited rules can affect results; repeat the authorized positive and negative exercises after activation.
+- **Base ruleset, no bypass:** pull request required, required `ci` and `TruffleHog` checks bound to their producer (`product-validate` too on a Product), force-push and deletion blocked. It applies to every actor, administrators and the CI App included.
+- **Update ruleset:** only the `update` restriction. Its sole bypass is the configured CI App in `pull_request` mode.
 
-The check producer ID below is GitHub Actions; verify both names and producer against current check runs before applying. This JSON targets only `main` and does not add required human approval, so the Dependabot lane remains owned by the gate:
+A bypass actor is exempt from every rule of the ruleset that lists it: a single ruleset with an App bypass would also lift the PR and check rules for the App. Keeping those rules in the base ruleset, which has no bypass, is the reason for the split. That GitHub evaluates the two rulesets cumulatively in this way is an assumption until demonstrated; if the demonstration below fails, do not activate.
+
+The `update` restriction is essential: PR and green-check requirements alone still allow a writer to merge a green but unadmitted PR. Neither ruleset judges a receipt. The gate remains the only lander and must continue to enforce admission, non-draft, checks, lifecycle and Dependabot base/head evidence, rereading them right before the head-pinned merge. GitHub records required checks per commit SHA: withdrawing or editing a receipt, or reopening the PR, without a new commit leaves those checks green; only the gate's final reread refuses that merge. The check producer identifies GitHub Actions, not the workflow that published a context, so the gate's own check attribution stays required. Protect the App key and workflow provenance. Administrators and App managers can change this policy or credentials; this is not protection against them. GitHub-native approval cannot substitute for the receipt protocol: an author cannot approve their own PR, and native rules do not encode the protocol's issuer, withdrawal, exact selected receipt or Dependabot evaluated-base binding.
+
+**Before activating on `main`**, demonstrate the semantics on an explicitly authorized disposable repository with an isolated test App, never the target's App or key, a test writer with write access and no bypass, and placeholder data. Record its effective inherited rules first. Use non-draft PRs without conflicts, change one variable between a refused attempt and its control, make a check red with a genuinely failing placeholder commit and never forge a status:
+
+| Configuration            | App, red or missing required check | App, green checks | Writer, green checks          |
+| ------------------------ | ---------------------------------- | ----------------- | ----------------------------- |
+| Base ruleset alone       | refused by the base ruleset        | merges            | merges (control)              |
+| Base and update rulesets | refused by the base ruleset        | merges            | refused by the update ruleset |
+
+Attribute each refusal to the ruleset named in GitHub's response or rule evaluation; a refusal caused by the actor, draft state, a conflict or another protection does not count. If the App merges with a red or missing check, an expected merge is refused, or the writer merges with both active, stop and do not activate. Record each attempt with its outcome. ADR-0034 Step 1 also expects direct push, force-push and deletion of `main` to be refused for every actor, the App included, in both configurations; record each such case as exercised with its outcome or as not demonstrated, with the reason. The demonstration proves neither the target's App identity nor its effective rules; repeat the authorized refusal and merge exercises after activation and account for the same cases there.
+
+The check producer ID below is GitHub Actions; verify both names and producer against current check runs before applying. Both definitions target only `main` and add no required human approval, so the Dependabot lane remains owned by the gate. Base ruleset, saved as `ruleset-base.json`:
 
 ```json
 {
-  "name": "main-ci-app-landing",
+  "name": "main-base",
   "target": "branch",
   "enforcement": "active",
-  "bypass_actors": [
-    { "actor_id": 123456, "actor_type": "Integration", "bypass_mode": "pull_request" }
-  ],
+  "bypass_actors": [],
   "conditions": { "ref_name": { "include": ["refs/heads/main"], "exclude": [] } },
   "rules": [
-    { "type": "update", "parameters": { "update_allows_fetch_and_merge": false } },
     { "type": "deletion" },
     { "type": "non_fast_forward" },
     {
@@ -74,49 +85,71 @@ The check producer ID below is GitHub Actions; verify both names and producer ag
 }
 ```
 
-Save that JSON as `ruleset.json` in a private operator working directory. In the first block, replace `OWNER/REPO` with the intended target; all blocks require Bash and an authenticated administrator, not the App token. The guard rejects literal placeholders before any API call. `APP_ID` comes from the target repository's `HEAD_AUTH_APP_ID`, not the Client ID, bot ID or installation ID. Confirm independently that it is the App that actually merges.
+Update ruleset, saved as `ruleset-update.json`:
+
+```json
+{
+  "name": "main-ci-app-update",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    { "actor_id": 123456, "actor_type": "Integration", "bypass_mode": "pull_request" }
+  ],
+  "conditions": { "ref_name": { "include": ["refs/heads/main"], "exclude": [] } },
+  "rules": [{ "type": "update", "parameters": { "update_allows_fetch_and_merge": false } }]
+}
+```
+
+Save both files in a private operator working directory. In the first block, replace `OWNER/REPO` with the intended target; all blocks require Bash and an authenticated administrator, not the App token. The guards reject literal placeholders before any API call. `APP_ID` comes from the target repository's `HEAD_AUTH_APP_ID`, not the Client ID, bot ID or installation ID. Confirm independently that it is the App that actually merges.
 
 ```bash
 REPO='OWNER/REPO' # replace with the intended target
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$REPO" != 'OWNER/REPO' ]] || { echo 'Set the target repository' >&2; return 1 2>/dev/null || exit 1; }
 APP_ID="$(gh variable get HEAD_AUTH_APP_ID --repo "$REPO")" || { echo 'Cannot read App ID' >&2; return 1 2>/dev/null || exit 1; }
 [[ "$APP_ID" =~ ^[1-9][0-9]*$ && "$APP_ID" != 123456 ]] || { echo 'Invalid or placeholder App ID' >&2; return 1 2>/dev/null || exit 1; }
-jq --argjson id "$APP_ID" '.bypass_actors[0].actor_id = $id' ruleset.json > ruleset-ready.json || { echo 'Cannot prepare ruleset' >&2; return 1 2>/dev/null || exit 1; }
+jq --argjson id "$APP_ID" '.bypass_actors[0].actor_id = $id' ruleset-update.json > ruleset-update-ready.json || { echo 'Cannot prepare update ruleset' >&2; return 1 2>/dev/null || exit 1; }
 gh api "repos/$REPO/rulesets" --paginate
 gh api "repos/$REPO/rules/branches/main" --paginate
-cat ruleset-ready.json
+cat ruleset-base.json ruleset-update-ready.json
 ```
 
-**Stop and inspect:** confirm target, actor, ref, rules, check producer and existing inherited rules; confirm the positive Integration-actor test and rollout approval. The following is a separate execution step, not a continuation to paste blindly:
+**Stop and inspect:** confirm target, actor, ref, rules, check producer and existing inherited rules; confirm the demonstration evidence and rollout approval. The following is a separate execution step, not a continuation to paste blindly. It creates the base ruleset first; if the update ruleset then fails, the base stays active and writers can still merge green PRs:
 
 ```bash
 [[ "${REPO:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$REPO" != 'OWNER/REPO' ]] || { echo 'Set the target repository' >&2; return 1 2>/dev/null || exit 1; }
 [[ "${APP_ID:-}" =~ ^[1-9][0-9]*$ && "$APP_ID" != 123456 ]] || { echo 'Invalid or placeholder App ID' >&2; return 1 2>/dev/null || exit 1; }
-jq -e --argjson id "$APP_ID" '.bypass_actors | length == 1 and .[0].actor_id == $id and .[0].actor_type == "Integration" and .[0].bypass_mode == "pull_request"' ruleset-ready.json >/dev/null || { echo 'Ruleset actor mismatch' >&2; return 1 2>/dev/null || exit 1; }
-RULESET_ID="$(gh api --method POST "repos/$REPO/rulesets" --input ruleset-ready.json --jq .id)" || { echo 'Creation failed; inspect before retrying' >&2; return 1 2>/dev/null || exit 1; }
-[[ "$RULESET_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid returned ruleset ID; inspect before retrying' >&2; return 1 2>/dev/null || exit 1; }
-printf 'Record ruleset ID: %s\n' "$RULESET_ID"
-gh api "repos/$REPO/rulesets/$RULESET_ID"
+jq -e '.bypass_actors == [] and .conditions.ref_name.include == ["refs/heads/main"] and ([.rules[].type] | index("update") == null)' ruleset-base.json >/dev/null || { echo 'Base ruleset mismatch' >&2; return 1 2>/dev/null || exit 1; }
+jq -e --argjson id "$APP_ID" '.bypass_actors == [{"actor_id": $id, "actor_type": "Integration", "bypass_mode": "pull_request"}] and .conditions.ref_name.include == ["refs/heads/main"] and [.rules[].type] == ["update"]' ruleset-update-ready.json >/dev/null || { echo 'Update ruleset mismatch' >&2; return 1 2>/dev/null || exit 1; }
+BASE_RULESET_ID="$(gh api --method POST "repos/$REPO/rulesets" --input ruleset-base.json --jq .id)" || { echo 'Base creation failed; inspect before retrying' >&2; return 1 2>/dev/null || exit 1; }
+[[ "$BASE_RULESET_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid returned base ruleset ID; inspect before retrying' >&2; return 1 2>/dev/null || exit 1; }
+printf 'Record base ruleset ID: %s\n' "$BASE_RULESET_ID"
+UPDATE_RULESET_ID="$(gh api --method POST "repos/$REPO/rulesets" --input ruleset-update-ready.json --jq .id)" || { echo 'Update creation failed; base ruleset is active; inspect before retrying' >&2; return 1 2>/dev/null || exit 1; }
+[[ "$UPDATE_RULESET_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid returned update ruleset ID; inspect before retrying' >&2; return 1 2>/dev/null || exit 1; }
+printf 'Record update ruleset ID: %s\n' "$UPDATE_RULESET_ID"
+gh api "repos/$REPO/rulesets/$BASE_RULESET_ID"
+gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID"
 gh api "repos/$REPO/rules/branches/main" --paginate
 ```
 
-Verify the full returned definition and effective rules. In an explicitly authorized controlled exercise with a non-bypass writer credential, attempt a fast-forward direct push of a disposable commit to `main` and attempt to merge a disposable, green, non-draft PR with no receipt. Both must be refused by GitHub, including the green PR: a failed check alone does not prove the update restriction. These are real write attempts: if either unexpectedly succeeds, stop, contain and restore through a reviewed PR; do not assume rejection. Separately exercise an authorized gate merge and a Dependabot lane, verifying exact head, checks and receipt; a successful ruleset read is not behavioral proof. Do not use the App credential for the refusal tests.
+Verify both full returned definitions and the effective rules against the reviewed JSON; a successful ruleset read is not behavioral proof. In an explicitly authorized controlled exercise with a non-bypass writer credential, attempt a fast-forward direct push of a disposable commit to `main` and attempt to merge a disposable, green, non-draft PR with no receipt. Both must be refused by GitHub, including the green PR: a failed check alone does not prove the update restriction. These are real write attempts: if either unexpectedly succeeds, stop, contain and restore through a reviewed PR; do not assume rejection. Separately exercise an authorized gate merge and a Dependabot lane, verifying exact head, checks and receipt. Do not use the App credential for the refusal tests.
 
 ### Manual landing with an App-only ruleset
 
-The update restriction blocks **all** human landings, including verified inactive-App fallback and the manual cutover landings, even for administrators without bypass. Before those operations, obtain operator approval for a bounded disable window, pause new admissions, drain gate jobs, and record the exact ruleset and other effective protections. Disable only this ruleset using the rollback block below; verify it is disabled. During the window ordinary writers may push or merge without the gate: restrict and monitor writers and perform only the separately authorized, independently reviewed, unchanged green heads required by the procedure. This is a mitigation, not equivalent enforcement; if the risk is unacceptable, do not proceed.
+The update ruleset blocks **all** human landings, including verified inactive-App fallback and the manual cutover landings, even for administrators. Before those operations, obtain operator approval for a bounded disable window, pause new admissions, drain gate jobs, and record both ruleset IDs and the other effective protections. Disable only the update ruleset using the rollback block below, which refuses any ruleset other than `main-ci-app-update` on `main` with the configured App as sole bypass; verify it is disabled. The base ruleset stays active, so these landings still need a pull request and green required checks. During the window ordinary writers may merge green PRs without the gate: restrict and monitor writers and perform only the separately authorized, independently reviewed, unchanged green heads required by the procedure. This is a mitigation, not equivalent enforcement; if the risk is unacceptable, do not proceed.
 
-After the manual landings and any required cutover reset, restore this exact ruleset with the self-contained block below, verify its effective rules and re-run the authorized refusal exercises. Coordinate gate re-enable and fresh scan with the cutover procedure; then authorize and exercise a controlled Integration-actor gate merge before resuming ordinary admissions. If restoration or verification fails, keep ordinary admissions paused and escalate; do not claim protection.
+After the manual landings and any required cutover reset, restore the update ruleset with the self-contained block below, verify the effective rules and re-run the authorized refusal exercises. Coordinate gate re-enable and fresh scan with the cutover procedure; then authorize and exercise a controlled Integration-actor gate merge before resuming ordinary admissions. If restoration or verification fails, keep ordinary admissions paused and escalate; do not claim protection.
 
-For an approved rollback or temporary disable, replace both placeholders with the target and recorded numeric ID. This block is self-contained:
+For an approved rollback or temporary disable, replace both placeholders with the target and the recorded update ruleset ID. This block is self-contained:
 
 ```bash
 REPO='OWNER/REPO'
-RULESET_ID='RULESET_ID'
+UPDATE_RULESET_ID='UPDATE_RULESET_ID'
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$REPO" != 'OWNER/REPO' ]] || { echo 'Set the target repository' >&2; return 1 2>/dev/null || exit 1; }
-[[ "$RULESET_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Set the recorded ruleset ID' >&2; return 1 2>/dev/null || exit 1; }
-gh api --method PUT "repos/$REPO/rulesets/$RULESET_ID" -f enforcement=disabled
-gh api "repos/$REPO/rulesets/$RULESET_ID" --jq .enforcement
+[[ "$UPDATE_RULESET_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Set the recorded update ruleset ID' >&2; return 1 2>/dev/null || exit 1; }
+APP_ID="$(gh variable get HEAD_AUTH_APP_ID --repo "$REPO")" || { echo 'Cannot read App ID' >&2; return 1 2>/dev/null || exit 1; }
+gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" | jq -e --argjson id "$APP_ID" '.name == "main-ci-app-update" and .conditions.ref_name.include == ["refs/heads/main"] and [.rules[].type] == ["update"] and .bypass_actors == [{"actor_id": $id, "actor_type": "Integration", "bypass_mode": "pull_request"}]' >/dev/null || { echo 'Not the recorded update ruleset; never disable the base ruleset' >&2; return 1 2>/dev/null || exit 1; }
+gh api --method PUT "repos/$REPO/rulesets/$UPDATE_RULESET_ID" -f enforcement=disabled
+gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" --jq .enforcement
 gh api "repos/$REPO/rules/branches/main" --paginate
 ```
 
@@ -124,16 +157,18 @@ To restore after the bounded window, use the same target and recorded ID, and in
 
 ```bash
 REPO='OWNER/REPO'
-RULESET_ID='RULESET_ID'
+UPDATE_RULESET_ID='UPDATE_RULESET_ID'
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$REPO" != 'OWNER/REPO' ]] || { echo 'Set the target repository' >&2; return 1 2>/dev/null || exit 1; }
-[[ "$RULESET_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Set the recorded ruleset ID' >&2; return 1 2>/dev/null || exit 1; }
-gh api "repos/$REPO/rulesets/$RULESET_ID"
-gh api --method PUT "repos/$REPO/rulesets/$RULESET_ID" -f enforcement=active
-gh api "repos/$REPO/rulesets/$RULESET_ID" --jq .enforcement
+[[ "$UPDATE_RULESET_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Set the recorded update ruleset ID' >&2; return 1 2>/dev/null || exit 1; }
+APP_ID="$(gh variable get HEAD_AUTH_APP_ID --repo "$REPO")" || { echo 'Cannot read App ID' >&2; return 1 2>/dev/null || exit 1; }
+gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" | jq -e --argjson id "$APP_ID" '.name == "main-ci-app-update" and .conditions.ref_name.include == ["refs/heads/main"] and [.rules[].type] == ["update"] and .bypass_actors == [{"actor_id": $id, "actor_type": "Integration", "bypass_mode": "pull_request"}]' >/dev/null || { echo 'Not the recorded update ruleset' >&2; return 1 2>/dev/null || exit 1; }
+gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID"
+gh api --method PUT "repos/$REPO/rulesets/$UPDATE_RULESET_ID" -f enforcement=active
+gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" --jq .enforcement
 gh api "repos/$REPO/rules/branches/main" --paginate
 ```
 
-Do not remove unrelated rulesets. A permanent rollback leaves the writer-bypass residual until another protection is verified.
+Rollback, temporary or permanent, disables only the update ruleset; this procedure never disables or deletes the base ruleset, and changing it is a separate operator decision. Do not remove unrelated rulesets. A permanent rollback leaves the writer-bypass residual until another protection is verified.
 
 ## Shared-App owner exception
 
