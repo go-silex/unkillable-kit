@@ -50,6 +50,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   through `--check-changelog --product`
   ([ADR-0034 D3](docs/kit/architecture/adr/0034-public-kit-contract-vs-internal-delivery-tooling.md#d3--surgical-split-of-documentation-and-code-hygiene-gates),
   go-silex/unkillable-kit#883).
+- A Product inheritance marker that exists but cannot be read, for example behind a directory
+  without search permission, no longer counts as absent: `adr:index`, `doc:check` and every
+  other reader of `resolve-tree-identity.ts` stop with `cannot read inheritance` instead of
+  treating the checkout as the Kit and rewriting the Kit ADR index. Only a missing marker means
+  no marker (go-silex/unkillable-kit#921).
 
 ### Design
 
