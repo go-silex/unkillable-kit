@@ -104,7 +104,7 @@ Inherit [`.dev/stack.yml`](../../../.dev/stack.yml), then fill the values below 
 On `git merge upstream/main`, keep those values (including `frontend: null`) and any
 `worktree.copy` additions; take Kit keys for everything else.
 
-`landing.mode` is inherited (`merge-on-green`). Override it to `native` only when the product is on native branch protection. `check-stack-contract` rejects any `landing.required_checks` (`merge-on-green.yml` owns the list) and any `bun.*version` key.
+`landing.mode` is inherited (`merge-on-green`). The [Product rulesets](../ci-app-setup.md#product-upgrades) do not switch it to `native`. `check-stack-contract` rejects any `landing.required_checks` (`merge-on-green.yml` owns the list) and any `bun.*version` key.
 
 `release.model` is inherited `trunk`. `/feature` bases on `main`. `/promote` with no ref named `staging` is `trunk_mode`: it does not apply; a release is an annotated tag, not a promote. A staging **environment** is optional and is not a PR base: fast-forward a pin named `staging` from `main`, and the Deploy gate (`SOURCE_BRANCH=staging`) moves `deploy/staging`. That pin must be a ref named `staging` — `promote-deploy.ts` sets `target = deploy/${source}`, so `deploy/staging` is not fed from `main` directly. omp-build `/promote` preflight treats any `refs/heads/staging` or `origin/staging` under trunk as `trunk_promote_pr` (opens a staging→main PR, never tags). It cannot tell that pin from a landing branch. Gap, not fixed here: [roxabi-plugins](https://github.com/Roxabi/roxabi-plugins) `plugins/omp-build/skills/promote/preflight.sh`. Do not create the pin unless you want that behaviour.
 

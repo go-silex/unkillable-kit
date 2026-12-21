@@ -572,6 +572,8 @@ Do **not** commit live `product-*.yml` into the **kit** repo under `.github/work
 
 ## Pulling kit upgrades
 
+For `main` protection, follow the [Product ruleset upgrade](./ci-app-setup.md#product-upgrades). The local upgrade neither changes GitHub settings nor authorizes activation.
+
 ```bash
 bun run kit-upgrade
 ```
