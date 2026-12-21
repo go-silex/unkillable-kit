@@ -47,7 +47,7 @@ The `update` restriction is essential: PR and green-check requirements alone sti
 | Base ruleset alone       | refused by the base ruleset        | merges            | merges (control)              |
 | Base and update rulesets | refused by the base ruleset        | merges            | refused by the update ruleset |
 
-Attribute each refusal to the ruleset named in GitHub's response or rule evaluation; a refusal caused by the actor, draft state, a conflict or another protection does not count. If the App merges with a red or missing check, an expected merge is refused, or the writer merges with both active, stop and do not activate. Record each attempt with its outcome and list the cases not demonstrated, with the reason. The demonstration proves neither the target's App identity nor its effective rules; repeat the authorized refusal and merge exercises after activation.
+Attribute each refusal to the ruleset named in GitHub's response or rule evaluation; a refusal caused by the actor, draft state, a conflict or another protection does not count. If the App merges with a red or missing check, an expected merge is refused, or the writer merges with both active, stop and do not activate. Record each attempt with its outcome. ADR-0034 Step 1 also expects direct push, force-push and deletion of `main` to be refused for every actor, the App included, in both configurations; record each such case as exercised with its outcome or as not demonstrated, with the reason. The demonstration proves neither the target's App identity nor its effective rules; repeat the authorized refusal and merge exercises after activation and account for the same cases there.
 
 The check producer ID below is GitHub Actions; verify both names and producer against current check runs before applying. Both definitions target only `main` and add no required human approval, so the Dependabot lane remains owned by the gate. Base ruleset, saved as `ruleset-base.json`:
 
@@ -135,7 +135,7 @@ Verify both full returned definitions and the effective rules against the review
 
 ### Manual landing with an App-only ruleset
 
-The update ruleset blocks **all** human landings, including verified inactive-App fallback and the manual cutover landings, even for administrators. Before those operations, obtain operator approval for a bounded disable window, pause new admissions, drain gate jobs, and record both ruleset IDs and the other effective protections. Disable only the update ruleset using the rollback block below, which refuses any ruleset that is not an update-only ruleset on `main`; verify it is disabled. The base ruleset stays active, so these landings still need a pull request and green required checks. During the window ordinary writers may merge green PRs without the gate: restrict and monitor writers and perform only the separately authorized, independently reviewed, unchanged green heads required by the procedure. This is a mitigation, not equivalent enforcement; if the risk is unacceptable, do not proceed.
+The update ruleset blocks **all** human landings, including verified inactive-App fallback and the manual cutover landings, even for administrators. Before those operations, obtain operator approval for a bounded disable window, pause new admissions, drain gate jobs, and record both ruleset IDs and the other effective protections. Disable only the update ruleset using the rollback block below, which refuses any ruleset other than `main-ci-app-update` on `main` with the configured App as sole bypass; verify it is disabled. The base ruleset stays active, so these landings still need a pull request and green required checks. During the window ordinary writers may merge green PRs without the gate: restrict and monitor writers and perform only the separately authorized, independently reviewed, unchanged green heads required by the procedure. This is a mitigation, not equivalent enforcement; if the risk is unacceptable, do not proceed.
 
 After the manual landings and any required cutover reset, restore the update ruleset with the self-contained block below, verify the effective rules and re-run the authorized refusal exercises. Coordinate gate re-enable and fresh scan with the cutover procedure; then authorize and exercise a controlled Integration-actor gate merge before resuming ordinary admissions. If restoration or verification fails, keep ordinary admissions paused and escalate; do not claim protection.
 
@@ -146,7 +146,8 @@ REPO='OWNER/REPO'
 UPDATE_RULESET_ID='UPDATE_RULESET_ID'
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$REPO" != 'OWNER/REPO' ]] || { echo 'Set the target repository' >&2; return 1 2>/dev/null || exit 1; }
 [[ "$UPDATE_RULESET_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Set the recorded update ruleset ID' >&2; return 1 2>/dev/null || exit 1; }
-gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" | jq -e '.conditions.ref_name.include == ["refs/heads/main"] and [.rules[].type] == ["update"] and [.bypass_actors[] | [.actor_type, .bypass_mode]] == [["Integration", "pull_request"]]' >/dev/null || { echo 'Not the update ruleset; never disable the base ruleset' >&2; return 1 2>/dev/null || exit 1; }
+APP_ID="$(gh variable get HEAD_AUTH_APP_ID --repo "$REPO")" || { echo 'Cannot read App ID' >&2; return 1 2>/dev/null || exit 1; }
+gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" | jq -e --argjson id "$APP_ID" '.name == "main-ci-app-update" and .conditions.ref_name.include == ["refs/heads/main"] and [.rules[].type] == ["update"] and .bypass_actors == [{"actor_id": $id, "actor_type": "Integration", "bypass_mode": "pull_request"}]' >/dev/null || { echo 'Not the recorded update ruleset; never disable the base ruleset' >&2; return 1 2>/dev/null || exit 1; }
 gh api --method PUT "repos/$REPO/rulesets/$UPDATE_RULESET_ID" -f enforcement=disabled
 gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" --jq .enforcement
 gh api "repos/$REPO/rules/branches/main" --paginate
@@ -159,7 +160,8 @@ REPO='OWNER/REPO'
 UPDATE_RULESET_ID='UPDATE_RULESET_ID'
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$REPO" != 'OWNER/REPO' ]] || { echo 'Set the target repository' >&2; return 1 2>/dev/null || exit 1; }
 [[ "$UPDATE_RULESET_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Set the recorded update ruleset ID' >&2; return 1 2>/dev/null || exit 1; }
-gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" | jq -e '.conditions.ref_name.include == ["refs/heads/main"] and [.rules[].type] == ["update"] and [.bypass_actors[] | [.actor_type, .bypass_mode]] == [["Integration", "pull_request"]]' >/dev/null || { echo 'Not the update ruleset' >&2; return 1 2>/dev/null || exit 1; }
+APP_ID="$(gh variable get HEAD_AUTH_APP_ID --repo "$REPO")" || { echo 'Cannot read App ID' >&2; return 1 2>/dev/null || exit 1; }
+gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" | jq -e --argjson id "$APP_ID" '.name == "main-ci-app-update" and .conditions.ref_name.include == ["refs/heads/main"] and [.rules[].type] == ["update"] and .bypass_actors == [{"actor_id": $id, "actor_type": "Integration", "bypass_mode": "pull_request"}]' >/dev/null || { echo 'Not the recorded update ruleset' >&2; return 1 2>/dev/null || exit 1; }
 gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID"
 gh api --method PUT "repos/$REPO/rulesets/$UPDATE_RULESET_ID" -f enforcement=active
 gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID" --jq .enforcement
