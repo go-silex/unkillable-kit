@@ -2,21 +2,12 @@
 
 R2 helpers for Chemin A kit apps: safe keys, prefix-enforced client, light **PUT** presign.
 
-## Surfaces
-
-| Export                                        | Role                                                                    |
-| --------------------------------------------- | ----------------------------------------------------------------------- |
-| `joinObjectKey` / `assertObjectKey`           | Path join; reject empty / `.` / `..` (no silent elision)                |
-| `StorageClient`                               | Prefix-enforced put/get/delete/head/list/**presign** — **product path** |
-| `StorageClient.presign(signer, { parts, … })` | Preferred product presign (prefix-safe key + sign)                      |
-| `createPresignedUrl(signer, input)`           | Low-level: key **must** sit under required `prefix`                     |
-| `createMockPresignSigner`                     | Local/CI mock (no CF account / secrets)                                 |
+## Object keys
 
 There are **no** free `putObject` / `getObject` / `deleteObject` helpers. Product object I/O
 goes through `StorageClient` so keys stay under constructor `basePrefix`.
-`createPresignedUrl` only checks that `key` sits under the **caller-supplied**
-`prefix` (same-call consistency — not a tenant boundary). Pass `prefix` from app
-config, not request input. Prefer `StorageClient.presign`.
+`joinObjectKey` and `assertObjectKey` reject empty, `.` and `..` segments instead of
+silently eliding them.
 
 ## Streaming downloads
 
@@ -75,10 +66,12 @@ cannot be converted into a different HTTP status.
 - **Preferred path:** `client.presign(signer, { parts })` — builds the key under
   `basePrefix`, asserts prefix, then signs. Returns `{ url, method, headers?, expiresAt, key }`.
 - **Advanced:** `createPresignedUrl(signer, { key, prefix, … })` — key must equal
-  `prefix` or sit under `${prefix}/`. `prefix` is caller-declared (use a configured
-  product root). Prefer `client.presign`.
+  `prefix` or sit under `${prefix}/`. This is same-call consistency, not a tenant
+  boundary: pass `prefix` from app config, never from request input. Prefer `client.presign`.
 - **PUT only** (A25 light helper — no video multipart).
-- Package **never** holds R2 secrets — apps inject a `PresignSigner` (mock or future S3/aws4fetch).
+- Package **never** holds R2 secrets — apps inject a `PresignSigner` (`createMockPresignSigner`
+  for local and CI runs without a Cloudflare account; a real S3-compatible signer is App-supplied,
+  the Kit ships none).
 - Example app: `PRESIGN_MODE=mock` (default) · `s3` **fail-closed** until a real signer is wired.
 
 ```ts
@@ -99,17 +92,5 @@ const { url, headers, expiresAt, key } = await client.presign(signer, {
 // await createPresignedUrl(signer, { key, prefix: 'demo', method: 'PUT', expiresIn: 300 })
 ```
 
-Demo HTTP (auth required):
-
-```bash
-# after cookie session on $API (see root README Kit patterns B6)
-curl -sS -b /tmp/kit-cj -c /tmp/kit-cj -X POST "$API/api/uploads/presign" \
-  -H 'content-type: application/json' -H "Origin: $ORIGIN" \
-  -d '{"filename":"file.bin","contentType":"application/octet-stream","size":1024}'
-
-curl -sS -b /tmp/kit-cj -c /tmp/kit-cj -X POST "$API/api/uploads/<uploadId>/complete" \
-  -H 'content-type: application/json' -H "Origin: $ORIGIN" \
-  -d '{"key":"<key from presign>"}'
-```
-
-See `apps/example-api` routes `uploads` + tests `uploads.test.ts`.
+The authenticated presign-then-complete HTTP flow is composed in
+`apps/example-api/src/routes/uploads.ts` and exercised by `apps/example-api/src/uploads.test.ts`.

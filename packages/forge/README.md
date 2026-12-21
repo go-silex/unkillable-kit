@@ -30,18 +30,7 @@ The client throws a `TypeError` for invalid options. It sends `Authorization` on
 
 ## Operations
 
-| Method                                                                                   | Request                                         |
-| ---------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `listMembers({ status?, cursor?, limit? })`                                              | `GET /members`                                  |
-| `listAllMembers({ status?, limit? })`                                                    | every `GET /members` page                       |
-| `upsertMember(subject, { name, email?, affiliation, status })`                           | `PUT /members/:subject`                         |
-| `listGroups({ externalType?, status?, cursor?, limit? })`                                | `GET /groups`                                   |
-| `listAllGroups({ externalType?, status?, limit? })`                                      | every `GET /groups` page                        |
-| `listGroupMembers(externalType, externalId, { cursor?, limit? })`                        | `GET /groups/:externalType/:externalId/members` |
-| `listAllGroupMembers(externalType, externalId, { limit? })`                              | every page of the same                          |
-| `upsertGroup(externalType, externalId, { name, kind?, affiliation, slugHint?, status })` | `PUT /groups/:externalType/:externalId`         |
-| `replaceGroupMembers(externalType, externalId, subjects)`                                | `PUT /groups/:externalType/:externalId/members` |
-| `replaceMemberGroups(subject, groups)`                                                   | `PUT /members/:subject/groups`                  |
+The client methods map to the Directory Sync routes (`ForgeDirectoryClient` in `src/types.ts`; route templates in `src/client.ts`): `list*` and `upsert*` for members and groups, `listAll*` walking every page of a `list*` route, and `replaceGroupMembers` and `replaceMemberGroups` for member sets.
 
 - A `list*` method returns one page and its `nextCursor`; pass it back with the same filters. `null` ends the list.
 - A `listAll*` method is an async generator over every page. It fails with a `ForgeTransportError` `cursor_loop` when Forge repeats a cursor and `pagination_limit` after `maxPages` pages. Items already yielded stay yielded, so do not treat an interrupted walk as a complete inventory.
