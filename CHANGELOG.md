@@ -14,6 +14,19 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   also enforce `routes ↛ repos` in `import-boundary` (R8) and ban native `<select>` in
   `apps/example-web`; Product Apps are not affected (go-silex/unkillable-kit#888).
 
+### Documentation gates
+
+- **Product action:** the Kit no longer tracks `.claude/settings.json`, and it is no longer a
+  protected path. Keep editor and assistant settings local, or commit your own copy as a
+  Product-owned file after the upgrade. Retired with it: the Markdown line and file-size ratchet
+  (`config/kit/doc-hygiene-baseline.json` and the `--init-baseline`/`--regenerate-baseline`
+  flags of `check-doc-hygiene.ts`) and the `check:bar-ssot`/`test:bar-ssot` checker
+  (`scripts/kit/check-bar-ssot.ts`, `scripts/kit/test-check-bar-ssot.ts`,
+  `scripts/kit/lib/bar-ssot-push-fixture.ts`). Remove any call to those commands or flags from
+  Product scripts. `doc:check` still fails on broken internal links, a missing index, an
+  unindexed non-ADR Kit document, a bare issue reference, invalid ADR frontmatter or a stale ADR
+  index; `docs/kit/architecture/index.md` is the only ADR list (go-silex/unkillable-kit#897).
+
 ### Design
 
 - Install, compare, update or remove a pinned local Skin. Adoption requires the preview's ID,

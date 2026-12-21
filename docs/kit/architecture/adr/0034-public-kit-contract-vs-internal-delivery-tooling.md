@@ -3,6 +3,7 @@ title: 'ADR-0034 — Public Kit contract vs internal delivery tooling'
 status: accepted
 normative: true
 date: 2026-12-20
+amended: 2026-12-21
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -19,6 +20,7 @@ related:
   - 'go-silex/unkillable-kit#883'
   - 'go-silex/unkillable-kit#884'
   - 'go-silex/unkillable-kit#885'
+  - 'go-silex/unkillable-kit#897'
 summary: 'Separate the public Kit quality contract from internal delivery tooling and define a contributor fast path'
 ---
 
@@ -377,6 +379,11 @@ monorepo gate on non-narrowed pushes to a fast, high-signal contributor loop:
   `check-qualified-refs.ts` and `check-adr-frontmatter.ts` to the Kit repository only, and decouple
   `release-prepare.ts --check-changelog` from Product `doc:check` unless a repository opts into
   `release-prepare`.
+- **Amendment (`2026-12-21`, `go-silex/unkillable-kit#897`):** the Markdown ratchet and its
+  baseline are retired from both contracts, and the `check:bar-ssot` inventory checker with them.
+  Broken internal links, Kit index coverage, ADR frontmatter, the generated ADR index and
+  qualified references stay blocking. The inventory and step counts above keep their measured
+  `31d8e241` values.
 
 ### D4 — Split Product-checkout probes from Kit-internal Tooling self-tests
 

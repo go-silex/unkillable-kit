@@ -501,7 +501,6 @@ try {
     join('apps/example-web/src', 'main.tsx'),
     'docs/kit/README.md',
     'docs/kit/templates/product-ci.example.yml',
-    'config/kit/doc-hygiene-baseline.json',
     'README.md',
   ]) {
     put(path, 'unrelated')
@@ -696,8 +695,6 @@ try {
     'lefthook.yml',
     '.lefthook/pre-push/validate.sh',
     'scripts/kit/pre-push-validate.ts',
-    'scripts/kit/check-bar-ssot.ts',
-    'scripts/kit/test-check-bar-ssot.ts',
     'package.json',
     'bun.lock',
     'tooling/a',

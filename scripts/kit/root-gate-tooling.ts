@@ -44,7 +44,6 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:tsconfig-orphans', 52],
   ['test:root-gate-better-auth:enrollment', 34],
   ['test:kit-upgrade', 40],
-  ['test:bar-ssot', 25],
   ['test:promote-deploy', 13],
   ['test:product-root-gate', 72],
   ['test:ci-join-no-node', 37],

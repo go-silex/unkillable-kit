@@ -175,9 +175,9 @@ regular committed UTF-8 blob within 64 MiB. `full` vs `product-compat` determine
 recipe and shard count only when `select-tooling.ts` selects the Tooling lane (when Tooling is
 skipped, CI schedules zero Tooling shards).
 
-In Kit mode, changes to `docs/kit/`, `config/kit/doc-hygiene-baseline.json`, and the root `README.md`
-do not select Tooling. Root core still runs `doc:check` and validates the executable Product CI
-template through `deploy-gate:check`; zero-edit dogfood exercises a synthetic input.
+In Kit mode, changes to `docs/kit/` and the root `README.md` do not select Tooling. Root core
+still runs `doc:check` and validates the executable Product CI template through
+`deploy-gate:check`; zero-edit dogfood exercises a synthetic input.
 The Tooling producer skips a PR without a Tooling selection and the light Product pushes described
 above. The shared matrix also carries outer-proof jobs when selected.
 Outside light pushes, the join accepts skipped Tooling jobs only on a pull request whose validated

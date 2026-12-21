@@ -148,6 +148,19 @@ function hookLauncherInventory(): void {
   const hookRecipe = `bash -c 'unset BUN_OPTIONS "\${!BUN_CONFIG_@}"; exec bun "$@"' -- ${recipe.slice(4)}`
   assert.ok(lefthook.includes(`run: ${hookRecipe}lefthook-pre-commit.ts\n`))
   assert.ok(lefthook.includes(`run: ${hookRecipe}lefthook-commit-msg.ts "{1}"\n`))
+  // select-tooling.test.ts runs the lane script; Lefthook must still start it with its inputs.
+  type PrePush = { 'pre-push'?: { scripts?: Record<string, Record<string, unknown>> } }
+  const lanes = (Bun.YAML.parse(lefthook) as PrePush)['pre-push']?.scripts?.['validate.sh']
+  assert.deepEqual(
+    lanes && {
+      runner: lanes.runner,
+      args: lanes.args,
+      skip: lanes.skip,
+      use_stdin: lanes.use_stdin,
+    },
+    { runner: 'bash', args: '"{1}"', skip: false, use_stdin: true },
+    'lefthook.yml pre-push must pass the remote name and updates to validate.sh',
+  )
   const stack = readFileSync(join(root, '.dev/stack.yml'), 'utf8')
   assert.ok(stack.includes(`worktree_teardown: ${recipe}worktree-teardown.ts\n`))
   for (const script of ['ci-install', 'worktree-setup', 'worktree-teardown']) {
@@ -565,6 +578,67 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   }
   assert.equal(joinVerdict(event, results, 'false'), 'success')
   assert.equal(joinVerdict(event, results), 'failure')
+  toolingLaneCommands(event, results)
+}
+
+// Run the checked-in Tooling shard and join commands with a stub `bun`: a selected Tooling lane
+// must reach `validate:tooling` with its shard coordinates, receipt and producer verdict.
+function toolingLaneCommands(event: 'push' | 'pull_request', results: Record<string, Result>) {
+  const shardStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
+  const joinStep = jobs.ci.steps?.find((step) => step.name === 'Join Tooling receipts')
+  assert.ok(shardStep?.run && joinStep?.run && joinStep.env)
+  const runnerTemp = mkdtempSync(join(tmpdir(), 'ci-tooling-lane-'))
+  try {
+    const receipts = join(runnerTemp, 'tooling-receipts')
+    const shard = {
+      ...context(event, results, 'true'),
+      matrix: { shard: { index: '2', count: '3' } },
+    }
+    assert.deepEqual(replayRun(shardStep.run, shard, runnerTemp), [
+      'run',
+      'validate:tooling',
+      '--',
+      '--ci-tooling-shard',
+      '2/3',
+      '--receipt',
+      join(receipts, 'tooling-2.json'),
+    ])
+    for (const tooling of ['success', 'failure'] as const) {
+      const scope = context(event, { ...results, tooling }, 'true')
+      const env: Record<string, string> = Object.fromEntries(
+        Object.entries(joinStep.env).map(([key, value]) => [key, evaluate(value, scope, false)]),
+      )
+      assert.deepEqual(replayRun(joinStep.run, scope, runnerTemp, env), [
+        'run',
+        'validate:tooling',
+        '--',
+        '--ci-tooling-join',
+        receipts,
+        '--producers-result',
+        tooling,
+      ])
+    }
+  } finally {
+    rmSync(runnerTemp, { recursive: true, force: true })
+  }
+}
+
+function replayRun(
+  run: string,
+  scope: Record<string, Value>,
+  runnerTemp: string,
+  env: Record<string, string> = {},
+): string[] {
+  const script = run.replace(/\$\{\{([^}]*)\}\}/g, (_, expression: string) =>
+    evaluate(expression, scope, true),
+  )
+  const result = spawnSync('bash', ['-euc', `bun() { printf '%s\\0' "$@"; }\n${script}`], {
+    env: { ...invocationEnv(), RUNNER_TEMP: runnerTemp, ...env },
+    encoding: 'utf8',
+  })
+  if (result.error) throw result.error
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout.split('\0').slice(0, -1)
 }
 
 const toolingShards = (role: string, scope: ToolingScope = 'full') => {
@@ -1048,15 +1122,7 @@ function outerProofDiffs() {
     }
     for (const [paths, expected] of [
       [[], 'false'],
-      [
-        [
-          'packages/ui/src/fixture.ts',
-          'docs/kit/fixture.md',
-          'config/kit/doc-hygiene-baseline.json',
-          'README.md',
-        ],
-        'false',
-      ],
+      [['packages/ui/src/fixture.ts', 'docs/kit/fixture.md', 'README.md'], 'false'],
       [['packages/auth/src/fixture.ts'], 'false'],
       [['scripts/kit/fixture.ts'], 'true'],
       [['.github/workflows/fixture.yml'], 'true'],

@@ -35,7 +35,6 @@ const { scripts, packageManager }: { scripts: Record<string, string>; packageMan
 const scannerRoots = [
   'ACTIONS_PIN_ROOT',
   'ADR_FRONTMATTER_ROOT',
-  'BAR_SSOT_ROOT',
   'BUN_VERSION_ROOT',
   'DEBT_ROOT',
   'DOC_HYGIENE_ROOT',
@@ -159,7 +158,6 @@ function* scriptEnvReads(source: string) {
 
 const portedScannerSources: readonly string[] = [
   'check-banned-strings.ts',
-  'check-bar-ssot.ts',
   'check-typescript-major.ts',
   'check-zero-edit-zones.ts',
   'deny-upstream-push.ts',
@@ -415,7 +413,6 @@ type AllowedReason = `${'a' | 'b' | 'c' | 'd' | 'e'}: ${string}`
 function scannerPolicyIsReviewed() {
   const allowed: Record<string, AllowedReason> = {
     'check-banned-strings.ts:ZERO_EDIT_ROOT': 'e: Root gate strips checkout overrides.',
-    'check-bar-ssot.ts:BAR_SSOT_ROOT': 'e: Root gate strips checkout overrides.',
     'check-typescript-major.ts:TS_MAJOR_ROOT': 'e: Root gate strips checkout overrides.',
     'check-zero-edit-zones.ts:ZERO_EDIT_ROOT': 'e: Root gate strips checkout overrides.',
     'check-zero-edit-zones.ts:ZERO_EDIT_ZONES_FILE': 'e: Root gate strips policy overrides.',
@@ -602,7 +599,6 @@ const scannerFiles = [
   'check-adr-frontmatter.ts',
   'check-qualified-refs.ts',
   'lib/bare-issue-ref.ts',
-  'check-bar-ssot.ts',
   'check-stack-contract.ts',
   'check-banned-strings.ts',
   'extract-dry-run.ts',
@@ -670,7 +666,6 @@ async function documentationScannerParity(fixture: string, env: NodeJS.ProcessEn
   const adr = join(docs, 'architecture/adr/0001-probe.md')
   const index = join(docs, 'architecture/index.md')
   mkdirSync(dirname(adr), { recursive: true })
-  writeFileSync(join(fixture, 'config/kit/doc-hygiene-baseline.json'), '{}\n')
   writeFileSync(
     join(fixture, '.dev/stack.yml'),
     'schema_version: "1.0"\ndocs:\n  path: docs/kit\nstandards:\n  agent_entry: AGENTS.md\n',
@@ -955,9 +950,6 @@ async function scannerOverridesDoNotReachTasks() {
     symlinkSync(dirname(yaml), join(fixture, 'node_modules/yaml'), 'dir')
     const oxc = createRequire(join(kitRoot, 'package.json')).resolve('oxc-parser/package.json')
     symlinkSync(dirname(oxc), join(fixture, 'node_modules/oxc-parser'), 'dir')
-    await scannerParity(fixture, env, 'check:bar-ssot', /ci.yml: must invoke both lanes/, [
-      { BAR_SSOT_ROOT: empty },
-    ])
     await scannerParity(
       fixture,
       env,
