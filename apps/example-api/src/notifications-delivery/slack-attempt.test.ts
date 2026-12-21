@@ -175,14 +175,22 @@ describe('App Slack identity boundary', () => {
       const posted = postedMessage.parse(JSON.parse(calls[1]?.body ?? 'null'))
       const href = `${SLACK_ORIGIN}/app/tasks`
       expect(posted.channel).toBe('D987')
-      expect(posted.text).toContain(
+      const linkBlocks = posted.blocks.flatMap((block) => {
+        const token = block.text?.text ?? ''
+        const link = /^<([^|>]+)\|[^>]*>$/.exec(token)?.[1]
+        return link ? [{ token, link }] : []
+      })
+      expect(linkBlocks.map((block) => block.link)).toEqual([href])
+      // The rendered message without the appended link token, as the recipient reads it.
+      const body = posted.text
+        .replace(linkBlocks[0]?.token ?? '', '')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+      expect(body).toContain(
         notificationMessages.t(notificationMessages.defaultLocale).taskAssigned,
       )
-      expect(posted.text).toContain(href)
-      const linkHrefs = posted.blocks.flatMap(
-        (block) => /^<([^|>]+)\|[^>]*>$/.exec(block.text?.text ?? '')?.slice(1) ?? [],
-      )
-      expect(linkHrefs).toEqual([href])
+      expect([...new Set(body.match(/https?:\/\/[^\s<>|]+/g))]).toEqual([href])
     } finally {
       restore()
       env.close()
