@@ -131,7 +131,9 @@ gh api "repos/$REPO/rulesets/$UPDATE_RULESET_ID"
 gh api "repos/$REPO/rules/branches/main" --paginate
 ```
 
-Verify both full returned definitions and the effective rules against the reviewed JSON; a successful ruleset read is not behavioral proof. In an explicitly authorized controlled exercise with a non-bypass writer credential, attempt a fast-forward direct push of a disposable commit to `main` and attempt to merge a disposable, green, non-draft PR with no receipt. Both must be refused by GitHub, including the green PR: a failed check alone does not prove the update restriction. These are real write attempts: if either unexpectedly succeeds, stop, contain and restore through a reviewed PR; do not assume rejection. Separately exercise an authorized gate merge and a Dependabot lane, verifying exact head, checks and receipt. Do not use the App credential for the refusal tests.
+Compare both returned definitions and the effective rules with the reviewed JSON. REST can omit `parameters` on the `update` rule. If it does, match the recorded update ruleset ID to `RepositoryRuleset.databaseId` in GitHub GraphQL and verify that `UpdateParameters.updateAllowsFetchAndMerge` is `false`. Stop if you cannot confirm a match.
+
+A ruleset read is not behavioral proof. In an explicitly authorized controlled exercise with a non-bypass writer credential, attempt a fast-forward direct push of a disposable commit to `main` and attempt to merge a disposable, green, non-draft PR with no receipt. Both must be refused by GitHub, including the green PR: a failed check alone does not prove the update restriction. These are real write attempts: if either unexpectedly succeeds, stop, contain and restore through a reviewed PR; do not assume rejection. Separately exercise an authorized gate merge and a Dependabot lane, verifying exact head, checks and receipt. Do not use the App credential for the refusal tests.
 
 ### Manual landing with an App-only ruleset
 
