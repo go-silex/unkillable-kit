@@ -1,7 +1,9 @@
 import { AppError } from '@kit/core'
+import { countD1RoundTrips, createSqliteD1 } from '@kit/db/testing'
 import type { EmailPort } from '@kit/email'
+import Database from 'better-sqlite3'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { MAGIC_LINK_EXPIRES_IN_SEC, RESET_PASSWORD_TOKEN_EXPIRES_IN_SEC } from './auth-email'
 import { getBetterAuthSecret } from './better-auth-env'
 import { createBetterAuth } from './better-auth-factory'
@@ -60,6 +62,26 @@ function stubD1() {
   return { prepare: (_query: string) => stmt }
 }
 
+const userTable = (name: string) =>
+  sqliteTable(name, {
+    id: text('id').primaryKey(),
+    disabled: integer('disabled', { mode: 'boolean' }).notNull(),
+    credentialGeneration: integer('credential_generation').notNull(),
+  }) as unknown as typeof betterAuthDrizzleSchema.user
+
+/**
+ * An isolated in-memory database holding only the given DDL, closed when the test finishes:
+ * the default Better Auth tables do not exist, so reading them fails with "no such table".
+ */
+function sqliteFixture(...ddl: string[]) {
+  const sqlite = new Database(':memory:')
+  onTestFinished(() => {
+    sqlite.close()
+  })
+  for (const statement of ddl) sqlite.exec(statement)
+  return { sqlite, reads: countD1RoundTrips(createSqliteD1(sqlite)) }
+}
+
 function factory(overrides: Partial<Parameters<typeof createBetterAuth>[0]> = {}): BaAuth {
   return createBetterAuth({
     database: stubD1(),
@@ -76,36 +98,20 @@ function factory(overrides: Partial<Parameters<typeof createBetterAuth>[0]> = {}
 
 describe('createBetterAuth', () => {
   it('queries account state through the custom schema on the supplied D1 binding', async () => {
-    const queries: string[] = []
-    const values: unknown[][] = []
-    const statement = {
-      bind: (...params: unknown[]) => {
-        values.push(params)
-        return statement
-      },
-      first: async () => null,
-      run: async () => ({}),
-      all: async () => ({}),
-      raw: async <T = unknown>(): Promise<T[][]> => [['user-custom' as T, 7 as T]],
-    }
-    const database = {
-      prepare: (query: string) => {
-        queries.push(query)
-        return statement
-      },
-    }
-    const user = sqliteTable('custom_user', {
-      id: text('id').primaryKey(),
-      disabled: integer('disabled', { mode: 'boolean' }).notNull(),
-      credentialGeneration: integer('credential_generation').notNull(),
-    }) as unknown as typeof betterAuthDrizzleSchema.user
-    const auth = factory({ database, schema: { ...betterAuthDrizzleSchema, user } })
+    const { sqlite, reads } = sqliteFixture(
+      'CREATE TABLE custom_user (id TEXT PRIMARY KEY, disabled INTEGER NOT NULL, credential_generation INTEGER NOT NULL)',
+    )
+    const insertUser = sqlite.prepare('INSERT INTO custom_user VALUES (?, 0, ?)')
+    insertUser.run('user-other', 2)
+    insertUser.run('user-custom', 7)
+    const auth = factory({
+      database: reads.db,
+      schema: { ...betterAuthDrizzleSchema, user: userTable('custom_user') },
+    })
     await expect(
       auth.options.databaseHooks.session.create.before({ userId: 'user-custom' }),
     ).resolves.toEqual({ data: { credentialGeneration: 7 } })
-    expect(queries).toHaveLength(1)
-    expect(queries[0]).toContain('"custom_user"')
-    expect(values[0]).toContain('user-custom')
+    expect(reads.count).toBe(1)
   })
 
   it('passes the signed-in User to the first-session callback', async () => {
@@ -590,40 +596,40 @@ describe('createBetterAuth construction', () => {
   })
 
   it('reads and joins the tables of the schema map as it was at the call', async () => {
-    const queries: string[] = []
-    const statement = {
-      bind: () => statement,
-      first: async () => null,
-      run: async () => ({}),
-      all: async () => ({}),
-      raw: async <T = unknown>(): Promise<T[][]> => [['user-a' as T, 0 as T]],
-    }
-    const database = {
-      prepare: (query: string) => {
-        queries.push(query)
-        return statement
-      },
-    }
-    const table = (name: string) =>
-      sqliteTable(name, {
-        id: text('id').primaryKey(),
-        disabled: integer('disabled', { mode: 'boolean' }).notNull(),
-        credentialGeneration: integer('credential_generation').notNull(),
-      }) as unknown as typeof betterAuthDrizzleSchema.user
-    const schema = { ...betterAuthDrizzleSchema, user: table('users_a') }
-    const auth = factory({ database, schema })
-    schema.user = table('users_b')
-    await auth.options.databaseHooks.session.create.before({ userId: 'user-a' })
-    expect(queries).toEqual([expect.stringContaining('"users_a"')])
+    const { sqlite, reads } = sqliteFixture(
+      'CREATE TABLE users_a (id TEXT PRIMARY KEY, disabled INTEGER NOT NULL, credential_generation INTEGER NOT NULL)',
+      'CREATE TABLE sessions_a (id TEXT PRIMARY KEY, token TEXT NOT NULL, user_id TEXT NOT NULL, credential_generation INTEGER NOT NULL)',
+    )
+    const insertUser = sqlite.prepare('INSERT INTO users_a VALUES (?, 0, ?)')
+    insertUser.run('user-other', 9)
+    insertUser.run('user-a', 4)
+    const insertSession = sqlite.prepare('INSERT INTO sessions_a VALUES (?, ?, ?, ?)')
+    insertSession.run('session-other', 'token-other', 'user-other', 9)
+    insertSession.run('session-a', 'token-a', 'user-a', 4)
+    const session = sqliteTable('sessions_a', {
+      id: text('id').primaryKey(),
+      token: text('token').notNull(),
+      userId: text('user_id').notNull(),
+      credentialGeneration: integer('credential_generation').notNull(),
+    }) as unknown as typeof betterAuthDrizzleSchema.session
+    const schema = { ...betterAuthDrizzleSchema, user: userTable('users_a'), session }
+    const auth = factory({ database: reads.db, schema })
+    // users_b does not exist: a read through the reassigned table fails with "no such table".
+    schema.user = userTable('users_b')
+    await expect(
+      auth.options.databaseHooks.session.create.before({ userId: 'user-a' }),
+    ).resolves.toEqual({ data: { credentialGeneration: 4 } })
+    expect(reads.count).toBe(1)
     // Better Auth joins the session to its user through the Drizzle relations.
     type Adapter = { findOne: (query: object) => Promise<unknown> }
     const adapter = (
       auth.options as unknown as { database: (options: unknown) => Adapter }
     ).database(auth.options)
-    const where = [{ field: 'token', value: 'token' }]
-    await adapter.findOne({ model: 'session', where, join: { user: true } }).catch(() => undefined)
-    expect(queries.slice(1).join('\n')).toMatch(/"users_a"/)
-    expect(queries.join('\n')).not.toMatch(/"users_b"/)
+    const where = [{ field: 'token', value: 'token-a' }]
+    const joined = await adapter.findOne({ model: 'session', where, join: { user: true } })
+    expect(joined).toMatchObject({ id: 'session-a', userId: 'user-a', user: { id: 'user-a' } })
+    // One more statement: the user row comes from the join, not from a second lookup.
+    expect(reads.count).toBe(2)
   })
 
   it('rejects configuration when called, before any use', () => {
