@@ -137,7 +137,7 @@ A merge `409` is a stale hold; a PR in a GitHub stack is held, never unstacked, 
 
 The final read shortens the interval but is not atomic. GitHub conditions merge on the head, not the target. An outside writer can still retarget the PR or advance the base before merge. Older workflows may omit guards. GitHub stores comments, not an immutable ledger. The reviewed lane relies on the timeline and explicit withdrawal. Local tests do not prove hosted delivery or configuration.
 
-Where repository rulesets are available, the operator can add the [CI App-only bypass ruleset](.././ci-app-setup.md#optional-main-ruleset) without replacing this gate. It restricts updates to the bypass actor, requires PRs and named `ci` and `TruffleHog` checks for non-bypass actors, and blocks force pushes and deletion. On the pull-request path the App bypasses the entire ruleset, including checks and PR requirements; the retained gate, App credentials and trusted workflow provenance therefore remain essential. Neither the ruleset nor this documentation proves configuration or closes the separate races and trusted-principal risks above. Free private repositories without available protection retain the writer bypass described above.
+Where repository rulesets are available, the operator can add the [base and update rulesets](.././ci-app-setup.md#optional-main-ruleset) around this gate without replacing it; that section states what each enforces and what stays with the gate. Neither the rulesets nor this documentation proves configuration or closes the separate races and trusted-principal risks above. Free private repositories without available protection retain the writer bypass described above.
 
 ### Merge wakeup contract
 
