@@ -33,6 +33,19 @@ describe('gatewayInferPort', () => {
     expect(calls).toEqual(['dynamic/low'])
   })
 
+  it('keeps the port result to text and tokens when the gateway reports a finish reason', async () => {
+    for (const finish_reason of ['stop', 'length']) {
+      const { infer } = port(200, {
+        choices: [{ message: { content: '{}' }, finish_reason }],
+        usage: { total_tokens: 5 },
+      })
+      await expect(infer({ taskId: 't1', prompt: 'hi', model: 'low' })).resolves.toStrictEqual({
+        text: '{}',
+        tokens: 5,
+      })
+    }
+  })
+
   it('uses a fake binding and keeps a budget refusal off the port result', async () => {
     const { infer, calls } = port(429, { error: CANARY })
     await expect(infer({ taskId: 't1', prompt: 'hi', model: 'low' })).rejects.toMatchObject({

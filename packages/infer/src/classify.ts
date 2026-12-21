@@ -1,10 +1,18 @@
 import * as z from 'zod'
-import type { InferFailureCode, InferResult } from './codes'
+import type { InferFailureCode, InferFinish, InferResult } from './codes'
 
 const MAX_BODY_BYTES = 65_536
 
 const answerSchema = z.object({
-  choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
+  choices: z
+    .array(
+      z.object({
+        message: z.object({ content: z.string() }),
+        // Read, never validated: a bad reason drops the signal, not the answer.
+        finish_reason: z.unknown().optional(),
+      }),
+    )
+    .min(1),
   usage: z.object({ total_tokens: z.number().int().nonnegative() }),
 })
 
@@ -64,9 +72,15 @@ export async function classify(response: Response): Promise<InferResult | InferF
   if (!parsed.success) return 'MALFORMED_ANSWER'
   const step = response.headers.get('cf-aig-step')
   const fallback = step !== null && /^[0-9]+$/.test(step) && Number(step) > 0
+  const first = parsed.data.choices[0]
+  // Only the two known literals of the text's own choice; never derived from anything else.
+  const reason = first.finish_reason
+  const finish: InferFinish | undefined =
+    reason === 'stop' || reason === 'length' ? reason : undefined
   return {
-    text: parsed.data.choices[0].message.content,
+    text: first.message.content,
     tokens: parsed.data.usage.total_tokens,
     fallback,
+    ...(finish === undefined ? {} : { finish }),
   }
 }

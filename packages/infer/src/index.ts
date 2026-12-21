@@ -6,6 +6,7 @@ export {
   type InferenceRunInputs,
   type InferenceRunOptions,
   type InferFailureCode,
+  type InferFinish,
   type InferProfile,
   type InferRequest,
   type InferResult,

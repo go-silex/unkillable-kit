@@ -9,6 +9,7 @@ related:
   - docs/kit/architecture/adr/0005-flows-platform-agentic-workflows.md
   - packages/infer
   - 'go-silex/unkillable-kit#610'
+  - 'go-silex/unkillable-kit#910'
 summary: 'Server profiles select AI Gateway dynamic routes'
 ---
 
@@ -50,13 +51,15 @@ The server config is the gateway id plus the set of profile names, each with `co
 
 ### D3 — Accounting
 
-A success is `{ text, tokens, fallback }`.
+A success is `{ text, tokens, fallback }`, plus `finish` when the gateway reports one the connector recognizes.
 
 `text` is `choices[0].message.content`, and it must be a string. `tokens` is `usage.total_tokens`, a non-negative integer reported by the gateway. The connector does not estimate and does not add `prompt_tokens` to `completion_tokens`.
 
 `fallback` is true only when the response header `cf-aig-step` is an integer greater than 0. That header is the documented gateway step report (0 = primary, greater than 0 = a later step). The connector does not treat `cf-aig-provider` or `cf-aig-model` as a fallback signal, because that would require it to know the primary provider. A missing or non-integer header is not a fallback.
 
-Hard ceilings stay in `infer-step` for plan runs. A product step applies its own ceiling to the same integer. The flows port adapter returns `{ text, tokens }` and drops `fallback`; a product step that needs the flag calls `complete`.
+`finish` is `choices[0].finish_reason`, the reason of the choice that supplies `text`, when it is exactly `stop` or `length`. It is absent when that reason is missing, null, not a string or any other value. The connector never forwards another provider value and never derives `finish` from the text, the token count, `fallback` or a later choice. `stop` is the gateway's report of a normal stop, not proof that the text is correct or complete for the caller's task. `length` reports that a token limit ended the answer. A caller treats an absent `finish` as unknown, never as `stop`; what it does with any value is its own decision.
+
+Hard ceilings stay in `infer-step` for plan runs. A product step applies its own ceiling to the same integer. The flows port adapter returns `{ text, tokens }` and drops `fallback` and `finish`; a product step that needs either calls `complete`.
 
 ### D4 — Credentials
 
@@ -77,7 +80,7 @@ The connector does not log the prompt, the response body, headers other than the
 | `MALFORMED_ANSWER`  | HTTP 200 whose body is not a chat completion with string content and integer `total_tokens`. |
 | `GATEWAY_EXHAUSTED` | Any other non-success, including a route that ends without an answer.                        |
 
-Classification uses the status and the error name, not the body text, so a body cannot change the code or enter the error. The flows adapter rethrows `InferError`. `infer-step` does not import this package and records `INFER_FAILED` for any throw. A product step that calls `complete` sees the stable code.
+Classification uses the status and the error name, not the body text, so a body cannot change the code or enter the error. A finish reason never makes an answer malformed: an unusable reason only leaves `finish` absent. The flows adapter rethrows `InferError`. `infer-step` does not import this package and records `INFER_FAILED` for any throw. A product step that calls `complete` sees the stable code.
 
 ## Consequences
 
@@ -92,6 +95,7 @@ Classification uses the status and the error name, not the body text, so a body 
 - A dynamic route that falls back without `cf-aig-step` is reported as not a fallback. The usage page documents `cf-aig-model` and `cf-aig-provider` for which model served the request; those headers are not a fallback bit.
 - A success body larger than 65536 bytes is `MALFORMED_ANSWER`. The connector does not return a truncated answer.
 - Plan-run receipts keep `INFER_FAILED` for every thrown connector error.
+- `finish` covers `stop` and `length` only. Other reasons, such as a content filter or a tool call, leave it absent, as does a route whose provider reports no reason.
 
 ## Alternatives rejected
 

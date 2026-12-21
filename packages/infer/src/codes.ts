@@ -37,11 +37,19 @@ export type InferRequest = {
   readonly maxTokens?: number
 }
 
+/** Finish reasons `complete` reports. Any other provider value is not forwarded. */
+export type InferFinish = 'stop' | 'length'
+
 export type InferResult = {
   readonly text: string
   readonly tokens: number
   /** True only when the gateway reports `cf-aig-step` as an integer greater than 0. */
   readonly fallback: boolean
+  /**
+   * `choices[0].finish_reason` when it is exactly `stop` or `length`. Absent when that reason is
+   * missing, null, not a string or unrecognized: absence never means a normal stop.
+   */
+  readonly finish?: InferFinish
 }
 
 export type InferenceRunInputs = {
