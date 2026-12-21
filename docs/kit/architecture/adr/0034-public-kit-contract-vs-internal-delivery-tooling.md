@@ -21,6 +21,8 @@ related:
   - 'go-silex/unkillable-kit#884'
   - 'go-silex/unkillable-kit#885'
   - 'go-silex/unkillable-kit#897'
+  - 'go-silex/unkillable-kit#912'
+  - 'go-silex/unkillable-kit#913'
 summary: 'Separate the public Kit quality contract from internal delivery tooling and define a contributor fast path'
 ---
 
@@ -30,7 +32,9 @@ summary: 'Separate the public Kit quality contract from internal delivery toolin
 > with all five tracked migration follow-ups opened (`go-silex/unkillable-kit#881` through
 > `go-silex/unkillable-kit#885`). **No code, workflow, hook or ownership zone moves in this
 > change.** Existing accepted ADRs (`ADR-0009`, `ADR-0024`, `ADR-0025`, `ADR-0027`) remain
-> binding until each tracked migration step passes its four-axis proof.
+> binding until each tracked migration step passes its four-axis proof. **D1 amended on
+> `2026-12-21`** (`go-silex/unkillable-kit#881`): server rulesets around the merge gate, which
+> stays the only lander; the amendment authorizes no live operation.
 
 ## Context
 
@@ -248,12 +252,13 @@ Every Kit delivery mechanism is classified into one of four buckets:
 - _Guarantee:_ verifies Kit script invariants, CI workflow contracts, shard packing, Kit
   `apps/mcp-example` partition proof, and synthetic Product parity. Under current `ADR-0024` D5,
   hosted Product PRs run 0 tasks when `select-tooling.ts` skips the lane, 21 when selected in
-  `product-compat`, and all 58 when selected in `full`. Target ownership removes all 37
-  non-`product-compat` tasks, `coverage-app-proof.yml`, and Tooling shard orchestration from the
-  mandatory Product `validate:tooling` lane with a disjoint disposition: **30 Kit-only suites**
-  (29 Kit-internal / Kit-contract self-tests plus Row 8 `test:e2e-ci-runner`) move exclusively to
-  Kit CI (Step 4), **2 Row 5 suites** (`test:merge-gate`, `test:dependabot-alert-slack`) retire or
-  move out with Step 1, and **5 Row 6/7 suites** (`test:release-prepare`, `test:promote-deploy`,
+  `product-compat`, and all 58 when selected in `full`. Target ownership removes
+  `coverage-app-proof.yml` and Tooling shard orchestration from the mandatory Product
+  `validate:tooling` lane and gives the 37 non-`product-compat` tasks a disjoint disposition:
+  **30 Kit-only suites** (29 Kit-internal / Kit-contract self-tests plus Row 8 `test:e2e-ci-runner`) move
+  exclusively to Kit CI (Step 4), **2 Row 5 suites** (`test:merge-gate`,
+  `test:dependabot-alert-slack`) keep running on Product PRs wherever they run today while Row 5
+  removal is on hold (D1 as amended `2026-12-21`), and **5 Row 6/7 suites** (`test:release-prepare`, `test:promote-deploy`,
   `test:pin-staging`, `test:deploy-verify`, `test:production-alerts`) stay available as opt-in
   capability self-tests for opted-in Products under Step 5 (while remaining tested in Kit CI).
 - _Runnable self-tests:_ `test:tooling-selector`, `test:ci-join-no-node`, `test:bar-ssot`,
@@ -271,6 +276,9 @@ Every Kit delivery mechanism is classified into one of four buckets:
      merges/alerts.
    - _Runnable self-tests:_ `test:merge-gate` (`6,357` LOC), `test:dependabot-alert-slack`,
      `test:dogfood-zero-edit` (runs `test-dogfood-zero-edit.ts` and `test-product-dependabot.ts`).
+   - _Disposition (D1 as amended `2026-12-21`):_ the row stays in place; the merge gate remains
+     the only lander, and moving this row out is on hold in `go-silex/unkillable-kit#881`. The
+     classification above records the `31d8e241` inventory.
 
 6. **Release preparation (`Optional Product capability`):**
    - _Surface:_ `.github/workflows/release-prepare.yml`, `scripts/kit/release-prepare.ts`,
@@ -288,7 +296,7 @@ Every Kit delivery mechanism is classified into one of four buckets:
      `scripts/kit/lib/deploy-verify.ts`, `scripts/kit/lib/deploy-verify-*.ts`,
      `scripts/kit/lib/deploy-gate-*.ts`, `scripts/kit/lib/deploy-ref-probe.ts`,
      `scripts/kit/lib/satellite-workflow-test.ts`, and shared `scripts/kit/lib/latest-run.ts`
-     (imported by `promote-deploy.ts` and retained for opted-in promotion after Row 5 retires
+     (imported by `promote-deploy.ts` and retained for opted-in promotion if Row 5 later retires
      `merge-gate.ts`). Note that `test:ci-preflight` currently reads
      `.github/workflows/staging-pin.yml` unconditionally (`scripts/kit/ci-preflight.test.ts:106`),
      which Step 5 must decouple before Products omit `staging-pin.yml`.
@@ -317,14 +325,67 @@ Every Kit delivery mechanism is classified into one of four buckets:
 
 ## Decisions
 
-### D1 — Separate merge protection from the Kit (Rulesets + standalone receipt check)
+### D1 — Server rulesets around the merge gate, which stays the only lander
 
 Custom merge-queue emulation (`15,327` LOC) exists primarily because GitHub Free private
 repositories lack Rulesets and native Auto-merge. Even with that machinery, a repository writer can
 bypass `merge-on-green` on GitHub Free private because it is process-enforced rather than
 server-enforced.
 
-The target architecture replaces that machinery with:
+**Amendment (`2026-12-21`, `go-silex/unkillable-kit#881`):** the decision below replaces the
+original target (native Auto-merge plus a standalone receipt check), kept afterwards as history.
+Where a rule below and the original text differ, the rule below applies.
+
+1. **Base ruleset, without exception.** On `main`: a pull request is required; the required
+   checks are `ci` (`.github/workflows/ci.yml`) and `TruffleHog`
+   (`.github/workflows/secret-scan.yml`), each bound to its real producer, plus `product-validate`
+   (`docs/kit/templates/product-ci.example.yml`) on a Product; force-push and branch deletion are
+   blocked. Its bypass list is empty: no App, administrator or writer is exempt, and the CI App
+   must not escape this rule.
+2. **Update ruleset, distinct.** A second ruleset on `main` restricts updates so that only the
+   configured CI App merges, and only through a pull request. Its bypass covers this restriction
+   alone; it never lifts the base ruleset. Today a single ruleset with an App bypass also lifts
+   the pull-request and check rules for the App
+   ([CI App setup](../../ci-app-setup.md#optional-main-ruleset)); that configuration is not the
+   Step 1 target. That GitHub evaluates the two rulesets cumulatively in this way is an assumption
+   until demonstrated; if the demonstration fails, Step 1 does not activate.
+3. **The merge gate keeps authorization and landing.** Rulesets judge no receipt and grant no
+   admission; `landing.mode` stays `merge-on-green` and the
+   [reviewed-head authorization](../../ci-app-setup.md#reviewed-head-authorization) protocol is
+   unchanged. Right before merging, the current gate (`scripts/kit/lib/merge-gate.ts`, landing
+   path) rereads, in this order: fresh required checks on the head; the exact selected receipt;
+   the reviewed-lane lifecycle (reopen, force-push, head deletion or restore strictly older than
+   the receipt); the landing scope, including the Dependabot evaluated base SHA; it then merges
+   pinned to that head SHA. Step 1 keeps every one of these reads.
+4. **Per-commit status cannot replace the late reread.** GitHub records required checks per
+   commit SHA. Take head `X` whose receipt evaluation is already green while `ci` is still
+   running; the receipt is then withdrawn or edited, or the PR is reopened, without any new
+   commit. When `ci` turns green, native Auto-merge accepts `X` on the earlier green status unless
+   a replacement evaluation has completed first. A merge queue does not remove this: it still
+   lands on statuses recorded for a commit, not on a reread of the authorization at merge time.
+   Native Auto-merge and a standalone receipt check are therefore not Step 1 mechanisms.
+5. **No atomicity.** GitHub offers no merge conditioned on the authorization state. A write after
+   the gate's last read, before the merge completes, is not detected: this
+   [merge residual](../../testing/ops-model.md#merge-residual-github-free-private) remains.
+   Manual landing stays a bounded fallback that disables only the update ruleset, never the base
+   ruleset, under the procedure in
+   [Manual landing with an App-only ruleset](../../ci-app-setup.md#manual-landing-with-an-app-only-ruleset).
+6. **Products without Rulesets.** Where a Product's plan offers no Rulesets, nothing changes: the
+   merge gate remains process rather than server protection, the merge residual applies, and D2
+   does not apply to that repository.
+7. **On hold.** Native Auto-merge, `landing.mode: native`, a standalone receipt check, and removing
+   the merge-gate, head-authorization, Dependabot and PR-hygiene workflows and scripts from
+   Product-inherited paths stay on hold in `go-silex/unkillable-kit#881`. None moves without a
+   further D1 amendment and live proof of a replacement that keeps the late reread.
+
+**Decision versus authorization to act.** This amendment records a normative target and its proof
+obligations; it authorizes no operation and states no protection as installed. A disposable
+demonstration, activation on the Kit `main` and activation on each Product are distinct real
+operations, each needing its own explicit operator authorization
+(`go-silex/unkillable-kit#912`, `go-silex/unkillable-kit#913`). Until an activation is proven,
+live protection stays as it is.
+
+**Original target (accepted `2026-12-20`, superseded by the amendment above):**
 
 1. **Server-enforced GitHub Rulesets** (GitHub Team on private orgs; free on public
    `go-silex/unkillable-kit`) blocking direct push, force-push and branch deletion on `main` and
@@ -346,7 +407,8 @@ The target architecture replaces that machinery with:
    head-delete/restore at the same head SHA. Because GitHub evaluates required checks by commit
    SHA — unlike `scripts/kit/lib/merge-gate.ts:960-977`, which rereads authorization and lifecycle
    synchronously right before merging — the Step 1 design must also close the stale-green window
-   when a receipt is invalidated without changing the head SHA.
+   when a receipt is invalidated without changing the head SHA. The amendment keeps that reread
+   instead (point 4 above).
 
 ### D2 — Contributor fast path on local pre-push
 
@@ -398,10 +460,13 @@ dependency resolution that a synthetic Kit fixture cannot prove.
 
 Therefore D4 separates the two concerns instead of dropping Product-checkout proof blindly:
 
-- **Remove from mandatory Product Tooling inheritance:** all 37 non-`product-compat` self-tests
-  (moving the **30 Kit-only suites** exclusively to Kit CI, retiring the **2 Row 5 suites** under
-  Step 1, and keeping the **5 Row 6/7 suites** available as opt-in capability self-tests under D5 /
-  Step 5), `ci.yml`'s Product Tooling shard dispatch and synthetic `outer-proof`, Kit-only
+- **Remove from mandatory Product Tooling inheritance:** 35 of the 37 non-`product-compat`
+  self-tests (moving the **30 Kit-only suites** exclusively to Kit CI and keeping the **5 Row 6/7
+  suites** available as opt-in capability self-tests under D5 / Step 5; while Row 5 removal is on
+  hold under D1 as amended `2026-12-21`, the **2 Row 5 suites** keep running on Product PRs
+  wherever they run today, so their execution moves to another mandatory Product job before the
+  shard dispatch and `validate:tooling` leave Products), `ci.yml`'s Product
+  Tooling shard dispatch and synthetic `outer-proof`, Kit-only
   `coverage-app-proof.yml` (partition proof for `apps/mcp-example`, after decoupling
   `test:ci-preflight`'s unconditional read of that file), `e2e.yml` plus Row 8 E2E/quickstart
   runners and `package.json` commands (including `test:e2e:design-system`), and the manual
@@ -442,7 +507,7 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
 
 | Order | Step                                                                                                                                        | Tracking issue                | Dependency                                      |
 | :---: | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------------------------------------- |
-| **1** | Server Rulesets (`ci`, `TruffleHog`, `product-validate`) + native Auto-merge + standalone ~150 LOC exact-head receipt check                 | `go-silex/unkillable-kit#881` | Org Rulesets enabled                            |
+| **1** | Base and update rulesets around the merge gate, which stays the only lander (D1 as amended `2026-12-21`)                                    | `go-silex/unkillable-kit#881` | Rulesets; separate authorization per activation |
 | **2** | Contributor fast path on local pre-push (`lefthook.yml`, `pre-push-validate.ts`)                                                            | `go-silex/unkillable-kit#882` | **Step 1 live** (`go-silex/unkillable-kit#881`) |
 | **3** | Doc & hygiene split (D3)                                                                                                                    | `go-silex/unkillable-kit#883` | Independent                                     |
 | **4** | Relocate required Product-checkout probes, drop Kit-only Tooling/`e2e.yml` from Products, and consolidate Kit self-tests to `bun test` (D4) | `go-silex/unkillable-kit#884` | Independent (best after Step 1)                 |
@@ -450,34 +515,48 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
 
 ### Required four-axis proofs per step
 
-- **Step 1 (Rulesets + standalone exact-head receipt check + native Auto-merge):**
-  - _Head protection:_ live Ruleset proof verifying each required check context (`ci`,
-    `TruffleHog`, `product-validate`, and the standalone receipt check) and its exact producer job;
-    direct push, force-push, delete, red check, and missing/stale receipt blocked server-side.
-    Because GitHub evaluates required checks by commit SHA (unlike `merge-gate.ts:960-977`'s
-    synchronous pre-merge reread), same-SHA invalidation proof must **start from an already-green
-    receipt check on head SHA `X`**, trigger invalidation without changing `X` — **(a)** explicit
-    withdrawal comment or edit, **(b)** Dependabot PR target-base advance (`baseSha` mismatch), and
-    **(c)** PR reopen, force-push return or head-delete/restore (receipt must be strictly newer
-    than the latest timeline event, matching `head-authorization-core.ts` and `ci-app-setup.md`) —
-    plus new head commit push, and prove that **landing / auto-merge is blocked before any
-    replacement check completes**.
-  - _Permissions:_ least-privilege GitHub App / workflow token scopes; no write token exposed to
-    untrusted PR code.
-  - _Fail-closed:_ missing, revoked, edited, unreadable-history or mismatched-scope receipt fails
-    the required check (no time-based expiry is assumed from current rules); Dependabot auto-merge
-    refuses non-lockfile, cross-owner or release-age violations; removing `merge-on-green.yml`,
+- **Step 1 (base and update rulesets around the merge gate — D1 as amended `2026-12-21`):**
+  proofs accumulate: a disposable demonstration, then the Kit activation, then each Product
+  activation, each with its own evidence; a later stage never reuses an earlier stage's evidence
+  as its own. The current gate's guarantees stay active throughout; none is removed without proof.
+  - _Head protection:_ returned ruleset definitions and effective rules match the reviewed
+    definitions; with the base ruleset, direct push, force-push, deletion and a merge with a red or
+    missing required check are refused for every actor, the App included, both with the base
+    ruleset alone and with both rulesets active; each required context (`ci`, `TruffleHog`, and
+    `product-validate` on a Product) is bound to its real producer job, and a producer is not
+    treated as workflow identity, so the gate's own check attribution stays required; a writer
+    cannot merge a green PR once the update ruleset is active; an admitted, green, non-draft PR
+    lands through the gate, and an eligible real Dependabot PR lands through its own lane at each
+    stage where the lane applies. The gate's same-SHA invalidation stays proven, starting from an
+    already-green receipt evaluation on head SHA `X`, for invalidation without changing `X` —
+    **(a)** explicit withdrawal comment or edit, **(b)** Dependabot target-base advance (`baseSha`
+    mismatch), and **(c)** PR reopen, force-push return or head-delete/restore (receipt must be
+    strictly newer than the latest timeline event, matching `head-authorization-core.ts` and
+    `ci-app-setup.md`) — plus a new head commit push, in two separately evidenced cases:
+    invalidation before `ci` completes leaves `X` unmerged; and a candidate already queued green,
+    then invalidated before landing, is refused by the final reread at landing (shown by the
+    gate's `test:merge-gate` cases on the activated code, or by a controlled exercise).
+  - _Permissions:_ the base ruleset has no bypass entry; the update ruleset's only bypass is the
+    configured CI App in pull-request mode; least-privilege App and workflow token scopes, no write
+    token exposed to untrusted PR code; Step 1 adds no token, permission or authorization path.
+  - _Fail-closed:_ the gate still holds a missing, revoked, edited, unreadable-history or
+    mismatched-scope receipt (no time-based expiry is assumed from current rules); the Dependabot
+    lane, exercised on real Dependabot PRs, still refuses non-lockfile, cross-owner or
+    release-age violations; a demonstration in which the App's bypass lifts a base rule, or in
+    which a required positive test fails, stops activation; refusals are real, authorized write
+    attempts recorded with their outcome, not inferred from a ruleset read; rollback and manual
+    landing disable only the update ruleset.
+  - _Product workflows:_ upgrade guidance for Products with Rulesets (`product-validate`
+    required, same evidence as the Kit, no `zero-edit` failure) and for Products without them
+    (merge residual unchanged, D2 not applicable); `test:dogfood-zero-edit` stays green; no change
+    to `landing.mode`, Product-inherited workflows or `config/kit/zero-edit-zones.json`.
+  - _Held removal (D1 point 7):_ if a later amendment removes `merge-on-green.yml`,
     `dependabot-automerge.yml`, `dependabot-alert-slack.yml`, `pr-title.yml`,
-    `close-linked-issues.yml`, the merge-gate / Dependabot-Slack scripts and their `package.json`
-    entry points leaves zero dangling `zero-edit-zones.json`, `package.json` or `workflow_run`
-    entries; migrating or replacing `docs/kit/ci-app-setup.md` passes `doc:check` with zero broken
-    internal links.
-  - _Product workflows:_ `landing.mode: native` verified on Kit and Product clones with an upgrade
-    runbook before removing `merge-on-green.yml`, `dependabot-automerge.yml`,
-    `dependabot-alert-slack.yml`, `pr-title.yml`, `close-linked-issues.yml` and the custom
-    merge-gate / Dependabot-Slack scripts from Product-inherited paths and `zero-edit-zones.json`;
-    `docs/kit/ci-app-setup.md` is migrated or replaced so Products retain valid replacement
-    guidance.
+    `close-linked-issues.yml`, the merge-gate / Dependabot-Slack scripts or their `package.json`
+    entry points, that removal still requires a live-proven replacement keeping the late reread,
+    zero dangling `zero-edit-zones.json`, `package.json` or `workflow_run` entries, an upgrade
+    runbook verified on Kit and Product clones, and a migrated `docs/kit/ci-app-setup.md` passing
+    `doc:check` with zero broken internal links.
 - **Step 2 (Contributor fast path on pre-push):**
   - _Head protection:_ `ci` still enforces the full Root gate before merge (zero checks removed
     from `.github/workflows/ci.yml`).
@@ -517,8 +596,10 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
     `validate:tooling`/`kit:outer-proof` calls in `ci.yml`, `ci-preflight.test.ts:610`, and
     `root-gate.ts`) before those files or commands leave Products; and both `ci-preflight` and
     `ci-join-no-node` remain fail-closed.
-  - _Product workflows:_ Product upgrade drops `ci.yml` Product Tooling shards (removing all 37
-    non-`product-compat` suites from mandatory Product Tooling without blocking opt-in Row 6/7
+  - _Product workflows:_ Product upgrade drops `ci.yml` Product Tooling shards (removing the 35
+    Kit-only and Row 6/7 non-`product-compat` suites from mandatory Product Tooling, with the
+    2 Row 5 suites proven to still run on the Product PRs that run them today while D1 holds their
+    removal, without blocking opt-in Row 6/7
     availability under Step 5), `coverage-app-proof.yml`, `e2e.yml`, the 17 Row 4b Tooling
     orchestrators/proof files (keeping shared `scripts/kit/ci-job-budget.ts` and
     `scripts/kit/lib/{self-test,self-test-launch-audit}.ts` available unless all callers are
@@ -549,15 +630,20 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
 
 ## Alternatives rejected
 
-- **Keep `merge-on-green` as Kit-owned for GitHub Free private compatibility:** retains `15,327`
-  LOC of custom merge-queue orchestration, burns private Actions minutes on repeated `workflow_run`
-  wakeups, leaves `main` bypassable by any repository writer, and keeps private organizations capped
-  at 20 concurrent jobs.
-- **Drop server-side exact-head receipt verification entirely (`Rulesets` + manual
+- **Keep `merge-on-green` as the only protection, without server rulesets:** leaves `main`
+  bypassable by any repository writer, burns private Actions minutes on repeated `workflow_run`
+  wakeups and keeps private organizations capped at 20 concurrent jobs. Amended D1 keeps the merge
+  gate as lander but adds the base and update rulesets around it.
+- **Drop exact-head receipt verification entirely (`Rulesets` + manual
   `gh pr merge --match-head-commit` only):** simpler (zero code), but relies solely on operator
-  discipline for solo-maintainer and agent-authored PRs because GitHub prohibits self-approval; a
-  small (~150 LOC) standalone receipt check preserves server-enforced exact-SHA and same-SHA
-  lifecycle verification without keeping the 15 kLOC merge-gate stack.
+  discipline for solo-maintainer and agent-authored PRs because GitHub prohibits self-approval.
+- **Native Auto-merge or a merge queue with a standalone per-SHA receipt check (original D1,
+  accepted `2026-12-20`, superseded `2026-12-21`):** required checks are recorded per commit SHA,
+  so a receipt withdrawn or edited, or a PR reopened, after the receipt evaluation turned green
+  and before `ci` completes, leaves an earlier green status that can land the head without a
+  reread (D1 point 4).
+- **One ruleset whose CI App bypass also covers the pull-request and check rules:** the App could
+  then land a head without the required checks; amended D1 keeps the App under the base ruleset.
 - **Rely solely on synthetic Kit fixtures to replace Product-checkout Better Auth probes:**
   violates `ADR-0027` § Supporting rules because synthetic Kit fixtures do not test a Product's
   actual lockfile and dependency resolution.
@@ -583,3 +669,7 @@ migration follow-up issues carrying their four-axis proof requirements:
 
 No code, workflow, hook or ownership zone moves in `go-silex/unkillable-kit#710`; each step above
 amends existing Kit contracts only after proving all four required axes.
+
+D1 was amended on `2026-12-21` under `go-silex/unkillable-kit#881`, which tracks the Kit child
+`go-silex/unkillable-kit#912` and the Product child `go-silex/unkillable-kit#913`. The amendment
+moves no code, workflow, hook, ruleset or ownership zone.
