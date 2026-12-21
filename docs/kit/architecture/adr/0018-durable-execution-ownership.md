@@ -69,7 +69,7 @@ A record that prevents a repeated effect stays a receipt when the owner's own re
 
 A queue with retries and a dead-letter queue is a supplied owner for a job message. Cron is a trigger, never an owner.
 
-No Kit gate checks this criterion. The review by an agent independent of implementation that [`AGENTS.md`](../../../../AGENTS.md) § Hard agent rules requires for durable execution ownership changes checks it, a Product ADR written under D5 included.
+No Kit gate checks this criterion. The review by an agent independent of implementation that [`AGENTS.md`](../../../../AGENTS.md) § Security review requires for durable execution ownership changes checks it, a Product ADR written under D5 included.
 
 ### D3 — Distinct executions compose
 
