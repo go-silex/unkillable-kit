@@ -270,7 +270,7 @@ Keep branding and shells in the App; release notes use `@kit/changelog` behind A
 
 ## Exports
 
-See `packages/ui/src/index.ts` and the catalogue for exports.
+Component inventory: [`packages/ui/package.json`](../../packages/ui/package.json) `exports` and the [`src/index.ts`](../../packages/ui/src/index.ts) barrel. Usage rules for those exports follow.
 
 `StateBlock` accepts `state` (`loading`, `empty`, `error`, `forbidden`), App-owned `title`,
 optional `description`, `icon` and `action`. Error text uses an assertive alert separate
@@ -308,20 +308,11 @@ Supply App i18n `labels`: `submit`, optional `pending`, `cancel`, `close`, `disc
 
 ### Tasks-related primitives (shadcn, 2026-08)
 
-| Export                                | Source                                                            | Use                                                                                                      |
-| ------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `Calendar`                            | `shadcn add calendar`                                             | Day grid (`react-day-picker`)                                                                            |
-| `DatePicker`                          | Kit composition (Popover + Calendar) — no base-nova registry item | Due dates; pass `placeholder` from app i18n                                                              |
-| `LocaleSwitcher`                      | Kit composition (Button / DropdownMenuItem)                       | Auth chips + settings + shell menu. Pass `locales` from `@kit/i18n`. Renders nothing for a single locale |
-| `Popover*`                            | `shadcn add popover`                                              | Anchored overlays                                                                                        |
-| `Combobox*` (+ `ComboboxChips` multi) | `shadcn add combobox`                                             | Assignees / multi-select                                                                                 |
-| `InputGroup*`                         | pulled in by combobox                                             | Input chrome                                                                                             |
-
-Add more via `bun run --filter @kit/ui ui:add <name>`.
+`DatePicker`, `LocaleSwitcher` and `Combobox` usage rules, and adding primitives: [`@kit/ui` usage rules](../../packages/ui/README.md#usage-rules).
 
 ### Command palette
 
-Mount one `CommandPalette` from `@kit/ui` in the Product shell. `sources` is its
+`CommandPalette` and `CommandSource` come from the `@kit/ui` barrel ([`src/index.ts`](../../packages/ui/src/index.ts)). Mount one `CommandPalette` in the Product shell. `sources` is its
 registration prop. Source IDs are unique per palette; command IDs per source.
 
 ```tsx
@@ -367,12 +358,7 @@ There is no ambient registry. Remount the palette when its Organization changes.
 
 ### Sidebar 07 block (shadcn)
 
-`bunx --bun shadcn@latest add sidebar-07` in `packages/ui` generates Acme chrome (`AppSidebar`, `NavMain`, `NavProjects`, `TeamSwitcher`); delete after install: it is not `@kit/ui` API and must stay out.
-
-| Export                         | Role                                                                  |
-| ------------------------------ | --------------------------------------------------------------------- |
-| `NavUser`                      | Footer user menu — pass `user`, optional `children` items, `onLogout` |
-| `Breadcrumb*` / `Collapsible*` | Supporting primitives                                                 |
+Installing `sidebar-07` and `NavUser`: [`@kit/ui` usage rules](../../packages/ui/README.md#usage-rules).
 
 `example-web` composes `Sidebar` + `OrgSwitcher` + `NavUser`.
 

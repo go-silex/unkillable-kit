@@ -21,7 +21,7 @@ This index locates the authoritative home for each rule and the operational guid
 
 ## Normative standards and contracts
 
-- [Stack A–L](./standards/stack.md) — runtime, frontend, auth, packages, quality and architecture choices.
+- [Stack](./standards/stack.md) — runtime, frontend, auth, packages, quality and architecture choices.
 - [API contract](./api-contract.md) — the published `example-api` OpenAPI document and how it stays a projection of the routes.
 - [Testing strategy](./testing.md) — local gate doctrine, risk tiers and CP inventory.
   - [Operations model](./testing/ops-model.md)

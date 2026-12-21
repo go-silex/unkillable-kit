@@ -159,24 +159,9 @@ link to their changelog. Publish manually.
 
 Normative: [ADR-0008](./architecture/adr/0008-kit-schema-identity-product-compose.md) · operator: [`kit-schema-sync.md`](./kit-schema-sync.md).
 
-`example-api` is dogfood and a **Wrangler journal**, not a clone template. SQL identity
-is catalog **module `id` + `kitSha256`**. Products compose `@kit/*` and sync Kit SQL;
-they do not edit Kit migrations or use Kit `NNNN_` as identity.
+Do not edit or clone `apps/example-api/migrations/*`. Append Product SQL through [schema sync](./kit-schema-sync.md#happy-path-greenfield); domain SQL starts at `1000_`. The manifest records selected sets ([Manifest](./kit-schema-sync.md#manifest)).
 
-- **Kit-owned:** `apps/example-api/migrations/*` is the Example App journal. Read it;
-  never edit or clone it. `config/kit/kit-schema-modules.json` owns module IDs and hashes.
-- **Product-owned:** append to `apps/<product>-api/migrations/*` through schema sync;
-  domain SQL starts at `1000_`. Prefer UTC `YYYYMMDDHHMM_<slug>.sql` to avoid
-  parallel-branch collisions; Wrangler sorts it after Kit and legacy four-digit files.
-  Never rewrite applied files. The App's
-  `kit-schema-manifest.json` records selected `sets` and each module's `id`, `kitSha256`
-  and `productFile`.
-
-Default sync selects `core,audit` for a fresh Product and `core` plus recorded sets for
-an existing manifest. See [schema sync](./kit-schema-sync.md) for explicit set changes
-and adoption of an existing journal.
-
-Auth glue (ADR-0008 D6): import `createBetterAuth` from `@kit/auth/factory`, tables from `@kit/auth/schema`, env helpers from `@kit/auth`. SPA forgot/reset/change-password: `@kit/auth/react` forms (app owns routes + catalogs). Do **not** copy or dual-edit `apps/example-api/src/lib/better-auth.ts` as the factory. Never import `@kit/auth/react` from a Worker.
+Auth glue: [start a product](./playbooks/start-product.md#day-0-checklist) step 8 — import `@kit/auth`, do not copy the Example App factory.
 
 `@kit/auth` 1.7 selects `account.issuer`. Sync and apply catalog module `better_auth_1_7_additive` **before** deploying a Worker on `@kit/auth` 1.7. Package bump first → `no such column: issuer` on sign-in, session lookup, and password reset.
 
@@ -245,7 +230,7 @@ journal access under [D15](./architecture/adr/0003-multi-tenant-rbac-modules.md#
 | File-length god-file cap                                            | `config/product/file_exemptions.txt` (copy [`config/kit/file_exemptions.example.txt`](../../config/kit/file_exemptions.example.txt)). Paths only under `apps/<product>-{api,web,mcp}/` with an explicit `# N lines` cap. **One commit** deletes product rows from `config/kit/file_exemptions.txt` and adds them here. product-validate must not export `QG_FILE_MAX` / `QG_FILE_EXEMPTIONS`                                                                                                                                                                                                                                                                                          | Edit `config/kit/file_exemptions.txt`; wildcard / cap-less / `packages/*` / `apps/example-*` lines                                                                                                                               |
 | Coverage bar run order                                              | Membership is **discovered** (every workspace with a `test:coverage` script); only the risk tier is declared. Kit workspaces: `COVERAGE_*` tiers in `scripts/kit/test-coverage.ts`. Product Apps only: **`config/product/coverage-order.txt`**, one `<high\|medium\|lower> <workspace>` per line (`#` comments), read in any clone (no `inheritance.json` needed). Run order: tiers high, medium, lower; kit before product within each. A discovered workspace in neither place, a stale or duplicate entry, a Kit workspace named in the file, an unknown tier or a malformed line fails `bun run test:coverage` — no silent default tier. Self-test: `bun run test:coverage-order` | Edit `scripts/kit/test-coverage.ts`; drop `test:coverage` from a product workspace to avoid the bar; split App tests or floors by hand to fit CI ([ADR-0023](./architecture/adr/0023-ci-coverage-partitions.md))                 |
 | File-length / folder / import exemptions                            | Kit registers: `config/kit/*_exemptions.txt`. Product caps: `config/product/*_exemptions.txt` (optional). Helpers: `scripts/product/`. Never add files under `tools/` (ADR-0009 D2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Edit `tools/*`; put product scripts in `tools/`                                                                                                                                                                                  |
-| Slack installation and channel checks                               | Keep App guards and pass the primary D1 binding with Kit auth and Slack tables to `createSlack`. The Kit rechecks installer authority in the write. Handle `installer_authority_lost` and audit `slack.installation_refused` (`installationId: null` on a first install). For `readChannelHistory`, set `history: true` to grant and check `channels:history` and `groups:history`; it reads one page from a channel accepted by `checkChannel` for that Organization. For an internal-only send, call `checkChannelAudience` with the same Organization, generation and Slack channel immediately before each attempt. Send only on `internal_only`; no new scopes.                  | Trust an actor from the browser, copy the bot token out of `@kit/slack`, or reuse an earlier audience verdict.                                                                                                                   |
+| Slack installation and channel checks                               | Keep App guards and compose `createSlack` per [@kit/slack](../../packages/slack/README.md#composition). Install refusal, history and audience checks: [guarantees](../../packages/slack/README.md#guarantees).                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Trust an actor from the browser, copy the bot token out of `@kit/slack`, or reuse an earlier audience verdict.                                                                                                                   |
 
 **Staging pin:** `config/product/staging-pin.json` opts into pinning `staging` from the
 Deploy gate's `deploy/main` push, directly or via an identical-tree merge. Do not opt in
@@ -280,19 +265,7 @@ Buckets, exemptions and residual risks: [`auth-abuse-response.md`](./auth-abuse-
 
 ## Foreign org — first product outside kit-hosting org
 
-Kit workflows read fixed credential and authorization variable names. Use a target-only GitHub App in your org; the **names** are not org-specific.
-
-| Contract name                                                                                                    | Kind                              | Role                                                                                                                                          |
-| ---------------------------------------------------------------------------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`CI_APP_ID`**                                                                                                  | Actions **variable** (non-secret) | The target App's Client ID (`Iv…`), used for token minting                                                                                    |
-| **`CI_APP_PRIVATE_KEY`**                                                                                         | Repository Actions **secret**     | Fresh target App PEM for App JWT → installation token                                                                                         |
-| **`HEAD_AUTH_REPOSITORY_ID`**, **`HEAD_AUTH_OPERATOR_IDS`**, **`HEAD_AUTH_APP_ID`**, **`HEAD_AUTH_BOT_USER_ID`** | Repository Actions **variables**  | Immutable repository ID, JSON numeric human allowlist, numeric App ID and numeric bot user ID; see [setup](./ci-app-setup.md#trust-and-setup) |
-
-| Do                                                                                                              | Do not                                                                             |
-| --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Create and install a target-only GitHub App on **your** org and generate a fresh repository-scoped PEM          | Expect `kit-host` org secrets to appear on a foreign org or reuse a shared key     |
-| Configure `CI_APP_ID`, `CI_APP_PRIVATE_KEY` and all `HEAD_AUTH_*` values as described in the setup guide        | Rename the contract variables or substitute logins for numeric identities          |
-| If `CI_APP_ID` is verified absent, use separately authorized manual merge; deploy-gate may still require an App | Treat a missing key, partial configuration or unreadable settings as inactive mode |
+Kit workflows read fixed credential and authorization variable names. Use a target-only GitHub App in your org; the **names** are not org-specific. Configure `CI_APP_ID`, `CI_APP_PRIVATE_KEY` and all `HEAD_AUTH_*` values as in [CI App setup](./ci-app-setup.md#trust-and-setup). Do not expect `kit-host` org secrets on a foreign org, reuse a shared key, rename the contract variables, or substitute logins for numeric identities. If `CI_APP_ID` is verified absent, use separately authorized manual merge; deploy-gate may still require an App. A missing key, partial configuration or unreadable settings is not inactive mode.
 
 Setup detail: [`docs/kit/ci-app-setup.md`](./ci-app-setup.md). Bootstrap narrative: [`docs/kit/playbooks/start-product.md`](./playbooks/start-product.md).
 
@@ -313,30 +286,7 @@ Customize look and feel without forking `@kit/ui`. Machine-readable list: `confi
 | Tailwind sources | App CSS                                | `@source` Kit UI + App only.                                                        |
 | Assets           | `apps/<product>-web/public/**`         | Keep favicons, OG and logos out of the Kit.                                         |
 
-Give `ThemeProvider` an App-owned storage key such as `ua.theme` and keep any pre-React boot script aligned with it. Use `useTheme()` for the selection and resolved color scheme; see the [theme guide](./ui-kit.md#theme).
-
-Use `@kit/ui/styles.css` (alias `@kit/ui/globals.css`) for Geist. For a custom typeface, use `@kit/ui/base.css` instead, then import App fonts, then App tokens. Base alone uses the system stack.
-
-```css
-@import "@kit/ui/base.css";
-@import "./theme/product-fonts.css";
-@import "./theme/product-tokens.css";
-
-@source "../../../packages/ui/src/**/*.{ts,tsx}";
-@source "./**/*.{ts,tsx}";
-```
-
-```css
-/* theme/product-tokens.css */
-:root {
-  --font-sans: "App Sans", sans-serif;
-  --primary: oklch(0.45 0.18 265);
-  --radius: 0.75rem;
-}
-.dark {
-  --primary: oklch(0.75 0.12 265);
-}
-```
+CSS entry, tokens and `ThemeProvider` storage key: [product theme recipe](./ui-kit.md#product-theme-recipe).
 
 **Still need a kit change?** Open a PR on **kit** (promote reusable primitives). Do not brand `packages/ui` in the product repo.
 
@@ -611,11 +561,7 @@ Retire a Product workflow in two PRs for the merge hold: undeclare it while keep
 
 ### Inherited merge-on-green rollout and recovery
 
-Follow the [Cloudflare deploy runbook's canonical five-stage operator procedure](./deploy-cloudflare.md#merge-on-green-consumer-rollout-and-unreadable-recovery); do not duplicate or alter its commands in a product workflow. For a consumer, its essential boundaries are:
-
-- Each existing supported base is cut over through normal current-head independent review and green quality CI; the inheritance head is manually landed only after the all-label pause and old-job drain; the finite reset follows the landings, still paused, before enable. It never enters through the old automatic path.
-- The procedure freezes all labels that the actual old workflow can consume, drains/accounts for every old gate job, resets `reviewed`, contains pending Dependabot label writers, and checks only relevant `deps-automerge` PR refs against that base's `L_base`. It then enables and fresh-dispatches on the default branch; it never replays an old gate or authorization-label run.
-- An `unreadable` final red result may follow partial success and may have an API, kit-ci GitHub App permission/merge, or priority-input cause. Inspect that cause before another fresh default-branch scan; do not blindly retry candidates.
+Follow the [Cloudflare deploy runbook's canonical five-stage operator procedure](./deploy-cloudflare.md#merge-on-green-consumer-rollout-and-unreadable-recovery); do not duplicate or alter its commands in a product workflow.
 
 This is process-only and non-atomic; it does not prove event/ref timing, Product workflow wiring, branch protection or a live Product. Local workflow files, declaration checks and inherited configuration leave live Product infrastructure **not proved / not wired** until current repository evidence shows the workflow and its runs.
 

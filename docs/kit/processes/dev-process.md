@@ -25,14 +25,14 @@ The machine-readable stack lives in **`.dev/stack.yml`**. `AGENTS.md` is the
 single agent entry point, auto-loaded by Claude / Cursor / Grok. Stack is not
 auto-imported there: read `.dev/stack.yml` explicitly.
 
-| Artefact                 | Rôle                                                                                                                     |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| **`AGENTS.md`**          | point d’entrée unique auto-chargé (Claude / Grok / Cursor) : constitution — mission, précédence, invariants et interdits |
-| **`.dev/stack.yml`**     | carte machine-readable (paths, commandes, packages, pointeurs `standards.*`)                                             |
-| **`docs/kit/README.md`** | index central des normes, contrats et runbooks                                                                           |
-| **Frame produit**        | `docs/product/*` dans le repo produit                                                                                    |
-| **Skills**               | utiliser la skill existante (`/code-review`, issue-triage…) plutôt que réinventer                                        |
-| **Hooks**                | Lefthook : taille des fichiers, scan de secrets et Biome avant commit ; typecheck dans le gate Root (`validate:full`)    |
+| Artefact                 | Rôle                                                                                                                                                                       |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`AGENTS.md`**          | point d’entrée unique auto-chargé (Claude / Grok / Cursor) : constitution — mission, précédence, invariants et interdits                                                   |
+| **`.dev/stack.yml`**     | carte machine-readable (paths, commandes, packages, pointeurs `standards.*`)                                                                                               |
+| **`docs/kit/README.md`** | index central des normes, contrats et runbooks                                                                                                                             |
+| **Frame produit**        | `docs/product/*` dans le repo produit                                                                                                                                      |
+| **Skills**               | procédure de ce document et [suivi d'issues](../../agents/issue-tracker.md) ; pas de plugin ([contributing](../../../CONTRIBUTING.md#working-with-an-ai-coding-assistant)) |
+| **Hooks**                | Lefthook : taille des fichiers, scan de secrets et Biome avant commit ; typecheck dans le gate Root (`validate:full`)                                                      |
 
 Règles dures pour tout agent (humain qui drive l’IA) :
 
@@ -42,7 +42,7 @@ Règles dures pour tout agent (humain qui drive l’IA) :
 4. **Pas** `--force` / `--hard` / `--amend` publié ni contournement des hooks par un agent (§ 4).
 5. Auth, cookies, ACL, R2 paths, zip unpack → **tests + revue par agent indépendant de l’implémentation**
 6. Après changement : `lint` + `typecheck` + `test` (claim done = commandes vertes)
-7. Préférer root-cause fix à un workaround (operator R₁)
+7. Préférer root-cause fix à un workaround
 
 ### 3. Secrets & environnements
 
@@ -61,23 +61,13 @@ Règles dures pour tout agent (humain qui drive l’IA) :
 
 **SSoT tests :** [`docs/kit/testing.md`](../testing.md) — tests efficaces + ownership axial + inventaire CP-\*.
 
-**Doctrine ops :** la **validation locale (pre-push) est le vrai gate**. La CI GitHub est un **garde-fou** (hooks skippés, machine sale) — un push ne part que si `validate:full` et, lorsqu'applicable, la suite `validate:tooling` sont vertes en local. CI rouge = incident process, pas le flux normal de debug.
+**Doctrine ops et liste de commandes :** [ops model](../testing/ops-model.md#ops-model--local-first-ci-guardrail) (pré-push = Root gate `validate:full` et tooling applicable ; CI = garde-fou) et [commands](../testing/ops-model.md#commands). `package.json` nomme les scripts.
 
 ```text
-pre-commit (Lefthook) → Biome format/lint (staged)
-         ↓
-pre-push (Lefthook)   → bun run validate:full + self-tests tooling selon sélection
-                        (SSoT commandes : root package.json ; sélection : testing/ops-model.md)
-         ↓
-PR CI                 → mêmes gates applicables (garde-fou) · secret scan
-         ↓
-option                → review AI (signal, pas merge auto)
-         ↓
-agent indépendant     → revue technique ciblée du head
-         ↓
-merge gate            → receipt d'admission lié au head exact + CI, relus avant merge
-         ↓
-deploy CD             → pull après CI verte
+option            → review AI (signal, pas merge auto)
+agent indépendant → revue technique ciblée du head
+merge gate        → receipt d'admission lié au head exact + CI, relus avant merge
+deploy CD         → pull après CI verte
 ```
 
 | Gate                                 | Empêche                                                                                                                                                                                                             |
@@ -90,8 +80,7 @@ deploy CD             → pull après CI verte
 | Branch protection / merge-on-green   | Sur Free private, merge-on-green est un **process**, pas une protection de branche ; l'accès write peut le contourner ([testing.md](../testing/ops-model.md#merge-residual-github-free-private) § _Merge residual_) |
 | CODEOWNERS (option)                  | auto-request de review sur `auth/`, `mcp/`, `migrations/` — **indisponible sur Free private** (Pro/Team ou repo public) et jamais une review requise sans branch protection                                         |
 
-**Lefthook :** `bun install` → seul `prepare` appelle `lefthook install` si `core.hooksPath` est absent. Avec `trustedDependencies: []`, aucun script de dépendance ne tourne, dont le postinstall `lefthook install -f` qui ignore la garde v2 ([evilmartians/lefthook#1475](https://github.com/evilmartians/lefthook/issues/1475)). Lefthook reste en devDependency vendored.
-Jamais de contournement par un agent (`git push --no-verify`, `LEFTHOOK=0`). Exception humaine : urgence et motif écrit dans la PR, jamais pour deny-upstream. Ne pas « laisser la CI rattraper ».
+**Lefthook :** installation, absence de contournement agent (`git push --no-verify`, `LEFTHOOK=0`) et « ne pas laisser la CI rattraper » → [discipline locale](../testing/ops-model.md#non-negotiable-local-discipline).
 
 ### 5. Review du code généré par IA
 
@@ -117,14 +106,14 @@ Chaque PR suit les [exigences de revue du tier](../../agents/issue-tracker.md#ti
 
 ### 6. Usage IA — bonnes pratiques (process)
 
-| Faire                                            | Éviter                                 |
-| ------------------------------------------------ | -------------------------------------- |
-| Issues/slices claires (M0…), acceptance criteria | « fais le monorepo entier » sans cadre |
-| Fournir frame + AGENTS + fichiers cibles         | coller secrets « pour que ça marche »  |
-| Demander plan court puis implémentation          | accepter un diff géant non relu        |
-| Exiger commandes de vérif en sortie              | croire un résumé sans sortie CI/test   |
-| Un concern par PR (auth ≠ UI polish)             | PR kitchen-sink générée                |
-| Skill/process existants (`/dev`, `/code-review`) | agent free-style prod                  |
+| Faire                                                         | Éviter                                 |
+| ------------------------------------------------------------- | -------------------------------------- |
+| Issues/slices claires (M0…), acceptance criteria              | « fais le monorepo entier » sans cadre |
+| Fournir frame + AGENTS + fichiers cibles                      | coller secrets « pour que ça marche »  |
+| Demander plan court puis implémentation                       | accepter un diff géant non relu        |
+| Exiger commandes de vérif en sortie                           | croire un résumé sans sortie CI/test   |
+| Un concern par PR (auth ≠ UI polish)                          | PR kitchen-sink générée                |
+| Procédure de ce document et [`AGENTS.md`](../../../AGENTS.md) | agent free-style prod                  |
 
 ### 7. MCP & tools agents (dev + produit)
 
@@ -147,11 +136,10 @@ Chaque PR suit les [exigences de revue du tier](../../agents/issue-tracker.md#ti
 
 ### 9. Commits, PR et références d'issues
 
-Deux dépôts (le kit et son miroir) numérotent leurs issues et PR chacun de leur côté : un `#N` nu est ambigu.
+Règle publique (Conventional Commits, `owner/repo#N`, jamais de `#N` nu, `Closes owner/repo#N`) : [Commits and pull requests](../../../CONTRIBUTING.md#commits-and-pull-requests).
 
-- **Référence** : toujours `owner/repo#N` (ex. `Roxabi/roxabi-boilerplate-cf#240`, `go-silex/silex-boilerplate#14`) ou une URL complète. Jamais `#N` nu — ni dans le Markdown, ni dans les commentaires, ni dans un commit, ni dans le corps d'une PR.
-- **Commit** : `type(scope): sujet` ; scope = module (`tasks`, `auth`), pas numéro d’issue. Références qualifiées en trailer (`Refs:` ou `Closes`). Le hook `commit-msg` (règle `no-bare-issue-ref` de commitlint) rejette les références nues dans l’en-tête, le corps et le pied.
-- **PR** : `pr-title.yml` vérifie le titre Conventional Commits (scope facultatif, dièse-numéro interdit dans le scope, références nues interdites dans le sujet ; sauf Dependabot et Renovate). Références qualifiées dans le corps. `Closes owner/repo#N` ferme l’issue du dépôt courant au merge (`close-linked-issues.yml`).
+- **Commit** : références qualifiées en trailer (`Refs:` ou `Closes`). Le hook `commit-msg` (règle `no-bare-issue-ref` de commitlint) rejette les références nues dans l’en-tête, le corps et le pied.
+- **PR** : `pr-title.yml` vérifie le titre (scope facultatif, dièse-numéro interdit dans le scope, références nues interdites dans le sujet ; sauf Dependabot et Renovate). `Closes owner/repo#N` ferme l’issue du dépôt courant au merge (`close-linked-issues.yml`).
 - **Gate fichiers** : `bun run doc:check` échoue sur un `#N` nu dans le Markdown suivi et dans les commentaires/messages du code et de la config.
 - L'historique git n'est jamais réécrit : les anciens commits gardent leurs `#N`.
 

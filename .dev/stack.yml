@@ -123,8 +123,8 @@ standards:
   configuration: docs/kit/environments.md
   deployment: docs/kit/deploy-cloudflare.md
   dev_process: docs/kit/processes/dev-process.md
-  issue_management: docs/kit/processes/dev-process.md
-  contributing: README.md
+  issue_management: docs/agents/issue-tracker.md
+  contributing: CONTRIBUTING.md
   docs_index: docs/kit/README.md
   agent_entry: AGENTS.md
 
