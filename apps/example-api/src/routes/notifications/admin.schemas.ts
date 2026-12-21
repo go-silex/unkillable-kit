@@ -6,6 +6,7 @@ import {
   sessionOnlySecurity,
   validationErrorResponse,
 } from '../../lib/openapi'
+import { strictQuery } from '../../lib/strict-query'
 import {
   requireOrgCapability,
   requireOrgContext,
@@ -13,7 +14,7 @@ import {
 } from '../../middleware/org-context'
 import { requireAuth } from '../../middleware/require-auth'
 import { requireSession } from '../../middleware/require-session'
-import { strictAdminBody, strictAdminQuery } from './admin-validation'
+import { strictAdminBody } from './admin-validation'
 import {
   deliveryMetadataSchema,
   deliveryQuerySchema,
@@ -60,7 +61,7 @@ export const platformRulesList = createRoute({
   method: 'get',
   path: '/api/platform/notification-rules',
   summary: 'List deployment notification rules',
-  middleware: [...deploymentRead, strictAdminQuery(page)] as const,
+  middleware: [...deploymentRead, strictQuery(page)] as const,
   request: { query: notificationPageQuerySchema },
   responses: { 200: json(pageResponseSchema(ruleDtoSchema), 'Rules'), ...errors },
 })
@@ -69,7 +70,7 @@ export const platformRulesPut = createRoute({
   method: 'put',
   path: '/api/platform/notification-rules',
   summary: 'Set deployment notification rule',
-  middleware: [...deploymentWrite, strictAdminQuery([]), strictAdminBody] as const,
+  middleware: [...deploymentWrite, strictQuery([]), strictAdminBody] as const,
   request: { query: emptyQuerySchema, body },
   responses: { 200: json(ruleResponseSchema, 'Rule'), ...errors },
 })
@@ -78,7 +79,7 @@ export const platformRulesDelete = createRoute({
   method: 'delete',
   path: '/api/platform/notification-rules/{ruleId}',
   summary: 'Delete deployment notification rule',
-  middleware: [...deploymentWrite, strictAdminQuery([])] as const,
+  middleware: [...deploymentWrite, strictQuery([])] as const,
   request: { params: ruleParams, query: emptyQuerySchema },
   responses: { 200: json(okResponseSchema, 'Deleted'), ...errors },
 })
@@ -87,7 +88,7 @@ export const platformDeliveriesList = createRoute({
   method: 'get',
   path: '/api/platform/notification-deliveries',
   summary: 'List failed deployment notification deliveries',
-  middleware: [...deploymentWrite, strictAdminQuery(filters)] as const,
+  middleware: [...deploymentWrite, strictQuery(filters)] as const,
   request: { query: deliveryQuerySchema.omit({ status: true }) },
   responses: {
     200: json(
@@ -104,7 +105,7 @@ export const orgRulesList = createRoute({
   method: 'get',
   path: '/api/orgs/{orgId}/notification-rules',
   summary: 'List organization notification rules',
-  middleware: [...orgRead, strictAdminQuery(page)] as const,
+  middleware: [...orgRead, strictQuery(page)] as const,
   request: { params: orgParamsSchema, query: notificationPageQuerySchema },
   responses: { 200: json(pageResponseSchema(ruleDtoSchema), 'Rules'), ...errors },
 })
@@ -113,7 +114,7 @@ export const orgRulesPut = createRoute({
   method: 'put',
   path: '/api/orgs/{orgId}/notification-rules',
   summary: 'Set organization notification rule',
-  middleware: [...orgWrite, strictAdminQuery([]), strictAdminBody] as const,
+  middleware: [...orgWrite, strictQuery([]), strictAdminBody] as const,
   request: { params: orgParamsSchema, query: emptyQuerySchema, body },
   responses: { 200: json(ruleResponseSchema, 'Rule'), ...errors },
 })
@@ -122,7 +123,7 @@ export const orgRulesDelete = createRoute({
   method: 'delete',
   path: '/api/orgs/{orgId}/notification-rules/{ruleId}',
   summary: 'Delete organization notification rule',
-  middleware: [...orgWrite, strictAdminQuery([])] as const,
+  middleware: [...orgWrite, strictQuery([])] as const,
   request: { params: orgRuleParams, query: emptyQuerySchema },
   responses: { 200: json(okResponseSchema, 'Deleted'), ...errors },
 })
@@ -131,7 +132,7 @@ export const orgDeliveriesList = createRoute({
   method: 'get',
   path: '/api/orgs/{orgId}/notification-deliveries',
   summary: 'List organization notification deliveries',
-  middleware: [...orgRead, strictAdminQuery([...filters, 'status'])] as const,
+  middleware: [...orgRead, strictQuery([...filters, 'status'])] as const,
   request: { params: orgParamsSchema, query: deliveryQuerySchema },
   responses: { 200: json(pageResponseSchema(deliveryMetadataSchema), 'Deliveries'), ...errors },
 })

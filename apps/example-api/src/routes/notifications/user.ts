@@ -9,6 +9,7 @@ import {
   sessionOnlySecurity,
   validationErrorResponse,
 } from '../../lib/openapi'
+import { strictQuery } from '../../lib/strict-query'
 import { requireOrgContext } from '../../middleware/org-context'
 import { requireAuth } from '../../middleware/require-auth'
 import { requireSession } from '../../middleware/require-session'
@@ -35,17 +36,6 @@ import {
 import { userRuleParamsSchema } from './user.schemas'
 
 export const notificationsUserRoutes = new OpenAPIHono<AppEnv>()
-
-function strictQuery(allowed: readonly string[]): MiddlewareHandler<AppEnv> {
-  return async (c, next) => {
-    const seen = new Set<string>()
-    for (const key of new URL(c.req.url).searchParams.keys()) {
-      if (!allowed.includes(key) || seen.has(key)) throw AppError.validation('Invalid query')
-      seen.add(key)
-    }
-    await next()
-  }
-}
 
 const strictUserBody: MiddlewareHandler<AppEnv> = async (c, next) => {
   let body: unknown

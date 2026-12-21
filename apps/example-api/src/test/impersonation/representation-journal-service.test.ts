@@ -5,11 +5,11 @@ import {
   impersonationSessions,
   organizationRepresentationJournal,
 } from '@kit/auth/schema'
+import { encodeListCursor } from '@kit/core'
 import { createDb } from '@kit/db'
 import { describe, expect, it } from 'vitest'
 import { schema } from '../../db/schema'
 import { listPersonalRepresentationJournal } from '../../services/impersonation'
-import { parseCreatedAtIdKeyset } from '../../services/list-cursor'
 import { createMemoryEnv } from '../memory-env'
 
 async function db() {
@@ -44,26 +44,57 @@ describe('listPersonalRepresentationJournal', () => {
       },
     ])
 
-    const first = await listPersonalRepresentationJournal(database, 'user_subject', 'sess_none', 1)
+    const first = await listPersonalRepresentationJournal(database, 'user_subject', 'sess_none', {
+      limit: 1,
+    })
     expect(first).toEqual({
       blocked: false,
       items: [{ actorName: 'Newer actor', startedAt: 300 }],
       nextCursor: expect.any(String),
     })
     if (first.blocked) throw new Error('expected an open journal page')
-    const boundary = parseCreatedAtIdKeyset(first.nextCursor!)
-    const second = await listPersonalRepresentationJournal(
-      database,
-      'user_subject',
-      'sess_none',
-      1,
-      boundary,
-    )
+    const second = await listPersonalRepresentationJournal(database, 'user_subject', 'sess_none', {
+      limit: 1,
+      cursor: first.nextCursor!,
+    })
     expect(second).toEqual({
       blocked: false,
       items: [{ actorName: 'Older actor', startedAt: 100 }],
       nextCursor: null,
     })
+  })
+
+  it('decodes the cursor, refuses a non-positive-integer rowid and bounds the limit', async () => {
+    const database = await db()
+    await database.insert(organizationRepresentationJournal).values(
+      Array.from({ length: 101 }, (_, index) => ({
+        delegationId: `bulk_${index}`,
+        subjectUserId: 'user_subject',
+        actorUserId: 'user_actor',
+        actorName: `Actor ${index}`,
+        startedAt: 1_000 + index,
+      })),
+    )
+    const bounded = await listPersonalRepresentationJournal(database, 'user_subject', 'sess_none', {
+      limit: 1_000,
+    })
+    if (bounded.blocked) throw new Error('expected an open journal page')
+    expect(bounded.items).toHaveLength(100)
+    expect(bounded.nextCursor).toEqual(expect.any(String))
+    for (const cursor of [
+      '',
+      'invalid',
+      encodeListCursor({ createdAt: 1_050, id: '1.5' }),
+      encodeListCursor({ createdAt: 1_050, id: '0' }),
+      encodeListCursor({ createdAt: 1_050, id: '01' }),
+      encodeListCursor({ createdAt: 1_050, id: '9007199254740993' }),
+    ])
+      await expect(
+        listPersonalRepresentationJournal(database, 'user_subject', 'sess_none', { cursor }),
+      ).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid cursor',
+      })
   })
 
   it('blocks the page when the session already has a delegation', async () => {
@@ -117,10 +148,10 @@ describe('listPersonalRepresentationJournal', () => {
     })
 
     await expect(
-      listPersonalRepresentationJournal(database, 'user_subject', 'sess_delegated', 20),
+      listPersonalRepresentationJournal(database, 'user_subject', 'sess_delegated', { limit: 20 }),
     ).resolves.toEqual({ blocked: true })
     await expect(
-      listPersonalRepresentationJournal(database, 'user_subject', 'sess_other', 20),
+      listPersonalRepresentationJournal(database, 'user_subject', 'sess_other', { limit: 20 }),
     ).resolves.toMatchObject({
       blocked: false,
       items: [{ actorName: 'Must not leak', startedAt: 50 }],
