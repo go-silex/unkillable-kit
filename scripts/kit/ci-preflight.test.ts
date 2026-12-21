@@ -605,7 +605,7 @@ function toolingLaneCommands(event: 'push' | 'pull_request', results: Record<str
     ])
     for (const tooling of ['success', 'failure'] as const) {
       const scope = context(event, { ...results, tooling }, 'true')
-      const env = Object.fromEntries(
+      const env: Record<string, string> = Object.fromEntries(
         Object.entries(joinStep.env).map(([key, value]) => [key, evaluate(value, scope, false)]),
       )
       assert.deepEqual(replayRun(joinStep.run, scope, runnerTemp, env), [
