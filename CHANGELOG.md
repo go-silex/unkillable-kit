@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Inference
+
+- `@kit/infer` `complete` now returns an optional `finish` (`InferFinish`): `stop` or `length`
+  from the first choice's `finish_reason`. It is absent when the reason is missing, null,
+  malformed or unrecognized; treat absence as unknown, never as a normal stop. Text, tokens,
+  fallback, failure codes and the flows `infer` port result are unchanged
+  (go-silex/unkillable-kit#910).
+
 ### Lint
 
 - **Product action:** `biome.json` now enables the Biome 2.6 Wave 1 safety rules at `error`

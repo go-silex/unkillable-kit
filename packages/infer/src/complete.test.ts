@@ -96,6 +96,120 @@ describe('complete', () => {
     })
   })
 
+  it('tells a reported stop from a token limit for the same text and tokens', async () => {
+    const stopped = binding(
+      jsonResponse(200, {
+        choices: [{ message: { content: '{}' }, finish_reason: 'stop' }],
+        usage: { total_tokens: 7 },
+      }),
+    )
+    const limited = binding(
+      jsonResponse(200, {
+        choices: [{ message: { content: '{}' }, finish_reason: 'length' }],
+        usage: { total_tokens: 7 },
+      }),
+    )
+    await expect(complete(stopped, config, { profile: 'low', prompt: 'hi' })).resolves.toEqual({
+      text: '{}',
+      tokens: 7,
+      fallback: false,
+      finish: 'stop',
+    })
+    await expect(complete(limited, config, { profile: 'low', prompt: 'hi' })).resolves.toEqual({
+      text: '{}',
+      tokens: 7,
+      fallback: false,
+      finish: 'length',
+    })
+    expect(stopped.calls).toHaveLength(1)
+    expect(limited.calls).toHaveLength(1)
+  })
+
+  it('omits the signal for a missing, null, malformed or unrecognized first reason and keeps the answer', async () => {
+    const reasons: unknown[] = [
+      undefined,
+      null,
+      7,
+      true,
+      ['stop'],
+      { value: 'stop' },
+      '',
+      'STOP',
+      ' stop',
+      'content_filter',
+      'tool_calls',
+      CANARY,
+    ]
+    for (const reason of reasons) {
+      const choice =
+        reason === undefined
+          ? { message: { content: '{}' } }
+          : { message: { content: '{}' }, finish_reason: reason }
+      const result = await complete(
+        binding(jsonResponse(200, { choices: [choice], usage: { total_tokens: 7 } })),
+        config,
+        { profile: 'low', prompt: 'hi' },
+      )
+      expect(result).toStrictEqual({ text: '{}', tokens: 7, fallback: false })
+      expect(JSON.stringify(result)).not.toContain(CANARY)
+    }
+  })
+
+  it('reads only the first choice and does not infer a stop from fallback, usage or a later choice', async () => {
+    const later = binding(
+      jsonResponse(
+        200,
+        {
+          choices: [
+            { message: { content: 'first' } },
+            { message: { content: 'second' }, finish_reason: 'stop' },
+          ],
+          usage: { total_tokens: 3 },
+        },
+        { 'cf-aig-step': '1' },
+      ),
+    )
+    await expect(complete(later, config, { profile: 'low', prompt: 'hi' })).resolves.toStrictEqual({
+      text: 'first',
+      tokens: 3,
+      fallback: true,
+    })
+
+    const firstLimited = binding(
+      jsonResponse(200, {
+        choices: [
+          { message: { content: 'first' }, finish_reason: 'length' },
+          { message: { content: 'second' }, finish_reason: 'stop' },
+        ],
+        usage: { total_tokens: 3 },
+      }),
+    )
+    await expect(
+      complete(firstLimited, config, { profile: 'low', prompt: 'hi', maxTokens: 3 }),
+    ).resolves.toMatchObject({ text: 'first', finish: 'length' })
+  })
+
+  it('still rejects a malformed answer whatever its finish reason', async () => {
+    for (const body of [
+      { choices: [{ finish_reason: 'stop' }], usage: { total_tokens: 1 } },
+      { choices: [{ message: { content: 1 }, finish_reason: 'stop' }], usage: { total_tokens: 1 } },
+      { choices: [{ message: { content: 'x' }, finish_reason: 'stop' }] },
+    ]) {
+      await expect(
+        complete(binding(jsonResponse(200, body)), config, { profile: 'low', prompt: 'hi' }),
+      ).rejects.toMatchObject({ code: 'MALFORMED_ANSWER', message: 'MALFORMED_ANSWER' })
+    }
+    const oversized = binding(
+      jsonResponse(200, {
+        choices: [{ message: { content: 'x'.repeat(70_000) }, finish_reason: 'stop' }],
+        usage: { total_tokens: 1 },
+      }),
+    )
+    await expect(
+      complete(oversized, config, { profile: 'low', prompt: 'hi' }),
+    ).rejects.toMatchObject({ code: 'MALFORMED_ANSWER' })
+  })
+
   it('maps a budget refusal and does not call another provider', async () => {
     const port = binding(jsonResponse(429, { error: CANARY }))
     const logs = silence()

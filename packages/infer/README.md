@@ -14,7 +14,7 @@ const result = await complete(env.AI, config, {
   prompt: 'Summarise the note.',
   maxTokens: 200,
 })
-// result = { text, tokens, fallback }
+// result = { text, tokens, fallback, finish? }
 ```
 
 `env.AI` must satisfy the structural `InferenceBinding` (`run` with `returnRawResponse: true`). `config` is server-owned:
@@ -26,7 +26,20 @@ const result = await complete(env.AI, config, {
 
 `configuredProfile(config, name)` applies the same server rule without a call: it returns the configured `{ name, collectLog }` or throws the `InferError` `complete` would (`CONFIG_INVALID` for a bad gateway id or a bad or duplicated profile entry, `PROFILE_UNKNOWN` for an illegal name or one the list does not hold). Callers that bound their own use of a profile, such as `@kit/instructions` trials, check it before charging anything.
 
-A product Workflow step calls `complete` and applies its own token ceiling to `tokens`. A flows run adapts the same call to the existing `infer` port (`{ text, tokens }`); `apps/example-api` does that. Hard ceilings for plan runs stay in `@kit/flows` `infer-step`.
+A product Workflow step calls `complete` and applies its own token ceiling to `tokens`. A flows run adapts the same call to the existing `infer` port (`{ text, tokens }`, without `fallback` or `finish`); `apps/example-api` does that. Hard ceilings for plan runs stay in `@kit/flows` `infer-step`.
+
+## Finish signal
+
+`finish` (`InferFinish`) is the gateway's `choices[0].finish_reason`, from the choice that supplies `text`, when it is exactly:
+
+| Value    | Meaning                                                   |
+| -------- | --------------------------------------------------------- |
+| `stop`   | The gateway reported a normal stop.                       |
+| `length` | The gateway reported that a token limit ended the answer. |
+
+Any other case leaves `finish` absent: no reason, `null`, a non-string, or another value such as `content_filter` or `tool_calls`. Treat an absent `finish` as unknown, never as `stop`. The answer is still returned; a finish reason never turns it into `MALFORMED_ANSWER`. The connector never forwards another provider value and never infers `finish` from the text, `tokens`, `fallback` or another choice.
+
+`stop` is a transport signal, not proof that the text is correct or complete for your task. The Kit does not act on `finish`: the caller decides whether to accept, reject or retry an answer, within its own budget.
 
 ## Failure codes
 
