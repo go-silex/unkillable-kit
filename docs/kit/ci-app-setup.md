@@ -49,7 +49,12 @@ Check the **Product** repository as an administrator under **Settings → Rules 
 - **Unavailable:** keep the existing gate and full local checks. The [writer bypass](./testing/ops-model.md#merge-residual-github-free-private) remains; the contributor fast path (ADR-0034 D2, go-silex/unkillable-kit#882) does not apply.
 - **Available:** verify that [Product CI](./product-consumer-contract.md#root-and-product-ci) is declared and that a non-draft PR runs the `product-validate` job. Confirm all three check names and producers on the same head. Stop if any is missing. The Product uses the same two rulesets below, with one extra **base** check.
 
-Obtain separate authorization for the disposable demonstration and for activation on **each** Product. Include `product-validate` in the red, missing and green controls. Repeat the Kit readback and authorized refusal and gate-merge exercises on that Product with its own configured App. Record the effective rules, exact heads, check runs, receipts, outcomes and any untested cases with reasons. Kit evidence and local tests do not prove Product enforcement.
+Obtain separate authorization for each stage:
+
+1. **Disposable repository:** run the matrix below with the isolated test App. Test `product-validate` failing, missing and green while the other checks stay green.
+2. **Each Product:** verify the installed rules and repeat the authorized writer refusals and gate merge on the target. Use the Product's configured App only for the gate merge.
+
+Record the effective rules, exact heads, check runs, receipts, outcomes and any untested cases with reasons. Kit evidence and local tests do not prove Product enforcement.
 
 ### Disposable demonstration
 
