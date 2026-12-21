@@ -47,7 +47,6 @@ This index locates the authoritative home for each rule and the operational guid
 
 - [Architecture and ADR index](./architecture/index.md) — authority model and current decision records.
 - [Platform direction](./architecture/platform-direction.md) — developer needs, boundaries and evidence gates.
-- Non-normative design note: [ADR-0021 Slack](./architecture/design-notes/0021-slack.md).
 
 ## Processes, operations and security
 

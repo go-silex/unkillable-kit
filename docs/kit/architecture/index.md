@@ -17,8 +17,6 @@ This index identifies the architectural authority of every decision record. ADR 
 | Proposed or non-normative ADR                      | Advisory only; it cannot override the constitution or an accepted normative ADR       |
 | Design notes                                       | Non-normative until adopted by an accepted ADR amendment when the code is implemented |
 
-Extracted implementation specification: [ADR-0021](./design-notes/0021-slack.md).
-
 ## Decision records
 
 Each ADR's YAML frontmatter is the sole home of its status, normativity and axial marker. Reading a
