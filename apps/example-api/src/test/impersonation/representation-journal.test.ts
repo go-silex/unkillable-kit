@@ -7,6 +7,7 @@ import {
 } from '@kit/auth/repos/organization-representation'
 import { baMember, baSession, baUser, organizationRepresentationJournal } from '@kit/auth/schema'
 import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
+import { encodeListCursor } from '@kit/core'
 import { countD1RoundTrips } from '@kit/db/testing'
 import { and, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
@@ -132,11 +133,16 @@ describe('personal representation journal', () => {
       'subjectUserId=user_team_reader',
       'organizationId=org_team',
       'cursor=invalid',
+      'cursor=',
+      `cursor=${encodeListCursor({ createdAt: 1700000000000, id: '1.5' })}`,
       'limit=0',
       'limit=1&limit=2',
       'cursor=a&cursor=b',
-    ])
-      expect((await request(subject, `${path}?${extra}`)).status).toBe(400)
+    ]) {
+      const refused = await request(subject, `${path}?${extra}`)
+      expect(refused.status).toBe(400)
+      expect(await refused.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    }
     for (const email of ['team-owner@kit.local', 'super@kit.local']) {
       const cookie = await loginCookie(app, env, email, TENANCY_PASSWORD)
       const own = await request(cookie, path)

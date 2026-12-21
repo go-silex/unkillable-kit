@@ -7,11 +7,12 @@ import {
   impersonationRolePermissions,
   userPlatformRoles,
 } from '@kit/auth/schema'
-import { takeListPage } from '@kit/core'
+import { AppError, clampListLimit, takeListPage } from '@kit/core'
 import { and, eq } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import type { KitDb } from '../lib/db-type'
 import * as journalRepo from '../repos/representation-journal'
+import { parseCreatedAtIdKeyset } from './list-cursor'
 
 type Profile = Readonly<{ name: string; email: string }>
 
@@ -103,10 +104,19 @@ export async function listPersonalRepresentationJournal(
   db: KitDb,
   subject: string,
   sessionId: string,
-  limit: number,
-  cursor?: { createdAt: number; id: string },
+  opts: { limit?: number; cursor?: string },
 ) {
-  const result = await journalRepo.listRepresentationJournal(db, subject, sessionId, limit, cursor)
+  const limit = clampListLimit(opts.limit)
+  const boundary = opts.cursor === undefined ? undefined : parseCreatedAtIdKeyset(opts.cursor)
+  if (boundary && !(/^[1-9]\d*$/.test(boundary.id) && Number.isSafeInteger(Number(boundary.id))))
+    throw AppError.validation('Invalid cursor')
+  const result = await journalRepo.listRepresentationJournal(
+    db,
+    subject,
+    sessionId,
+    limit,
+    boundary,
+  )
   if (result.blocked) return { blocked: true as const }
   const page = takeListPage(result.items, limit, (row) => ({
     createdAt: row.startedAt,
