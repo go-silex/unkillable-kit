@@ -24,7 +24,6 @@ const coreReaders: Record<string, true> = {
   'zero-edit': true,
   'import-boundary': true,
   'migration-prefixes:check': true,
-  'check:bar-ssot': true,
   'wrangler-migrations:check': true,
   'debt:check': true,
   'openapi:check': true,

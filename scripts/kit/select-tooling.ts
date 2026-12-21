@@ -43,7 +43,6 @@ const files = [
   '.editorconfig',
 ]
 export function isToolingInput(path: string): boolean {
-  if (path === 'config/kit/doc-hygiene-baseline.json') return false
   return files.includes(path) || prefixes.some((p) => path === p.slice(0, -1) || path.startsWith(p))
 }
 
@@ -149,12 +148,7 @@ function productPushReason(paths: string[]): string | undefined {
 }
 
 function documentaryPath(path: string): boolean {
-  return (
-    path === 'README.md' ||
-    path === 'docs/kit' ||
-    path.startsWith('docs/kit/') ||
-    path === 'config/kit/doc-hygiene-baseline.json'
-  )
+  return path === 'README.md' || path === 'docs/kit' || path.startsWith('docs/kit/')
 }
 
 function toolingPathReason(path: string): string | undefined {

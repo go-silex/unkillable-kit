@@ -21,20 +21,18 @@ Objectif : l’IA accélère, **ne contourne pas** les garde-fous. Même barre q
 
 ### 2. Configuration agents (SSoT)
 
-Machine-readable stack + Claude plugins live in **`.dev/stack.yml`** and
-**`.claude/settings.json`** (tracked; local-only files ignored). `AGENTS.md` is the
+The machine-readable stack lives in **`.dev/stack.yml`**. `AGENTS.md` is the
 single agent entry point, auto-loaded by Claude / Cursor / Grok. Stack is not
 auto-imported there: read `.dev/stack.yml` explicitly.
 
-| Artefact                    | Rôle                                                                                                                     |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| **`AGENTS.md`**             | point d’entrée unique auto-chargé (Claude / Grok / Cursor) : constitution — mission, précédence, invariants et interdits |
-| **`.dev/stack.yml`**        | carte machine-readable (paths, commandes, packages, pointeurs `standards.*`)                                             |
-| **`.claude/settings.json`** | plugins + marketplaces Claude Code                                                                                       |
-| **`docs/kit/README.md`**    | index central des normes, contrats et runbooks                                                                           |
-| **Frame produit**           | `docs/product/*` dans le repo produit                                                                                    |
-| **Skills**                  | utiliser la skill existante (`/code-review`, issue-triage…) plutôt que réinventer                                        |
-| **Hooks**                   | Lefthook : taille des fichiers, scan de secrets et Biome avant commit ; typecheck dans le gate Root (`validate:full`)    |
+| Artefact                 | Rôle                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| **`AGENTS.md`**          | point d’entrée unique auto-chargé (Claude / Grok / Cursor) : constitution — mission, précédence, invariants et interdits |
+| **`.dev/stack.yml`**     | carte machine-readable (paths, commandes, packages, pointeurs `standards.*`)                                             |
+| **`docs/kit/README.md`** | index central des normes, contrats et runbooks                                                                           |
+| **Frame produit**        | `docs/product/*` dans le repo produit                                                                                    |
+| **Skills**               | utiliser la skill existante (`/code-review`, issue-triage…) plutôt que réinventer                                        |
+| **Hooks**                | Lefthook : taille des fichiers, scan de secrets et Biome avant commit ; typecheck dans le gate Root (`validate:full`)    |
 
 Règles dures pour tout agent (humain qui drive l’IA) :
 

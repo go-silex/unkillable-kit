@@ -148,6 +148,19 @@ function hookLauncherInventory(): void {
   const hookRecipe = `bash -c 'unset BUN_OPTIONS "\${!BUN_CONFIG_@}"; exec bun "$@"' -- ${recipe.slice(4)}`
   assert.ok(lefthook.includes(`run: ${hookRecipe}lefthook-pre-commit.ts\n`))
   assert.ok(lefthook.includes(`run: ${hookRecipe}lefthook-commit-msg.ts "{1}"\n`))
+  // select-tooling.test.ts runs the lane script; Lefthook must still start it with its inputs.
+  type PrePush = { 'pre-push'?: { scripts?: Record<string, Record<string, unknown>> } }
+  const lanes = (Bun.YAML.parse(lefthook) as PrePush)['pre-push']?.scripts?.['validate.sh']
+  assert.deepEqual(
+    lanes && {
+      runner: lanes.runner,
+      args: lanes.args,
+      skip: lanes.skip,
+      use_stdin: lanes.use_stdin,
+    },
+    { runner: 'bash', args: '"{1}"', skip: false, use_stdin: true },
+    'lefthook.yml pre-push must pass the remote name and updates to validate.sh',
+  )
   const stack = readFileSync(join(root, '.dev/stack.yml'), 'utf8')
   assert.ok(stack.includes(`worktree_teardown: ${recipe}worktree-teardown.ts\n`))
   for (const script of ['ci-install', 'worktree-setup', 'worktree-teardown']) {
@@ -1048,15 +1061,7 @@ function outerProofDiffs() {
     }
     for (const [paths, expected] of [
       [[], 'false'],
-      [
-        [
-          'packages/ui/src/fixture.ts',
-          'docs/kit/fixture.md',
-          'config/kit/doc-hygiene-baseline.json',
-          'README.md',
-        ],
-        'false',
-      ],
+      [['packages/ui/src/fixture.ts', 'docs/kit/fixture.md', 'README.md'], 'false'],
       [['packages/auth/src/fixture.ts'], 'false'],
       [['scripts/kit/fixture.ts'], 'true'],
       [['.github/workflows/fixture.yml'], 'true'],

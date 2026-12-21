@@ -37,7 +37,6 @@ scripts/kit/check-zero-edit-zones.ts  # 1005 lines — scripts over default; spl
 scripts/kit/test-lock-provenance.ts  # 858 lines — scripts over default; split when practical
 scripts/kit/test-kit-schema-sync.ts  # 832 lines — scripts over default; split when practical
 scripts/kit/licenseChecker.ts  # 856 lines — scripts over default; split when practical
-scripts/kit/test-check-bar-ssot.ts  # 812 lines — scripts over default; split when practical
 scripts/kit/check-import-boundaries.ts  # 744 lines — scripts over default; split when practical
 scripts/kit/test-product-dependabot.ts  # 713 lines — scripts over default; split when practical
 scripts/kit/test-deploy-verify.ts  # 694 lines — scripts over default; split when practical
@@ -67,18 +66,17 @@ scripts/kit/lib/kit-upgrade-omissions.ts  # 509 lines — scripts over default; 
 scripts/kit/test-pin-staging.ts  # 501 lines — scripts over default; split when practical
 scripts/kit/root-gate-better-auth-fixtures.ts  # 492 lines — scripts over default; split when practical
 scripts/kit/check-debt.ts  # 483 lines — scripts over default; split when practical
-scripts/kit/check-doc-hygiene.ts  # 479 lines — scripts over default; split when practical
+scripts/kit/check-doc-hygiene.ts  # 336 lines — scripts over default; split when practical
 scripts/kit/kit-upgrade.ts  # 478 lines — scripts over default; split when practical
 scripts/kit/test-create-product-preflight.ts  # 470 lines — scripts over default; split when practical
 scripts/kit/test-coverage-order.ts  # 465 lines — scripts over default; split when practical
 scripts/kit/lib/head-authorization.ts  # 455 lines — scripts over default; split when practical
-scripts/kit/select-tooling.ts  # 536 lines — scripts over default; split when practical
+scripts/kit/select-tooling.ts  # 529 lines — scripts over default; split when practical
 scripts/kit/test-wrangler-migrations-dir.ts  # 451 lines — scripts over default; split when practical
 scripts/kit/create-product.ts  # 443 lines — scripts over default; split when practical
 scripts/kit/lib/omitted-lock-rows.ts  # 440 lines — scripts over default; split when practical
 scripts/kit/deploy-verify.ts  # 432 lines — scripts over default; split when practical
 scripts/kit/promote-deploy.ts  # 424 lines — scripts over default; split when practical
-scripts/kit/check-bar-ssot.ts  # 427 lines — scripts over default; split when practical
 scripts/kit/check-banned-strings.ts  # 401 lines — scripts over default; split when practical
 scripts/kit/merge-gate-wire.test-support.ts  # 398 lines — scripts over default; split when practical
 scripts/kit/check-stack-contract.ts  # 394 lines — scripts over default; split when practical
@@ -94,7 +92,6 @@ scripts/kit/test-e2e-ci.ts  # 351 lines — scripts over default; split when pra
 scripts/kit/lib/product-dependabot.ts  # 350 lines — scripts over default; split when practical
 scripts/kit/root-gate-better-auth-worker.ts  # 337 lines — scripts over default; split when practical
 scripts/kit/lib/materialize-tree.ts  # 334 lines — scripts over default; split when practical
-scripts/kit/test-doc-hygiene.ts  # 333 lines — scripts over default; split when practical
 scripts/kit/smoke-create-product.ts  # 326 lines — scripts over default; split when practical
 scripts/kit/dependabot-pr-slack.ts  # 321 lines — scripts over default; split when practical
 scripts/kit/lib/deploy-verify.ts  # 319 lines — scripts over default; split when practical
