@@ -596,6 +596,7 @@ const scannerFiles = [
   'lib/wrangler-d1.ts',
   'lib/migration-order.ts',
   'check-doc-hygiene.ts',
+  'kit-only.ts',
   'check-adr-frontmatter.ts',
   'check-qualified-refs.ts',
   'lib/bare-issue-ref.ts',
@@ -637,11 +638,13 @@ function writeManifest(fixture: string, fixtureScripts: Record<string, string>) 
 
 function writeTaskRecipe(fixture: string, task: string) {
   const tooling = scripts['validate:tooling']
+  // The task and the scripts it runs through `bun run`.
+  const commands = new Set(taskCommands([task], scripts))
   writeManifest(fixture, {
     'validate:full': `${rootGateLaunch} ${task} test:coverage`,
     'validate:tooling': tooling,
     ...Object.fromEntries(recipeTasks(tooling).map((name) => [name, 'true'])),
-    [task]: scripts[task],
+    ...Object.fromEntries(Object.entries(scripts).filter(([, command]) => commands.has(command))),
     'test:coverage': scripts['test:coverage'],
   })
 }
@@ -662,6 +665,10 @@ function writeAdditionalProbes(fixture: string) {
 }
 
 async function documentationScannerParity(fixture: string, env: NodeJS.ProcessEnv, empty: string) {
+  // The ADR and bare-reference checks run in the Kit only (ADR-0034 D3).
+  const marker = join(fixture, 'config/product/inheritance.json')
+  renameSync(marker, `${marker}.off`)
+  fixtureGit(fixture, 'remote', 'set-url', 'origin', 'https://github.com/go-silex/unkillable-kit')
   const docs = join(fixture, 'docs/kit')
   const adr = join(docs, 'architecture/adr/0001-probe.md')
   const index = join(docs, 'architecture/index.md')
@@ -698,6 +705,8 @@ async function documentationScannerParity(fixture: string, env: NodeJS.ProcessEn
   await scannerParity(fixture, env, 'doc:check', /packages\/ref-probe\.ts:1:/, [
     { QUALIFIED_REFS_ROOT: empty },
   ])
+  fixtureGit(fixture, 'remote', 'set-url', 'origin', 'https://github.com/fixture/product.git')
+  renameSync(`${marker}.off`, marker)
 }
 
 function writeRunnerFixture(fixture: string) {

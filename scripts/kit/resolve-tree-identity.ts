@@ -96,13 +96,10 @@ function modeFromHarness(modeEnv: string, classifiedMode: Mode, harnessSentinel:
   return classifiedMode === 'kit' ? 'kit' : 'product'
 }
 
-export function resolveTreeIdentity({
-  root,
-  zonesFile = 'config/kit/zero-edit-zones.json',
-  modeEnv = '',
-  harnessSentinel = '',
-  env,
-}: Options): { mode: Mode; identity: string; classifiedMode: Mode } {
+const defaultZonesFile = 'config/kit/zero-edit-zones.json'
+
+/** The zones config and whether the tree carries its Product inheritance marker. */
+function readMarker(root: string, zonesFile: string) {
   const zonesPath = join(root, zonesFile)
   const zones = loadJson<{
     version?: number
@@ -112,9 +109,27 @@ export function resolveTreeIdentity({
   if (zones?.version !== 1) {
     throw new Error(`zones config must have version: 1 (${zonesPath})`)
   }
-
   const inheritanceFile = zones.inheritance_file || 'config/product/inheritance.json'
-  const inheritancePath = join(root, inheritanceFile)
+  const inheritanceDoc = loadJson<{ upstreamCommit?: unknown }>(
+    join(root, inheritanceFile),
+    'inheritance',
+  )
+  return { zones, inheritanceFile, hasInheritance: Boolean(inheritanceDoc?.upstreamCommit) }
+}
+
+/** True when the tree carries the Product inheritance marker; no origin is read. */
+export function hasProductMarker(root: string, zonesFile = defaultZonesFile): boolean {
+  return readMarker(root, zonesFile).hasInheritance
+}
+
+export function resolveTreeIdentity({
+  root,
+  zonesFile = defaultZonesFile,
+  modeEnv = '',
+  harnessSentinel = '',
+  env,
+}: Options): { mode: Mode; identity: string; classifiedMode: Mode } {
+  const { zones, inheritanceFile, hasInheritance } = readMarker(root, zonesFile)
   const allowlist = new Set(zones.kit_origin_allowlist || [])
 
   const originUrl = git(root, ['remote', 'get-url', 'origin'], { allowFail: true, env })
@@ -124,8 +139,6 @@ export function resolveTreeIdentity({
   const identity = ghRepo || originId
   const onAllowlist = identity !== '' && allowlist.has(identity)
 
-  const inheritanceDoc = loadJson<{ upstreamCommit?: unknown }>(inheritancePath, 'inheritance')
-  const hasInheritance = Boolean(inheritanceDoc?.upstreamCommit)
   const classifiedMode = classifyFromMarkers({
     hasInheritance,
     onAllowlist,
