@@ -196,12 +196,12 @@ ne sont pas HTTP. `onUnauthorized(HttpError)` accepte une promesse ; ses erreurs
 sont ignorées pour préserver le rejet. [Guide client](../../../packages/api-client/README.md#http-errors-and-migration).
 Seuls les codes attendus, par ex. `INVALID_TOKEN`, déclenchent un état dédié.
 
-| Surface        | Comportement                                               |
-| -------------- | ---------------------------------------------------------- |
-| TanStack Query | onError global + toast                                     |
-| Forms          | map fieldErrors                                            |
-| Boundary       | page d’erreur + CTA support (ShipFast-style mailto / chat) |
-| 401            | clear session → login                                      |
+| Surface        | Comportement                                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TanStack Query | mutation sans `onError` : toast global, en locale par défaut ; une requête en échec : pas de toast global, l’appelant affiche l’erreur (ex. `routes/items.tsx`, `apiErrorToMessage`) |
+| Forms          | map fieldErrors                                                                                                                                                                      |
+| Boundary       | page d’erreur + CTA support (ShipFast-style mailto / chat)                                                                                                                           |
+| 401            | clear session → login                                                                                                                                                                |
 
 **Shared :** `ErrorCode` + type `ApiErrorBody` dans `@kit/types` ou `core` — une SSoT FE/BE.  
 Ref pattern : `kit-boilerplate` (`errorCodes`, `errorUtils`, `ApiError`).
@@ -390,12 +390,12 @@ kit/
 
 ### Couches API
 
-| Layer    | Peut             | Ne peut pas                |
-| -------- | ---------------- | -------------------------- |
-| repos    | `@kit/db`        | services, routes           |
-| services | repos, packages  | D1/R2 brut hors storage/db |
-| routes   | services, guards | repos direct               |
-| web      | ui, api client   | secrets serveur            |
+| Layer    | Peut             | Ne peut pas                                                                                                |
+| -------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| repos    | `@kit/db`        | services, routes                                                                                           |
+| services | repos, packages  | D1/R2 brut hors storage/db                                                                                 |
+| routes   | services, guards | repos direct (convention ; R8 de `import-boundary` ne vérifie que les `src/repos/` locaux d’`example-api`) |
+| web      | ui, api client   | secrets serveur                                                                                            |
 
 Règles : guard first · Zod double frontière · pas de god file · packages ↛ apps · private_key → 404.
 

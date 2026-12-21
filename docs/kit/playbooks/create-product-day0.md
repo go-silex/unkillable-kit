@@ -27,7 +27,7 @@ Run at the clone root, with a clean tree, no merge in progress, and a single ind
 
 A failed `gh` lookup leaves the rewritten remotes in place. Ensure the Product repository exists and authentication can resolve it; run `gh repo set-default origin` and verify `gh repo set-default --view` equals the Product identity. The generator does not resume that partial state: finish the remaining setup manually or start again in a fresh clone. A failure after the first commit preserves that commit and the working tree for fix-forward; hook, Dependabot, zero-edit and validation failures are not bypassed. Do not reset or clean away partial work to recover.
 
-After successful validation, the operator pushes `main`, configures the CI App, runs `issue-triage init --dry-run` and checks its target and relabel count before any write, chooses Product license terms, and performs Cloudflare configuration and cutover. Details and safeguards are in the [operator checklist](./start-product.md#day-0-checklist).
+After successful validation, the operator pushes `main`, configures the CI App, creates the triage labels on the Product repository named explicitly, chooses Product license terms, and performs Cloudflare configuration and cutover. Details and safeguards are in the [operator checklist](./start-product.md#day-0-checklist).
 
 ## Generator proof
 
