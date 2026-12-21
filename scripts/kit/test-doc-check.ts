@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -238,6 +239,20 @@ try {
       assert.equal(check.code, 0, check.stdout)
       assert.equal(index.code, 0, index.stdout)
       assert.match(index.stdout, /kit-only: Product tree; not run: bun .*--write/)
+      assert.ok(!existsSync(sentinel), 'a Kit-only command started')
+      assert.equal(readFileSync(join(product, adrIndex), 'utf8'), kitIndex)
+    })
+  })
+  suite.test('Product: an unreadable marker is not an absent one', () => {
+    probeKitOnly(product, (sentinel) => {
+      // A self-referencing link stays unreadable for every user, root included.
+      unlinkSync(join(product, inheritance))
+      symlinkSync('inheritance.json', join(product, inheritance))
+      for (const script of ['adr:index', 'doc:check']) {
+        const result = bunRun(product, script)
+        assert.equal(result.code, 1, result.stdout)
+        assert.match(result.stdout, /cannot read inheritance: .*ELOOP/)
+      }
       assert.ok(!existsSync(sentinel), 'a Kit-only command started')
       assert.equal(readFileSync(join(product, adrIndex), 'utf8'), kitIndex)
     })

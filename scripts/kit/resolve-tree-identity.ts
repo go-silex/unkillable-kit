@@ -20,10 +20,17 @@ type Options = {
   env?: NodeJS.ProcessEnv
 }
 
+/** Null only when `path` is missing; any other read failure is not an absence and throws. */
 function loadJson<T>(path: string, label: string): T | null {
-  if (!existsSync(path)) return null
+  let text: string
   try {
-    return JSON.parse(readFileSync(path, 'utf8'))
+    text = readFileSync(path, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw new Error(`cannot read ${label}: ${path}: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  try {
+    return JSON.parse(text)
   } catch (e) {
     throw new Error(
       `invalid JSON (${label}): ${path}: ${e instanceof Error ? e.message : String(e)}`,
