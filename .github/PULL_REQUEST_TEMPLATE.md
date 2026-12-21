@@ -101,6 +101,7 @@ Tick every scope that requires targeted proof and review by an agent independent
 - [ ] MCP tools
 - [ ] D1 migrations
 - [ ] Durable execution ownership / hand-built durability: owner changes, a Product ADR pairing, or code that persists, retries, resumes or re-dispatches work ([ADR-0018](../docs/kit/architecture/adr/0018-durable-execution-ownership.md) D1/D2)
+- [ ] Package boundaries
 - [ ] Deploy
 - [ ] None of the above
 
