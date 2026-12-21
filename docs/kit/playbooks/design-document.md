@@ -4,7 +4,9 @@ Edit a Product-owned `DESIGN.md` instead of maintaining the same Visual Identity
 TypeScript. The Kit's build-side adapter consumes the [Google DESIGN.md alpha
 specification at `326ec860e51fce0241ce4d750df0fe880a374759`](https://github.com/google-labs-code/design.md/blob/326ec860e51fce0241ce4d750df0fe880a374759/docs/spec.md).
 It maps a subset; it is not a general DESIGN.md linter or a renderer. The build reads local
-text; it does not fetch files, resolve prose links, infer values with AI, or import React.
+text and does not infer values with AI
+([`importDesignDocument`](../../../scripts/kit/design-document/index.ts)). It does not load React
+([ADR-0033](../architecture/adr/0033-typed-visual-identity.md#decision)).
 
 ## Mapping
 
@@ -76,15 +78,11 @@ no manifest is read or needed to use a plain Document.
 ## Export a snapshot
 
 Call `exportDesignDocument(identity, document)` for a resolved identity and the optional
-imported Document. The result contains `text` for a new standard front matter document and
-`diagnostics` for unsupported input or export loss. Pass the imported Document to carry over
-its description and projected component states; those are not part of the resolved identity.
-Write to a separate file and keep the original: export does not reconstruct prose, comments,
-reference expressions, omitted-section metadata, or unprojected tokens. It does not carry
-Kit provenance, the selected Visual Context binding, assets, shadows, or density overrides.
+imported Document. Pass the imported Document to carry over its description and projected
+component states; those are not part of the resolved identity. Omissions (prose, provenance,
+context bindings, assets, shadows, density, non-opaque colors) are stated by
+[`exportDesignDocument`](../../../scripts/kit/design-document/index.ts).
 
-Both mode palettes are exported as ordinary color groups with their opaque hex roles. Other
-inherited CSS colors are omitted with an `export-loss` diagnostic, so the snapshot stays
-importable; a Kit re-import against the same lower layers recovers them, including the
-unchanged light muted pair. A mode group alone does not turn on dark mode elsewhere. Compare
-supported resolved values and component styles, not source formatting or provenance.
+The inherited light muted pair follows [ADR-0033](../architecture/adr/0033-typed-visual-identity.md#decision).
+A mode group alone does not turn on dark mode elsewhere. Compare supported resolved values
+and component styles, not source formatting.

@@ -12,10 +12,10 @@ Biome / TypeScript strictness will tighten (plan 007 Phase C). Silent `biome-ign
 `@ts-expect-error` accumulate into invisible debt. This policy **surfaces** untagged and
 stale markers on stderr so debt is **visible and reviewable**.
 
-**Root gate defaults:** untagged suppressions **fail** (exit 1); expiry only **warns**.
-For strict expiry, run `DEBT_EXPIRY_MODE=fail bun run debt:check` directly. Expiry uses
-the file's last commit (a meaningful touch resets the clock), not line-level blame.
-The Root gate ignores inherited debt policy overrides. Direct checks still accept these options.
+Defaults, stale definition and commands are below; the scanner states the same env defaults
+in [`check-debt.ts`](../../scripts/kit/check-debt.ts). The Root gate drops inherited `DEBT_*`
+overrides ([`root-gate-recipe.ts`](../../scripts/kit/root-gate-recipe.ts)); a direct
+`bun run debt:check` still accepts them.
 
 **Checker reliability:** `warn` tolerates **stale debt**, not an inability to determine it. When expiry needs a Git lookup for an unpinned marker, unavailable Git, a failing Git command, or nonempty invalid Git output is a hard check failure (exit 1), never a clean result.
 `off`, hard-pinned markers, and scans with no eligible marker do not preflight Git; a successful Git query with empty output means the file has no history and is not stale.

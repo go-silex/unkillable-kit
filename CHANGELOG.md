@@ -26,6 +26,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Product scripts. `doc:check` still fails on broken internal links, a missing index, an
   unindexed non-ADR Kit document, a bare issue reference, invalid ADR frontmatter or a stale ADR
   index; `docs/kit/architecture/index.md` is the only ADR list (go-silex/unkillable-kit#897).
+- **Product action:** Kit documentation paths retired by the documentation split
+  (go-silex/unkillable-kit#889): `docs/kit/agent-invariants.md` is replaced by the invariants in
+  `AGENTS.md` and the [flow invariants](packages/flows/README.md#invariants), and
+  `docs/kit/architecture/design-notes/0021-slack.md` by ADR-0021. Update links to them in
+  Product-owned docs such as `docs/product/AGENTS.md`. In a Product-owned `.dev/stack.yml`
+  copied from the Kit, point `standards.issue_management` at `docs/agents/issue-tracker.md` and
+  `standards.contributing` at `CONTRIBUTING.md` (go-silex/unkillable-kit#901).
 
 ### Design
 
