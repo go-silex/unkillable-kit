@@ -578,6 +578,67 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   }
   assert.equal(joinVerdict(event, results, 'false'), 'success')
   assert.equal(joinVerdict(event, results), 'failure')
+  toolingLaneCommands(event, results)
+}
+
+// Run the checked-in Tooling shard and join commands with a stub `bun`: a selected Tooling lane
+// must reach `validate:tooling` with its shard coordinates, receipt and producer verdict.
+function toolingLaneCommands(event: 'push' | 'pull_request', results: Record<string, Result>) {
+  const shardStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
+  const joinStep = jobs.ci.steps?.find((step) => step.name === 'Join Tooling receipts')
+  assert.ok(shardStep?.run && joinStep?.run && joinStep.env)
+  const runnerTemp = mkdtempSync(join(tmpdir(), 'ci-tooling-lane-'))
+  try {
+    const receipts = join(runnerTemp, 'tooling-receipts')
+    const shard = {
+      ...context(event, results, 'true'),
+      matrix: { shard: { index: '2', count: '3' } },
+    }
+    assert.deepEqual(replayRun(shardStep.run, shard, runnerTemp), [
+      'run',
+      'validate:tooling',
+      '--',
+      '--ci-tooling-shard',
+      '2/3',
+      '--receipt',
+      join(receipts, 'tooling-2.json'),
+    ])
+    for (const tooling of ['success', 'failure'] as const) {
+      const scope = context(event, { ...results, tooling }, 'true')
+      const env = Object.fromEntries(
+        Object.entries(joinStep.env).map(([key, value]) => [key, evaluate(value, scope, false)]),
+      )
+      assert.deepEqual(replayRun(joinStep.run, scope, runnerTemp, env), [
+        'run',
+        'validate:tooling',
+        '--',
+        '--ci-tooling-join',
+        receipts,
+        '--producers-result',
+        tooling,
+      ])
+    }
+  } finally {
+    rmSync(runnerTemp, { recursive: true, force: true })
+  }
+}
+
+function replayRun(
+  run: string,
+  scope: Record<string, Value>,
+  runnerTemp: string,
+  env: Record<string, string> = {},
+): string[] {
+  const script = run.replace(/\$\{\{([^}]*)\}\}/g, (_, expression: string) =>
+    evaluate(expression, scope, true),
+  )
+  const result = spawnSync('bash', ['-euc', `bun() { printf '%s\\0' "$@"; }\n${script}`], {
+    env: { ...invocationEnv(), RUNNER_TEMP: runnerTemp, ...env },
+    encoding: 'utf8',
+  })
+  if (result.error) throw result.error
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout.split('\0').slice(0, -1)
 }
 
 const toolingShards = (role: string, scope: ToolingScope = 'full') => {
