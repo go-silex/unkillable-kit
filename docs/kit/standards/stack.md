@@ -196,12 +196,12 @@ ne sont pas HTTP. `onUnauthorized(HttpError)` accepte une promesse ; ses erreurs
 sont ignorées pour préserver le rejet. [Guide client](../../../packages/api-client/README.md#http-errors-and-migration).
 Seuls les codes attendus, par ex. `INVALID_TOKEN`, déclenchent un état dédié.
 
-| Surface        | Comportement                                                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| TanStack Query | mutation sans `onError` : toast global, en locale par défaut ; une requête en échec : état d’erreur de la page (`apiErrorToMessage`) |
-| Forms          | map fieldErrors                                                                                                                      |
-| Boundary       | page d’erreur + CTA support (ShipFast-style mailto / chat)                                                                           |
-| 401            | clear session → login                                                                                                                |
+| Surface        | Comportement                                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TanStack Query | mutation sans `onError` : toast global, en locale par défaut ; une requête en échec : pas de toast global, l’appelant affiche l’erreur (ex. `routes/items.tsx`, `apiErrorToMessage`) |
+| Forms          | map fieldErrors                                                                                                                                                                      |
+| Boundary       | page d’erreur + CTA support (ShipFast-style mailto / chat)                                                                                                                           |
+| 401            | clear session → login                                                                                                                                                                |
 
 **Shared :** `ErrorCode` + type `ApiErrorBody` dans `@kit/types` ou `core` — une SSoT FE/BE.  
 Ref pattern : `kit-boilerplate` (`errorCodes`, `errorUtils`, `ApiError`).

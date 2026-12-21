@@ -74,14 +74,15 @@ repository (kit and every product). `size:` is the only source of the review tie
 | Priority    | `P3-low`      | `0e8a16` |
 
 ```bash
-gh label create 'size:S' --color bfd4f2 --force
-gh label create 'size:M' --color fbca04 --force
-gh label create 'size:L' --color d93f0b --force
-gh label create 'size:XL' --color b60205 --force
-gh label create 'P0-critical' --color b60205 --force
-gh label create 'P1-high' --color d93f0b --force
-gh label create 'P2-medium' --color fbca04 --force
-gh label create 'P3-low' --color 0e8a16 --force
+REPO=<owner>/<repo>   # the repository that receives the labels, never its parent
+gh label create 'size:S' --color bfd4f2 --force --repo "$REPO"
+gh label create 'size:M' --color fbca04 --force --repo "$REPO"
+gh label create 'size:L' --color d93f0b --force --repo "$REPO"
+gh label create 'size:XL' --color b60205 --force --repo "$REPO"
+gh label create 'P0-critical' --color b60205 --force --repo "$REPO"
+gh label create 'P1-high' --color d93f0b --force --repo "$REPO"
+gh label create 'P2-medium' --color fbca04 --force --repo "$REPO"
+gh label create 'P3-low' --color 0e8a16 --force --repo "$REPO"
 ```
 
 Type is a GitHub issue type written by `issue-triage --type` (`feat`, `fix`, `docs`, `chore`,
