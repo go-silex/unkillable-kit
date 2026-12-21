@@ -30,7 +30,7 @@ The client throws a `TypeError` for invalid options. It sends `Authorization` on
 
 ## Operations
 
-The client exposes one method per Directory Sync route (`ForgeDirectoryClient` in `src/types.ts`; route templates in `src/client.ts`): `list*` and `upsert*` for members and groups, `replaceGroupMembers` and `replaceMemberGroups` for member sets.
+The client methods map to the Directory Sync routes (`ForgeDirectoryClient` in `src/types.ts`; route templates in `src/client.ts`): `list*` and `upsert*` for members and groups, `listAll*` walking every page of a `list*` route, and `replaceGroupMembers` and `replaceMemberGroups` for member sets.
 
 - A `list*` method returns one page and its `nextCursor`; pass it back with the same filters. `null` ends the list.
 - A `listAll*` method is an async generator over every page. It fails with a `ForgeTransportError` `cursor_loop` when Forge repeats a cursor and `pagination_limit` after `maxPages` pages. Items already yielded stay yielded, so do not treat an interrupted walk as a complete inventory.
