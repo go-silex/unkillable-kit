@@ -31,6 +31,8 @@ Add a page under `src/pages/`, register its route below the shell layout in `src
 
 ## Where to add
 
+In a Product, these paths apply to your generated copy of this starter. Product domain stays out of the Kit starter ([ADR-0022](../../docs/kit/architecture/adr/0022-minimal-starter-apps.md)).
+
 | To add                 | Edit                                                                                                                        |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Page                   | A file in `src/pages/`, registered below the shell layout in `src/router.tsx`, then listed in `src/navigation.tsx`.         |

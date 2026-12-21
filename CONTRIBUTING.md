@@ -1,6 +1,8 @@
 # Contributing
 
-Thanks for your interest in the Unkillable Kit (`go-silex/unkillable-kit`). Kit-owned work is under the [MIT License](docs/kit/licenses/MIT.txt), copyright UnkillableCompanies. These rules govern every GitHub issue, pull request and comment write about the Kit.
+Thanks for your interest in the Unkillable Kit (`go-silex/unkillable-kit`). Kit-owned work is under the [MIT License](docs/kit/licenses/MIT.txt), copyright UnkillableCompanies. These rules govern this repository and every GitHub issue, pull request and comment write about the Kit.
+
+The private Kit source and its history stay private: never copy them, or historical issues, into this repository. Changing repository visibility or exposure is a separate, authorized operator step.
 
 **Security reports go by email to [team@unkillablecompanies.com](mailto:team@unkillablecompanies.com).** Follow [SECURITY.md](SECURITY.md). A vulnerability does not belong in a public issue, pull request or discussion.
 

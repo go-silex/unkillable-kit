@@ -12,6 +12,8 @@ Run `@kit/starter-api` on port 8787, with its database and authentication config
 
 ## Where to add
 
+In a Product, these paths apply to your generated copy of this starter. Product domain stays out of the Kit starter ([ADR-0022](../../docs/kit/architecture/adr/0022-minimal-starter-apps.md)).
+
 | To add          | Edit                                                         |
 | --------------- | ------------------------------------------------------------ |
 | Screen or route | `src/app.tsx` (`createRoute`, mounted by `createAppRouter`). |

@@ -14,6 +14,8 @@ API keys require the independent `read` scope for both endpoints. The `keyScope`
 
 ## Where to add
 
+In a Product, these paths apply to your generated copy of this starter. Product domain stays out of the Kit starter ([ADR-0022](../../docs/kit/architecture/adr/0022-minimal-starter-apps.md)).
+
 | To add                      | Edit                                                                                                                           |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | HTTP route                  | A route file in `src/modules/<name>/routes.ts`, mounted from `src/app.ts`. The member list is `src/modules/members/routes.ts`. |
