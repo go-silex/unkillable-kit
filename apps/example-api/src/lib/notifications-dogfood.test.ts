@@ -153,7 +153,7 @@ describe('notification dispatch registry', () => {
     }
   })
 
-  it('renders every channel from validated params and refuses invalid stored params', () => {
+  it('refuses invalid stored params on every channel', () => {
     const task = notificationDispatch('tasks.assigned')
     const input = {
       orgId: 'org',
@@ -162,9 +162,6 @@ describe('notification dispatch registry', () => {
       locale: 'en' as const,
       href: '/app/tasks',
     }
-    expect(task.inApp(input)).toEqual(registry['tasks.assigned'].render.in_app(input))
-    expect(task.email(input)).toEqual(registry['tasks.assigned'].render.email?.(input))
-    expect(task.slack(input)).toBe(registry['tasks.assigned'].render.slack?.(input).text)
     const invalid = { ...input, params: { taskTitle: 'Review', sender: 'private' } }
     expect(() => task.parseParams(invalid.params)).toThrow()
     expect(() => task.inApp(invalid)).toThrow()

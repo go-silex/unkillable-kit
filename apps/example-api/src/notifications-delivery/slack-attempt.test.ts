@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import type { createApp } from '../app'
 import type { Env } from '../env'
+import { notificationMessages } from '../messages'
 import { createAppNotificationService } from '../services/notifications/app'
 import { createSeededTenancyApi } from '../test/api-fixture'
 import { businessSessionCookie } from '../test/business-session.test-support'
@@ -13,6 +14,7 @@ import { createRecordingNotificationRuntime } from '../test/notification-runtime
 import { sendSlackAttempt } from './slack-attempt'
 
 const ORIGIN = 'http://localhost:5173'
+const SLACK_ORIGIN = 'https://app.example.test'
 const USER_ID = 'user_staff'
 const ORG_ID = 'org_acme'
 const SCOPES =
@@ -22,14 +24,19 @@ const installationBody = z.object({
   installation: z.object({ installationId: z.string(), generation: z.number() }).nullable(),
 })
 
-type Call = { method: string }
+type Call = { method: string; body: string | null }
+const postedMessage = z.object({
+  channel: z.string(),
+  text: z.string(),
+  blocks: z.array(z.object({ text: z.object({ text: z.string() }).optional() })),
+})
 type App = ReturnType<typeof createApp>
 type Started = Awaited<ReturnType<typeof started>>
 
 async function started() {
   return createSeededTenancyApi({
     CORS_ORIGINS: ORIGIN,
-    SLACK_PUBLIC_ORIGIN: 'https://app.example.test',
+    SLACK_PUBLIC_ORIGIN: SLACK_ORIGIN,
     SLACK_CLIENT_ID: 'client',
     SLACK_CLIENT_SECRET: 'secret',
     SLACK_APP_ID: 'A0123456789',
@@ -46,9 +53,9 @@ function appEnv(env: Started['env']): Env {
 
 function scriptedFetch(queues: Map<string, unknown[]>, calls: Call[]) {
   const original = globalThis.fetch
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input, init) => {
     const method = String(input).split('/api/')[1] ?? ''
-    calls.push({ method })
+    calls.push({ method, body: typeof init?.body === 'string' ? init.body : null })
     const answer = queues.get(method)?.shift()
     return Response.json(answer ?? { ok: false, error: 'not_in_script' })
   }
@@ -165,6 +172,17 @@ describe('App Slack identity boundary', () => {
         code: null,
       })
       expect(calls.map((call) => call.method)).toEqual(['conversations.open', 'chat.postMessage'])
+      const posted = postedMessage.parse(JSON.parse(calls[1]?.body ?? 'null'))
+      const href = `${SLACK_ORIGIN}/app/tasks`
+      expect(posted.channel).toBe('D987')
+      expect(posted.text).toContain(
+        notificationMessages.t(notificationMessages.defaultLocale).taskAssigned,
+      )
+      expect(posted.text).toContain(href)
+      const linkHrefs = posted.blocks.flatMap(
+        (block) => /^<([^|>]+)\|[^>]*>$/.exec(block.text?.text ?? '')?.slice(1) ?? [],
+      )
+      expect(linkHrefs).toEqual([href])
     } finally {
       restore()
       env.close()

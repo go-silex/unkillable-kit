@@ -7,7 +7,10 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import type { Env } from '../env'
 import * as emailPort from '../lib/email-port'
+import { notificationMessages } from '../messages'
+import { findBaUserById } from '../repos/users'
 import { createAppNotificationService } from '../services/notifications/app'
+import { captureMail } from '../test/mail-capture'
 import { createRecordingNotificationRuntime } from '../test/notification-runtime'
 import { createNotificationFixture } from '../test/notifications/fixture.test-support'
 import { sendNotificationAttempt } from './attempt'
@@ -82,6 +85,70 @@ describe('live notification attempt', () => {
       expect(spy).not.toHaveBeenCalled()
     } finally {
       spy.mockRestore()
+      f.env.close()
+    }
+  })
+
+  it('hands the recipient an absolute source link on the web origin and the rules link on the auth origin', async () => {
+    const f = await createNotificationFixture()
+    const env: Env = {
+      ...f.env,
+      get DB(): never {
+        throw new Error('Unexpected Worker DB access')
+      },
+      get BUCKET(): never {
+        throw new Error('Unexpected Worker bucket access')
+      },
+      CORS_ORIGINS: 'https://web.example.test,https://other-web.example.test',
+      BETTER_AUTH_URL: 'https://auth.example.test/auth',
+    }
+    try {
+      await upsertPlatformModule(f.db, {
+        moduleId: 'tasks',
+        available: true,
+        configJson: null,
+        updatedAt: 1,
+      })
+      await upsertOrgModule(f.db, {
+        organizationId: 'org_team',
+        moduleId: 'tasks',
+        enabled: true,
+        updatedAt: 1,
+      })
+      const created = await createAppNotificationService(
+        f.db,
+        createRecordingNotificationRuntime().runtime,
+      ).notify({
+        orgId: 'org_team',
+        type: 'tasks.assigned',
+        source: { kind: 'task', id: 'attempt-success' },
+        params: { taskTitle: 'Quarterly review' },
+        userIds: ['user_team_owner'],
+      })
+      const rows = await Promise.all(
+        created.createdDeliveries.map(async (ref) => ({ ref, row: await loadDelivery(f.db, ref) })),
+      )
+      const email = rows.find(({ row }) => row?.channel === 'email')
+      if (!email?.row) throw new Error('Missing email delivery')
+      const owner = await findBaUserById(f.db, 'user_team_owner')
+      if (!owner?.email) throw new Error('Missing owner email')
+      const mail = captureMail()
+
+      expect(await sendNotificationAttempt(f.db, env, email.ref, email.row.workflowId)).toEqual({
+        status: 'sent',
+        code: null,
+      })
+
+      expect(mail.count).toBe(1)
+      const message = mail.message(owner.email)
+      expect(message.subject).toBe(
+        notificationMessages.t(notificationMessages.defaultLocale).taskAssigned,
+      )
+      expect(message.text).toContain('Quarterly review')
+      const links = message.text.match(/https?:\/\/[^\s<>"]+/g) ?? []
+      expect(links).toContain('https://web.example.test/app/tasks')
+      expect(links).toContain('https://auth.example.test/api/me/notification-rules')
+    } finally {
       f.env.close()
     }
   })
