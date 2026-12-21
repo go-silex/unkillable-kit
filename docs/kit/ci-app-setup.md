@@ -40,6 +40,24 @@ A bypass actor is exempt from every rule of the ruleset that lists it: a single 
 
 The `update` restriction is essential: PR and green-check requirements alone still allow a writer to merge a green but unadmitted PR. Neither ruleset judges a receipt. The gate remains the only lander and must continue to enforce admission, non-draft, checks, lifecycle and Dependabot base/head evidence, rereading them right before the head-pinned merge. GitHub records required checks per commit SHA: withdrawing or editing a receipt, or reopening the PR, without a new commit leaves those checks green; only the gate's final reread refuses that merge. The check producer identifies GitHub Actions, not the workflow that published a context, so the gate's own check attribution stays required. Protect the App key and workflow provenance. Administrators and App managers can change this policy or credentials; this is not protection against them. GitHub-native approval cannot substitute for the receipt protocol: an author cannot approve their own PR, and native rules do not encode the protocol's issuer, withdrawal, exact selected receipt or Dependabot evaluated-base binding.
 
+### Product upgrades
+
+A [Kit upgrade](./product-consumer-contract.md#pulling-kit-upgrades) does not install GitHub rules. Keep `landing.mode` unchanged, preserve inherited workflows and `config/kit/zero-edit-zones.json`, and record the upgraded Kit revision and a passing `bun run zero-edit` on the Product clone.
+
+Check the **Product** repository as an administrator under **Settings → Rules → Rulesets**. Confirm that the plan supports branch rulesets for the repository's visibility and inspect inherited rules on `main`. An empty list is not proof of unavailability; stop if access or support is unclear.
+
+- **Unavailable:** keep the existing gate and full local checks. The [writer bypass](./testing/ops-model.md#merge-residual-github-free-private) remains; the contributor fast path (ADR-0034 D2, go-silex/unkillable-kit#882) does not apply.
+- **Available:** verify that [Product CI](./product-consumer-contract.md#root-and-product-ci) is declared and that a non-draft PR runs the `product-validate` job. Confirm all three check names and producers on the same head. Stop if any is missing. The Product uses the same two rulesets below, with one extra **base** check.
+
+Obtain separate authorization for each stage:
+
+1. **Disposable repository:** run the matrix below with the isolated test App. Test `product-validate` failing, missing and green while the other checks stay green.
+2. **Each Product:** verify the installed rules and repeat the authorized writer refusals and gate merge on the target. Use the Product's configured App only for the gate merge.
+
+Record the effective rules, exact heads, check runs, receipts, outcomes and any untested cases with reasons. Kit evidence and local tests do not prove Product enforcement.
+
+### Disposable demonstration
+
 **Before activating on `main`**, demonstrate the semantics on an explicitly authorized disposable repository with an isolated test App, never the target's App or key, a test writer with write access and no bypass, and placeholder data. Record its effective inherited rules first. Use non-draft PRs without conflicts, change one variable between a refused attempt and its control, make a check red with a genuinely failing placeholder commit and never forge a status:
 
 | Configuration            | App, red or missing required check | App, green checks | Writer, green checks          |
@@ -49,7 +67,11 @@ The `update` restriction is essential: PR and green-check requirements alone sti
 
 Attribute each refusal to the ruleset named in GitHub's response or rule evaluation; a refusal caused by the actor, draft state, a conflict or another protection does not count. If the App merges with a red or missing check, an expected merge is refused, or the writer merges with both active, stop and do not activate. Record each attempt with its outcome. ADR-0034 Step 1 also expects direct push, force-push and deletion of `main` to be refused for every actor, the App included, in both configurations; record each such case as exercised with its outcome or as not demonstrated, with the reason. The demonstration proves neither the target's App identity nor its effective rules; repeat the authorized refusal and merge exercises after activation and account for the same cases there.
 
-The check producer ID below is GitHub Actions; verify both names and producer against current check runs before applying. Both definitions target only `main` and add no required human approval, so the Dependabot lane remains owned by the gate. Base ruleset, saved as `ruleset-base.json`:
+### Prepare the two rulesets
+
+Verify each check's name and producer against current check runs before applying. Both definitions target only `main` and add no required human approval, so the Dependabot lane remains owned by the gate.
+
+Save the Kit base as `ruleset-base.json`. **For a Product**, append `{ "context": "product-validate", "integration_id": 15368 }` to `parameters.required_status_checks` in the `required_status_checks` rule after verifying GitHub Actions (`15368`) as its producer. Do not apply the two-check example unchanged to a Product.
 
 ```json
 {
@@ -113,7 +135,7 @@ gh api "repos/$REPO/rules/branches/main" --paginate
 cat ruleset-base.json ruleset-update-ready.json
 ```
 
-**Stop and inspect:** confirm target, actor, ref, rules, check producer and existing inherited rules; confirm the demonstration evidence and rollout approval. The following is a separate execution step, not a continuation to paste blindly. It creates the base ruleset first; if the update ruleset then fails, the base stays active and writers can still merge green PRs:
+**Stop and inspect:** confirm target, actor, ref, rules, check producers and inherited rules. Require `ci` and `TruffleHog` in the base, plus `product-validate` on a Product. Confirm the demonstration evidence and separate rollout approval. The following is a separate execution step, not a continuation to paste blindly. It creates the base ruleset first; if the update ruleset then fails, the base stays active and writers can still merge green PRs:
 
 ```bash
 [[ "${REPO:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$REPO" != 'OWNER/REPO' ]] || { echo 'Set the target repository' >&2; return 1 2>/dev/null || exit 1; }
