@@ -34,8 +34,9 @@ references; declare indirect inputs in the selector.
 Product pre-push runs Tooling for exceptions or Product config, manifest or `bun.lock` changes
 unless a verified PR narrows it under [ADR-0024 D5](../architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023);
 only relevant Product App manifest keys run the lane.
-Plans use 3 Kit, 2 Product-compat (eligible PRs), or 4 full Product shards (2 tasks/VM; empty
-shards fail). Product `main`/`staging` skip Tooling; invalid plans fail `ci`.
+Hosted plans use 3 Kit shards or 2 Product shards (2 tasks/VM; empty shards fail). The Product
+shards run the live probes, plus `test:merge-gate` and `test:dependabot-alert-slack` unless the PR is
+eligible for `product-compat`. Product `main`/`staging` skip Tooling; invalid plans fail `ci`.
 Receipts bind recipe, checkout, run, attempt and runner.
 
 Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5).
@@ -75,6 +76,24 @@ proves overlap with `validate:full`; removing a probe needs an equivalent failin
 `better-auth:check` in `validate:full` refuses a Product App that resolves another Better Auth version
 than the lock. `test:root-gate-better-auth:resolution` builds a synthetic App and does not see that
 drift; it fails when the Kit auth package cannot resolve Better Auth. Neither replaces the other.
+
+### Opt-in capability suites
+
+Hosted Product CI does not run the five suites of the optional release and deployment capabilities.
+They stay in the inherited checkout until go-silex/unkillable-kit#885 moves the capabilities to
+templates. A Product that uses one runs its suites from its own validation script, such as
+`scripts/product/validate.sh`, after the frozen install:
+
+| Capability                       | Command                                                    |
+| -------------------------------- | ---------------------------------------------------------- |
+| Release preparation              | `bun run test:release-prepare`                             |
+| Deployment promotion and staging | `bun run test:promote-deploy` · `bun run test:pin-staging` |
+| Deployment verification          | `bun run test:deploy-verify`                               |
+| Production alerts                | `bun run test:production-alerts`                           |
+
+A failing command fails `product-validate` under `set -e`. The Kit runs the same commands in its own
+CI and, in an all-omitted Product checkout, in the outer proof. A local `validate:tooling` still
+runs them all.
 
 ### CI runtime budget
 

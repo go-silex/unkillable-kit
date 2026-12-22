@@ -17,7 +17,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { OMISSION_FILE } from './lib/kit-apps'
 import { toolingShardCount } from './lib/tooling-shards.ts'
-import { productCompatToolConfigFiles, productCompatToolingTasks } from './root-gate-product-probes'
+import {
+  productCompatToolConfigFiles,
+  productCompatToolingTasks,
+  productContractToolingTasks,
+} from './root-gate-product-probes'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { resolveToolingScope } from './root-gate-tooling-scope'
 
@@ -41,7 +45,12 @@ const zones = `${JSON.stringify({
 })}\n`
 
 const extraKitTasks = ['kit:only-a', 'kit:only-b', 'kit:only-c', 'kit:only-d']
-const fixtureTasks = [...productCompatToolingTasks, ...extraKitTasks]
+const fixtureTasks = [...productContractToolingTasks, ...extraKitTasks]
+const scopeTasks = {
+  full: fixtureTasks,
+  'product-contract': [...productContractToolingTasks],
+  'product-compat': [...productCompatToolingTasks],
+}
 
 function makeExceptionEntry(path: string) {
   return {
@@ -178,7 +187,7 @@ function buildFixture() {
 function assertPlanScope(
   runGate: (e: NodeJS.ProcessEnv, ...a: string[]) => SpawnSyncReturns<string>,
   runEnv: NodeJS.ProcessEnv,
-  expectedScope: 'full' | 'product-compat',
+  expectedScope: 'full' | 'product-contract' | 'product-compat',
   label: string,
 ) {
   const res = runGate(runEnv, '--plan')
@@ -187,11 +196,7 @@ function assertPlanScope(
   assert.equal(plan.toolingScope, expectedScope, `${label}: scope`)
   const expectedCount = toolingShardCount('product', expectedScope)
   assert.equal(plan.toolingShards.length, expectedCount, `${label}: shard count`)
-  assert.deepEqual(
-    plan.toolingTasks,
-    expectedScope === 'product-compat' ? [...productCompatToolingTasks] : fixtureTasks,
-    `${label}: tasks`,
-  )
+  assert.deepEqual(plan.toolingTasks, scopeTasks[expectedScope], `${label}: tasks`)
 }
 
 function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T): T {
@@ -211,57 +216,69 @@ function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T):
   }
 }
 
-function testSameCheckoutDowngradeRefusal(
+function runShards(
+  runGate: ReturnType<typeof buildFixture>['runGate'],
+  runEnv: NodeJS.ProcessEnv,
+  receipts: string,
+) {
+  mkdirSync(receipts)
+  for (const index of [1, 2]) {
+    const folder = join(receipts, `tooling-777-1-${index}`)
+    mkdirSync(folder)
+    const receipt = join(folder, `tooling-${index}.json`)
+    const shard = runGate(runEnv, '--ci-tooling-shard', `${index}/2`, '--receipt', receipt)
+    assert.equal(shard.status, 0, `shard ${index}: ${shard.stderr}`)
+  }
+}
+
+/** Both scopes use two shards: the exact task list of each receipt must tell them apart. */
+function testSameCheckoutScopeRefusal(
   dir: string,
   runGate: ReturnType<typeof buildFixture>['runGate'],
   compatEnv: NodeJS.ProcessEnv,
   compatReceipts: string,
 ) {
-  // Keep the exact same checkout SHA and receipt identity, but force full scope via event type
-  // so every refusal comes from shard count / inventory / metadata rather than SHA or basename.
-  const fullSameCheckoutEnv = { ...compatEnv, GITHUB_EVENT_NAME: 'workflow_dispatch' }
-  const shardOut = join(dir, '.git/downgrade-shard')
-  mkdirSync(shardOut, { recursive: true })
-  const downgradeShard = runGate(
-    fullSameCheckoutEnv,
-    '--ci-tooling-shard',
-    '1/2',
-    '--receipt',
-    join(shardOut, 'tooling-1.json'),
-  )
-  assert.notEqual(downgradeShard.status, 0, 'full-bar checkout must refuse 2-shard compat spec')
-  assert.match(downgradeShard.stderr, /invalid tooling shard/)
-
-  const downgradeJoin = runGate(
-    fullSameCheckoutEnv,
-    '--ci-tooling-join',
-    compatReceipts,
-    '--producers-result',
-    'success',
-  )
-  assert.notEqual(downgradeJoin.status, 0, 'full-bar join must refuse 2-shard compat inventory')
-  assert.match(downgradeJoin.stderr, /tooling receipt inventory mismatch/)
-
-  // Even duplicating valid same-checkout 2-shard receipts into 4 folders must fail on count/tasks.
-  const forged = join(dir, '.git/forged-four-shards')
-  cpSync(compatReceipts, forged, { recursive: true })
-  for (const idx of [3, 4]) {
-    const folder = join(forged, `tooling-777-1-${idx}`)
-    mkdirSync(folder, { recursive: true })
-    copyFileSync(
-      join(compatReceipts, 'tooling-777-1-1', 'tooling-1.json'),
-      join(folder, `tooling-${idx}.json`),
-    )
+  const contractEnv = { ...compatEnv, GITHUB_EVENT_NAME: 'workflow_dispatch' }
+  const joinScope = (runEnv: NodeJS.ProcessEnv, receipts: string) =>
+    runGate(runEnv, '--ci-tooling-join', receipts, '--producers-result', 'success')
+  const refuse = (runEnv: NodeJS.ProcessEnv, receipts: string, reason: RegExp, label: string) => {
+    const result = joinScope(runEnv, receipts)
+    assert.notEqual(result.status, 0, label)
+    assert.match(result.stderr, reason, label)
   }
-  const forgedJoin = runGate(
-    fullSameCheckoutEnv,
-    '--ci-tooling-join',
-    forged,
-    '--producers-result',
-    'success',
-  )
-  assert.notEqual(forgedJoin.status, 0, 'forged 4-folder compat receipts must fail full join')
-  assert.match(forgedJoin.stderr, /tooling receipt/)
+  const contractReceipts = join(dir, '.git/contract-receipts')
+  runShards(runGate, contractEnv, contractReceipts)
+  const joined = joinScope(contractEnv, contractReceipts)
+  assert.equal(joined.status, 0, joined.stderr)
+  assert.match(joined.stdout, /\(product-contract\)/)
+
+  const inventory = /tooling receipt task inventory mismatch/
+  refuse(contractEnv, compatReceipts, inventory, 'compat receipts must not satisfy the contract')
+  refuse(compatEnv, contractReceipts, inventory, 'contract receipts belong to another scope')
+  // Another event of the same checkout keeps the whole recipe and its four shards.
+  const undeclared = { ...compatEnv, GITHUB_EVENT_NAME: 'push' }
+  refuse(undeclared, contractReceipts, /tooling receipt inventory mismatch/, 'whole recipe')
+
+  // Losing or failing either delivery suite refuses the join.
+  for (const suite of ['test:merge-gate', 'test:dependabot-alert-slack']) {
+    const paths = [1, 2].map((i) =>
+      join(contractReceipts, `tooling-777-1-${i}`, `tooling-${i}.json`),
+    )
+    const path = paths.find((file) => JSON.parse(readFileSync(file, 'utf8')).tasks.includes(suite))
+    assert.ok(path, `${suite} must run in the contract`)
+    const text = readFileSync(path, 'utf8')
+    const receipt = JSON.parse(text)
+    const position = receipt.tasks.indexOf(suite)
+    const failed = structuredClone(receipt)
+    failed.results[position].exitCode = 1
+    writeFileSync(path, JSON.stringify(failed))
+    refuse(contractEnv, contractReceipts, /tooling receipt result mismatch/, `${suite} failed`)
+    receipt.tasks.splice(position, 1)
+    receipt.results.splice(position, 1)
+    writeFileSync(path, JSON.stringify(receipt))
+    refuse(contractEnv, contractReceipts, inventory, `${suite} missing`)
+    writeFileSync(path, text)
+  }
 }
 
 function testUnverifiableContextFallbacks(
@@ -273,22 +290,22 @@ function testUnverifiableContextFallbacks(
   assertPlanScope(
     runGate,
     { ...compatEnv, GITHUB_EVENT_PATH: join(dir, '.git/does-not-exist.json') },
-    'full',
-    'missing GITHUB_EVENT_PATH falls back to full',
+    'product-contract',
+    'missing GITHUB_EVENT_PATH falls back to product-contract',
   )
   const badEvent = join(dir, '.git/bad-event.json')
   writeFileSync(badEvent, '{not json')
   assertPlanScope(
     runGate,
     { ...compatEnv, GITHUB_EVENT_PATH: badEvent },
-    'full',
-    'malformed event payload falls back to full',
+    'product-contract',
+    'malformed event payload falls back to product-contract',
   )
   assertPlanScope(
     runGate,
     { ...compatEnv, GITHUB_SHA: '0'.repeat(40) },
-    'full',
-    'checkout SHA mismatch falls back to full',
+    'product-contract',
+    'checkout SHA mismatch falls back to product-contract',
   )
 
   git('checkout', '-q', '--detach', base)
@@ -308,8 +325,8 @@ function testUnverifiableContextFallbacks(
       GITHUB_EVENT_PATH: eventFile,
       GITHUB_SHA: singleSha,
     },
-    'full',
-    'non-merge PR checkout falls back to full',
+    'product-contract',
+    'non-merge PR checkout falls back to product-contract',
   )
 
   git('checkout', '-q', '--detach', base)
@@ -337,8 +354,8 @@ function testUnverifiableContextFallbacks(
       GITHUB_EVENT_PATH: eventFile,
       GITHUB_SHA: octSha,
     },
-    'full',
-    'octopus merge falls back to full',
+    'product-contract',
+    'octopus merge falls back to product-contract',
   )
 
   const nonGit = mkdtempSync(join(tmpdir(), 'tooling-scope-nongit-'))
@@ -353,8 +370,12 @@ function testUnverifiableContextFallbacks(
       },
       () => resolveToolingScope(nonGit, 'product', fixtureTasks),
     )
-    assert.equal(resolved.scope, 'full', 'non-git hosted PR fixture must fall back to full')
-    assert.equal(resolved.count, 4)
+    assert.equal(
+      resolved.scope,
+      'product-contract',
+      'non-git hosted PR fixture must fall back to product-contract',
+    )
+    assert.equal(resolved.count, 2)
   } finally {
     rmSync(nonGit, { recursive: true, force: true })
   }
@@ -364,7 +385,7 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
   const check = (
     content: string,
     prChanges: [string, string][],
-    expected: 'full' | 'product-compat',
+    expected: 'full' | 'product-contract' | 'product-compat',
     label: string,
     baseChanges: [string, string][] = [],
   ) => {
@@ -420,26 +441,36 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
   check(
     validBiomeDoc,
     [['biome.json', '{"linter":{"enabled":true}}\n']],
-    'full',
-    'editing biome.json always retains full even with carried exception',
+    'product-contract',
+    'editing biome.json always retains product-contract even with carried exception',
   )
   check(
     trailingCommaDoc,
     [sampleChange],
-    'full',
-    'trailing comma in zero-edit-exceptions.json fails strict JSON check to full',
+    'product-contract',
+    'trailing comma in zero-edit-exceptions.json fails strict JSON check to product-contract',
   )
-  check(duplicateBiomeDoc, [sampleChange], 'full', 'duplicate exception path forces full')
+  check(
+    duplicateBiomeDoc,
+    [sampleChange],
+    'product-contract',
+    'duplicate exception path forces product-contract',
+  )
   check(
     `${JSON.stringify({
       version: 1,
       exceptions: [makeExceptionEntry('scripts/kit/root-gate.ts')],
     })}\n`,
     [sampleChange],
-    'full',
-    'carried scripts/kit exception forces full',
+    'product-contract',
+    'carried scripts/kit exception forces product-contract',
   )
-  check('{not valid json', [sampleChange], 'full', 'corrupt exceptions file forces full')
+  check(
+    '{not valid json',
+    [sampleChange],
+    'product-contract',
+    'corrupt exceptions file forces product-contract',
+  )
 }
 
 function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessEnv) {
@@ -489,7 +520,7 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
       'dirty working tree must not override clean committed pr.checkout policy',
     )
 
-    // Case B: committed out-of-scope exception deleted from working tree still forces full
+    // Case B: committed out-of-scope exception deleted from working tree still forces product-contract
     runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
     rmSync(join(sub, exceptionsPath), { force: true })
     writeEntry(
@@ -527,11 +558,11 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
     )
     assert.equal(
       resolvedB.scope,
-      'full',
-      'deleting committed out-of-scope exception from working tree must still force full',
+      'product-contract',
+      'deleting committed out-of-scope exception from working tree must still force product-contract',
     )
 
-    // Case C: committed directory at exceptionsPath holding valid child JSON must force full
+    // Case C: committed directory at exceptionsPath holding valid child JSON must force product-contract
     runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
     rmSync(join(sub, exceptionsPath), { recursive: true, force: true })
     writeEntry(sub, `${exceptionsPath}/valid.json`, '{"version":1,"exceptions":[]}\n')
@@ -561,11 +592,11 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
     )
     assert.equal(
       resolvedC.scope,
-      'full',
-      'committed directory at exceptionsPath holding a valid child blob must force full',
+      'product-contract',
+      'committed directory at exceptionsPath holding a valid child blob must force product-contract',
     )
 
-    // Case D: committed invalid UTF-8 byte inside quoted metadata of exceptionsPath must force full
+    // Case D: committed invalid UTF-8 byte inside quoted metadata of exceptionsPath must force product-contract
     runGit(sub, env, 'checkout', '-q', '-f', '--detach', base)
     rmSync(join(sub, exceptionsPath), { recursive: true, force: true })
     mkdirSync(dirname(join(sub, exceptionsPath)), { recursive: true })
@@ -605,8 +636,8 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
     )
     assert.equal(
       resolvedD.scope,
-      'full',
-      'invalid UTF-8 byte in committed exceptions blob must force full',
+      'product-contract',
+      'invalid UTF-8 byte in committed exceptions blob must force product-contract',
     )
 
     // Case E: unchanged App package.json containing invalid UTF-8 cannot authorize product-compat
@@ -646,7 +677,7 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
     )
     assert.equal(
       resolvedE.scope,
-      'full',
+      'product-contract',
       'unchanged invalid UTF-8 App manifest must not qualify as Product App ownership',
     )
   } finally {
@@ -704,7 +735,11 @@ function testIgnoredGitlinkFallback(dir: string, env: NodeJS.ProcessEnv) {
       },
       () => resolveToolingScope(sub, 'product', fixtureTasks),
     )
-    assert.equal(resolved.scope, 'full', 'ignored non-Product gitlink update must select full')
+    assert.equal(
+      resolved.scope,
+      'product-contract',
+      'ignored non-Product gitlink update must select product-contract',
+    )
     assert.ok(resolved.reason.includes(subPath))
   } finally {
     rmSync(sub, { recursive: true, force: true })
@@ -744,7 +779,7 @@ function testOversizedBasePinFallback(dir: string, env: NodeJS.ProcessEnv) {
       'oversized >64 MiB base pin',
     )
     // Keep the exact same 65 MiB marker unchanged and edit only one Product App source file
-    // so only the >64 MiB blob cap fallback (not marker path diff or pin change) triggers full.
+    // so only the >64 MiB blob cap fallback (not marker path diff or pin change) triggers product-contract.
     const srcBlob = spawnSync('git', ['hash-object', '-w', '--stdin'], {
       cwd: sub,
       env,
@@ -802,8 +837,8 @@ function testOversizedBasePinFallback(dir: string, env: NodeJS.ProcessEnv) {
     )
     assert.equal(
       resolved.scope,
-      'full',
-      'unchanged >64 MiB inheritance pin must fall back to full without aborting',
+      'product-contract',
+      'unchanged >64 MiB inheritance pin must fall back to product-contract without aborting',
     )
     assert.equal(
       resolved.reason,
@@ -916,8 +951,8 @@ function testAdvancedBaseDeletionFallback(fixture: ReturnType<typeof buildFixtur
       GITHUB_EVENT_PATH: eventFile,
       GITHUB_SHA: checkout,
     },
-    'full',
-    'advanced-base merge removing zero-edit-exceptions.json must select full',
+    'product-contract',
+    'advanced-base merge removing zero-edit-exceptions.json must select product-contract',
   )
 }
 
@@ -954,7 +989,7 @@ function testRequiredProbes(fixture: ReturnType<typeof buildFixture>) {
   const canonical = readFileSync(manifestPath, 'utf8')
   const refuse = (runEnv: NodeJS.ProcessEnv, path: string, ...args: string[]) => {
     const cookies = 'test:root-gate-better-auth:cookies'
-    const dropped = [cookies, 'test:lock-ranges']
+    const dropped = [cookies, 'test:lock-ranges', 'test:merge-gate']
     const cases: [string, string[], string | undefined, RegExp][] = [
       [
         'dropped probes',
@@ -983,7 +1018,7 @@ function testRequiredProbes(fixture: ReturnType<typeof buildFixture>) {
   refuse(normal, 'normal', '--plan')
 
   const fallback = { ...normal, GITHUB_EVENT_PATH: join(dir, '.git/absent-event.json') }
-  assertPlanScope(runGate, fallback, 'full', 'unverifiable event')
+  assertPlanScope(runGate, fallback, 'product-contract', 'unverifiable event')
   refuse(fallback, 'fallback', '--plan')
   refuse({ ...env, GITHUB_ACTIONS: '' }, 'local run')
 
@@ -1006,19 +1041,7 @@ function testToolingScopeCases() {
     assertPlanScope(runGate, compatEnv, 'product-compat', 'eligible product-owned non-manifest PR')
 
     const receipts = join(dir, '.git/compat-receipts')
-    mkdirSync(receipts)
-    for (const index of [1, 2]) {
-      const shardDir = join(receipts, `tooling-777-1-${index}`)
-      mkdirSync(shardDir)
-      const shard = runGate(
-        compatEnv,
-        '--ci-tooling-shard',
-        `${index}/2`,
-        '--receipt',
-        join(shardDir, `tooling-${index}.json`),
-      )
-      assert.equal(shard.status, 0, `compat shard ${index}: ${shard.stderr}`)
-    }
+    runShards(runGate, compatEnv, receipts)
     const joined = runGate(
       compatEnv,
       '--ci-tooling-join',
@@ -1029,8 +1052,7 @@ function testToolingScopeCases() {
     assert.equal(joined.status, 0, `compat join: ${joined.stderr}`)
     assert.match(joined.stdout, /product-compat/)
 
-    // Anti-downgrade refusal on the exact same checkout SHA and receipt identity
-    testSameCheckoutDowngradeRefusal(dir, runGate, compatEnv, receipts)
+    testSameCheckoutScopeRefusal(dir, runGate, compatEnv, receipts)
 
     // The probe contract is a receipt input: an edit refuses receipts of the former contract.
     const contract = join(dir, 'scripts/kit/root-gate-product-probes.ts')
@@ -1077,7 +1099,12 @@ function testToolingScopeCases() {
       ['biome.json', '{"linter":{"enabled":true}}\n', 'unauthorized biome.json edit'],
     ]
     for (const [path, content, label] of fullInputs)
-      assertPlanScope(runGate, makePr([[path, content]]), 'full', `${label} stays full`)
+      assertPlanScope(
+        runGate,
+        makePr([[path, content]]),
+        'product-contract',
+        `${label} stays product-contract`,
+      )
 
     assertPlanScope(
       runGate,
@@ -1085,32 +1112,37 @@ function testToolingScopeCases() {
         [[p(fixtureApp, 'src', 'c.ts'), 'export const c = 1\n']],
         [[marker, pin('b'.repeat(40))]],
       ),
-      'full',
+      'product-contract',
       'baseAdvanced Kit upgrade',
     )
     testAdvancedBaseDeletionFallback(fixture)
-    assertPlanScope(runGate, makePr([[marker, pin('c'.repeat(40))]]), 'full', 'direct Kit upgrade')
+    assertPlanScope(
+      runGate,
+      makePr([[marker, pin('c'.repeat(40))]]),
+      'product-contract',
+      'direct Kit upgrade',
+    )
     assertPlanScope(
       runGate,
       makePr([[OMISSION_FILE, '{"version":1,"apps":["example-api"]}\n']], undefined, [
         'apps/example-api',
       ]),
-      'full',
+      'product-contract',
       'omission file',
     )
     assertPlanScope(
       runGate,
       makePr([[p(fixtureApp, 'link'), { link: 'package.json' }]]),
-      'full',
+      'product-contract',
       'symlink in PR',
     )
     assertPlanScope(
       runGate,
       makePr([['scripts/kit/touched.ts', '// x\n']]),
-      'full',
+      'product-contract',
       'Kit script touched',
     )
-    assertPlanScope(runGate, makePr([]), 'full', 'empty PR diff')
+    assertPlanScope(runGate, makePr([]), 'product-contract', 'empty PR diff')
     assertPlanScope(
       runGate,
       { ...env, GITHUB_EVENT_NAME: 'push', GITHUB_SHA: runGit(dir, env, 'rev-parse', 'HEAD') },
@@ -1118,6 +1150,21 @@ function testToolingScopeCases() {
       'Product push (outer-proof shape)',
     )
     assertPlanScope(runGate, { ...env, GITHUB_ACTIONS: '' }, 'full', 'outside hosted CI')
+    const hosted = (GITHUB_EVENT_NAME: string, GITHUB_REF?: string) => ({
+      ...env,
+      GITHUB_EVENT_NAME,
+      GITHUB_REF,
+    })
+    for (const ref of ['refs/heads/main', 'refs/heads/staging'])
+      assertPlanScope(runGate, hosted('push', ref), 'product-contract', `Product push ${ref}`)
+    assertPlanScope(
+      runGate,
+      hosted('workflow_dispatch', 'refs/heads/main'),
+      'product-contract',
+      'Product dispatch',
+    )
+    assertPlanScope(runGate, hosted('push', 'refs/heads/other'), 'full', 'undeclared push branch')
+    assertPlanScope(runGate, hosted('merge_group'), 'full', 'undeclared event')
 
     testUnverifiableContextFallbacks(fixture, compatEnv)
     testPreExistingExceptions(dir, env)
@@ -1390,13 +1437,24 @@ function testCompatStaticIndependence() {
     productCompatToolingTasks.length,
     'duplicate productCompatToolingTasks',
   )
-  for (const task of productCompatToolingTasks)
-    assert.ok(full.includes(task), `productCompatToolingTasks names missing task: ${task}`)
+  for (const task of productContractToolingTasks)
+    assert.ok(full.includes(task), `productContractToolingTasks names missing task: ${task}`)
   for (const task of full.filter((t) => t.startsWith('test:root-gate-better-auth:')))
     assert.ok(compatSet.has(task), `ADR-0027 requires ${task} in productCompatToolingTasks`)
-  // ADR-0034 D4: both delivery suites stay in the full lane while D1 holds their removal.
-  for (const suite of ['test:merge-gate', 'test:dependabot-alert-slack'])
-    assert.ok(full.includes(suite), `ADR-0034 D4 requires ${suite} in validate:tooling`)
+  // ADR-0034 D4: both delivery suites stay on Products while D1 holds their removal.
+  assert.deepEqual(
+    productContractToolingTasks.filter((task) => !compatSet.has(task)),
+    ['test:merge-gate', 'test:dependabot-alert-slack'],
+  )
+  // Opt-in on Products, still proven by the whole recipe in the Kit and in the outer proof.
+  for (const suite of [
+    'release-prepare',
+    'promote-deploy',
+    'pin-staging',
+    'deploy-verify',
+    'production-alerts',
+  ])
+    assert.ok(full.includes(`test:${suite}`), `the Kit must keep test:${suite}`)
   for (const required of [
     'test:gallery',
     'test:stack-contract',

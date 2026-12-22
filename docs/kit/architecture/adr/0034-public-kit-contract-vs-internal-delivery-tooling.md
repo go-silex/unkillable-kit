@@ -495,6 +495,12 @@ Therefore D4 separates the two concerns instead of dropping Product-checkout pro
   `validate:full` or a single dedicated Product-contract check job) before Product `validate:tooling`
   shards are retired.
 
+- **Amendment (`2026-12-22`, `go-silex/unkillable-kit#938`):** hosted Product CI no longer plans,
+  runs or joins the 29 remaining Kit-only suites and the five Row 6/7 suites. The Tooling job stays
+  on Products as the dedicated Product-contract check, with the 21 live probes and, outside
+  `product-compat`, the two Row 5 suites (`ADR-0024` D5). The counts above describe the state
+  before this change. The local recipe, the script files and the packing of Kit shards stay.
+
 ### D5 — Opt-in templates for release preparation and deployment promotion
 
 `release-prepare.yml` and active deployment/staging promotion workflows (`deploy-gate`,

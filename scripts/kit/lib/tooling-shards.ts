@@ -1,7 +1,8 @@
-export type ToolingScope = 'full' | 'product-compat'
+export type ToolingScope = 'full' | 'product-contract' | 'product-compat'
 
+/** Scopes hosted CI may plan. A Product plans `full` only outside its CI (local, outer proof). */
 export function allowedToolingScopes(role: 'kit' | 'product'): readonly ToolingScope[] {
-  return role === 'kit' ? ['full'] : ['full', 'product-compat']
+  return role === 'kit' ? ['full'] : ['product-contract', 'product-compat']
 }
 
 export function toolingShardCount(role: 'kit' | 'product', scope: ToolingScope = 'full'): number {
@@ -9,5 +10,5 @@ export function toolingShardCount(role: 'kit' | 'product', scope: ToolingScope =
     if (scope !== 'full') throw new Error('Kit mode only supports full tooling scope')
     return 3
   }
-  return scope === 'product-compat' ? 2 : 4
+  return scope === 'full' ? 4 : 2
 }

@@ -64,6 +64,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- **Product action:** hosted Product CI no longer runs the Kit's own self-tests. When the Tooling
+  lane is selected, it runs the 21 live probes and, unless the pull request is eligible for
+  `product-compat`, the two merge-gate suites, on two shards instead of four. If the Product uses
+  release preparation, deployment promotion, staging pins, deployment verification or production
+  alerts, add the matching suites to its validation script in the upgrade pull request
+  ([opt-in capability suites](docs/kit/testing/ops-model.md#opt-in-capability-suites)). Local
+  `validate:tooling`, Kit CI and the `ci` check are unchanged (go-silex/unkillable-kit#938).
+
 - **Product action:** the root scripts `smoke:quickstart`, `test:e2e:ci` and
   `test:e2e:design-system` are removed. If Product scripts or workflows call them, use the direct
   commands in [Browser E2E](docs/kit/testing/ownership.md#browser-e2e). The Kit E2E workflow keeps
@@ -91,7 +99,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   synthetic Product-mode outer proof, `workflow_dispatch`, `bun.lock`, `.github/dependabot.yml`,
   root tool configs, App manifests, `.gitattributes`/`.gitmodules`, coverage/lock configs, Kit
   upgrades, symlinks, omission or exception edits, and invalid or out-of-scope carried exceptions
-  plan the full recipe
+  plan the full recipe, which go-silex/unkillable-kit#938 reduces to the Product contract in
+  hosted Product CI
   ([ADR-0024 D5](docs/kit/architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023),
   go-silex/unkillable-kit#584).
 
