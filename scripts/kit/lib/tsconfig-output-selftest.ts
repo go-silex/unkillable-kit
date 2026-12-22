@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { chmodSync, copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type createSuite, run } from './self-test'
 
@@ -23,7 +30,7 @@ export function testCompilerOutput(c: {
   symlinkSync(join(dirname(c.scanner), 'lib'), join(dirname(scanner), 'lib'))
   writeFileSync(
     tsc,
-    `#!/usr/bin/env bun\nimport { readFileSync } from 'node:fs'\nif (process.argv.includes('--showConfig')) process.stdout.write('{}')\nelse if (process.env.TEST_FAILED_WORKSPACE && process.argv.some((arg) => arg.endsWith('/packages/core/tsconfig.json'))) { process.stdout.write(Buffer.from([0x80])); process.exitCode = 1 }\nelse process.stdout.write(readFileSync(process.env.TEST_COMPILER_OUTPUT))\n`,
+    `#!/usr/bin/env bun\nimport { appendFileSync, readFileSync } from 'node:fs'\nif (process.env.TEST_COMPILER_CALLS) appendFileSync(process.env.TEST_COMPILER_CALLS, process.argv.slice(2).join(' ') + '\\n')\nif (process.argv.includes('--showConfig')) process.stdout.write('{}')\nelse if (process.env.TEST_FAILED_WORKSPACE && process.argv.some((arg) => arg.endsWith('/packages/core/tsconfig.json'))) { process.stdout.write(Buffer.from([0x80])); process.exitCode = 1 }\nelse process.stdout.write(readFileSync(process.env.TEST_COMPILER_OUTPUT))\n`,
   )
   chmodSync(tsc, 0o755)
   const test = (
@@ -78,6 +85,38 @@ export function testCompilerOutput(c: {
     'ORPHAN packages/core/test/workspace.ts',
     { TEST_FAILED_WORKSPACE: '1' },
   )
+  // Loading a program is the cost of this gate: one that cannot cover a remaining file is waste.
+  const credited = join(c.tmp, 'compiler-credited-workspaces')
+  c.seedTree(credited)
+  for (const workspace of ['core', 'core-extra']) {
+    c.put(
+      credited,
+      `packages/${workspace}/package.json`,
+      `{"name":"@kit/${workspace}","scripts":{"typecheck":"tsc --noEmit -p tsconfig.json"}}\n`,
+    )
+    c.put(credited, `packages/${workspace}/tsconfig.json`, '{"include":["src","test"]}\n')
+    c.put(credited, `packages/${workspace}/test/workspace.ts`, 'export {}\n')
+  }
+  c.stage(credited)
+  const calls = join(c.tmp, 'compiler-calls')
+  test(
+    'a program that cannot cover a remaining file is not loaded',
+    credited,
+    Buffer.from(
+      `${credited}/scripts/kit/covered.ts\n${credited}/packages/core/test/workspace.ts\n`,
+    ),
+    1,
+    'ORPHAN packages/core-extra/test/workspace.ts',
+    { TEST_COMPILER_CALLS: calls },
+  )
+  c.suite.test('only the root and the uncovered workspace reach the compiler', () => {
+    const uncovered = join(credited, 'packages/core-extra/tsconfig.json')
+    assert.deepEqual(readFileSync(calls, 'utf8').trimEnd().split('\n'), [
+      `-p ${join(credited, 'tsconfig.json')} --noEmit --listFilesOnly --pretty false`,
+      `-p ${uncovered} --showConfig`,
+      `-p ${uncovered} --noEmit --listFilesOnly --pretty false`,
+    ])
+  })
   test(
     'missing listed input directory is refused',
     space,

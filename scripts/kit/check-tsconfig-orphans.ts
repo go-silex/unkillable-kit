@@ -632,13 +632,14 @@ async function main(): Promise<void> {
   const tracked = await candidates()
   const citations = await auditCitations()
   const covered = projectFiles(ROOT_PROJECT_REL)
+  let orphans = tracked.filter((path) => !covered.has(path))
+  // A project is credited only for its workspace: skip its costly load once nothing there is uncovered.
   for (const [project, wsDir] of citations.projects) {
-    if (!checksTypes(project)) continue
-    for (const file of projectFiles(project)) {
-      if (file.startsWith(`${wsDir}/`)) covered.add(file)
-    }
+    const own = (path: string) => path.startsWith(`${wsDir}/`)
+    if (!(orphans.some(own) && checksTypes(project))) continue
+    const files = projectFiles(project)
+    orphans = orphans.filter((path) => !(own(path) && files.has(path)))
   }
-  const orphans = tracked.filter((path) => !covered.has(path))
 
   for (const problem of citations.problems) {
     console.error(problem.report)

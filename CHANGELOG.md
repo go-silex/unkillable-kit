@@ -69,6 +69,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   commands in [Browser E2E](docs/kit/testing/ownership.md#browser-e2e). The Kit E2E workflow keeps
   its triggers, jobs and Kit-only selection (go-silex/unkillable-kit#936).
 
+- `tsconfig-orphans:check` loads a workspace project only while a tracked file it could cover is
+  still uncovered, which shortens the serial part of Root core and local `validate:full`. Orphan
+  and citation verdicts are unchanged (go-silex/unkillable-kit#590).
 - Sped up `test:product-root-gate` and `test:root-gate` without reducing assertions, coverage
   floors, or production gate checks: concurrent native fixture/local suites and parallel 7/8
   partition verification in `product-root-gate.test.ts`, concurrent independent probes in
