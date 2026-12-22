@@ -8,7 +8,6 @@
   "packageManager": "bun@1.4.5",
   "scripts": {
     "dev": "turbo dev --filter=@kit/example-api --filter=@kit/example-web",
-    "smoke:quickstart": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/smoke-quickstart.ts",
     "build": "turbo build",
     "lint": "biome check --error-on-warnings . && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/check-vitest-workers.ts",
     "lint:fix": "biome check --write .",
@@ -20,8 +19,6 @@
     "test": "turbo test",
     "test:coverage": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/test-coverage.ts",
     "test:coverage-order": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-coverage-order.ts",
-    "test:e2e:design-system": "bun run --filter @kit/example-web test:e2e:design-system",
-    "test:e2e:ci": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/e2e-ci.ts",
     "test:e2e-ci-runner": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-e2e-ci.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-quickstart.ts",
     "db:migrate": "bun run --filter @kit/example-api db:migrate",
     "db:seed": "bun run --filter @kit/example-api db:seed",

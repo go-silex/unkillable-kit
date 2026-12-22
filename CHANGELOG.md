@@ -64,6 +64,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- **Product action:** the root scripts `smoke:quickstart`, `test:e2e:ci` and
+  `test:e2e:design-system` are removed. If Product scripts or workflows call them, use the direct
+  commands in [Browser E2E](docs/kit/testing/ownership.md#browser-e2e). The Kit E2E workflow keeps
+  its triggers, jobs and Kit-only selection (go-silex/unkillable-kit#936).
+
 - Sped up `test:product-root-gate` and `test:root-gate` without reducing assertions, coverage
   floors, or production gate checks: concurrent native fixture/local suites and parallel 7/8
   partition verification in `product-root-gate.test.ts`, concurrent independent probes in

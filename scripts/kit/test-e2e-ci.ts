@@ -28,7 +28,7 @@ const args = ['--no-install', '--no-env-file'].includes(rawArgs[0]) ? rawArgs.sl
 const { FIXTURE, FAIL_AT, SIGNAL, E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV, NO_COLOR, FORCE_COLOR } = process.env
 const isWrangler = basename(process.argv[1]) === 'wrangler'
 const entry = args[0].endsWith('/scripts/seed-local.ts') ? 'scripts/seed-local.ts' : args[0]
-const task = isWrangler ? 'wrangler-' + entry : entry === 'vite' ? 'vite-' + args[1] : entry === 'run' ? args[1] : entry
+const task = isWrangler ? 'wrangler-' + entry : entry === 'vite' ? 'vite-' + args[1] : entry === 'run' ? args.at(-1) : entry
 if (isWrangler && ['.env', '.env.local'].some(file => existsSync(file) && readFileSync(file, 'utf8').includes('CLOUDFLARE_ENV=production'))) {
   console.error('fixture selected the wrong Wrangler environment')
   process.exit(41)
@@ -138,11 +138,14 @@ function assertIsolation(calls: Call[], tree: string, webUrl: string, failAt: st
 
 function assertOutcome(calls: Call[], tree: string, artifacts: string, failAt: string) {
   const ranSuite = !failAt || failAt === 'test:e2e:design-system'
-  assert.equal(
-    calls.some((call) => call.task === 'test:e2e:design-system'),
-    ranSuite,
-  )
-  if (ranSuite) assert.equal(readFileSync(join(artifacts, 'trace.zip'), 'utf8'), 'fixture trace')
+  const suite = calls.find((call) => call.task === 'test:e2e:design-system')
+  assert.equal(suite !== undefined, ranSuite)
+  if (suite) {
+    // The root manifest has no such script: the journey must target the App workspace.
+    assert.deepEqual(suite.args.slice(0, -1), ['run', '--filter', '@kit/example-web'])
+    assert.equal(suite.cwd, tree)
+    assert.equal(readFileSync(join(artifacts, 'trace.zip'), 'utf8'), 'fixture trace')
+  }
   for (const task of ['wrangler-dev', 'vite-preview']) {
     const path = join(tree, `${task}.pid`)
     if (existsSync(path)) {
