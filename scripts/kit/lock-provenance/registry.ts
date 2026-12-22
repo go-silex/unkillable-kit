@@ -1,5 +1,6 @@
 import { parseJsoncStrict } from '../lib/jsonc-strict'
-import { type Git, resolveBase } from './base'
+import { resolveBase } from './base'
+import type { Git } from './git-base'
 import { type Dict, readText, record } from './input'
 import {
   canonical,

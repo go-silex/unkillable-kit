@@ -15,13 +15,14 @@ import { join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, type SelfTestSuite, tempDir } from './lib/self-test'
+import { installedPin, typecheckPinFixture } from './lib/typecheck-pin-fixture'
 
 const kitRoot = resolve(import.meta.dir, '../..')
 const scanner = join(import.meta.dir, 'typecheck-reference.ts')
 const tsc = join(kitRoot, 'node_modules/.bin/tsc')
 const { flags } = createGateLaunch(kitRoot, scanner)
 const env = hermeticGitEnv()
-delete env.GITHUB_REPOSITORY
+for (const key of Object.keys(env)) if (key.startsWith('GITHUB_')) delete env[key]
 delete env.TYPECHECK_REFERENCE_ROOT
 
 const suite: SelfTestSuite = createSuite('typecheck gate self-test')
@@ -78,12 +79,18 @@ function writeWorkspaceManifest(workspace: string, shadow = false) {
   )
 }
 
-function writeRootManifest(tree: string, workspaces: string[] | null, tooling: string) {
+function writeRootManifest(
+  tree: string,
+  workspaces: string[] | null,
+  tooling: string,
+  packageManager = installedPin,
+) {
   const typecheck = readManifest(join(kitRoot, 'package.json')).scripts?.['typecheck:reference']
   assert.equal(typeof typecheck, 'string', 'missing live reference script')
   writeFileSync(
     join(tree, 'package.json'),
     `${JSON.stringify({
+      packageManager,
       workspaces,
       scripts: { 'typecheck:tooling': tooling, 'typecheck:reference': typecheck },
     })}\n`,
@@ -114,11 +121,6 @@ function checkLiveFlags() {
       )
     }
   }
-}
-
-function git(tree: string, ...args: string[]) {
-  const { code, stderr } = run('git', args, { cwd: tree, env })
-  assert.equal(code, 0, stderr)
 }
 
 function assertReference(
@@ -188,22 +190,17 @@ try {
   seedError(workspaceX)
   writeWorkspaceManifest(workspaceX)
   const tooling = 'bun check --no-script --no-pretty -p tsconfig.json'
-  writeRootManifest(tree, ['packages/*'], tooling)
   mkdirSync(join(tree, 'config/kit'), { recursive: true })
   mkdirSync(join(tree, 'config/product'), { recursive: true })
-  mkdirSync(join(tree, 'scripts/kit'), { recursive: true })
   const kitConfig = join(kitRoot, 'config/kit')
   for (const file of ['zero-edit-zones.json', 'bunfig.gates.toml']) {
     copyFileSync(join(kitConfig, file), join(tree, 'config/kit', file))
   }
-  copyFileSync(scanner, join(tree, 'scripts/kit/typecheck-reference.ts'))
-  copyFileSync(
-    join(import.meta.dir, 'resolve-tree-identity.ts'),
-    join(tree, 'scripts/kit/resolve-tree-identity.ts'),
-  )
   symlinkSync(join(kitRoot, 'node_modules'), join(tree, 'node_modules'))
-  git(tree, 'init', '-q')
-  git(tree, 'remote', 'add', 'origin', 'https://github.com/example/acme-product.git')
+  const { git, testPinComparison } = typecheckPinFixture(tree, tmp, env)
+  git('remote', 'add', 'origin', 'https://github.com/example/acme-product.git')
+  writeRootManifest(tree, ['packages/*'], tooling)
+
   const marker = join(tree, 'config/product/inheritance.json')
   writeFileSync(marker, `{"version":1,"upstreamCommit":"${'1'.padStart(40, '0')}"}\n`)
   assertReference(
@@ -226,14 +223,12 @@ try {
     ...env,
     GITHUB_REPOSITORY: 'go-silex/unkillable-kit',
   })
-  assertReference(
-    'unclassifiable tree still checks both projects',
-    1,
-    `${diagnostics}\ntree classification failed; running reference:\ncannot classify repo`,
-    tree,
+
+  git('remote', 'set-url', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
+  testPinComparison(assertReference, diagnostics, (pin) =>
+    writeRootManifest(tree, ['packages/*'], tooling, pin),
   )
 
-  git(tree, 'remote', 'set-url', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
   const clean = join(tmp, 'clean')
   cpSync(tree, clean, { recursive: true, verbatimSymlinks: true })
   writeFileSync(join(clean, 'src/root.ts'), 'export const n: number = 1\n')

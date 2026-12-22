@@ -32,7 +32,7 @@ Ref : [changelog Base UI default](https://ui.shadcn.com/docs/kit/changelog/2026-
 
 | Couche          | Choix                                                                                                                                                                       | Quand | Statut |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------ |
-| Language        | **TypeScript 7 strict** ; `^7` vérifié par `bun run ts-major` ; gate `bun check --no-script` (pin Bun) ; `tsc` aussi sur le Kit pendant l'essai go-silex/unkillable-kit#236 | S0    | livré  |
+| Language        | **TypeScript 7 strict** ; `^7` vérifié par `bun run ts-major` ; `bun check --no-script` au quotidien, comparaison avec `tsc` au changement de version de Bun dans le Kit    | S0    | livré  |
 | Package manager | **Bun** workspaces (`bun.lock`)                                                                                                                                             | S0    | livré  |
 | Task runner     | **Turborepo** (cache, filter, affected) — _pas_ remplacé par Bun                                                                                                            | S0    | livré  |
 | Edge            | **Cloudflare Workers**                                                                                                                                                      | S0    | livré  |
@@ -44,6 +44,9 @@ Ref : [changelog Base UI default](https://ui.shadcn.com/docs/kit/changelog/2026-
 | Deploy          | **Wrangler 4** · CD pull post-CI                                                                                                                                            | S0    | livré  |
 | Types CF        | **`wrangler types`** runtime-only, `worker-configuration.d.ts` committé par app (`bun run types`) · `wrangler types --check` dans `typecheck` ([détail](#types-cloudflare)) | S0    | livré  |
 | Secrets         | CF secrets + Vaultwarden                                                                                                                                                    | S0    | livré  |
+
+Dans le Kit, `typecheck:reference` compare le champ `packageManager` du `package.json` racine à celui de la base Git : premier parent du merge de PR, état avant le push ou ancêtre commun avec `origin/HEAD` en local.
+Si la version de Bun change ou si la base est incertaine, le Kit lance `tsc --noEmit` et `bun check` sur les mêmes projets. Une erreur ou une divergence bloque la validation. Un Product conserve `bun check` seul.
 
 #### Types Cloudflare
 
