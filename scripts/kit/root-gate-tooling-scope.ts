@@ -1,10 +1,5 @@
 import { kitAppPrefix, parseKitRoster, ZONES_FILE } from './lib/kit-apps.ts'
-import {
-  productCompatToolConfigFiles,
-  productCompatToolingTasks,
-  type ToolingScope,
-  toolingShardCount,
-} from './lib/tooling-shards.ts'
+import { type ToolingScope, toolingShardCount } from './lib/tooling-shards.ts'
 import {
   committedPaths,
   hasAppManifestAt,
@@ -13,6 +8,7 @@ import {
   pullRequestCheckout,
   readCommittedBlob,
 } from './root-gate-ci-context'
+import { productCompatToolConfigFiles, productCompatToolingTasks } from './root-gate-product-probes'
 import { toolingPlan } from './root-gate-tooling'
 
 const defaultExceptionsFile = 'config/product/zero-edit-exceptions.json'
@@ -181,7 +177,6 @@ export function resolveToolingScope(
   root: string,
   role: 'kit' | 'product',
   fullTasks: string[],
-  compatTasks: readonly string[] = productCompatToolingTasks,
 ): ResolvedToolingScope {
   if (role !== 'product') return fullScope('kit', fullTasks, 'Kit mode')
   if (process.env.GITHUB_ACTIONS !== 'true') return fullScope('product', fullTasks, 'outside CI')
@@ -208,13 +203,9 @@ export function resolveToolingScope(
   }
   if (fullPath !== undefined) return fullScope('product', fullTasks, `full-bar path: ${fullPath}`)
 
-  const available = new Set(fullTasks)
-  if (compatTasks.length === 0 || !compatTasks.every((task) => available.has(task)))
-    return fullScope('product', fullTasks, 'recipe lacks product-compat inventory')
-
   return {
     scope: 'product-compat',
-    tasks: [...compatTasks],
+    tasks: [...productCompatToolingTasks],
     count: toolingShardCount('product', 'product-compat'),
     reason: 'Product PR compatibility scope',
   }

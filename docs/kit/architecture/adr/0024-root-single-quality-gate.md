@@ -139,7 +139,7 @@ When Tooling runs on a verified hosted Product pull request (`GITHUB_ACTIONS=tru
 adding file-level routing to `scripts/kit/select-tooling.ts`:
 
 - **`product-compat` (two shards):** the compatibility subset of `validate:tooling`
-  (`productCompatToolingTasks` in `scripts/kit/lib/tooling-shards.ts`), covering the three
+  (`productCompatToolingTasks` in `scripts/kit/root-gate-product-probes.ts`), covering the three
   root tool configs (`biome.json`, `knip.ts`, `turbo.jsonc`), live App gallery previews
   (`test:gallery`), live preflight tests (`test:ci-preflight`), every `gate.assertLaunch` /
   `assertYamlDependency` live-checkout suite (`test:stack-contract`, `test:doc-hygiene`,

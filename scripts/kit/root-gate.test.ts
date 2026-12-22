@@ -23,13 +23,14 @@ import { join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { readKitRoster } from './lib/kit-apps'
 import { declareOmission } from './lib/omission-fixture'
-import { productCompatToolingTasks, toolingShardCount } from './lib/tooling-shards.ts'
+import { toolingShardCount } from './lib/tooling-shards.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
 import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
 import { joinShards } from './root-gate-join'
 import { partMarginWarning } from './root-gate-part-margin'
 import { stageParts } from './root-gate-parts'
+import { productCompatToolingTasks } from './root-gate-product-probes'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import {
   joinTooling,
@@ -210,6 +211,11 @@ function populateFixtureTemplate(dir: string, coverageScript: string): FixtureTe
       copyFileSync(join(kitScripts, name), join(fixtureScripts, name))
     }
   }
+  // The synthetic recipes hold no live probe; root-gate-tooling-scope.test.ts runs the real contract.
+  writeFileSync(
+    join(fixtureScripts, 'root-gate-product-probes.ts'),
+    'export const productCompatToolConfigFiles = []\nexport const productCompatToolingTasks = []\n',
+  )
   mkdirSync(join(fixtureScripts, 'lib'))
   for (const name of [
     'lib/jsonc-strict.ts',

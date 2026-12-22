@@ -75,6 +75,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `root-gate-env.test.ts`, cached single-process Git fixture templates and single-fixture
   `refuseCoverageListing` in `root-gate.test.ts`, and updated `toolingSeconds`/`wideTasks`
   shard packing (go-silex/unkillable-kit#590).
+- The live Product probes have one inventory, `scripts/kit/root-gate-product-probes.ts`, apart
+  from shard layout. The Root gate refuses a `validate:tooling` recipe that lacks one, instead of
+  running the remaining tasks, and the Better Auth probes no longer read that recipe
+  (go-silex/unkillable-kit#935).
 
 - When `scripts/kit/select-tooling.ts` selects the Tooling lane, eligible hosted Product pull
   requests run the `product-compat` subset of `validate:tooling` (21 tasks, including root

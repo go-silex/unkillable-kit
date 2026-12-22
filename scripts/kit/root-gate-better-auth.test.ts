@@ -26,6 +26,7 @@ import { checkedMountedCookies } from './root-gate-better-auth-cookies'
 import { rejectAdmitShape, sqliteState } from './root-gate-better-auth-fixtures'
 import { proveNonIssuer } from './root-gate-better-auth-non-issuer'
 import { protectedState, proveAdmission } from './root-gate-better-auth-state'
+import { productCompatToolingTasks } from './root-gate-product-probes'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 
 const repo = resolve(import.meta.dirname, '../..')
@@ -64,12 +65,17 @@ const launch = `bun ${gateFlags.join(' ')} --no-install run --preload ./scripts/
 const group = process.argv[2] ?? ''
 if (process.argv.length !== 3 || !Object.hasOwn(scenarios, group))
   throw new Error(`usage: ${launch} <${Object.keys(scenarios).join('|')}>`)
-const toolingTasks = recipeTasks(kitManifest.scripts['validate:tooling'])
-for (const name of Object.keys(scenarios)) {
-  const task = `test:root-gate-better-auth:${name}`
-  assert.ok(toolingTasks.includes(task), `validate:tooling must run ${task}`)
-  assert.equal(kitManifest.scripts[task], `${launch} ${name}`)
-}
+// `root-gate.ts` refuses a tooling recipe that drops one of these probes.
+const probePrefix = 'test:root-gate-better-auth:'
+assert.deepEqual(
+  productCompatToolingTasks.filter((task) => task.startsWith(probePrefix)).sort(),
+  Object.keys(scenarios)
+    .map((name) => `${probePrefix}${name}`)
+    .sort(),
+  'the live Product probes must hold each Better Auth group once',
+)
+for (const name of Object.keys(scenarios))
+  assert.equal(kitManifest.scripts[`${probePrefix}${name}`], `${launch} ${name}`)
 const database = 'binding = "DB"\ndatabase_name = "product-fixture"\ndatabase_id = "fixture-db"\n'
 const workerConfig = `name = "product-fixture"
 main = "src/worker.ts"
