@@ -135,7 +135,7 @@ Every Kit delivery mechanism is classified into one of four buckets:
 | 2   | **Pre-push gate & local hooks**                     | 23 files, `5,808` LOC (`lefthook.yml`, `.lefthook/`, `pre-push-validate.ts`)                      | Kit + all Products                                             | **Kit contract — contributor fast path**                                                      |
 | 3a  | **Code-hygiene & link gates**                       | Subset of 15 files (`3,885` LOC): `file_length`, `folder_size`, `debt:check`, links               | Kit + all Products                                             | **Kit contract**                                                                              |
 | 3b  | **Process documentation gates**                     | Remaining `doc:check` (`doc-hygiene-baseline`, `qualified-refs`, `adr`, `changelog`)              | Primarily Kit process                                          | **Maintainer tooling (move out)**                                                             |
-| 4a  | **Product-checkout contract probes**                | 21-task `productCompatToolingTasks` (`scripts/kit/lib/tooling-shards.ts`)                         | Products (live checkout) + Kit                                 | **Kit contract** _(preserve live Product-checkout execution; relocate out of Tooling shards)_ |
+| 4a  | **Product-checkout contract probes**                | 21-task `productCompatToolingTasks` (`scripts/kit/root-gate-product-probes.ts`)                   | Products (live checkout) + Kit                                 | **Kit contract** _(preserve live Product-checkout execution; relocate out of Tooling shards)_ |
 | 4b  | **Kit-internal Tooling self-tests & `outer-proof`** | 17 orchestrator/proof files (`6,763` LOC) + 37 non-`product-compat` tasks (`ci.yml` dispatch)     | Kit maintainers _(Product PRs: 0 skipped, 21 compat, 58 full)_ | **Maintainer tooling (move out)**                                                             |
 | 5   | **Merge gate, Head auth & Dependabot**              | 28 files, `15,327` LOC (`merge-on-green.yml`, `lib/merge-gate*.ts`, `lib/head-authorization*.ts`) | Kit + Free-private Products                                    | **Maintainer tooling (move out / replace)**                                                   |
 | 6   | **Release preparation**                             | 4 files, `4,258` LOC (`release-prepare.yml`, `release-prepare.ts`)                                | Kit; optional for Products                                     | **Optional Product capability**                                                               |
@@ -205,7 +205,7 @@ Every Kit delivery mechanism is classified into one of four buckets:
 4a. **Live Product-checkout contract probes (`Kit contract` — relocate out of Tooling shards):**
 
 - _Surface:_ the 21-task `productCompatToolingTasks` list in
-  `scripts/kit/lib/tooling-shards.ts` (established under `ADR-0024` D5 and
+  `scripts/kit/root-gate-product-probes.ts` (established under `ADR-0024` D5 and
   `go-silex/unkillable-kit#874`), including the five Better Auth probes
   (`test:root-gate-better-auth:{enrollment,cookies,issuers,inputs,resolution}`) explicitly
   protected by `ADR-0027` § Supporting rules and `ADR-0025` D4, plus live lock/build/config
@@ -458,8 +458,8 @@ monorepo gate on non-narrowed pushes to a fast, high-signal contributor loop:
 Product repositories do not edit `scripts/kit/`. On hosted Product PRs, `scripts/kit/select-tooling.ts`
 and `.github/workflows/ci.yml` currently dispatch **0 Tooling shards** when the lane is skipped
 (ordinary Product app edits or metadata-only App manifest edits), the **21-task
-`productCompatToolingTasks` recipe** (`scripts/kit/lib/tooling-shards.ts`, 2 shards) when selected
-on an eligible Product PR, or all **58 tasks** (4 shards) when selected in `full` mode. When
+`productCompatToolingTasks` recipe** (`scripts/kit/root-gate-product-probes.ts`, 2 shards) when
+selected on an eligible Product PR, or all **58 tasks** (4 shards) when selected in `full` mode. When
 selected, those live Product-checkout probes include the five Better Auth probes explicitly
 protected by accepted `ADR-0027` § Supporting rules and `ADR-0025` D4, which verify real Product
 dependency resolution that a synthetic Kit fixture cannot prove.
@@ -482,8 +482,7 @@ Therefore D4 separates the two concerns instead of dropping Product-checkout pro
   `check:bar-ssot`): `.github/workflows/ci.yml`, `scripts/kit/ci-preflight.test.ts`,
   `scripts/kit/root-gate.ts`, `scripts/kit/root-gate-tasks.ts`, `scripts/kit/pre-push-validate.ts`
   (selector call and direct `validate:tooling` lane invocation at `:222,237,282-285`),
-  `scripts/kit/root-gate-better-auth.test.ts` (startup `scripts['validate:tooling']` recipe parse
-  at `:67-71` and fixture `tooling-shards.ts` copy at `:344`), and opt-in
+  `scripts/kit/root-gate-better-auth.test.ts` (fixture `tooling-shards.ts` copy), and opt-in
   `scripts/kit/lib/deploy-gate-check.ts`. Shared helpers `scripts/kit/ci-job-budget.ts` and
   `scripts/kit/lib/{self-test,self-test-launch-audit}.ts` stay available in Product paths unless
   every retained Core, Row 4a and opt-in Row 6/7 caller is migrated or decoupled first.
@@ -597,8 +596,7 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
     `scripts/kit/root-gate-better-auth.test.ts`, and opt-in `scripts/kit/lib/deploy-gate-check.ts`)
     are decoupled from both Row 4b script files (`coverage-app-proof.yml`, orchestrators,
     `outer-proof`, `check:bar-ssot`) and removed Product `package.json` commands (specifically
-    `validate:tooling` startup recipe parsing in `root-gate-better-auth.test.ts:67-71`, direct
-    `validate:tooling` lane execution in `pre-push-validate.ts:222,237,282-285`, and
+    direct `validate:tooling` lane execution in `pre-push-validate.ts:222,237,282-285`, and
     `validate:tooling`/`kit:outer-proof` calls in `ci.yml`, `ci-preflight.test.ts:610`, and
     `root-gate.ts`) before those files or commands leave Products; and both `ci-preflight` and
     `ci-join-no-node` remain fail-closed.

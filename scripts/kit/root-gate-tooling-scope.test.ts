@@ -16,11 +16,8 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { OMISSION_FILE } from './lib/kit-apps'
-import {
-  productCompatToolConfigFiles,
-  productCompatToolingTasks,
-  toolingShardCount,
-} from './lib/tooling-shards.ts'
+import { toolingShardCount } from './lib/tooling-shards.ts'
+import { productCompatToolConfigFiles, productCompatToolingTasks } from './root-gate-product-probes'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { resolveToolingScope } from './root-gate-tooling-scope'
 
@@ -924,6 +921,77 @@ function testAdvancedBaseDeletionFallback(fixture: ReturnType<typeof buildFixtur
   )
 }
 
+/** A Product whose base already omits a Kit App, then an ordinary Product App edit. */
+function omittedAppPr({ dir, base, eventFile, env, git, put }: ReturnType<typeof buildFixture>) {
+  git('checkout', '-q', '--detach', base)
+  put(OMISSION_FILE, '{"version":1,"apps":["example-api"]}\n')
+  rmSync(join(dir, 'apps/example-api'), { recursive: true, force: true })
+  git('add', '--all')
+  git('commit', '-qm', 'omit a Kit App')
+  const omittedBase = git('rev-parse', 'HEAD')
+  put(p(fixtureApp, 'src', 'omitted.ts'), 'export const omitted = 1\n')
+  git('add', '--all')
+  git('commit', '-qm', 'product change')
+  const head = git('rev-parse', 'HEAD')
+  git('checkout', '-q', '--detach', omittedBase)
+  git('merge', '--no-ff', '--no-edit', head)
+  writeFileSync(
+    eventFile,
+    JSON.stringify({ pull_request: { base: { sha: omittedBase }, head: { sha: head } } }),
+  )
+  return {
+    ...env,
+    GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_EVENT_PATH: eventFile,
+    GITHUB_SHA: git('rev-parse', 'HEAD'),
+  }
+}
+
+/** Every remaining command passes, yet a recipe that loses, repeats or unbinds a probe is refused. */
+function testRequiredProbes(fixture: ReturnType<typeof buildFixture>) {
+  const { dir, env, makePr, runGate } = fixture
+  const manifestPath = join(dir, 'package.json')
+  const canonical = readFileSync(manifestPath, 'utf8')
+  const refuse = (runEnv: NodeJS.ProcessEnv, path: string, ...args: string[]) => {
+    const cookies = 'test:root-gate-better-auth:cookies'
+    const dropped = [cookies, 'test:lock-ranges']
+    const cases: [string, string[], string | undefined, RegExp][] = [
+      [
+        'dropped probes',
+        fixtureTasks.filter((task) => !dropped.includes(task)),
+        undefined,
+        new RegExp(`missing: ${dropped.join(', ')}$`, 'm'),
+      ],
+      ['duplicated probe', [...fixtureTasks, cookies], undefined, /duplicate tasks/],
+      ['unbound probe', fixtureTasks, cookies, new RegExp(`missing script: ${cookies}$`, 'm')],
+    ]
+    for (const [label, tasks, unbound, reason] of cases) {
+      const manifest = JSON.parse(canonical)
+      manifest.scripts['validate:tooling'] = `${rootGateLaunch} ${tasks.join(' ')}`
+      if (unbound) delete manifest.scripts[unbound]
+      writeFileSync(manifestPath, JSON.stringify(manifest))
+      const run = runGate(runEnv, ...args)
+      assert.notEqual(run.status, 0, `${path}: ${label} must fail\n${run.stdout}`)
+      assert.match(run.stderr, reason, `${path}: ${label}`)
+      assert.equal(run.stdout.includes('root-gate:task'), false, `${path}: ${label}: no task runs`)
+    }
+    writeFileSync(manifestPath, canonical)
+  }
+
+  const normal = makePr([[p(fixtureApp, 'src', 'probe.ts'), 'export const probe = 1\n']])
+  assertPlanScope(runGate, normal, 'product-compat', 'normal Product PR')
+  refuse(normal, 'normal', '--plan')
+
+  const fallback = { ...normal, GITHUB_EVENT_PATH: join(dir, '.git/absent-event.json') }
+  assertPlanScope(runGate, fallback, 'full', 'unverifiable event')
+  refuse(fallback, 'fallback', '--plan')
+  refuse({ ...env, GITHUB_ACTIONS: '' }, 'local run')
+
+  const omitted = omittedAppPr(fixture)
+  assertPlanScope(runGate, omitted, 'product-compat', 'Product that omits a Kit App')
+  refuse(omitted, 'omitted App', '--plan')
+}
+
 function testToolingScopeCases() {
   assert.throws(() => toolingShardCount('kit', 'product-compat'), /Kit mode only supports full/)
   const fixture = buildFixture()
@@ -963,6 +1031,17 @@ function testToolingScopeCases() {
 
     // Anti-downgrade refusal on the exact same checkout SHA and receipt identity
     testSameCheckoutDowngradeRefusal(dir, runGate, compatEnv, receipts)
+
+    // The probe contract is a receipt input: an edit refuses receipts of the former contract.
+    const contract = join(dir, 'scripts/kit/root-gate-product-probes.ts')
+    const contractText = readFileSync(contract, 'utf8')
+    writeFileSync(contract, `${contractText}\n`)
+    const stale = runGate(compatEnv, '--ci-tooling-join', receipts, '--producers-result', 'success')
+    writeFileSync(contract, contractText)
+    assert.notEqual(stale.status, 0, 'join must refuse receipts of another probe contract')
+    assert.match(stale.stderr, /tooling receipt mismatch: runnerHash/)
+
+    testRequiredProbes(fixture)
 
     assertPlanScope(
       runGate,

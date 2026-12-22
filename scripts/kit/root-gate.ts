@@ -30,6 +30,7 @@ import {
 } from './root-gate-join'
 import { type LocalCoverageSelection, localCoverageSelection } from './root-gate-local-selection'
 import { mergeParts, partitionProof, runPart } from './root-gate-parts'
+import { productCompatToolingTasks } from './root-gate-product-probes'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { type Outcome, type Result, runFull, runTogether, taskEnd } from './root-gate-tasks'
 import { joinTooling, localTogether, runToolingShard } from './root-gate-tooling'
@@ -73,6 +74,9 @@ function recipe(args: string[]) {
     fail('duplicate tasks or invalid coverage')
   for (const task of tasks)
     if (typeof scripts[task] !== 'string' || !scripts[task]) fail(`missing script: ${task}`)
+  const dropped = productCompatToolingTasks.filter((task) => !tasks.includes(task))
+  if (name === 'validate:tooling' && dropped.length)
+    fail(`validate:tooling must run every live Product probe; missing: ${dropped.join(', ')}`)
   return {
     name,
     tasks,
