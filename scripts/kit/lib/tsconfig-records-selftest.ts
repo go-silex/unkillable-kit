@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type createSuite, run } from './self-test'
 import { checkCompilerParity } from './tsconfig-compiler-parity-selftest'
@@ -64,6 +65,33 @@ export function testCompilerRecords(c: {
     }
     c.assertCase(`LF ${kind} compiler filename fragment is refused`, 2, lfTree, 'LF')
   }
+  // Refused even though the workspace has no file left to cover: no program goes unvalidated.
+  const lfWorkspace = join(c.tmp, 'compiler-lf-workspace')
+  c.seedTree(lfWorkspace)
+  c.stage(lfWorkspace)
+  c.put(lfWorkspace, 'packages/core/src/note\nname.txt', 'not an input\n')
+  c.assertCase('LF entry beside a covered workspace input is refused', 2, lfWorkspace, 'LF')
+
+  // Listings run together, so a trace directory two projects share must stay unwritten.
+  const traced = join(c.tmp, 'compiler-trace')
+  c.seedTree(traced)
+  const generateTrace = join(traced, 'trace')
+  c.put(
+    traced,
+    'tsconfig.json',
+    JSON.stringify({ compilerOptions: { generateTrace }, include: ['scripts/kit'] }),
+  )
+  c.put(
+    traced,
+    'packages/core/tsconfig.json',
+    JSON.stringify({ compilerOptions: { generateTrace }, include: ['src'] }),
+  )
+  c.stage(traced)
+  c.assertCase('projects that share a trace directory are listed', 0, traced, '0 orphan(s)')
+  c.suite.test('listing a project writes no trace', () => {
+    assert.equal(existsSync(generateTrace), false)
+  })
+
   const cr = join(c.tmp, 'compiler-cr')
   c.seedTree(cr)
   c.put(cr, 'scripts/kit/cr\rname/file.ts', 'export {}\n')

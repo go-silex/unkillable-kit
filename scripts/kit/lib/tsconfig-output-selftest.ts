@@ -23,7 +23,7 @@ export function testCompilerOutput(c: {
   symlinkSync(join(dirname(c.scanner), 'lib'), join(dirname(scanner), 'lib'))
   writeFileSync(
     tsc,
-    `#!/usr/bin/env bun\nimport { readFileSync } from 'node:fs'\nif (process.argv.includes('--showConfig')) process.stdout.write('{}')\nelse if (process.env.TEST_FAILED_WORKSPACE && process.argv.some((arg) => arg.endsWith('/packages/core/tsconfig.json'))) { process.stdout.write(Buffer.from([0x80])); process.exitCode = 1 }\nelse process.stdout.write(readFileSync(process.env.TEST_COMPILER_OUTPUT))\n`,
+    `#!/usr/bin/env bun\nimport { appendFileSync, existsSync, readFileSync } from 'node:fs'\nconst meet = process.env.TEST_COMPILER_OUTPUT + '.meet'\nif (!process.argv.includes('--showConfig') && existsSync(meet)) {\n  appendFileSync(meet, '.')\n  for (let i = 0; readFileSync(meet).length < 2; i++) {\n    if (i === 500) throw new Error('no other listing started')\n    await Bun.sleep(20)\n  }\n}\nif (process.argv.includes('--showConfig')) process.stdout.write('{}')\nelse if (process.env.TEST_FAILED_WORKSPACE && process.argv.some((arg) => arg.endsWith('/packages/core/tsconfig.json'))) { process.stdout.write(Buffer.from([0x80])); process.exitCode = 1 }\nelse process.stdout.write(readFileSync(process.env.TEST_COMPILER_OUTPUT))\n`,
   )
   chmodSync(tsc, 0o755)
   const test = (
@@ -77,6 +77,17 @@ export function testCompilerOutput(c: {
     1,
     'ORPHAN packages/core/test/workspace.ts',
     { TEST_FAILED_WORKSPACE: '1' },
+  )
+  // Each listing waits for another one, so listing the projects one by one cannot pass.
+  writeFileSync(join(c.tmp, 'projects are listed together.bin.meet'), '')
+  test(
+    'projects are listed together',
+    failedWorkspace,
+    Buffer.from(
+      `${failedWorkspace}/scripts/kit/covered.ts\n${failedWorkspace}/packages/core/test/workspace.ts\n`,
+    ),
+    0,
+    '0 orphan(s)',
   )
   test(
     'missing listed input directory is refused',

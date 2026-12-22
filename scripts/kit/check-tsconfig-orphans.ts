@@ -67,7 +67,11 @@ import {
   checkoutInventory,
   isLiveRegularFile,
 } from './lib/checkout-ls-files.ts'
-import { compilerRecords } from './lib/tsconfig-compiler-records.ts'
+import {
+  type CompilerRun,
+  compilerListings,
+  compilerRecords,
+} from './lib/tsconfig-compiler-records.ts'
 import {
   PROJECT_INPUT_KEYS,
   ROOT_PROJECT_REL,
@@ -158,20 +162,28 @@ async function candidates(): Promise<string[]> {
   })
 }
 
-/**
- * Files a project actually opens, as ROOT-relative posix paths.
- * List compiler inputs without repeating the separate semantic typecheck.
- * An unloadable workspace project cannot contribute coverage.
- */
-function projectFiles(project: string): Set<string> {
+async function compile(project: string, ...flags: string[]): Promise<CompilerRun> {
   const tsc = join(KIT_ROOT, 'node_modules', '.bin', 'tsc')
   if (!existsSync(tsc)) {
     fail(`missing ${relative(KIT_ROOT, tsc)}`, 'Fix: bun install')
   }
-  const run = Bun.spawnSync(
-    [tsc, '-p', join(ROOT, project), '--noEmit', '--listFilesOnly', '--pretty', 'false'],
-    { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' },
-  )
+  const child = Bun.spawn([tsc, '-p', join(ROOT, project), ...flags], {
+    cwd: ROOT,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).arrayBuffer(),
+    new Response(child.stderr).arrayBuffer(),
+  ])
+  return { exitCode, stdout: Buffer.from(stdout), stderr: Buffer.from(stderr) }
+}
+/**
+ * Files a project actually opens, as ROOT-relative posix paths.
+ * An unloadable workspace project cannot contribute coverage.
+ */
+function projectFiles(project: string, run: CompilerRun): Set<string> {
   if (run.exitCode !== 0) {
     if (project !== ROOT_PROJECT_REL) return new Set()
     fail(
@@ -193,26 +205,6 @@ function projectFiles(project: string): Set<string> {
     )
   }
   return covered
-}
-/** An effective noCheck, including one inherited through extends, is not typechecking. */
-function checksTypes(project: string): boolean {
-  const tsc = join(KIT_ROOT, 'node_modules', '.bin', 'tsc')
-  const run = Bun.spawnSync([tsc, '-p', join(ROOT, project), '--showConfig'], {
-    cwd: ROOT,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  if (run.exitCode !== 0) return false
-  try {
-    const config: unknown = JSON.parse(run.stdout.toString())
-    if (config === null || typeof config !== 'object' || Array.isArray(config)) return false
-    const options = (config as Record<string, unknown>).compilerOptions
-    if (options === undefined) return true
-    if (options === null || typeof options !== 'object' || Array.isArray(options)) return false
-    return (options as Record<string, unknown>).noCheck !== true
-  } catch {
-    return false
-  }
 }
 /**
  * JSONC → object. tsconfig files carry comments (this repo's root project does)
@@ -631,10 +623,12 @@ async function main(): Promise<void> {
 
   const tracked = await candidates()
   const citations = await auditCitations()
-  const covered = projectFiles(ROOT_PROJECT_REL)
+  const listings = await compilerListings(compile, ROOT_PROJECT_REL, citations.projects.keys())
+  const covered = projectFiles(ROOT_PROJECT_REL, listings.get(ROOT_PROJECT_REL) as CompilerRun)
   for (const [project, wsDir] of citations.projects) {
-    if (!checksTypes(project)) continue
-    for (const file of projectFiles(project)) {
+    const listing = listings.get(project)
+    if (!listing) continue
+    for (const file of projectFiles(project, listing)) {
       if (file.startsWith(`${wsDir}/`)) covered.add(file)
     }
   }
