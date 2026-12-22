@@ -1,5 +1,47 @@
 import { readdirSync } from 'node:fs'
 
+export type CompilerRun = { exitCode: number; stdout: Buffer; stderr: Buffer }
+type Compile = (project: string, ...flags: string[]) => Promise<CompilerRun>
+
+/** An effective noCheck, including one inherited through extends, is not typechecking. */
+async function checksTypes(compile: Compile, project: string): Promise<boolean> {
+  const run = await compile(project, '--showConfig')
+  if (run.exitCode !== 0) return false
+  try {
+    const config: unknown = JSON.parse(run.stdout.toString())
+    if (config === null || typeof config !== 'object' || Array.isArray(config)) return false
+    const options = (config as Record<string, unknown>).compilerOptions
+    if (options === undefined) return true
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) return false
+    return (options as Record<string, unknown>).noCheck !== true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * List compiler inputs without repeating the separate semantic typecheck. The listings are
+ * independent reads that emit nothing, so four run at a time. The root project is always listed;
+ * a workspace project that does not check types is absent from the result.
+ */
+export async function compilerListings(
+  compile: Compile,
+  rootProject: string,
+  workspaceProjects: Iterable<string>,
+): Promise<Map<string, CompilerRun>> {
+  const listings = new Map<string, CompilerRun>()
+  const pending = [rootProject, ...workspaceProjects].values()
+  const worker = async () => {
+    for (const project of pending) {
+      if (project !== rootProject && !(await checksTypes(compile, project))) continue
+      const listing = await compile(project, '--noEmit', '--listFilesOnly', '--pretty', 'false')
+      listings.set(project, listing)
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, worker))
+  return listings
+}
+
 /** Validate compiler output against the real directories that can contain record fragments. */
 export function compilerRecords(fail: (message: string, hint?: string) => never) {
   const directories = new Set<string>()

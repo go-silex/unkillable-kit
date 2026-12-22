@@ -64,6 +64,13 @@ export function testCompilerRecords(c: {
     }
     c.assertCase(`LF ${kind} compiler filename fragment is refused`, 2, lfTree, 'LF')
   }
+  // Refused even though the workspace has no file left to cover: no program goes unvalidated.
+  const lfWorkspace = join(c.tmp, 'compiler-lf-workspace')
+  c.seedTree(lfWorkspace)
+  c.stage(lfWorkspace)
+  c.put(lfWorkspace, 'packages/core/src/note\nname.txt', 'not an input\n')
+  c.assertCase('LF entry beside a covered workspace input is refused', 2, lfWorkspace, 'LF')
+
   const cr = join(c.tmp, 'compiler-cr')
   c.seedTree(cr)
   c.put(cr, 'scripts/kit/cr\rname/file.ts', 'export {}\n')
