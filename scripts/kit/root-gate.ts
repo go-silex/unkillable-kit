@@ -26,6 +26,7 @@ import {
   coverageReceiptName,
   joinShards,
   selection,
+  validateCoverageProducers,
   validateReceipt,
 } from './root-gate-join'
 import { type LocalCoverageSelection, localCoverageSelection } from './root-gate-local-selection'
@@ -356,16 +357,7 @@ function joinReceipts(
     joinLightPush(dir, coverageResult, partsResult, tasks, expected)
     return true
   }
-  const { workspaces, partitions, pr } = selected
-  for (const [label, result, partitioned] of [
-    ['coverage', coverageResult, false],
-    ['coverage partitions', partsResult, true],
-  ] as const) {
-    if (result === 'success') continue
-    const empty = !workspaces.some((workspace) => partitions.has(workspace) === partitioned)
-    if (!(result === 'skipped' && empty && (partitioned || pr)))
-      fail(rerunGuidance(`${label} producer did not succeed: ${result}`, expected.runAttempt))
-  }
+  validateCoverageProducers(selected, coverageResult, partsResult, expected.runAttempt)
   const entries = downloadedEntries(dir).filter((entry) => !entry.startsWith('.'))
   const shards = entries.filter((entry) => /^root-coverage-.+\.json$/.test(entry))
   if (entries.includes('root-coverage.json'))
