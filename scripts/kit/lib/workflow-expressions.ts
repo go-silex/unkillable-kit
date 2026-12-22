@@ -42,7 +42,7 @@ function dictionary(input: Record<string, Value>): data.Dictionary {
 export function evaluate(
   expression: string,
   context: Record<string, Value>,
-  successful: boolean,
+  successful: boolean | 'cancelled',
 ): string {
   const body = expression
     .trim()
@@ -67,8 +67,9 @@ export function evaluate(
           call: () =>
             new data.BooleanData(
               name === 'always' ||
-                (name === 'success' && successful) ||
-                (name === 'failure' && !successful),
+                (name === 'success' && successful === true) ||
+                (name === 'failure' && successful === false) ||
+                (name === 'cancelled' && successful === 'cancelled'),
             ),
         },
       ]),

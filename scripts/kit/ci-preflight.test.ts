@@ -1579,17 +1579,29 @@ function assertStartRecord(run: string): void {
     assert.equal(result.status, 0, result.stderr)
     const at = Number(/^at=(\d+)\n$/.exec(readFileSync(output, 'utf8'))?.[1])
     assert.ok(at >= before && at <= Math.floor(Date.now() / 1000), 'recorded start')
+    // An unwritable output or unavailable timing CLI must not fail the job.
+    for (const command of [run, marginStep('quality', jobs.quality).run]) {
+      const unavailable = spawnSync('bash', ['-e', '-c', command], {
+        cwd: fixture,
+        env: { ...invocationEnv(), GITHUB_OUTPUT: fixture },
+        encoding: 'utf8',
+      })
+      assert.equal(unavailable.status, 0, unavailable.stderr)
+      assert.match(unavailable.stderr, /Job (start|timing) unavailable/)
+    }
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }
 }
 
-// A Tooling shard measures exactly when it has a checkout to run the CLI from.
-function toolingMarginSelection(): void {
-  const { condition } = marginStep('tooling', jobs.tooling)
-  const checkouts = (jobs.tooling.steps ?? []).filter((step) =>
-    step.uses?.startsWith('actions/checkout@'),
+// Model setup outcomes, including the two mutually exclusive Tooling runtimes.
+function marginSelection(id: string, job: Job): void {
+  const { condition } = marginStep(id, job)
+  assert.ok(
+    condition && /\b(always|failure|cancelled)\s*\(/.test(condition),
+    `${id}: after failure`,
   )
+  const setups = (job.steps ?? []).filter((step) => step.uses?.startsWith('oven-sh/setup-bun@'))
   for (const [tooling, proof] of [
     ['true', ''],
     ['false', ''],
@@ -1600,12 +1612,20 @@ function toolingMarginSelection(): void {
       needs: { 'coverage-plan': { outputs: { tooling } } },
       matrix: { shard: { proof } },
     }
-    const runs = (expression = 'true') => evaluate(`!!(${expression})`, scope, true) === 'true'
-    assert.equal(
-      runs(condition),
-      checkouts.some((step) => runs(step.if)),
-      `tooling=${tooling} proof=${proof}`,
-    )
+    const steps: Record<string, Value> = {}
+    for (const setup of setups) {
+      assert.ok(setup.id)
+      const active = !setup.if || evaluate(setup.if, scope, true) === 'true'
+      steps[setup.id] = { outcome: active ? 'success' : 'skipped' }
+    }
+    const selected = id !== 'tooling' || tooling === 'true' || proof !== ''
+    const label = `${id} tooling=${tooling} proof=${proof}`
+    for (const success of [true, false]) {
+      assert.equal(evaluate(condition, { ...scope, steps }, success), String(selected), label)
+    }
+    assert.equal(evaluate(condition, { ...scope, steps }, 'cancelled'), 'false', label)
+    for (const key of Object.keys(steps)) steps[key] = { outcome: 'failure' }
+    assert.equal(evaluate(condition, { ...scope, steps }, false), 'false', label)
   }
 }
 
@@ -1625,10 +1645,7 @@ function assertMarginSteps(start: NonNullable<Job['steps']>[number]): void {
     assert.equal(margin.run, reference.run, `${id}: margin command`)
     assert.equal(margin.startedAt, reference.startedAt, `${id}: margin start`)
     assert.equal(margin.timeout, String(jobTimeout(job)), `${id}: margin timeout`)
-    // Without a status function, a step follows ordinary success only; Tooling alone adds its
-    // checkout selection.
-    assert.doesNotMatch(margin.condition ?? '', /\b(always|failure|cancelled)\s*\(/, id)
-    if (id !== 'tooling') assert.equal(margin.condition, undefined, `${id}: margin condition`)
+    marginSelection(id, job)
   }
 }
 
@@ -1642,9 +1659,8 @@ function jobTimeoutMargin() {
   assert.ok(!appWorkflow.jobs.part.steps?.some((step) => step.run?.includes(marginCli)))
   const start = jobs.quality.steps?.[0]
   assert.ok(start?.id === 'start' && start.run && start.if === undefined, 'start record')
-  assertStartRecord(start.run)
   assertMarginSteps(start)
-  toolingMarginSelection()
+  assertStartRecord(start.run)
 
   // Tooling has the longer timeout, so one elapsed time between the two thresholds warns a
   // short job and not Tooling. Seconds around each sample absorb the CLI's start-up time.

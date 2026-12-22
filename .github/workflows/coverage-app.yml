@@ -38,7 +38,7 @@ jobs:
       - &job-start
         name: Record job start
         id: start
-        run: printf 'at=%s\n' "$(date +%s)" >> "$GITHUB_OUTPUT"
+        run: printf 'at=%s\n' "$(date +%s)" >> "$GITHUB_OUTPUT" || echo 'Job start unavailable' >&2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -89,6 +89,7 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: runtime
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --minimum-release-age 0
@@ -129,7 +130,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Warn on job timeout margin
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
         env:
           ROOT_JOB_STARTED_AT: ${{ steps.start.outputs.at }}
           ROOT_JOB_TIMEOUT_MINUTES: *merge-timeout
-        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/root-gate-part-margin.ts
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/root-gate-part-margin.ts || echo 'Job timing unavailable' >&2
