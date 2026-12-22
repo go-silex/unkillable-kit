@@ -1,37 +1,33 @@
 #!/usr/bin/env bun
 /**
- * Compare tsc and bun check on the Kit tree during the bun check trial (go-silex/unkillable-kit#236).
+ * Compare tsc and bun check when the Kit changes its Bun pin (go-silex/unkillable-kit#245).
  * Read the type gate's project list from its live scripts so the two checkers stay in sync.
  */
-import { execFileSync } from 'node:child_process'
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { parsePackageManifest } from './lib/jsonc-strict'
+import { gitBase } from './lock-provenance/git-base'
+import { resolveTreeIdentity } from './resolve-tree-identity'
 
 const ROOT = realpathSync(resolve(import.meta.dirname, '../..'))
 const TSC = join(ROOT, 'node_modules/.bin/tsc')
 
-function isProduct(): boolean {
-  // Use the shared resolver's CLI, as select-tooling does. Keep its child Bun launch hermetic too.
-  const identity = execFileSync(
-    process.execPath,
-    [
-      '--no-env-file',
-      `--config=${join(ROOT, 'config/kit/bunfig.gates.toml')}`,
-      'run',
-      join(ROOT, 'scripts/kit/resolve-tree-identity.ts'),
-    ],
-    {
-      cwd: ROOT,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ROOT, EXTRACT_MODE: '', EXTRACT_HARNESS_SENTINEL: '' },
-    },
-  ).trim()
-  if (!/^mode=(?:product|kit) identity=[^\r\n]+$/.test(identity)) {
-    throw new Error(`unknown tree identity: ${identity}`)
+function unchangedPin(pin: string): boolean {
+  const base = gitBase(ROOT)
+  if ('reason' in base) {
+    console.error(`typecheck-reference: ${base.reason}; running reference`)
+    return false
   }
-  return identity.startsWith('mode=product ')
+  try {
+    const text = base.file('package.json')
+    if (text === undefined) return false
+    const before = parsePackageManifest(text) as Manifest
+    return before?.packageManager === pin
+  } catch (error) {
+    console.error(`typecheck-reference: cannot read base pin; running reference: ${error}`)
+    return false
+  }
 }
 
 function fail(message: string): never {
@@ -60,10 +56,14 @@ function projectOperand(flags: string[], invalid: () => never): string {
   return project ?? 'tsconfig.json'
 }
 
-type Manifest = { scripts?: Record<string, unknown>; workspaces?: unknown }
+type Manifest = {
+  packageManager?: unknown
+  scripts?: Record<string, unknown>
+  workspaces?: unknown
+}
 
 function readManifest(path: string): Manifest {
-  const manifest: unknown = JSON.parse(readFileSync(join(ROOT, path), 'utf8'))
+  const manifest = parsePackageManifest(readFileSync(join(ROOT, path), 'utf8'))
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
     fail(`${path}: expected a package manifest object`)
   }
@@ -104,8 +104,7 @@ function scriptProjects(manifest: string, task: string, { scripts }: Manifest): 
   return projects
 }
 
-function discoverProjects(): string[] {
-  const rootManifest = readManifest('package.json')
+function discoverProjects(rootManifest: Manifest): string[] {
   const { workspaces } = rootManifest
   if (!Array.isArray(workspaces) || workspaces.some((pattern) => typeof pattern !== 'string')) {
     fail('package.json workspaces must be an array of strings')
@@ -173,24 +172,37 @@ function compareProject(project: string, tsc: CheckResult, bun: CheckResult) {
   return { failed, diverged }
 }
 
-async function main(): Promise<void> {
+function referenceProjects(): string[] | undefined {
+  let mode: 'kit' | 'product' | undefined
   try {
-    if (isProduct()) {
-      console.log(
-        'typecheck-reference: skipped (Product tree; the tsc reference runs on the Kit tree only, go-silex/unkillable-kit#236)',
-      )
-      return
-    }
+    mode = resolveTreeIdentity({ root: ROOT }).mode
   } catch (error) {
     console.error(`typecheck-reference: tree classification failed; running reference: ${error}`)
   }
+  if (mode === 'product') {
+    console.log('typecheck-reference: skipped (Product tree)')
+    return
+  }
 
-  let projects: string[]
   try {
-    projects = discoverProjects()
+    const manifest = readManifest('package.json')
+    const pin = `bun@${Bun.version}`
+    if (manifest.packageManager !== pin) {
+      fail(`run with the pinned Bun from package.json (running ${pin})`)
+    }
+    if (mode === 'kit' && unchangedPin(pin)) {
+      console.log(`typecheck-reference: skipped (Bun pin unchanged: ${pin})`)
+      return
+    }
+    return discoverProjects(manifest)
   } catch (error) {
     fail(`cannot discover type-check projects: ${error}`)
   }
+}
+
+async function main(): Promise<void> {
+  const projects = referenceProjects()
+  if (!projects) return
   if (projects.length === 0) fail('no type-check projects found')
   try {
     accessSync(TSC, constants.X_OK)
