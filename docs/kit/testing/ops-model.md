@@ -43,6 +43,39 @@ Documentation-only Kit changes skip both; `doc:check` still runs in Root core. T
 checks discovery and joins synthetic Core, partition and Tooling receipts. The normal Kit join
 still requires the Package coverage receipts.
 
+### Live Product probes
+
+`productCompatToolingTasks` in `scripts/kit/root-gate-product-probes.ts` is the only list of live
+probes: five Better Auth groups and the 16 below. Each row is one change that made the passing probe
+fail (go-silex/unkillable-kit#937), not everything it catches.
+
+| Probe                       | Live input changed                                       | Failure caught                                   |
+| --------------------------- | -------------------------------------------------------- | ------------------------------------------------ |
+| `test:lock-ranges`          | Root `lock-ranges:check` command without `--no-env-file` | A tree `.env` can redirect the check             |
+| `test:lock-provenance`      | Kit lock provenance scanner that never refuses           | Refusal cases no longer refused                  |
+| `test:typecheck-gate`       | Product App `typecheck` without `--no-script`            | Unsafe checker command                           |
+| `test:vitest-cache`         | `turbo.jsonc` without `GITHUB_ACTIONS`                   | Incomplete test environment                      |
+| `test:knip-config`          | Installed Knip executable absent                         | Incomplete install                               |
+| `test:cf-builds`            | Kit Bun version guard that always succeeds               | Wrong Bun version accepted                       |
+| `test:lefthook-deletes`     | Installed Lefthook executable absent                     | Hooks cannot run                                 |
+| `test:falsify`              | Vitest absent from the auth package install              | No healthy baseline                              |
+| `test:biome-strict`         | Installed Biome without its schema                       | Broken `biome.json` contract                     |
+| `test:deps-guard`           | `bunfig.toml` release age                                | Differs from the Dependabot cooldown             |
+| `test:release-age-excludes` | Kit exemption scanner that always succeeds               | Invalid exemptions such as `pkg@latest` accepted |
+| `test:gallery`              | Carried App maintenance worker file absent               | Gallery cannot load the App                      |
+| `test:stack-contract`       | YAML parser absent from the flows package install        | Contract cannot be read                          |
+| `test:doc-hygiene`          | Installed commitlint executable absent                   | Reference check cannot run                       |
+| `test:bun-version`          | Kit version scanner that always succeeds                 | Duplicate Bun version accepted                   |
+| `test:ci-preflight`         | Inheritance pin naming an unknown Kit commit             | Live preflight refuses                           |
+
+For `test:lock-provenance`, `test:cf-builds`, `test:release-age-excludes` and `test:bun-version` the
+change is in Kit code: the row does not show that a Product change can make the probe fail. No row
+proves overlap with `validate:full`; removing a probe needs an equivalent failing case there.
+
+`better-auth:check` in `validate:full` refuses a Product App that resolves another Better Auth version
+than the lock. `test:root-gate-better-auth:resolution` builds a synthetic App and does not see that
+drift; it fails when the Kit auth package cannot resolve Better Auth. Neither replaces the other.
+
 ### CI runtime budget
 
 Quality jobs and `ci` request five-minute timeouts; these neither prove the budget nor change Product timeouts. Root `package.json` owns the gate. Never remove controls, lower floors or weaken isolation to meet the budget.
