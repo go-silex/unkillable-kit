@@ -13,52 +13,36 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { countCiJobs } from './ci-job-budget.ts'
 import { gateFlags } from './lib/hook-runtime.ts'
 import { readKitRoster } from './lib/kit-apps'
 import { copyLoader } from './lib/omission-fixture'
 import { outerProofShards, stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
 import { allowedToolingScopes, type ToolingScope, toolingShardCount } from './lib/tooling-shards.ts'
+import {
+  context,
+  coverageReceiptName,
+  dependencies,
+  enabled,
+  evaluate,
+  type Job,
+  type Plan,
+  type Result,
+  type Value,
+} from './lib/workflow-expressions.ts'
 import { toolingPlan } from './root-gate-tooling.ts'
 
 const root = resolve(import.meta.dirname, '../..')
-type Step = {
-  id?: string
-  name?: string
-  uses?: string
-  run?: string
-  if?: string
-  env?: Record<string, string>
-  with?: Record<string, string>
-}
-type Job = {
-  if?: string
-  needs?: string | string[]
-  steps?: Step[]
-  uses?: string
-  with?: Record<string, string>
-  strategy?: { matrix?: Record<string, string> }
-  outputs?: Record<string, string>
-}
 const workflow = Bun.YAML.parse(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8')) as {
   jobs: Record<string, Job>
 }
 const jobs = workflow.jobs
 const appWorkflow = Bun.YAML.parse(
   readFileSync(join(root, '.github/workflows/coverage-app.yml'), 'utf8'),
-) as { jobs: Record<string, Job> }
-const proofWorkflow = Bun.YAML.parse(
-  readFileSync(join(root, '.github/workflows/coverage-app-proof.yml'), 'utf8'),
 ) as {
-  on: {
-    push: { branches: string[] }
-    pull_request: { types: string[]; paths: string[] }
-    workflow_dispatch: Record<string, never>
-  }
-  jobs: Record<string, Job & { with: Record<string, string | number | boolean> }>
+  on: { workflow_call: { inputs: { proof: { default: boolean } } } }
+  jobs: Record<string, Job>
 }
-type Value = string | boolean | { [key: string]: Value }
 
 // A local hook can launch these fixtures with Git aimed at the hook's repository.
 function invocationEnv() {
@@ -175,112 +159,6 @@ function hookLauncherInventory(): void {
   }
 }
 
-function dictionary(input: Record<string, Value>): data.Dictionary {
-  return new data.Dictionary(
-    ...Object.entries(input).map(([key, value]) => ({
-      key,
-      value:
-        typeof value === 'string'
-          ? new data.StringData(value)
-          : typeof value === 'boolean'
-            ? new data.BooleanData(value)
-            : dictionary(value),
-    })),
-  )
-}
-function evaluate(expression: string, context: Record<string, Value>, successful: boolean): string {
-  const body = expression
-    .trim()
-    .replace(/^\$\{\{\s*/, '')
-    .replace(/\s*\}\}$/, '')
-  const funcs = ['always', 'success', 'failure', 'cancelled']
-  const parsed = new Parser(
-    new Lexer(body).lex().tokens,
-    ['github', 'needs', 'steps', 'matrix'],
-    funcs.map((name) => ({ name, minArgs: 0, maxArgs: 0 })),
-  ).parse()
-  return new Evaluator(
-    parsed,
-    dictionary(context),
-    new Map(
-      funcs.map((name) => [
-        name,
-        {
-          name,
-          minArgs: 0,
-          maxArgs: 0,
-          call: () =>
-            new data.BooleanData(
-              name === 'always' ||
-                (name === 'success' && successful) ||
-                (name === 'failure' && !successful),
-            ),
-        },
-      ]),
-    ),
-  )
-    .evaluate()
-    .coerceString()
-}
-
-type Result = 'success' | 'failure' | 'skipped' | 'cancelled'
-type Plan = {
-  groups?: string
-  parts?: string
-  draft?: boolean
-  outerProofRole?: string
-  outerProof?: string
-}
-function dependencies(job: Job): string[] {
-  return job.needs === undefined ? [] : Array.isArray(job.needs) ? job.needs : [job.needs]
-}
-function context(
-  event: 'push' | 'pull_request' | 'workflow_dispatch',
-  results: Record<string, Result>,
-  tooling = '',
-  plan: Plan = {},
-): Record<string, Value> {
-  return {
-    github: { event_name: event, event: { pull_request: { draft: plan.draft ?? false } } },
-    needs: Object.fromEntries(
-      Object.entries(results).map(([key, result]) => [
-        key,
-        {
-          result,
-          outputs: {
-            tooling: key === 'coverage-plan' ? tooling : '',
-            groups: key === 'coverage-plan' ? (plan.groups ?? '') : '',
-            parts: key === 'coverage-plan' ? (plan.parts ?? '') : '',
-            'outer-proof-role': key === 'coverage-plan' ? (plan.outerProofRole ?? 'kit') : '',
-            'outer-proof': key === 'coverage-plan' ? (plan.outerProof ?? 'false') : '',
-          },
-        },
-      ]),
-    ),
-  }
-}
-function enabled(
-  job: Job,
-  event: 'push' | 'pull_request' | 'workflow_dispatch',
-  results: Record<string, Result>,
-  tooling = '',
-  plan: Plan = {},
-): boolean {
-  const needs = dependencies(job)
-  for (const id of needs) assert.ok(results[id], `missing result for dependency ${id}`)
-  const successful = needs.every((id) => results[id] === 'success')
-  const condition = job.if ?? 'true'
-  // GitHub implicitly adds success() unless a status-check function is present.
-  if (!(/\b(always|success|failure|cancelled)\s*\(/.test(condition) || successful)) return false
-  return (
-    evaluate(
-      `!!(${condition.replace(/^\$\{\{\s*/, '').replace(/\s*\}\}$/, '')})`,
-      context(event, results, tooling, plan),
-      successful,
-    ) === 'true'
-  )
-}
-// Exercise the checked-in Root join invocation with evaluated Actions expressions.
 function rootJoin(
   event: 'push' | 'pull_request',
   results: Record<string, Result>,
@@ -1573,74 +1451,16 @@ function appIsolation() {
     enabled(appWorkflow.jobs.merge, 'push', { part: 'failure', other: 'success' }),
     false,
   )
-}
-
-function hostedPartitionProof() {
-  assert.deepEqual(proofWorkflow.on.push.branches, ['main'])
-  assert.deepEqual(proofWorkflow.on.pull_request.types, [
-    'opened',
-    'synchronize',
-    'reopened',
-    'ready_for_review',
-  ])
-  assert.deepEqual(proofWorkflow.on.pull_request.paths, [
-    '.github/workflows/coverage-app.yml',
-    '.github/workflows/coverage-app-proof.yml',
-    'scripts/kit/root-gate-parts.ts',
-  ])
-  assert.ok(proofWorkflow.on.workflow_dispatch)
-  const proof = proofWorkflow.jobs.proof
-  assert.equal(proof.uses, './.github/workflows/coverage-app.yml')
-  assert.deepEqual(proof.with, {
-    workspace: 'apps/mcp-example',
-    count: 2,
-    indices: '[1,2]',
-    proof: true,
-  })
-  const { preflight } = proofWorkflow.jobs
-  assert.ok(preflight.if)
-  for (const [repository, event, draft, expected] of [
-    ['go-silex/unkillable-kit', 'push', false, true],
-    ['go-silex/unkillable-kit', 'workflow_dispatch', false, true],
-    ['go-silex/unkillable-kit', 'pull_request', false, true],
-    ['go-silex/unkillable-kit', 'pull_request', true, false],
-    ['other/product', 'push', false, false],
-  ] as const) {
-    const github = { repository, event_name: event, event: { pull_request: { draft } } }
-    assert.equal(evaluate(`!!(${preflight.if})`, { github }, true), String(expected))
-  }
-  const receipt = appWorkflow.jobs.merge.steps?.find((step) =>
-    step.with?.name?.includes('root-coverage'),
+  assert.equal(caller.with?.proof, undefined, 'ordinary partitions use the proof default')
+  // coverageReceiptStaging() downloads this name into the Root join.
+  assert.equal(
+    coverageReceiptName(
+      appWorkflow.jobs.merge,
+      'apps/example-api',
+      appWorkflow.on.workflow_call.inputs.proof.default,
+    ),
+    'root-coverage-123-1-merge-apps__example-api',
   )
-  assert.ok(receipt?.with?.name?.includes("inputs.proof && 'proof-coverage' || 'root-coverage'"))
-  assertProofInstallRequiresProvenance(proof, preflight)
-}
-
-function assertProofInstallRequiresProvenance(proof: Job, preflight: Job) {
-  const check = preflight.steps?.find((step) => step.name === 'Check lock registry provenance')
-  assert.ok(check?.run)
-  assert.equal(check.if, undefined)
-  const fixture = mkdtempSync(join(tmpdir(), 'coverage-proof-preflight-'))
-  try {
-    mkdirSync(join(fixture, 'config/kit'), { recursive: true })
-    writeFileSync(
-      join(fixture, 'config/kit/lock-policy.json'),
-      readFileSync(join(root, 'config/kit/lock-policy.json')),
-    )
-    writeFileSync(join(fixture, 'package.json'), '{"trustedDependencies":[]}\n')
-    writeFileSync(join(fixture, 'bun.lock'), '{"lockfileVersion":99}\n')
-    const result = spawnSync('bash', ['-e', '-c', check.run], {
-      cwd: root,
-      env: { ...invocationEnv(), LOCK_PROVENANCE_ROOT: fixture },
-      encoding: 'utf8',
-    })
-    assert.match(result.stderr, /lock-provenance:.*lockfileVersion/)
-    assert.equal(result.status, 1)
-    assert.equal(enabled(proof, 'pull_request', { preflight: 'failure' }), false)
-    assert.equal(enabled(proof, 'pull_request', { preflight: 'success' }), true)
-  } finally {
-    rmSync(fixture, { recursive: true, force: true })
-  }
 }
 
 function gitSentinelPreflight() {
@@ -1712,6 +1532,5 @@ gitSentinelPreflight()
 kitJobBudget()
 outerProofParticipation()
 appIsolation()
-hostedPartitionProof()
 rawArtifactPattern()
 console.log('CI preflight workflow fixtures passed')

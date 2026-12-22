@@ -14,6 +14,8 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { OMISSION_FILE } from './lib/kit-apps'
+import { coverageReceiptName, enabled, evaluate, type Job } from './lib/workflow-expressions.ts'
+import { hasProductMarker, resolveTreeIdentity } from './resolve-tree-identity.ts'
 import {
   hasAppManifestAt,
   hasSymlink,
@@ -590,4 +592,206 @@ function kitPins() {
   }
 }
 kitPins()
+
+type ProofWorkflow = {
+  on: {
+    push: { branches: string[] }
+    pull_request: { types: string[]; paths: string[] }
+    workflow_dispatch?: object
+  }
+  jobs: Record<'preflight' | 'proof', Job>
+}
+type AppWorkflow = { jobs: Record<'merge', Job> }
+const kitRepository = 'go-silex/unkillable-kit'
+const checkout = join(import.meta.dirname, '../..')
+
+function readWorkflow<T>(root: string, name: string): T {
+  return Bun.YAML.parse(readFileSync(join(root, '.github/workflows', name), 'utf8')) as T
+}
+
+function assertPartitionProof(workflow: ProofWorkflow, app: AppWorkflow) {
+  const { preflight, proof } = workflow.jobs
+  assert.deepEqual(
+    workflow.on,
+    {
+      push: { branches: ['main'] },
+      pull_request: {
+        types: ['opened', 'synchronize', 'reopened', 'ready_for_review'],
+        paths: [
+          '.github/workflows/coverage-app.yml',
+          '.github/workflows/coverage-app-proof.yml',
+          'scripts/kit/root-gate-parts.ts',
+        ],
+      },
+      workflow_dispatch: {},
+    },
+    'proof triggers',
+  )
+  for (const [repository, event, draft, expected] of [
+    [kitRepository, 'push', false, true],
+    [kitRepository, 'workflow_dispatch', false, true],
+    [kitRepository, 'pull_request', false, true],
+    [kitRepository, 'pull_request', true, false],
+    ['other/product', 'push', false, false],
+  ] as const) {
+    const github = { repository, event_name: event, event: { pull_request: { draft } } }
+    assert.equal(
+      evaluate(`!!(${preflight.if ?? 'true'})`, { github }, true),
+      String(expected),
+      `proof condition: ${repository} ${event} draft=${draft}`,
+    )
+  }
+  assert.equal(proof.uses, './.github/workflows/coverage-app.yml', 'proof workflow')
+  assert.deepEqual(
+    proof.with,
+    { workspace: 'apps/mcp-example', count: 2, indices: '[1,2]', proof: true },
+    'proof partition inputs',
+  )
+  assert.equal(
+    coverageReceiptName(app.jobs.merge, 'apps/mcp-example', true),
+    'proof-coverage-123-1-merge-apps__mcp-example',
+    'proof receipt separation',
+  )
+  assertProofInstallRequiresProvenance(proof, preflight)
+}
+
+function assertProofInstallRequiresProvenance(proof: Job, preflight: Job) {
+  const check = preflight.steps?.find((step) => step.name === 'Check lock registry provenance')
+  assert.ok(check?.run, 'provenance step')
+  assert.equal(check.if, undefined, 'provenance step must be unconditional')
+  // GitHub would start the install after a tolerated failure.
+  for (const item of [check, preflight]) {
+    assert.equal(item['continue-on-error'], undefined, 'provenance failure must block')
+  }
+  const root = mkdtempSync(join(tmpdir(), 'coverage-proof-preflight-'))
+  try {
+    mkdirSync(join(root, 'config/kit'), { recursive: true })
+    copyFileSync(
+      join(checkout, 'config/kit/lock-policy.json'),
+      join(root, 'config/kit/lock-policy.json'),
+    )
+    writeFileSync(join(root, 'package.json'), '{"trustedDependencies":[]}\n')
+    writeFileSync(join(root, 'bun.lock'), '{"lockfileVersion":99}\n')
+    const result = spawnSync('bash', ['-e', '-c', check.run], {
+      cwd: checkout,
+      env: { ...process.env, LOCK_PROVENANCE_ROOT: root },
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 1, 'provenance step must refuse a bad lock')
+    assert.match(result.stderr, /lock-provenance:.*lockfileVersion/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+  for (const [result, expected] of [
+    ['failure', false],
+    ['success', true],
+  ] as const) {
+    assert.equal(
+      enabled(proof, 'pull_request', { preflight: result }),
+      expected,
+      `proof install after provenance ${result}`,
+    )
+  }
+}
+
+/** Only a classified Product skips the proof; a Kit tree without the file fails. */
+function partitionProof(root: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (hasProductMarker(root) && resolveTreeIdentity({ root, env }).mode === 'product') return false
+  assertPartitionProof(
+    readWorkflow(root, 'coverage-app-proof.yml'),
+    readWorkflow(root, 'coverage-app.yml'),
+  )
+  return true
+}
+
+function missingProof() {
+  const root = mkdtempSync(join(tmpdir(), 'coverage-proof-missing-'))
+  const env = { ...process.env, GITHUB_REPOSITORY: 'example/product' }
+  try {
+    for (const dir of ['config/kit', 'config/product']) {
+      mkdirSync(join(root, dir), { recursive: true })
+    }
+    const zones = 'config/kit/zero-edit-zones.json'
+    copyFileSync(join(checkout, zones), join(root, zones))
+    assert.throws(() => partitionProof(root, env), /ENOENT.*coverage-app-proof\.yml/)
+    writeFileSync(join(root, marker), pin('a'.repeat(40)))
+    assert.equal(partitionProof(root, env), false, 'a Product does not need the proof')
+    assert.throws(
+      () => partitionProof(root, { ...env, GITHUB_REPOSITORY: kitRepository }),
+      /inheritance marker present on kit-allowlisted origin/,
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+function brokenProofs() {
+  type Break = (proof: ProofWorkflow, app: AppWorkflow) => void
+  const breaks: [RegExp, Break][] = [
+    [/proof triggers/, ({ on }) => on.push.branches.push('staging')],
+    [/proof triggers/, ({ on }) => on.pull_request.types.pop()],
+    [/proof triggers/, ({ on }) => on.pull_request.paths.pop()],
+    [/proof triggers/, ({ on }) => delete on.workflow_dispatch],
+    [
+      /proof condition: other\/product/,
+      ({ jobs }) => {
+        jobs.preflight.if =
+          "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+      },
+    ],
+    [
+      /proof condition: .* draft=true/,
+      ({ jobs }) => {
+        jobs.preflight.if = `github.repository == '${kitRepository}'`
+      },
+    ],
+    [/proof partition inputs/, ({ jobs }) => Object.assign(jobs.proof.with ?? {}, { count: 3 })],
+    [
+      /proof partition inputs/,
+      ({ jobs }) => Object.assign(jobs.proof.with ?? {}, { proof: false }),
+    ],
+    [
+      /proof receipt separation/,
+      (_, { jobs }) => {
+        for (const step of jobs.merge.steps ?? []) {
+          if (step.with?.path?.endsWith('/root-receipts')) step.with.name = 'root-coverage'
+        }
+      },
+    ],
+    [
+      /provenance step must refuse a bad lock/,
+      ({ jobs }) => {
+        for (const step of jobs.preflight.steps ?? []) if (step.run) step.run = 'true'
+      },
+    ],
+    [
+      /provenance failure must block/,
+      ({ jobs }) => {
+        for (const step of jobs.preflight.steps ?? []) step['continue-on-error'] = true
+      },
+    ],
+    [
+      /provenance failure must block/,
+      ({ jobs }) => {
+        jobs.preflight['continue-on-error'] = true
+      },
+    ],
+    [/proof install after provenance failure/, ({ jobs }) => delete jobs.proof.needs],
+    [
+      /proof install after provenance failure/,
+      ({ jobs }) => {
+        jobs.proof.if = 'always()'
+      },
+    ],
+  ]
+  for (const [expected, change] of breaks) {
+    const proof = readWorkflow<ProofWorkflow>(checkout, 'coverage-app-proof.yml')
+    const app = readWorkflow<AppWorkflow>(checkout, 'coverage-app.yml')
+    change(proof, app)
+    assert.throws(() => assertPartitionProof(proof, app), expected)
+  }
+}
+
+missingProof()
+if (partitionProof(checkout)) brokenProofs()
 console.log('PR coverage selection fixtures passed')
