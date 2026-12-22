@@ -97,7 +97,11 @@ runs them all.
 
 ### CI runtime budget
 
-Quality jobs and `ci` request five-minute timeouts; these neither prove the budget nor change Product timeouts. Root `package.json` owns the gate. Never remove controls, lower floors or weaken isolation to meet the budget.
+Root jobs request five-minute timeouts except Tooling (eight minutes). These timeouts do not prove the budget. Root `package.json` owns the gate. Never remove controls, lower floors or weaken isolation to meet the budget.
+
+Root CI warns when a job reaches its final timing step more than 75% into its timeout (over 225 whole seconds, or 360 for Tooling). This measures from the first step, not queueing, runner setup or post-job cleanup. Coverage parts keep their own warning and repair advice below. A job cut short before the measurement may produce no warning.
+
+Hosted Kit Root core also warns when `lint` takes more than twice as long as `better-auth:check` in the same execution. This compares individual successful tasks, not their sum. Check both durations before attributing a slowdown: a faster reference can also raise the ratio. The threshold is not calibrated for Products. Neither warning changes a check result or substitutes for a receipt.
 
 The Kit plan refuses over 20 jobs, GitHub Free's organization-wide concurrency limit; Products are exempt.
 

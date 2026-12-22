@@ -35,7 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout-minutes }}
     steps:
-      - name: Record job start
+      - &job-start
+        name: Record job start
         id: start
         run: printf 'at=%s\n' "$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,8 +78,9 @@ jobs:
     name: Coverage merge
     needs: part
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: &merge-timeout 5
     steps:
+      - *job-start
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -126,3 +128,8 @@ jobs:
             coverage/**/coverage-summary.json
           if-no-files-found: ignore
           retention-days: 7
+      - name: Warn on job timeout margin
+        env:
+          ROOT_JOB_STARTED_AT: ${{ steps.start.outputs.at }}
+          ROOT_JOB_TIMEOUT_MINUTES: *merge-timeout
+        run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/root-gate-part-margin.ts

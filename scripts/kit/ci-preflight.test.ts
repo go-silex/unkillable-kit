@@ -1527,6 +1527,146 @@ function gitSentinelPreflight() {
   }
 }
 
+const marginCli = 'scripts/kit/root-gate-part-margin.ts'
+
+function jobTimeout(job: Job): number {
+  assert.ok('timeout-minutes' in job && typeof job['timeout-minutes'] === 'number', 'job timeout')
+  return job['timeout-minutes']
+}
+
+// The only step of a job that runs the margin CLI, and its last: a job warns once.
+function marginStep(id: string, job: Job) {
+  const steps = job.steps ?? []
+  const calls = steps.filter((step) => step.run?.includes(marginCli))
+  const last = steps.at(-1)
+  assert.ok(calls.length === 1 && calls[0] === last, `${id}: one margin step, the last`)
+  const run = last?.run
+  const startedAt = last?.env?.ROOT_JOB_STARTED_AT
+  assert.ok(run && startedAt, `${id}: margin step inputs`)
+  // A YAML alias of the job's timeout parses as a number; Actions hands a step its text.
+  const timeout = String(last?.env?.ROOT_JOB_TIMEOUT_MINUTES)
+  return { run, startedAt, timeout, condition: last?.if }
+}
+
+// Runs a job's real margin step as if its start record were `elapsed` seconds old.
+function marginOutput(id: string, job: Job, elapsed: number): string {
+  const { run, startedAt, timeout } = marginStep(id, job)
+  const at = String(Math.floor(Date.now() / 1000) - elapsed)
+  const result: SpawnSyncReturns<string> = spawnSync('bash', ['-e', '-c', run], {
+    cwd: root,
+    env: {
+      ...invocationEnv(),
+      GITHUB_JOB: id,
+      ROOT_JOB_STARTED_AT: evaluate(startedAt, { steps: { start: { outputs: { at } } } }, true),
+      ROOT_JOB_TIMEOUT_MINUTES: timeout,
+    },
+    encoding: 'utf8',
+  })
+  if (result.error) throw result.error
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout
+}
+
+function assertStartRecord(run: string): void {
+  const fixture = mkdtempSync(join(tmpdir(), 'ci-job-start-'))
+  try {
+    const output = join(fixture, 'output')
+    const before = Math.floor(Date.now() / 1000)
+    const result = spawnSync('bash', ['-e', '-c', run], {
+      env: { ...invocationEnv(), GITHUB_OUTPUT: output },
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const at = Number(/^at=(\d+)\n$/.exec(readFileSync(output, 'utf8'))?.[1])
+    assert.ok(at >= before && at <= Math.floor(Date.now() / 1000), 'recorded start')
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
+}
+
+// A Tooling shard measures exactly when it has a checkout to run the CLI from.
+function toolingMarginSelection(): void {
+  const { condition } = marginStep('tooling', jobs.tooling)
+  const checkouts = (jobs.tooling.steps ?? []).filter((step) =>
+    step.uses?.startsWith('actions/checkout@'),
+  )
+  for (const [tooling, proof] of [
+    ['true', ''],
+    ['false', ''],
+    ['true', 'core'],
+    ['false', 'core'],
+  ] as const) {
+    const scope = {
+      needs: { 'coverage-plan': { outputs: { tooling } } },
+      matrix: { shard: { proof } },
+    }
+    const runs = (expression = 'true') => evaluate(`!!(${expression})`, scope, true) === 'true'
+    assert.equal(
+      runs(condition),
+      checkouts.some((step) => runs(step.if)),
+      `tooling=${tooling} proof=${proof}`,
+    )
+  }
+}
+
+// Every measured job repeats one start record and one margin command, under its own timeout.
+function assertMarginSteps(start: NonNullable<Job['steps']>[number]): void {
+  const reference = marginStep('quality', jobs.quality)
+  for (const [id, job] of Object.entries({
+    'coverage-plan': jobs['coverage-plan'],
+    quality: jobs.quality,
+    coverage: jobs.coverage,
+    tooling: jobs.tooling,
+    ci: jobs.ci,
+    merge: appWorkflow.jobs.merge,
+  })) {
+    assert.deepEqual(job.steps?.[0], start, `${id}: start record`)
+    const margin = marginStep(id, job)
+    assert.equal(margin.run, reference.run, `${id}: margin command`)
+    assert.equal(margin.startedAt, reference.startedAt, `${id}: margin start`)
+    assert.equal(margin.timeout, String(jobTimeout(job)), `${id}: margin timeout`)
+    // Without a status function, a step follows ordinary success only; Tooling alone adds its
+    // checkout selection.
+    assert.doesNotMatch(margin.condition ?? '', /\b(always|failure|cancelled)\s*\(/, id)
+    if (id !== 'tooling') assert.equal(margin.condition, undefined, `${id}: margin condition`)
+  }
+}
+
+// The margin warning never comes with a way to turn a failed check green, and a coverage part
+// keeps its own warning alone (go-silex/unkillable-kit#953).
+function jobTimeoutMargin() {
+  for (const job of [...Object.values(jobs), ...Object.values(appWorkflow.jobs)]) {
+    assert.equal(job['continue-on-error'], undefined)
+    for (const step of job.steps ?? []) assert.equal(step['continue-on-error'], undefined)
+  }
+  assert.ok(!appWorkflow.jobs.part.steps?.some((step) => step.run?.includes(marginCli)))
+  const start = jobs.quality.steps?.[0]
+  assert.ok(start?.id === 'start' && start.run && start.if === undefined, 'start record')
+  assertStartRecord(start.run)
+  assertMarginSteps(start)
+  toolingMarginSelection()
+
+  // Tooling has the longer timeout, so one elapsed time between the two thresholds warns a
+  // short job and not Tooling. Seconds around each sample absorb the CLI's start-up time.
+  const short = jobTimeout(jobs.quality)
+  const long = jobTimeout(jobs.tooling)
+  assert.ok(long > short, 'Tooling keeps a longer timeout than a short job')
+  const between = Math.floor((short * 45 + Math.min(short * 60, long * 45)) / 2)
+  assert.equal(marginOutput('quality', jobs.quality, short * 45 - 25), '')
+  assert.equal(marginOutput('tooling', jobs.tooling, between), '')
+  for (const [id, job, elapsed] of [
+    ['quality', jobs.quality, between],
+    ['tooling', jobs.tooling, long * 45 + 20],
+  ] as const) {
+    const output = marginOutput(id, job, elapsed)
+    assert.ok(
+      output.startsWith(`::warning title=Root job timeout margin::${id} ran `) &&
+        output.includes(`over the ${jobTimeout(job) * 45} s threshold`),
+      `${id} at ${elapsed} s: ${output}`,
+    )
+  }
+}
+
 proofSelectionGuard()
 portedLauncherInventory()
 hookLauncherInventory()
@@ -1534,6 +1674,7 @@ coverageReceiptStaging()
 coverageParticipation()
 gitSentinelPreflight()
 kitJobBudget()
+jobTimeoutMargin()
 outerProofParticipation()
 appIsolation()
 rawArtifactPattern()

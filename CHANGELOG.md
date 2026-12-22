@@ -64,6 +64,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- Root CI warns when a job uses more than 75% of its timeout. Coverage parts keep their
+  existing warning. Kit Root core also flags `lint` taking more than twice as long as
+  `better-auth:check` in the same run. Both signals are advisory
+  ([timing limits](docs/kit/testing/ops-model.md#ci-runtime-budget), go-silex/unkillable-kit#953).
+
 - **Product action:** hosted Product CI no longer runs the Kit's own self-tests. When the Tooling
   lane is selected, it runs the 21 live probes and, unless the pull request is eligible for
   `product-compat`, the two merge-gate suites, on two shards instead of four. If the Product uses

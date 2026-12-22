@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
 import { loadKitApps } from './lib/kit-apps.ts'
@@ -27,12 +27,21 @@ import {
   joinShards,
   selection,
   validateReceipt,
+  writeGroupReceipt,
 } from './root-gate-join'
 import { type LocalCoverageSelection, localCoverageSelection } from './root-gate-local-selection'
 import { mergeParts, partitionProof, runPart } from './root-gate-parts'
 import { productContractToolingTasks } from './root-gate-product-probes'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import { type Outcome, type Result, runFull, runTogether, taskEnd } from './root-gate-tasks'
+import {
+  type Measured,
+  type Outcome,
+  type Result,
+  runFull,
+  runTogether,
+  slowLintWatch,
+  taskEnd,
+} from './root-gate-tasks'
 import { joinTooling, localTogether, runToolingShard } from './root-gate-tooling'
 import { resolveToolingScope, toolingPlanFields } from './root-gate-tooling-scope'
 
@@ -41,7 +50,6 @@ const hash = (data: string | Buffer) => createHash('sha256').update(data).digest
 function fail(message: string): never {
   throw new Error(message)
 }
-type Group = 'core' | 'coverage'
 
 function recipe(args: string[]) {
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
@@ -156,7 +164,7 @@ function bindCoverage(tasks: string[], shard?: string) {
   if (process.env.COVERAGE_ONLY) fail('narrowed coverage cannot execute the Root gate')
 }
 
-function run(tasks: string[], shard?: string): Outcome {
+function run(tasks: string[], shard?: string, measured?: Measured): Outcome {
   bindCoverage(tasks, shard)
   const results: Result[] = []
   for (const task of tasks) {
@@ -170,7 +178,7 @@ function run(tasks: string[], shard?: string): Outcome {
       env,
       stdio: 'inherit',
     })
-    const end = taskEnd(task, started, child.status, !!child.error || !!child.signal)
+    const end = taskEnd(task, started, child.status, !!child.error || !!child.signal, measured)
     results.push(end.result)
     console.log(end.record)
     if (end.failed) return { results, code: end.result.exitCode || 1 }
@@ -563,24 +571,17 @@ try {
     options[2] === '--receipt' &&
     options[3]
   ) {
-    const group = options[1] as Group
+    const group = options[1]
     if (basename(options[3]) !== `root-${group}.json`) fail('incorrect receipt filename')
     const bound = identity(current.recipeHash, current.runnerHash)
     const tasks = selection(current.tasks, group)
     console.log(`root-gate: partial ${group} execution`)
-    const outcome = group === 'core' ? await runFull(root, tasks, run) : run(tasks)
-    writeFileSync(
-      options[3],
-      `${JSON.stringify({
-        version: 1,
-        group,
-        ...bound,
-        tasks,
-        results: outcome.results,
-        complete: outcome.code === 0,
-      })}\n`,
-      { flag: 'wx' },
-    )
+    // Only the Kit's hosted Core step sets TREE_ROLE to kit on this path.
+    const pace = group === 'core' && process.env.TREE_ROLE === 'kit' ? slowLintWatch() : undefined
+    const outcome = group === 'core' ? await runFull(root, tasks, run, pace?.measured) : run(tasks)
+    writeGroupReceipt(options[3], group, bound, tasks, outcome)
+    const slowLint = pace?.warning()
+    if (slowLint) console.log(slowLint)
     process.exitCode = outcome.code
   } else if (
     options.length === 4 &&
@@ -595,20 +596,9 @@ try {
     if (coveragePartitions().has(workspace))
       fail('partitioned workspace cannot run as a coverage shard')
     console.log(`root-gate: coverage shard ${workspace}`)
-    const outcome = run(['test:coverage'], workspace)
-    writeFileSync(
-      options[3],
-      `${JSON.stringify({
-        version: 1,
-        group: 'coverage',
-        shard: workspace,
-        ...bound,
-        tasks: ['test:coverage'],
-        results: outcome.results,
-        complete: outcome.code === 0,
-      })}\n`,
-      { flag: 'wx' },
-    )
+    const tasks = ['test:coverage']
+    const outcome = run(tasks, workspace)
+    writeGroupReceipt(options[3], 'coverage', bound, tasks, outcome, workspace)
     process.exitCode = outcome.code
   } else if (
     (options.length === 5 || (options.length === 6 && options[5] === '--proof')) &&

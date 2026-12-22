@@ -93,7 +93,7 @@ function fixture(): CheckoutIdentity {
   mkdirSync(bin)
   mkdirSync(home)
   symlinkSync(process.execPath, join(bin, 'bun'))
-  for (const name of ['bash', 'dirname', 'git', 'ln', 'mkdir', 'sh']) {
+  for (const name of ['bash', 'date', 'dirname', 'git', 'ln', 'mkdir', 'sh']) {
     const executable = Bun.which(name)
     assert.ok(executable, `${name} is required for the CI join fixture`)
     symlinkSync(executable, join(bin, name))
@@ -173,17 +173,27 @@ function fixture(): CheckoutIdentity {
 
 function verifyCoveragePlan(git: CheckoutIdentity) {
   const output = join(root, 'coverage-plan-output')
+  const startOutput = join(root, 'coverage-plan-start')
   const run = planSteps.filter((step) => step.run)
   assert.deepEqual(
     run.map((step) => step.id ?? step.name),
-    ['preflight', 'Check lock registry provenance', 'tooling', 'plan'],
+    [
+      'start',
+      'preflight',
+      'Check lock registry provenance',
+      'tooling',
+      'plan',
+      'Warn on job timeout margin',
+    ],
   )
   for (const step of run) {
     assert.ok(step.run)
     const result = checked(
       command(['bash', '-e', '-o', 'pipefail', '-c', step.run], checkout, {
         ...git,
-        GITHUB_OUTPUT: output,
+        // Actions gives the timer its own output file, separate from the plan's contracts.
+        GITHUB_OUTPUT: step.id === 'start' ? startOutput : output,
+        GITHUB_JOB: 'coverage-plan',
         GITHUB_REPOSITORY: 'go-silex/unkillable-kit',
         BASE_SHA: git.GITHUB_SHA,
         HEAD_SHA: git.GITHUB_SHA,
@@ -193,6 +203,7 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
       }),
       `coverage plan: ${step.id ?? step.name}`,
     )
+    if (step.id === 'start') assert.match(readFileSync(startOutput, 'utf8'), /^at=\d+\n$/)
     if (step.id === 'preflight') assert.match(result, /check-zero-edit-zones: OK/)
     if (step.id === 'tooling') assert.equal(result, 'tooling lane: run')
   }

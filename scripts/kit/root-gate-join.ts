@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type ReceiptIdentity,
@@ -6,6 +7,7 @@ import {
   validateIdentity,
   validateResults,
 } from './lib/root-gate-receipt'
+import type { Outcome } from './root-gate-tasks'
 
 type Group = 'core' | 'coverage'
 
@@ -15,6 +17,26 @@ function fail(message: string): never {
 
 export function selection(tasks: string[], group: Group) {
   return tasks.filter((task) => (task === 'test:coverage') === (group === 'coverage'))
+}
+
+export function writeGroupReceipt(
+  path: string,
+  group: Group,
+  bound: ReceiptIdentity,
+  tasks: string[],
+  outcome: Outcome,
+  shard?: string,
+) {
+  const receipt = {
+    version: 1,
+    group,
+    shard,
+    ...bound,
+    tasks,
+    results: outcome.results,
+    complete: outcome.code === 0,
+  }
+  writeFileSync(path, `${JSON.stringify(receipt)}\n`, { flag: 'wx' })
 }
 
 export function validateReceipt(

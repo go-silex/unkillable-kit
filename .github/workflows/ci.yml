@@ -26,7 +26,9 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: Coverage plan
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The only 5-minute value of this file: the other 5-minute jobs and the margin step alias it
+    # (go-silex/unkillable-kit#953).
+    timeout-minutes: &job-timeout 5
     outputs:
       groups: ${{ steps.plan.outputs.groups }}
       parts: ${{ steps.plan.outputs.parts }}
@@ -36,6 +38,10 @@ jobs:
       outer-proof-role: ${{ steps.plan.outputs.outer-proof-role }}
       outer-proof: ${{ steps.plan.outputs.outer-proof }}
     steps:
+      - &job-start
+        name: Record job start
+        id: start
+        run: printf 'at=%s\n' "$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -125,14 +131,22 @@ jobs:
             bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-job-budget.ts \
               "$GITHUB_EVENT_NAME" "$matrix_selection" "$role" "$GITHUB_REF"
           printf 'tooling-matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+      # Last step of a job, without `if`: it follows ordinary success only, and only warns.
+      - &job-margin
+        name: Warn on job timeout margin
+        env:
+          ROOT_JOB_STARTED_AT: ${{ steps.start.outputs.at }}
+          ROOT_JOB_TIMEOUT_MINUTES: *job-timeout
+        run: &job-margin-run bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/root-gate-part-margin.ts
 
   quality:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: coverage-plan
     name: Root core
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: *job-timeout
     steps:
+      - *job-start
       # Full history is required for product inheritance (ADR-0009).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,6 +162,8 @@ jobs:
       - name: Install
         run: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/ci-install.ts
       - name: Validate core
+        env:
+          TREE_ROLE: ${{ needs.coverage-plan.outputs.outer-proof-role }}
         run: |
           set -euo pipefail
           bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/inheritance-preflight.ts
@@ -161,6 +177,7 @@ jobs:
           path: ${{ runner.temp }}/root-receipts/root-core.json
           if-no-files-found: error
           retention-days: 7
+      - *job-margin
 
   coverage:
     if: (github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.groups != '[]'))
@@ -171,8 +188,9 @@ jobs:
       matrix:
         group: ${{ fromJson(needs.coverage-plan.outputs.groups) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: *job-timeout
     steps:
+      - *job-start
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -243,6 +261,7 @@ jobs:
             ${{ runner.temp }}/coverage-reports/**/coverage-summary.json
           retention-days: 7
           if-no-files-found: ignore
+      - *job-margin
 
   coverage-partitions:
     if: needs.coverage-plan.outputs.parts != '[]' && (github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
@@ -270,8 +289,9 @@ jobs:
     # Product-mode shards run longer than Kit-mode ones: up to 315 s against 201 s on
     # 2026-12-07. Eight minutes keeps every shard measured then 25 % under its limit
     # (go-silex/unkillable-kit#581).
-    timeout-minutes: 8
+    timeout-minutes: &tooling-timeout 8
     steps:
+      - *job-start
       - name: Validate selection
         env:
           TOOLING_SELECTION: ${{ needs.coverage-plan.outputs.tooling }}
@@ -352,6 +372,13 @@ jobs:
           path: ${{ runner.temp }}/outer-proof-out
           if-no-files-found: error
           retention-days: 7
+      # An unselected shard has no checkout and no Bun, and nothing to measure.
+      - name: Warn on job timeout margin
+        if: needs.coverage-plan.outputs.tooling == 'true' || matrix.shard.proof != ''
+        env:
+          ROOT_JOB_STARTED_AT: ${{ steps.start.outputs.at }}
+          ROOT_JOB_TIMEOUT_MINUTES: *tooling-timeout
+        run: *job-margin-run
 
   ci:
     # Preserve the check display name consumed by merge-on-green and checkup.
@@ -359,8 +386,9 @@ jobs:
     needs: [coverage-plan, quality, coverage, coverage-partitions, tooling]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: *job-timeout
     steps:
+      - *job-start
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -468,6 +496,7 @@ jobs:
             echo 'Light Product push mode: coverage and tooling were not run; see join result for Core proof.' >> "$GITHUB_STEP_SUMMARY"
           fi
           bun run validate:full -- --ci-join "$RUNNER_TEMP/root-receipts" --producers-result "$PRODUCERS_RESULT" --coverage-result "$COVERAGE_RESULT" --parts-result "$PARTS_RESULT"
+      - *job-margin
 
   # Showcase CD = Cloudflare Builds (git pull), not GH deploy. See docs/kit/deploy-cloudflare.md.
   # Browser e2e is local-only (Free CI minutes + flake risk).

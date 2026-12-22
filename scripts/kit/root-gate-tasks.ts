@@ -6,6 +6,8 @@ import { gateEnv, gateFlags } from './root-gate-recipe'
 
 export type Result = { task: string; exitCode: number }
 export type Outcome = { results: Result[]; code: number }
+/** Told how long each task that passed took. */
+export type Measured = (task: string, durationMs: number) => void
 type End = { result: Result; failed: boolean; record: string }
 type Slot = { task: string; output: number; printed: number; shown: boolean; end?: End }
 
@@ -53,20 +55,22 @@ function canBatchReaders(root: string, env: NodeJS.ProcessEnv) {
 export async function runFull(
   root: string,
   tasks: string[],
-  run: (tasks: string[]) => Outcome,
+  run: (tasks: string[], shard?: string, measured?: Measured) => Outcome,
+  measured?: Measured,
 ): Promise<Outcome> {
   const readers = tasks.filter((task) => Object.hasOwn(coreReaders, task))
-  if (readers.length < 2) return run(tasks)
+  if (readers.length < 2) return run(tasks, undefined, measured)
   // Probe the same Git context the readers will inherit, not the invoking hook's.
   const readerEnv = gateEnv({
     ...process.env,
     GIT_OPTIONAL_LOCKS: '0',
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
   })
-  if (!canBatchReaders(root, readerEnv)) return run(tasks)
-  const read = await runTogether(root, readers, 2, readerEnv)
+  if (!canBatchReaders(root, readerEnv)) return run(tasks, undefined, measured)
+  const read = await runTogether(root, readers, 2, readerEnv, measured)
   if (read.code !== 0 || readers.length === tasks.length) return read
-  const serial = run(tasks.filter((task) => !Object.hasOwn(coreReaders, task)))
+  const rest = tasks.filter((task) => !Object.hasOwn(coreReaders, task))
+  const serial = run(rest, undefined, measured)
   const byTask = new Map(
     [...read.results, ...serial.results].map((result) => [result.task, result]),
   )
@@ -84,6 +88,7 @@ export function taskEnd(
   started: number,
   status: number | null,
   abnormal: boolean,
+  measured?: Measured,
 ): End {
   const durationMs = Math.round((performance.now() - started) * 1000) / 1000
   const exitCode = status ?? 1
@@ -95,7 +100,28 @@ export function taskEnd(
     status: failed ? 'failed' : 'passed',
     exitCode,
   }
+  if (!failed) measured?.(task, durationMs)
   return { result: { task, exitCode }, failed, record: `\n${JSON.stringify(record)}` }
+}
+
+/**
+ * Watches one execution for a lint that took more than twice as long as `better-auth:check`, both
+ * passed. The warning only informs: a job can time out while every check passes, and a fixed
+ * bound on lint misses such a slowdown (go-silex/unkillable-kit#953).
+ */
+export function slowLintWatch() {
+  let lint: number | undefined
+  let reference: number | undefined
+  return {
+    measured: (task: string, durationMs: number) => {
+      if (task === 'lint') lint = durationMs
+      else if (task === 'better-auth:check') reference = durationMs
+    },
+    warning: (): string | undefined => {
+      if (lint === undefined || !reference || lint <= 2 * reference) return
+      return `::warning title=Slow lint::lint took ${lint} ms, more than twice better-auth:check (${reference} ms)`
+    },
+  }
 }
 
 /**
@@ -118,6 +144,7 @@ export function runTogether(
   tasks: string[],
   limit: number,
   env: NodeJS.ProcessEnv = process.env,
+  measured?: Measured,
 ): Promise<Outcome> {
   const { promise, resolve, reject } = Promise.withResolvers<Outcome>()
   const taskEnv = gateEnv(env)
@@ -215,7 +242,7 @@ export function runTogether(
       })
       const ended = (status: number | null, abnormal: boolean) => {
         if (slot.end) return
-        slot.end = taskEnd(task, began, status, abnormal)
+        slot.end = taskEnd(task, began, status, abnormal, measured)
         running -= 1
         failed ||= slot.end.failed
         guard(print)

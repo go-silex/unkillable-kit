@@ -28,10 +28,11 @@ import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
 import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
 import { joinShards } from './root-gate-join'
-import { partMarginWarning } from './root-gate-part-margin'
+import { jobMarginWarning, partMarginWarning } from './root-gate-part-margin'
 import { stageParts } from './root-gate-parts'
 import { productContractToolingTasks } from './root-gate-product-probes'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
+import { slowLintWatch, taskEnd } from './root-gate-tasks'
 import {
   joinTooling,
   localTogether,
@@ -909,6 +910,58 @@ function partialCloneCore() {
       rmSync(effects)
       rmSync(receiptPath)
     }
+  })
+}
+
+function slowLintThreshold() {
+  const reference = 'better-auth:check'
+  const warning = (...measured: [task: string, ms: number][]) => {
+    const watch = slowLintWatch()
+    for (const [task, ms] of measured) watch.measured(task, ms)
+    return watch.warning()
+  }
+  const slow = warning(['lint', 201], [reference, 100])
+  assert.match(slow ?? '', /^::warning [^\n]*::lint took 201 ms[^\n]*\(100 ms\)$/)
+  assert.equal(warning([reference, 100], ['lint', 201]), slow, 'whichever ended first')
+  assert.equal(warning(['lint', 200], [reference, 100]), undefined, 'exactly twice')
+  assert.equal(warning(['lint', 5], [reference, 0]), undefined, 'no usable reference')
+  // Each watch is its own execution: one task alone never meets an earlier one.
+  assert.equal(warning(['lint', 500]), undefined)
+  assert.equal(warning([reference, 100]), undefined)
+
+  // Only a task that passed is measured: not a failure, a signal or an abnormal end.
+  const measured: string[] = []
+  const record = (task: string) => measured.push(task)
+  taskEnd('failed', 0, 1, false, record)
+  taskEnd('signalled', 0, null, true, record)
+  taskEnd('abnormal', 0, 0, true, record)
+  taskEnd('passed', 0, 0, false, record)
+  assert.deepEqual(measured, ['passed'])
+}
+
+// Both ways through the Core tasks, the batch of readers and the serial fallback, measure each.
+function slowLintMeasures() {
+  withFixture('bun run task.ts test:coverage', (fixture, env) => {
+    installCoreFixture(fixture)
+    const tasks = ['better-auth:check', 'lint', 'banlist']
+    const script = `import { runFull } from ${JSON.stringify(join(kitScripts, 'root-gate-tasks.ts'))}
+const seen = []
+const serial = (tasks, _shard, measured) => {
+  for (const task of tasks) measured(task, 1)
+  return { results: [], code: 0 }
+}
+await runFull(process.cwd(), ${JSON.stringify(tasks)}, serial, (task) => seen.push(task))
+console.log('measured ' + seen.sort().join(' '))
+`
+    const measure = (overrides: NodeJS.ProcessEnv) => {
+      const result = command(fixture, { ...env, ...overrides }, process.execPath, ['-e', script])
+      requireSuccess(result)
+      assert.match(result.stdout, /^measured banlist better-auth:check lint$/m)
+      return result.stdout
+    }
+    assert.match(measure({}), /"event":"root-gate:task","task":"lint"/, 'lint ran in the batch')
+    const serial = measure({ GIT_CONFIG: join(fixture, '.git/config') })
+    assert.doesNotMatch(serial, /root-gate:task/, 'the fallback batches nothing')
   })
 }
 
@@ -2477,6 +2530,24 @@ function weightedPartitionPlanning() {
   assert.equal(weights[native[0]] + weights[native[1]], 20, 'native shard has both heavy files')
 }
 
+function jobTimeoutMargin() {
+  const start = 1_800_000_000
+  const warn = (job: string, minutes: string, seconds: number) =>
+    jobMarginWarning(
+      { GITHUB_JOB: job, ROOT_JOB_STARTED_AT: `${start}`, ROOT_JOB_TIMEOUT_MINUTES: minutes },
+      (start + seconds) * 1000,
+    )
+  assert.equal(warn('quality', '5', 225), undefined)
+  assert.match(warn('quality', '5', 226) ?? '', /quality ran 226 s .*225 s threshold/)
+  assert.equal(warn('tooling', '8', 226), undefined)
+  assert.equal(warn('tooling', '8', 360), undefined)
+  assert.match(warn('tooling', '8', 361) ?? '', /tooling ran 361 s .*360 s threshold/)
+  assert.equal(warn('ci', '5', 301), undefined)
+  assert.equal(warn('ci', '5', -1), undefined)
+  assert.equal(warn('coverage', '', 250), undefined)
+  assert.equal(jobMarginWarning({ GITHUB_JOB: 'merge' }, start * 1000), undefined)
+}
+
 function partTimeoutMargin() {
   const start = 1_800_000_000
   const warn = (elapsedMs: number, startedAt: string | undefined = `${start}`, timeout = '5') =>
@@ -3352,6 +3423,8 @@ try {
   fullAndPlan()
   coreBatches()
   partialCloneCore()
+  slowLintThreshold()
+  slowLintMeasures()
   toolingAndPlan()
   hermeticRunner()
   hermeticFullLane()
@@ -3369,6 +3442,7 @@ try {
   emptyPartitionJoin()
   declaredPartitions()
   weightedPartitionPlanning()
+  jobTimeoutMargin()
   partTimeoutMargin()
   partialRerunRaw()
   partitionVitest()
