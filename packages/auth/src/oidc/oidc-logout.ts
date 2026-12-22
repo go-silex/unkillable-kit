@@ -220,9 +220,9 @@ export function createOidcLogoutPlugin() {
       endOidcUserSessions: createAuthEndpoint.serverOnly(
         {
           method: 'POST',
-          body: z.object({
+          body: z.strictObject({
             userId: z.string().min(1),
-            // Exact: an explicit `undefined` is a lost selection, not a whole-user logout.
+            // Strict and exact: a misnamed or `undefined` selection is not a whole-user logout.
             sessionIds: z.array(z.string().min(1)).exactOptional(),
           }),
         },

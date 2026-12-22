@@ -516,8 +516,8 @@ Better Auth's native bulk session revocation paths are not a substitute.
 
 To finish a logout that was decided earlier, for example in deferred work, pass the sessions it
 targeted: `endOidcUserSessions(auth, userId, sessionIds)`. Only the listed sessions that still
-belong to `userId` end, so a later sign-in stays signed in. Planning, the 25-notification bound
-and `truncated` then apply to that selection as a whole; call the helper once per user, not once
+belong to `userId` end, so a later sign-in stays signed in. Planning, the 25-session notification
+bound and `truncated` then apply to that selection as a whole; call the helper once per user, not once
 per session. Duplicate, already-ended and other users' IDs have no effect.
 
 - Capture the `session.id` values of the user, not tokens, at the decision point: read them in the

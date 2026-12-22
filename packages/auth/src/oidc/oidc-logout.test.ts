@@ -1051,6 +1051,22 @@ it.each([
   expect(delivery).not.toHaveBeenCalled()
 })
 
+it('rejects a misnamed selection field at the server endpoint without ending any session', async () => {
+  const { auth, pending, delivery, signIn, sessions } = setupSelection()
+  signIn('captured')
+  signIn('later')
+  // The public KitBetterAuth type omits this server-only method, but it exists at runtime.
+  const { api } = auth as unknown as {
+    api: { endOidcUserSessions: (input: { body: object }) => Promise<unknown> }
+  }
+  await expect(
+    api.endOidcUserSessions({ body: { userId: USER_ID, sessionId: ['captured'] } }),
+  ).rejects.toMatchObject({ status: 400 })
+  expect(sessions()).toEqual(['captured', 'later'])
+  expect(pending).toEqual([])
+  expect(delivery).not.toHaveBeenCalled()
+})
+
 it('ends a selection beyond the D1 bind limit in one statement under one notification bound', async () => {
   let deletions = 0
   const { auth, pending, delivery, signIn, sessions } = setupSelection({
