@@ -4,6 +4,7 @@ import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 /** Evaluates checked-in GitHub Actions conditions for the workflow self-tests. */
 
 type Step = {
+  'continue-on-error'?: boolean | string
   id?: string
   name?: string
   uses?: string
@@ -13,6 +14,7 @@ type Step = {
   with?: Record<string, string>
 }
 export type Job = {
+  'continue-on-error'?: boolean | string
   if?: string
   needs?: string | string[]
   steps?: Step[]
@@ -134,8 +136,8 @@ export function enabled(
   )
 }
 
-/** The artifact-name prefix that keeps proof receipts apart from ordinary ones. */
-export function coverageReceiptPrefix(merge: Job, proof: boolean): string {
+/** The receipt artifact that the merge of `workspace` uploads in run 123, attempt 1. */
+export function coverageReceiptName(merge: Job, workspace: string, proof: boolean): string {
   const upload = merge.steps?.find(
     (step) =>
       step.uses?.startsWith('actions/upload-artifact@') &&
@@ -143,6 +145,10 @@ export function coverageReceiptPrefix(merge: Job, proof: boolean): string {
   )
   const name = upload?.with?.name
   assert.ok(name, 'coverage merge must upload its receipt')
-  const prefix = /^\$\{\{.*?\}\}/.exec(name)?.[0]
-  return prefix ? evaluate(prefix, { inputs: { proof } }, true) : name
+  const scope = {
+    github: { run_id: '123', run_attempt: '1' },
+    inputs: { proof },
+    steps: { target: { outputs: { safe: workspace.replaceAll('/', '__') } } },
+  }
+  return name.replace(/\$\{\{.*?\}\}/g, (expression) => evaluate(expression, scope, true))
 }

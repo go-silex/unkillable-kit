@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { OMISSION_FILE } from './lib/kit-apps'
-import { coverageReceiptPrefix, enabled, evaluate, type Job } from './lib/workflow-expressions.ts'
+import { coverageReceiptName, enabled, evaluate, type Job } from './lib/workflow-expressions.ts'
 import { hasProductMarker, resolveTreeIdentity } from './resolve-tree-identity.ts'
 import {
   hasAppManifestAt,
@@ -648,8 +648,8 @@ function assertPartitionProof(workflow: ProofWorkflow, app: AppWorkflow) {
     'proof partition inputs',
   )
   assert.equal(
-    coverageReceiptPrefix(app.jobs.merge, true),
-    'proof-coverage',
+    coverageReceiptName(app.jobs.merge, 'apps/mcp-example', true),
+    'proof-coverage-123-1-merge-apps__mcp-example',
     'proof receipt separation',
   )
   assertProofInstallRequiresProvenance(proof, preflight)
@@ -659,6 +659,10 @@ function assertProofInstallRequiresProvenance(proof: Job, preflight: Job) {
   const check = preflight.steps?.find((step) => step.name === 'Check lock registry provenance')
   assert.ok(check?.run, 'provenance step')
   assert.equal(check.if, undefined, 'provenance step must be unconditional')
+  // GitHub would start the install after a tolerated failure.
+  for (const item of [check, preflight]) {
+    assert.equal(item['continue-on-error'], undefined, 'provenance failure must block')
+  }
   const root = mkdtempSync(join(tmpdir(), 'coverage-proof-preflight-'))
   try {
     mkdirSync(join(root, 'config/kit'), { recursive: true })
@@ -758,6 +762,18 @@ function brokenProofs() {
       /provenance step must refuse a bad lock/,
       ({ jobs }) => {
         for (const step of jobs.preflight.steps ?? []) if (step.run) step.run = 'true'
+      },
+    ],
+    [
+      /provenance failure must block/,
+      ({ jobs }) => {
+        for (const step of jobs.preflight.steps ?? []) step['continue-on-error'] = true
+      },
+    ],
+    [
+      /provenance failure must block/,
+      ({ jobs }) => {
+        jobs.preflight['continue-on-error'] = true
       },
     ],
     [/proof install after provenance failure/, ({ jobs }) => delete jobs.proof.needs],

@@ -21,7 +21,7 @@ import { outerProofShards, stageOuterProofReceipts } from './lib/outer-proof-rec
 import { allowedToolingScopes, type ToolingScope, toolingShardCount } from './lib/tooling-shards.ts'
 import {
   context,
-  coverageReceiptPrefix,
+  coverageReceiptName,
   dependencies,
   enabled,
   evaluate,
@@ -39,7 +39,10 @@ const workflow = Bun.YAML.parse(readFileSync(join(root, '.github/workflows/ci.ym
 const jobs = workflow.jobs
 const appWorkflow = Bun.YAML.parse(
   readFileSync(join(root, '.github/workflows/coverage-app.yml'), 'utf8'),
-) as { jobs: Record<string, Job> }
+) as {
+  on: { workflow_call: { inputs: { proof: { default: boolean } } } }
+  jobs: Record<string, Job>
+}
 
 // A local hook can launch these fixtures with Git aimed at the hook's repository.
 function invocationEnv() {
@@ -1448,7 +1451,16 @@ function appIsolation() {
     enabled(appWorkflow.jobs.merge, 'push', { part: 'failure', other: 'success' }),
     false,
   )
-  assert.equal(coverageReceiptPrefix(appWorkflow.jobs.merge, false), 'root-coverage')
+  assert.equal(caller.with?.proof, undefined, 'ordinary partitions use the proof default')
+  // coverageReceiptStaging() downloads this name into the Root join.
+  assert.equal(
+    coverageReceiptName(
+      appWorkflow.jobs.merge,
+      'apps/example-api',
+      appWorkflow.on.workflow_call.inputs.proof.default,
+    ),
+    'root-coverage-123-1-merge-apps__example-api',
+  )
 }
 
 function gitSentinelPreflight() {
