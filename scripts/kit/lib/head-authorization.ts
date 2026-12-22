@@ -52,7 +52,7 @@ export type Reader = {
     pulls: { get: (p: Repo & { pull_number: number }) => Promise<{ data: AuthorizationPull }> }
     issues: {
       listComments: (
-        p: Repo & { issue_number: number; per_page: number; page?: number },
+        p: Repo & { issue_number: number; per_page: number; page?: number; since?: string },
       ) => Promise<{ data: Comment[]; headers?: { link?: string } }>
     }
   }

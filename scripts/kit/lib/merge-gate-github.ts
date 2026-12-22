@@ -1,5 +1,4 @@
 import type { Repo, Writer } from './head-authorization.ts'
-import type { Comment } from './head-authorization-core.ts'
 import type { GitHubPort, MergerPort } from './merge-gate.ts'
 
 type Options = { baseUrl?: string; orchestrationId?: string }
@@ -9,11 +8,7 @@ type Reply<T> = { data: T; status: number; url: string; headers: Record<string, 
 type Issue = Repo & { issue_number: number }
 type CommentId = Repo & { comment_id: number }
 
-export type Reader = GitHubPort & {
-  rest: {
-    issues: { getComment: (p: CommentId) => Promise<Reply<Comment & { issue_url: string }>> }
-  }
-}
+export type Reader = GitHubPort
 export type PublicationWriter = Writer & {
   rest: {
     issues: {
@@ -306,7 +301,6 @@ export function createGateReader(token: string, options?: Options): Reader {
           get(`${repository({ owner, repo })}/commits/${segment(ref)}/check-runs`, query),
       },
       issues: {
-        getComment: (p) => get(comment(p)),
         listComments: ({ owner, repo, issue_number, ...query }) =>
           get(`${issue({ owner, repo, issue_number })}/comments`, query),
       },

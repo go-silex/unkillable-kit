@@ -21,7 +21,7 @@ apps/example-api/src/services/org-roles.ts  # 340 lines — phase-B RBAC service
 apps/example-web/src/routes/items.tsx  # 400 lines — MasterData CRUD demo (go-silex/silex-boilerplate#82); split dialogs if product grows
 
 # scripts/kit/ (file-length coverage; gate scripts and self-tests over the default cap)
-scripts/kit/test-merge-gate.ts  # 6367 lines — scripts over default; split when practical
+scripts/kit/test-merge-gate.ts  # 6444 lines — scripts over default; split when practical
 scripts/kit/test-release-prepare.ts  # 2639 lines — scripts over default; split when practical
 scripts/kit/test-promote-deploy.ts  # 2513 lines — scripts over default; split when practical
 scripts/kit/test-kit-upgrade.ts  # 2220 lines — scripts over default; split when practical
@@ -53,7 +53,7 @@ scripts/kit/test-actions-pin.ts  # 626 lines — scripts over default; split whe
 scripts/kit/test-lefthook-deletes.ts  # 617 lines — scripts over default; split when practical
 scripts/kit/lib/kit-apps.ts  # 593 lines — scripts over default; split when practical
 scripts/kit/test-hermetic-git.ts  # 601 lines — scripts over default; split when practical
-scripts/kit/merge-gate-cli.ts  # 590 lines — scripts over default; split when practical
+scripts/kit/merge-gate-cli.ts  # 593 lines — scripts over default; split when practical
 scripts/kit/test-stack-contract.ts  # 504 lines — scripts over default; split when practical
 scripts/kit/test-file-length.ts  # 650 lines — scripts over default; split when practical
 scripts/kit/lib/deploy-gate-check.ts  # 634 lines — scripts over default; split when practical

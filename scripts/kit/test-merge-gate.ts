@@ -357,15 +357,19 @@ class Fake {
       issues: {
         listComments: async ({
           issue_number,
+          since = '',
           page = 1,
           per_page = 100,
         }: {
           issue_number: number
+          since?: string
           page?: number
           per_page?: number
         }) => {
           this.fail(`comments:${issue_number}:${page}`)
-          const items = this.comments[issue_number] ?? []
+          const items = (this.comments[issue_number] ?? []).filter(
+            ({ created_at = '' }) => created_at >= since,
+          )
           const result = this.page(items, page, per_page)
           return {
             data: result.data,
@@ -2225,25 +2229,24 @@ test('comment preflight validates the freshly fetched issuer and PR association'
   )
   assert.ok(source)
   const execute = workflowScript(source)
-  for (const variant of ['valid', 'foreign', 'wrong issue', 'ordinary', 'not PR'] as const) {
+  const user = { id: 21, type: 'Bot' }
+  const cases: [string, string | null, Partial<Comment>][] = [
+    ['operator', null, {}],
+    ['machine', null, { user, performed_via_github_app: { id: 20 } }],
+    ['foreign App', 'untrusted-issuer', { user, performed_via_github_app: { id: 999 } }],
+    ['hidden App', 'untrusted-issuer', { user }],
+    ['foreign user', 'untrusted-issuer', { user: { id: 999, type: 'User' } }],
+    ['ordinary', 'not-a-receipt', { body: 'ordinary private text' }],
+    ['wrong issue', 'comment-not-found', {}],
+    ['not PR', '', {}],
+  ]
+  for (const [variant, rejection, change] of cases) {
     const fake = new Fake()
-    const comment = {
-      ...fake.comments[7][0],
-      issue_url: 'https://api.github.com/repos/kit/fixture/issues/7',
-    }
-    if (variant === 'foreign') comment.user = { id: 999, type: 'User' }
-    if (variant === 'wrong issue')
-      comment.issue_url = 'https://api.github.com/repos/kit/fixture/issues/8'
-    if (variant === 'ordinary') comment.body = 'ordinary'
-    const commands = stepCore()
-    const github = {
-      rest: {
-        issues: { getComment: async () => ({ data: comment }) },
-        pulls: fake.github.rest.pulls,
-      },
-    }
+    const comment = Object.assign(fake.comments[7][0], change)
+    if (variant === 'wrong issue') fake.comments = { 7: [], 8: [comment] }
+    const commands = { ...core(), ...stepCore() }
     await execute(
-      github,
+      fake.github,
       {
         eventName: 'issue_comment',
         repo,
@@ -2253,12 +2256,17 @@ test('comment preflight validates the freshly fetched issuer and PR association'
             url: 'https://api.github.com/repos/kit/fixture/issues/7',
             ...(variant === 'not PR' ? {} : { pull_request: { url: 'pr' } }),
           },
-          comment: { id: comment.id },
+          comment: { id: comment.id, created_at: comment.created_at },
         },
       },
       commands,
     )
-    assert.equal(commands.outputs.eligible === 'true', variant === 'valid', variant)
+    assert.equal(commands.outputs.eligible === 'true', rejection === null, variant)
+    assert.deepEqual(
+      commands.lines,
+      rejection ? [`Comment wakeup rejected: ${rejection}`] : [],
+      variant,
+    )
   }
 })
 
@@ -2809,23 +2817,27 @@ function completionContext(vars: Record<string, string> = EMPTY_AUTH) {
   }
 }
 function prComment(fake = new Fake()) {
-  const comment = {
-    ...fake.comments[7][0],
-    issue_url: 'https://api.github.com/repos/kit/fixture/issues/7',
-  }
+  const comment = fake.comments[7].at(-1)
+  assert.ok(comment)
+  const { listComments } = fake.github.rest.issues
   const reads: string[] = []
   return {
     reads,
     payload: {
-      issue: { number: 7, url: comment.issue_url, pull_request: { url: 'pr' } },
-      comment: { id: comment.id },
+      issue: {
+        number: 7,
+        url: 'https://api.github.com/repos/kit/fixture/issues/7',
+        pull_request: { url: 'pr' },
+      },
+      comment: { id: comment.id, created_at: comment.created_at },
     },
     github: {
+      paginate: fake.github.paginate,
       rest: {
         issues: {
-          getComment: async () => {
-            reads.push('getComment')
-            return { data: comment }
+          listComments: async (input: Parameters<typeof listComments>[0]) => {
+            reads.push('listComments')
+            return listComments(input)
           },
         },
         pulls: {
@@ -2855,7 +2867,7 @@ async function runShipped(
     input.github ?? {
       rest: {
         issues: {
-          getComment: async () => {
+          listComments: async () => {
             throw new Error('unprivileged read')
           },
         },
@@ -3629,7 +3641,7 @@ test('green checks still need admission, and a validated comment can wake the ga
       github: comment.github,
     },
   )
-  assert.deepEqual(comment.reads, ['getComment', 'pulls.get'])
+  assert.deepEqual(comment.reads, ['listComments', 'pulls.get'])
   const admitted = {
     ...completed,
     github: {
@@ -3651,6 +3663,64 @@ test('green checks still need admission, and a validated comment can wake the ga
   })
   await landFake(fake, JSON.parse(after.outputs.to_merge) as Queue[])
   assert.deepEqual(fake.merges, [{ number: 7, sha: HEAD }])
+})
+
+test('a machine grant issued after green checks and a withdrawal wakes evaluation by itself', async () => {
+  const jobs = workflowJobs(WORKFLOW)
+  const mergeJob = jobs['merge-on-green']
+  const validate = stepSource(jobs.preflight.steps.find((step) => step.id === 'validate'))
+  const evaluateStep = stepSource(mergeJob.steps.find((step) => step.id === 'evaluate'))
+  assert.ok(validate && evaluateStep)
+  const wake = async (fake: Fake) => {
+    const comment = prComment(fake)
+    const { outputs } = await runShipped(
+      validate,
+      { vars: VALID_POLICY },
+      { eventName: 'issue_comment', payload: comment.payload, github: comment.github },
+    )
+    const completed = completionContext(VALID_POLICY)
+    const context = {
+      ...completed,
+      github: { ...completed.github, event_name: 'issue_comment', event: comment.payload },
+      needs: { preflight: { result: 'success', outputs: { ...outputs, trusted_sha: BASE_A } } },
+    }
+    assert.equal(guardOpen(mergeJob.if, context), true)
+    const evaluated = await runShipped(evaluateStep, context, {
+      eventName: 'issue_comment',
+      payload: comment.payload,
+      github: fake.github,
+    })
+    return JSON.parse(evaluated.outputs.to_merge) as Queue[]
+  }
+  for (const drift of ['none', 'head', 'base', 'withdrawn'] as const) {
+    const fake = new Fake()
+    configureDepsPull(fake)
+    fake.comments[7] = []
+    fake.writerIdentity = 'machine'
+    const withdraw = (operationId: string) =>
+      withdrawAuthorization({
+        ...prAuthorization(fake),
+        writer: fake.writer,
+        operationId,
+        reason: 'stop',
+      })
+    await withdraw('deps-withdraw')
+    assert.deepEqual(await wake(fake), [], 'a withdrawal wakes evaluation but holds')
+    await grantFixtureDependency(fake, 'deps-grant')
+    if (drift === 'head') {
+      fake.prs[7].head.sha = OTHER
+      fake.checks[OTHER] = fake.greenChecks()
+    }
+    if (drift === 'base') fake.branches.main = BASE_B
+    if (drift === 'withdrawn') await withdraw('deps-withdraw-again')
+    const selected = await wake(fake)
+    assert.equal(selected.length, drift === 'none' ? 1 : 0, drift)
+    if (drift !== 'none') continue
+    // The wakeup does not admit: landing rereads the authorization.
+    await withdraw('deps-withdraw-late')
+    await landFake(fake, selected)
+    assert.deepEqual(fake.merges, [])
+  }
 })
 
 test('a completion evaluates current jobs from the exact attempt of a declared Product workflow', async () => {
@@ -5477,44 +5547,61 @@ test('literal eligible preflight records outputs before reading its authenticate
   const step = preflight.steps.find(({ id }) => id === 'validate')
   const source = stepSource(step)
   assert.ok(step && source)
-  const fake = new Fake()
-  const { payload } = prComment(fake)
-  const { comment, issue } = payload
-  const files = temporaryDirectory('kit-preflight-outputs-')
-  const output = join(files.path, 'preflight')
-  const api = await wireServer(({ method, url, headers }) => {
-    assert.deepEqual(outputsFrom(output), { enabled: 'true', policy_ready: 'true' })
-    assert.equal(headers.authorization, `token ${readerCredential}`)
-    assert.equal(method, 'GET')
-    const path = new URL(url).pathname
-    if (path === `/repos/kit/fixture/issues/comments/${comment.id}`)
-      return jsonReply({ ...fake.comments[7][0], issue_url: issue.url })
-    assert.equal(path, '/repos/kit/fixture/pulls/7')
-    return jsonReply(fake.prs[7])
-  })
-  try {
-    const context = {
-      vars: { ...VALID_POLICY, CI_APP_ID: 'fixture-app' },
-      secrets: { GITHUB_TOKEN: readerCredential },
+  for (const identity of ['operator', 'machine'] as const) {
+    const fake = new Fake()
+    const [{ body }] = fake.comments[7]
+    fake.comments[7] = []
+    const receipt = fake.addComment(7, body, identity)
+    const { payload } = prComment(fake)
+    const files = temporaryDirectory('kit-preflight-outputs-')
+    const output = join(files.path, 'preflight')
+    const api = await wireServer(({ method, url, headers }) => {
+      assert.deepEqual(outputsFrom(output), { enabled: 'true', policy_ready: 'true' })
+      assert.equal(headers.authorization, `token ${readerCredential}`)
+      assert.equal(method, 'GET')
+      const { pathname, searchParams } = new URL(url)
+      // GitHub can hide the App on a single-comment read while the list exposes it.
+      if (pathname === `/repos/kit/fixture/issues/comments/${receipt.id}`)
+        return jsonReply({
+          ...receipt,
+          issue_url: payload.issue.url,
+          performed_via_github_app: null,
+        })
+      if (pathname === '/repos/kit/fixture/issues/7/comments') {
+        assert.equal(searchParams.get('since'), receipt.created_at)
+        return jsonReply([receipt])
+      }
+      assert.equal(pathname, '/repos/kit/fixture/pulls/7')
+      return jsonReply(fake.prs[7])
+    })
+    try {
+      const context = {
+        vars: { ...VALID_POLICY, CI_APP_ID: 'fixture-app' },
+        secrets: { GITHUB_TOKEN: readerCredential },
+      }
+      const result = await runLiteralWorkflow(
+        active.root,
+        source,
+        'issue_comment',
+        payload,
+        {
+          ...workflowEnv(WORKFLOW, preflight, step, context),
+          GITHUB_API_URL: api.origin,
+        },
+        output,
+      )
+      api.assertHealthy()
+      assert.equal(result.exitCode, 0, result.stdout || result.stderr)
+      assert.deepEqual(
+        result.outputs,
+        { enabled: 'true', policy_ready: 'true', eligible: 'true' },
+        identity,
+      )
+      assert.equal(api.requests.length, 2)
+    } finally {
+      api.dispose()
+      files.dispose()
     }
-    const result = await runLiteralWorkflow(
-      active.root,
-      source,
-      'issue_comment',
-      payload,
-      {
-        ...workflowEnv(WORKFLOW, preflight, step, context),
-        GITHUB_API_URL: api.origin,
-      },
-      output,
-    )
-    api.assertHealthy()
-    assert.equal(result.exitCode, 0, result.stdout || result.stderr)
-    assert.deepEqual(result.outputs, { enabled: 'true', policy_ready: 'true', eligible: 'true' })
-    assert.equal(api.requests.length, 2)
-  } finally {
-    api.dispose()
-    files.dispose()
   }
 })
 

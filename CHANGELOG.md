@@ -95,6 +95,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   ([ADR-0024 D5](docs/kit/architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023),
   go-silex/unkillable-kit#584).
 
+- Merge on Green now starts an evaluation when kit-ci posts a Dependabot receipt after the checks
+  are already green. The comment preflight reads the receipt from the PR comment list, because a
+  single-comment read can hide the App that wrote it, and logs a fixed reason when it rejects a
+  wakeup. Admission rules are unchanged (go-silex/unkillable-kit#933).
+
 - Merge on Green holds a granted pull request that GitHub tracks in a stack instead of reporting
   it as unreadable. The diagnostic names the stack number and the operator procedure: run
   `gh stack unstack <number>`, then dispatch Merge on Green on the default branch; retargeting

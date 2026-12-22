@@ -32,8 +32,8 @@ type Core = {
   setFailed: (message: string) => void
 }
 type Payload = {
-  issue?: { number: number; url: string; pull_request?: object }
-  comment?: { id: number }
+  issue?: { number: number; pull_request?: object }
+  comment?: { id: number; created_at?: string }
   pull_request?: { number: number }
   repository?: { owner: { login: string }; name: string }
   inputs?: { pr?: string }
@@ -228,18 +228,22 @@ async function preflight(context: Context, deps: Dependencies) {
   const { repo } = context
   const github = required(deps.github, 'read client')
   const issue = payload.issue!
-  const { data: comment } = await github.rest.issues.getComment({
+  // A single-comment read can hide the App that wrote a receipt; evaluation reads this list too.
+  const comments = await github.paginate(github.rest.issues.listComments, {
     ...repo,
-    comment_id: payload.comment!.id,
+    issue_number: issue.number,
+    since: payload.comment!.created_at,
+    per_page: 100,
   })
+  const comment = comments.find(({ id }) => id === payload.comment!.id)
   const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: issue.number })
-  if (
-    comment.issue_url === issue.url &&
-    pr.number === issue.number &&
-    comment.body?.startsWith(PREFIX) &&
-    classifyIssuer(comment, policy)
-  )
-    core.setOutput('eligible', 'true')
+  let rejection = ''
+  if (!comment || pr.number !== issue.number) rejection = 'comment-not-found'
+  else if (!comment.body?.startsWith(PREFIX)) rejection = 'not-a-receipt'
+  else if (!classifyIssuer(comment, policy)) rejection = 'untrusted-issuer'
+  // Fixed reasons only: never the comment, its author or the payload.
+  if (rejection) core.info(`Comment wakeup rejected: ${rejection}`)
+  else core.setOutput('eligible', 'true')
 }
 
 async function publishDepsVerdict(context: Context, deps: Dependencies) {
