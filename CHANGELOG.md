@@ -15,12 +15,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### Lint
 
 - **Product action:** `biome.json` now enables the Biome 2.6 Wave 1 safety rules at `error`
-  (Drizzle delete/update without `where`, floating and misused promises, import cycles,
+  (Drizzle delete/update without `where`, non-Error promise rejections, import cycles,
   undeclared dependencies, TanStack Query and React pitfalls, focused or skipped tests, test-hook
   order, `noParameterAssign`, `noEnum`). Run `bun run lint` after the Kit upgrade and fix the
-  findings in Product code; mark an intentionally unawaited promise with `void`. The example Apps
+  findings in Product code. The example Apps
   also enforce `routes ↛ repos` in `import-boundary` (R8) and ban native `<select>` in
   `apps/example-web`; Product Apps are not affected (go-silex/unkillable-kit#888).
+- To mitigate Root core timeouts, lint temporarily stops flagging floating promises,
+  misused promises and `await` on non-thenables (`noFloatingPromises`, `noMisusedPromises`,
+  `useAwaitThenable`). Check these cases in review. Restore the rules when hosted Kit and
+  Product runs with them enabled meet the Root core budget (go-silex/unkillable-kit#590,
+  go-silex/unkillable-kit#953).
 
 ### Documentation gates
 
