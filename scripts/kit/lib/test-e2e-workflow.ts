@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -58,8 +59,8 @@ export function testE2eWorkflow(): void {
     ?.key
   assert.ok(classify && modeOutput && browserIf && quickstartIf && lockedVersion && cacheKey)
   const launches = [
-    [quickstart, 'Run README quickstart', 'scripts/kit/smoke-quickstart.ts'],
-    [browser, 'Run Chromium journeys', 'scripts/kit/e2e-ci.ts'],
+    [quickstart, 'Run README quickstart', 'smoke-quickstart.ts'],
+    [browser, 'Run Chromium journeys', 'e2e-ci.ts'],
   ] as const
   const zones = JSON.parse(readFileSync(join(ROOT, ZONES), 'utf8')) as {
     kit_origin_allowlist: string[]
@@ -117,7 +118,10 @@ export function testE2eWorkflow(): void {
     // Steps reach their entry point without root scripts, tree dotenv or tree Bun config.
     writeFileSync(join(checkout, '.env'), 'TREE_DOTENV=loaded\n')
     writeFileSync(join(checkout, 'bunfig.toml'), 'preload = ["./missing-preload.ts"]\n')
-    for (const [job, name, entry] of launches) {
+    for (const [job, name, file] of launches) {
+      // Stubbed here: this self-test never runs the live entry points.
+      const entry = join('scripts/kit', file)
+      assert.ok(existsSync(join(ROOT, entry)), `missing entry point: ${entry}`)
       const command = job.steps.find((step) => step.name === name)?.run
       assert.ok(command, `missing workflow step: ${name}`)
       writeFileSync(
