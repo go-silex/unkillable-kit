@@ -41,6 +41,23 @@ export type CoverageSelection = {
   pr: boolean
 }
 
+export function validateCoverageProducers(
+  { workspaces, partitions, pr }: CoverageSelection,
+  coverageResult: string,
+  partsResult: string,
+  runAttempt: string,
+) {
+  for (const [label, result, partitioned] of [
+    ['coverage', coverageResult, false],
+    ['coverage partitions', partsResult, true],
+  ] as const) {
+    if (result === 'success') continue
+    const empty = !workspaces.some((workspace) => partitions.has(workspace) === partitioned)
+    if (!(result === 'skipped' && empty && (partitioned || pr)))
+      fail(rerunGuidance(`${label} producer did not succeed: ${result}`, runAttempt))
+  }
+}
+
 export function joinShards(
   dir: string,
   entries: string[],

@@ -64,6 +64,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- Tooling spreads its checks across jobs using recent hosted Kit timings. The Kit now runs
+  the two longest Root gate suites on separate jobs and starts fewer processes for coverage
+  self-tests. The checks, job counts and timeouts are unchanged (go-silex/unkillable-kit#590).
+
 - **Product action:** hosted Product CI no longer runs the Kit's own self-tests. When the Tooling
   lane is selected, it runs the 21 live probes and, unless the pull request is eligible for
   `product-compat`, the two merge-gate suites, on two shards instead of four. If the Product uses

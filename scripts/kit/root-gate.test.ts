@@ -27,7 +27,7 @@ import { toolingShardCount } from './lib/tooling-shards.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
 import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
-import { joinShards } from './root-gate-join'
+import { joinShards, validateCoverageProducers } from './root-gate-join'
 import { partMarginWarning } from './root-gate-part-margin'
 import { stageParts } from './root-gate-parts'
 import { productContractToolingTasks } from './root-gate-product-probes'
@@ -633,18 +633,31 @@ function coverageShardJoin(repo: string, env: NodeJS.ProcessEnv) {
     }
     requireSuccess(joinGate())
     if (!partitions.size) requireSuccess(joinGate('success', 'success'))
-    const rejectedParts = ['failure', 'cancelled', 'unknown']
-    if (partitions.size) rejectedParts.push('skipped')
-    for (const result of rejectedParts) {
-      const noParts = joinGate('success', result)
-      assert.notEqual(noParts.status, 0)
-      assert.match(noParts.stderr, /coverage partitions producer did not succeed/)
+    // Exercise both CLI flags with the real bar. Vary failed states on that same plan in process.
+    const noParts = joinGate('success', 'unknown')
+    assert.equal(noParts.status, 1)
+    assert.match(noParts.stderr, /coverage partitions producer did not succeed: unknown/)
+    const noCoverage = joinGate('skipped')
+    assert.equal(noCoverage.status, 1)
+    assert.match(noCoverage.stderr, /coverage producer did not succeed: skipped/)
+    const selected = { workspaces, partitions, pr: false }
+    const validate = (coverage: string, parts: string) =>
+      validateCoverageProducers(selected, coverage, parts, bound.runAttempt!)
+    for (const result of ['failure', 'cancelled', 'unknown']) {
+      assert.throws(
+        () => validate('success', result),
+        new RegExp(`coverage partitions producer did not succeed: ${result}`),
+      )
+      assert.throws(
+        () => validate(result, partsResult),
+        new RegExp(`coverage producer did not succeed: ${result}`),
+      )
     }
-    for (const result of ['failure', 'cancelled', 'skipped', 'unknown']) {
-      const noCoverage = joinGate(result)
-      assert.notEqual(noCoverage.status, 0)
-      assert.match(noCoverage.stderr, /coverage producer did not succeed/)
-    }
+    if (partitions.size)
+      assert.throws(
+        () => validate('success', 'skipped'),
+        /coverage partitions producer did not succeed: skipped/,
+      )
     const ordinary = workspaces.find((ws) => !partitions.has(ws))
     assert.ok(ordinary, 'the live bar must include an unpartitioned workspace')
     const ordinaryPath = join(dir, `root-coverage-${ordinary.replace('/', '__')}.json`)
@@ -2851,6 +2864,13 @@ function partitionVitest() {
       assert.match(nativeOrder, /^RandomSequencer\n/)
       assert.equal(readFileSync(trace, 'utf8'), nativeOrder, 'native shuffled sort')
     }
+    function blobTestFiles(path: string): string[] {
+      const blob = JSON.parse(readFileSync(path, 'utf8'))
+      return blob[Number(blob[0][1])].map((ref: string) => {
+        const task = blob[Number(ref)]
+        return blob[Number(task.name)]
+      })
+    }
     function assertNativeEquality() {
       const report = join(fixture, 'reference.json')
       const native = command(app, env, 'bunx', [
@@ -2910,13 +2930,7 @@ function partitionVitest() {
             dir,
           ])
           requireSuccess(weightedRun)
-          const blob = JSON.parse(readFileSync(join(dir, `blob-${i}-2.json`), 'utf8'))
-          const files = blob[Number(blob[0][1])]
-            .map((ref: string) => {
-              const task = blob[Number(ref)]
-              return blob[Number(task.name)]
-            })
-            .sort()
+          const files = blobTestFiles(join(dir, `blob-${i}-2.json`)).sort()
           assert.deepEqual(files, [...assignment.parts[i - 1]].sort(), `${label} part ${i}`)
           if (label === 'weighted') assertShuffledSort(assignment.parts[i - 1], trace, i)
           copyFileSync(join(dir, `blob-${i}-2.json`), join(replayDir, `blob-${i}.json`))
@@ -3229,6 +3243,11 @@ fi
       }
     }
     function assertFailedReplay() {
+      // Part assignment follows file paths, so only the part holding the rewritten test is run again.
+      const i = [1, 2].find((index) =>
+        blobTestFiles(join(part(index), `blob-${index}-2.json`)).includes('src/one.test.ts'),
+      )
+      assert.ok(i, 'one part must hold the rewritten test')
       for (const [label, source] of [
         [
           'failing test',
@@ -3244,20 +3263,16 @@ fi
         ],
       ]) {
         writeFileSync(testPath, source)
-        const results = [1, 2].map((i) => {
-          const target = join(fixture, `${label.replace(' ', '-')}-${i}`)
-          const result = invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', target)
-          if (result.status !== 0) assert.equal(existsSync(join(target, `part-${i}-2.json`)), false)
-          return { i, target, result }
-        })
-        const failed = results.find(({ result }) => result.status !== 0)
-        assert.ok(failed, `${label} must refuse a part`)
+        const target = join(fixture, `${label.replace(' ', '-')}-${i}`)
+        const result = invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', target)
+        assert.notEqual(result.status, 0, `${label} must refuse a part`)
+        assert.equal(existsSync(join(target, `part-${i}-2.json`)), false)
         if (label !== 'silent exclusion') {
-          const path = join(part(failed.i), `blob-${failed.i}-2.json`)
-          const manifestPath = join(part(failed.i), `part-${failed.i}-2.json`)
+          const path = join(part(i), `blob-${i}-2.json`)
+          const manifestPath = join(part(i), `part-${i}-2.json`)
           const savedBlob = readFileSync(path)
           const savedManifest = readFileSync(manifestPath, 'utf8')
-          const failingBlob = readFileSync(join(failed.target, `blob-${failed.i}-2.json`))
+          const failingBlob = readFileSync(join(target, `blob-${i}-2.json`))
           writeFileSync(path, failingBlob)
           const changed = JSON.parse(savedManifest)
           changed.blobSha256 = createHash('sha256').update(failingBlob).digest('hex')
