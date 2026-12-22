@@ -514,6 +514,21 @@ Call `endOidcUserSessions` before `disableAccount` or any other direct session d
 sessions are deleted directly, the provider cannot run those hooks for them.
 Better Auth's native bulk session revocation paths are not a substitute.
 
+To finish a logout that was decided earlier, for example in deferred work, pass the sessions it
+targeted: `endOidcUserSessions(auth, userId, sessionIds)`. Only the listed sessions that still
+belong to `userId` end, so a later sign-in stays signed in. Planning, the 25-session notification
+bound and `truncated` then apply to that selection as a whole; call the helper once per user, not once
+per session. Duplicate, already-ended and other users' IDs have no effect.
+
+- Capture the `session.id` values of the user, not tokens, at the decision point: read them in the
+  same D1 batch as the write that decides the logout. Reading them when the deferred work runs
+  would include later sign-ins.
+- Store the captured list with the work and reuse it unchanged on retry. Store an empty list as
+  `[]`: it ends no session. An omitted argument ends every session of the user, while an
+  explicit `undefined`, `null` or malformed list is rejected before any deletion.
+- A selected logout does not block sign-in. If the user must also lose future access, enforce
+  that separately. Keep the unselected call when every current session must end.
+
 Register a public HTTPS `backchannelLogoutUri` and optional
 `postLogoutRedirectUris` for each client. The provider schedules notifications
 with the supplied `waitUntil`; delivery is best effort, has a timeout and is

@@ -14,6 +14,9 @@ import {
   loadDistinctSessionClients,
   loadRevocableRefreshTokens,
   logoutD1,
+  type SessionSelector,
+  sessionSelector,
+  sessionsWithUnsupportedScopes,
 } from './oidc-logout-planning'
 
 const MAX_NOTIFIED_SESSIONS = 25
@@ -86,30 +89,12 @@ function bindDeferredLogoutHooks(
   return true
 }
 
-function sessionsWithUnsupportedScopes(refresh: LogoutRow[]) {
-  let failedSessions: Set<string> | undefined
-  for (const { revoked, scopes, sessionId } of refresh) {
-    // Match the types that support the provider's scope membership check.
-    if (
-      !revoked &&
-      scopes !== null &&
-      scopes !== undefined &&
-      typeof scopes !== 'string' &&
-      !Array.isArray(scopes) &&
-      !(scopes instanceof Uint8Array)
-    ) {
-      failedSessions ??= new Set()
-      failedSessions.add(sessionId)
-    }
-  }
-  return failedSessions
-}
-
 // Better Auth snapshots entities for its delete hooks before issuing deleteMany.
-// Bound that snapshot, but leave the actual userId deletion untouched so the
-// database cascades every session-bound access token in the same statement.
+// Bound that snapshot, but add only the caller's selection to the userId deletion so
+// the database cascades every session-bound access token in the same statement.
 function logoutAdapter(
   adapter: DBAdapter,
+  selectSessions: SessionSelector,
   onTruncated: () => void,
   onPlanningFailure: () => void,
   d1: KitD1Database | undefined,
@@ -126,7 +111,7 @@ function logoutAdapter(
     let selected: { id: string }[] = []
     try {
       const sessions = await adapter.findMany<{ id: string }>({
-        ...query,
+        ...selectSessions(query),
         sortBy: { field: 'createdAt', direction: 'desc' },
         limit: MAX_NOTIFIED_SESSIONS + 1,
       })
@@ -223,6 +208,7 @@ function logoutAdapter(
       return key as R
     },
     updateMany: (query) => updateLogoutTokens(adapter, query),
+    deleteMany: (query) => adapter.deleteMany(selectSessions(query)),
   }
 }
 
@@ -234,7 +220,11 @@ export function createOidcLogoutPlugin() {
       endOidcUserSessions: createAuthEndpoint.serverOnly(
         {
           method: 'POST',
-          body: z.object({ userId: z.string().min(1) }),
+          body: z.strictObject({
+            userId: z.string().min(1),
+            // Strict and exact: a misnamed or `undefined` selection is not a whole-user logout.
+            sessionIds: z.array(z.string().min(1)).exactOptional(),
+          }),
         },
         async (ctx) => {
           const storage = await getCurrentDBAdapterAsyncLocalStorage()
@@ -243,8 +233,10 @@ export function createOidcLogoutPlugin() {
           const binding = logoutD1(adapter)
           let truncated = false
           let coverageUnknown = false
+          const { userId, sessionIds } = ctx.body
           const bounded = logoutAdapter(
             binding?.adapter ?? { ...ctx.context.adapter, ...adapter },
+            sessionSelector(sessionIds),
             () => {
               truncated = true
             },
@@ -253,8 +245,7 @@ export function createOidcLogoutPlugin() {
             },
             binding?.d1,
           )
-          const removeSessions = () =>
-            ctx.context.internalAdapter.deleteUserSessions(ctx.body.userId)
+          const removeSessions = () => ctx.context.internalAdapter.deleteUserSessions(userId)
           if (current?.isTransactionActive) {
             const pendingHooks: typeof current.pendingHooks = []
             try {
@@ -287,14 +278,23 @@ export function createOidcLogoutPlugin() {
 /** Server-side API surface supplied by an auth instance with the logout plugin. */
 type OidcLogoutAuth = {
   api: {
-    endOidcUserSessions: (input: { body: { userId: string } }) => Promise<LogoutResult>
+    endOidcUserSessions: (input: {
+      body: { userId: string; sessionIds?: readonly string[] }
+    }) => Promise<LogoutResult>
   }
 }
 
-/** End all Better Auth sessions for a user, including provider logout hooks. */
+/**
+ * End a user's Better Auth sessions, including provider logout hooks.
+ *
+ * Without `sessionIds`, all of them end. With it, only the listed sessions that still belong to
+ * the user end; an empty list ends none and an explicit `undefined` is rejected.
+ */
 export async function endOidcUserSessions(
   auth: KitBetterAuth,
   userId: string,
+  ...selection: [] | [sessionIds: readonly string[]]
 ): Promise<LogoutResult> {
-  return (auth as unknown as OidcLogoutAuth).api.endOidcUserSessions({ body: { userId } })
+  const body = selection.length ? { userId, sessionIds: selection[0] } : { userId }
+  return (auth as unknown as OidcLogoutAuth).api.endOidcUserSessions({ body })
 }

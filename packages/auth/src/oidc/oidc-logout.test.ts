@@ -944,6 +944,252 @@ it('bounds returned refresh rows when most tokens are revoked', async () => {
   expect(tokenPlanRows()).toBeLessThan(10)
 })
 
+const OTHER_USER_ID = 'other-user'
+
+function setupSelection(options: Parameters<typeof setup>[0] = {}) {
+  const fixture = setup(options)
+  const { sqlite, addSession, addClient, addToken, addRefresh, now } = fixture
+  addClient('client')
+  sqlite
+    .prepare(
+      'INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)',
+    )
+    .run(OTHER_USER_ID, 'Other User', 'other@example.test', now, now)
+  const signIn = (id: string, { age = 0, userId = USER_ID } = {}) => {
+    addSession(id, age)
+    sqlite.prepare('UPDATE session SET user_id = ? WHERE id = ?').run(userId, id)
+    addToken(`access-${id}`, id, 'client', { userId })
+    addRefresh(`refresh-${id}`, id, 'client', { userId })
+  }
+  const ids = (query: string) => sqlite.prepare(query).pluck().all() as string[]
+  return {
+    ...fixture,
+    signIn,
+    sessions: () => ids('SELECT id FROM session ORDER BY id'),
+    accessSessions: () => ids('SELECT session_id FROM oauth_access_token ORDER BY session_id'),
+    liveRefresh: () => ids('SELECT id FROM oauth_refresh_token WHERE revoked IS NULL ORDER BY id'),
+  }
+}
+
+it('ends only the selected sessions of the user, around later sign-ins', async () => {
+  let signInDuringLogout: (() => void) | undefined
+  const { auth, pending, delivery, signIn, sessions, accessSessions, liveRefresh } = setupSelection(
+    { beforeDelete: () => signInDuringLogout?.() },
+  )
+  signIn('captured-1')
+  signIn('captured-2')
+  signIn('unselected')
+  signIn('foreign', { userId: OTHER_USER_ID })
+  const selection = ['captured-1', 'captured-2', 'captured-1', 'already-ended', 'foreign']
+  signIn('later', { age: 1_000 })
+  signInDuringLogout = () => signIn('racing', { age: 2_000 })
+
+  expect(await endOidcUserSessions(auth, USER_ID, selection)).toEqual({
+    success: true,
+    truncated: false,
+  })
+  await Promise.all(pending)
+  signInDuringLogout = undefined
+  signIn('after', { age: 3_000 })
+  const kept = ['after', 'foreign', 'later', 'racing', 'unselected']
+  expect(sessions()).toEqual(kept)
+  expect(accessSessions()).toEqual(kept)
+  expect(liveRefresh()).toEqual(kept.map((id) => `refresh-${id}`))
+  expect(notifiedSessions(delivery).sort()).toEqual(['captured-1', 'captured-2'])
+
+  // A retry of the same selection changes nothing more.
+  expect(await endOidcUserSessions(auth, USER_ID, selection)).toEqual({
+    success: true,
+    truncated: false,
+  })
+  await Promise.all(pending)
+  expect(sessions()).toEqual(kept)
+  expect(delivery).toHaveBeenCalledTimes(2)
+
+  // The default still ends every session of this user only.
+  await endOidcUserSessions(auth, USER_ID)
+  await Promise.all(pending)
+  expect(sessions()).toEqual(['foreign'])
+})
+
+it.each([
+  { name: 'empty', selection: [] },
+  { name: 'stale', selection: ['already-ended'] },
+  { name: 'foreign', selection: ['foreign'] },
+  { name: 'SQL-like', selection: ["') OR 1=1 --", '"]'] },
+])('ends no session for a selection that is $name', async ({ selection }) => {
+  const { auth, pending, delivery, signIn, sessions, liveRefresh } = setupSelection()
+  signIn('current')
+  signIn('foreign', { userId: OTHER_USER_ID })
+  expect(await endOidcUserSessions(auth, USER_ID, selection)).toEqual({
+    success: true,
+    truncated: false,
+  })
+  await Promise.all(pending)
+  expect(sessions()).toEqual(['current', 'foreign'])
+  expect(liveRefresh()).toEqual(['refresh-current', 'refresh-foreign'])
+  expect(delivery).not.toHaveBeenCalled()
+})
+
+it.each([
+  { selection: undefined },
+  { selection: null },
+  { selection: 'current' },
+  { selection: {} },
+  { selection: [undefined] },
+  { selection: [''] },
+  { selection: [1] },
+  { selection: ['current', null] },
+])('rejects the invalid selection $selection without ending any session', async ({ selection }) => {
+  const { auth, pending, delivery, signIn, sessions } = setupSelection()
+  signIn('current')
+  await expect(
+    endOidcUserSessions(auth, USER_ID, selection as unknown as string[]),
+  ).rejects.toMatchObject({ status: 400 })
+  expect(sessions()).toEqual(['current'])
+  expect(pending).toEqual([])
+  expect(delivery).not.toHaveBeenCalled()
+})
+
+it('rejects a misnamed selection field at the server endpoint without ending any session', async () => {
+  const { auth, pending, delivery, signIn, sessions } = setupSelection()
+  signIn('captured')
+  signIn('later')
+  // The public KitBetterAuth type omits this server-only method, but it exists at runtime.
+  const { api } = auth as unknown as {
+    api: { endOidcUserSessions: (input: { body: object }) => Promise<unknown> }
+  }
+  await expect(
+    api.endOidcUserSessions({ body: { userId: USER_ID, sessionId: ['captured'] } }),
+  ).rejects.toMatchObject({ status: 400 })
+  expect(sessions()).toEqual(['captured', 'later'])
+  expect(pending).toEqual([])
+  expect(delivery).not.toHaveBeenCalled()
+})
+
+it('ends a selection beyond the D1 bind limit in one statement under one notification bound', async () => {
+  let deletions = 0
+  const { auth, pending, delivery, signIn, sessions } = setupSelection({
+    beforeDelete: () => {
+      deletions++
+    },
+  })
+  const selection = Array.from({ length: 250 }, (_, i) => `captured-${i}`)
+  for (const [age, id] of selection.entries()) signIn(id, { age })
+  for (let i = 0; i < 30; i++) signIn(`later-${i}`, { age: 1_000 + i })
+  expect(await endOidcUserSessions(auth, USER_ID, selection)).toEqual({
+    success: true,
+    truncated: true,
+  })
+  await Promise.all(pending)
+  expect(deletions).toBe(1)
+  expect(sessions()).toHaveLength(30)
+  expect(sessions().every((id) => id.startsWith('later-'))).toBe(true)
+  // The most recent selected sessions, not the user's more recent unselected ones.
+  expect(new Set(notifiedSessions(delivery))).toEqual(new Set(selection.slice(-25)))
+  expect(delivery).toHaveBeenCalledTimes(25)
+})
+
+it('does not report truncation for unselected sessions', async () => {
+  const { auth, pending, delivery, signIn } = setupSelection()
+  for (let i = 0; i < 30; i++) signIn(`session-${i}`, { age: i })
+  expect(await endOidcUserSessions(auth, USER_ID, ['session-0'])).toEqual({
+    success: true,
+    truncated: false,
+  })
+  await Promise.all(pending)
+  expect(notifiedSessions(delivery)).toEqual(['session-0'])
+})
+
+it.each(['session', 'oauth_access_token'])(
+  'keeps the selection when %s planning fails and reports unknown coverage',
+  async (table) => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => errors.mockRestore())
+    let injected = false
+    const { auth, pending, delivery, signIn, sessions, liveRefresh } = setupSelection({
+      beforeQuery(sql) {
+        if (
+          !injected &&
+          new RegExp(`^\\s*select\\b.*\\bfrom\\s+["\`]?${table}\\b`, 'is').test(sql)
+        ) {
+          injected = true
+          throw new Error('injected planning failure')
+        }
+      },
+    })
+    signIn('captured')
+    signIn('later')
+    expect(await endOidcUserSessions(auth, USER_ID, ['captured'])).toEqual({
+      success: true,
+      truncated: null,
+      coverage: 'unknown',
+    })
+    await Promise.all(pending)
+    expect(injected).toBe(true)
+    expect(sessions()).toEqual(['later'])
+    expect(liveRefresh()).toContain('refresh-later')
+    expect(delivery).not.toHaveBeenCalled()
+  },
+)
+
+it.each(['registered', 'forwarding'])(
+  'keeps the selection on a %s adapter and defers its effects to the commit',
+  async (kind) => {
+    const { auth, pending, delivery, signIn, sessions, liveRefresh } = setupSelection()
+    signIn('captured')
+    signIn('later')
+    const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
+    const { adapter } = await contextAuth.$context
+    const logout = async () => {
+      expect(await endOidcUserSessions(auth, USER_ID, ['captured'])).toEqual({
+        success: true,
+        truncated: false,
+      })
+    }
+    if (kind === 'forwarding') await runWithAdapter({ ...adapter }, logout)
+    else {
+      await runWithTransaction(adapter, async () => {
+        await logout()
+        expect(liveRefresh()).toEqual(['refresh-captured', 'refresh-later'])
+        expect(delivery).not.toHaveBeenCalled()
+      })
+    }
+    await Promise.all(pending)
+    expect(sessions()).toEqual(['later'])
+    expect(liveRefresh()).toEqual(['refresh-later'])
+    expect(notifiedSessions(delivery)).toEqual(['captured'])
+  },
+)
+
+it.each([false, true])(
+  'keeps the selection inside a SQLite transaction (rollback=%s)',
+  async (rollback) => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => errors.mockRestore())
+    const { sqlite, auth, pending, delivery, signIn, sessions, liveRefresh } = setupSelection()
+    signIn('captured')
+    signIn('later')
+    const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
+    const { adapter } = await contextAuth.$context
+    const transaction = runWithTransaction(withSqliteTransaction(sqlite, adapter), async () => {
+      expect(await endOidcUserSessions(auth, USER_ID, ['captured'])).toEqual({
+        success: true,
+        truncated: null,
+        coverage: 'unknown',
+      })
+      expect(sessions()).toEqual(['later'])
+      if (rollback) throw new Error('abort logout')
+    })
+    if (rollback) await expect(transaction).rejects.toThrow('abort logout')
+    else await transaction
+    expect(sessions()).toEqual(rollback ? ['captured', 'later'] : ['later'])
+    expect(liveRefresh()).toEqual(['refresh-captured', 'refresh-later'])
+    expect(pending).toEqual([])
+    expect(delivery).not.toHaveBeenCalled()
+  },
+)
+
 async function setupPasswordChange() {
   const fixture = setup()
   const { auth, sqlite, addClient, addToken, addRefresh } = fixture

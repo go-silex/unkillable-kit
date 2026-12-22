@@ -1,5 +1,6 @@
 import { D1_IN_ARRAY_CHUNK, type KitD1Database } from '@kit/db'
 import type { DBAdapter } from 'better-auth'
+import { sql } from 'drizzle-orm'
 
 const bindings = new WeakMap<object, { d1: KitD1Database; adapter: DBAdapter }>()
 
@@ -19,6 +20,47 @@ export type LogoutRow = {
   clientId: string
   revoked?: Date | string | null
   scopes?: unknown
+}
+
+type Where = NonNullable<Parameters<DBAdapter['findMany']>[0]['where']>[number]
+export type SessionSelector = <Q extends { model: string; where?: Where[] }>(query: Q) => Q
+
+/**
+ * Narrows session queries to the selected IDs, on top of Better Auth's userId filter; without a
+ * selection they stay unchanged. Planning and deletion must share it. One bound JSON array keeps
+ * any selection within D1's bind limit, so its deletion stays a single atomic statement; an
+ * empty selection matches no row.
+ */
+export function sessionSelector(sessionIds: string[] | undefined): SessionSelector {
+  // Better Auth types filter values as scalars; its pinned Drizzle adapter passes SQL through.
+  const selection: Where | undefined = sessionIds && {
+    field: 'id',
+    operator: 'in',
+    value: [sql`select value from json_each(${JSON.stringify(sessionIds)})` as unknown as string],
+  }
+  return (query) => {
+    if (!selection || query.model !== 'session') return query
+    return { ...query, where: [...(query.where ?? []), selection] }
+  }
+}
+
+export function sessionsWithUnsupportedScopes(refresh: LogoutRow[]) {
+  let failedSessions: Set<string> | undefined
+  for (const { revoked, scopes, sessionId } of refresh) {
+    // Match the types that support the provider's scope membership check.
+    if (
+      !revoked &&
+      scopes !== null &&
+      scopes !== undefined &&
+      typeof scopes !== 'string' &&
+      !Array.isArray(scopes) &&
+      !(scopes instanceof Uint8Array)
+    ) {
+      failedSessions ??= new Set()
+      failedSessions.add(sessionId)
+    }
+  }
+  return failedSessions
 }
 
 type D1Rows = { results?: Array<Record<string, unknown>> }
