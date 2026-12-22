@@ -285,7 +285,7 @@ Inspection locale Mailpit : UI `http://127.0.0.1:8025`, SMTP `1025` ([`docker-co
 | Lint/format          | **Biome**                                                                                                                                                         | S0    | livré  |
 | Tests                | **Vitest** + harness mémoire : `better-sqlite3` (D1 en mémoire) + vraies migrations (`apps/example-api/src/test/memory-env.ts`)                                   | S0    | livré  |
 | Tests (pool Workers) | `@cloudflare/vitest-pool-workers` — **bloqué** : la version 0.22.0 exige le peer `vitest ^4.1.0`, le Kit est sur Vitest 5                                         | S0    | cible  |
-| E2E                  | **Playwright** via `playwright-core` : `bun run test:e2e:ci`, en observation CI côté Kit uniquement, hors `validate:full` ([CP-E2E](../testing/critical-path.md)) | P1    | livré  |
+| E2E                  | **Playwright** via `playwright-core`, `scripts/kit/e2e-ci.ts`, en observation CI côté Kit seulement, hors `validate:full` ([CP-E2E](../testing/critical-path.md)) | P1    | livré  |
 | Hooks                | **Lefthook** (pre-commit Biome · **pre-push = validate:full** primary gate) + commitlint · CI = garde-fou                                                         | S0    | livré  |
 | CI                   | GH Actions `bun run validate:full` (SSoT: root `package.json` script — do not copy the step list here) + secret-scan — **bloquant**                               | S0    | livré  |
 | Security headers     | HSTS, X-Frame-Options, nosniff, Referrer-Policy (ShipFast) — `packages/auth/src/security-headers.ts`                                                              | S0/M0 | livré  |

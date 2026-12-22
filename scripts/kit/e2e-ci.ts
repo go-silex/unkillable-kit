@@ -269,7 +269,7 @@ async function main() {
       'web',
     )
     console.log('e2e-ci: run browser journeys')
-    await run('bun', ['run', 'test:e2e:design-system'])
+    await run('bun', ['run', '--filter', '@kit/example-web', 'test:e2e:design-system'])
     succeeded = true
     console.log('e2e-ci: OK')
   } finally {

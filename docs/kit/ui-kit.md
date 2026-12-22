@@ -405,4 +405,4 @@ The notes dump is a documented demo-size exception. If it becomes an unbounded c
 ## Related
 
 - Stack: `AGENTS.md` § UI / packages · `.dev/stack.yml`
-- Testing: design-system overlay e2e `bun run test:e2e:design-system` (API + web up)
+- Testing: design-system overlay e2e `bun run --filter @kit/example-web test:e2e:design-system` (API + web up)

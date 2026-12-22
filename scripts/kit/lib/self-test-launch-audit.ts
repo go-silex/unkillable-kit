@@ -14,7 +14,6 @@ const existingCommands: Readonly<Record<string, string>> = {
   'typecheck:tooling': 'bun check --no-script --no-pretty -p tsconfig.json',
   // These forward named tasks to application workspaces rather than Kit self-tests.
   dev: 'turbo dev --filter=@kit/example-api --filter=@kit/example-web',
-  'test:e2e:design-system': 'bun run --filter @kit/example-web test:e2e:design-system',
   'db:migrate': 'bun run --filter @kit/example-api db:migrate',
   'db:seed': 'bun run --filter @kit/example-api db:seed',
   'db:seed:reset': 'bun run --filter @kit/example-api db:seed:reset',

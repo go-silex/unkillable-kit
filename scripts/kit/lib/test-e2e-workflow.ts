@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
@@ -13,7 +22,7 @@ type Job = {
   if?: string
   needs?: string
   outputs?: Record<string, string>
-  steps: { id?: string; run?: string; with?: Record<string, string> }[]
+  steps: { id?: string; name?: string; run?: string; with?: Record<string, string> }[]
 }
 type Context = { [key: string]: string | Context }
 
@@ -49,6 +58,10 @@ export function testE2eWorkflow(): void {
   const cacheKey = browser.steps.find((step) => step.with?.path === '~/.cache/ms-playwright')?.with
     ?.key
   assert.ok(classify && modeOutput && browserIf && quickstartIf && lockedVersion && cacheKey)
+  const launches = [
+    [quickstart, 'Run README quickstart', 'smoke-quickstart.ts'],
+    [browser, 'Run Chromium journeys', 'e2e-ci.ts'],
+  ] as const
   const zones = JSON.parse(readFileSync(join(ROOT, ZONES), 'utf8')) as {
     kit_origin_allowlist: string[]
     inheritance_file: string
@@ -66,13 +79,13 @@ export function testE2eWorkflow(): void {
       Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
     )
     const output = join(checkout, 'output')
-    function run(script: string, repo: string) {
+    function run(script: string, repo: string, extra: Record<string, string> = {}) {
       writeFileSync(output, '')
       return spawnSync('bash', ['-c', script], {
         cwd: checkout,
         encoding: 'utf8',
         timeout: 5000,
-        env: { ...env, GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: output },
+        env: { ...env, GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: output, ...extra },
       })
     }
     function outputs() {
@@ -102,6 +115,29 @@ export function testE2eWorkflow(): void {
     assert.equal(unknown.status, 1, 'an unclassified checkout fails closed')
     assert.equal(readFileSync(output, 'utf8'), '')
 
+    // Steps reach their entry point without root scripts, tree dotenv or tree Bun config.
+    writeFileSync(join(checkout, '.env'), 'TREE_DOTENV=loaded\n')
+    writeFileSync(join(checkout, 'bunfig.toml'), 'preload = ["./missing-preload.ts"]\n')
+    for (const [job, name, file] of launches) {
+      // Stubbed here: this self-test never runs the live entry points.
+      const entry = join('scripts/kit', file)
+      assert.ok(existsSync(join(ROOT, entry)), `missing entry point: ${entry}`)
+      const command = job.steps.find((step) => step.name === name)?.run
+      assert.ok(command, `missing workflow step: ${name}`)
+      writeFileSync(
+        join(checkout, entry),
+        `console.log(${JSON.stringify(entry)}, process.cwd(), process.env.TREE_DOTENV)
+process.exit(Number(process.env.FIXTURE_EXIT))
+`,
+      )
+      for (const status of [0, 23]) {
+        const result = run(command, kit, { FIXTURE_EXIT: String(status) })
+        assert.equal(result.status, status, `${name}: ${result.stderr}`)
+        assert.equal(result.stdout.trim(), `${entry} ${realpathSync(checkout)} undefined`)
+      }
+    }
+    for (const file of ['.env', 'bunfig.toml']) rmSync(join(checkout, file))
+
     // No browser, App files, or dependency install in this Product checkout.
     const marker = join(checkout, zones.inheritance_file)
     mkdirSync(dirname(marker), { recursive: true })
@@ -129,5 +165,5 @@ export function testE2eWorkflow(): void {
   } finally {
     rmSync(checkout, { recursive: true, force: true })
   }
-  console.log('ok - Kit-only E2E workflow selection and versioned Chromium cache')
+  console.log('ok - Kit-only E2E workflow selection, launches and versioned Chromium cache')
 }
