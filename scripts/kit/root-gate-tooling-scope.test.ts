@@ -1394,6 +1394,9 @@ function testCompatStaticIndependence() {
     assert.ok(full.includes(task), `productCompatToolingTasks names missing task: ${task}`)
   for (const task of full.filter((t) => t.startsWith('test:root-gate-better-auth:')))
     assert.ok(compatSet.has(task), `ADR-0027 requires ${task} in productCompatToolingTasks`)
+  // ADR-0034 D4: both delivery suites stay in the full lane while D1 holds their removal.
+  for (const suite of ['test:merge-gate', 'test:dependabot-alert-slack'])
+    assert.ok(full.includes(suite), `ADR-0034 D4 requires ${suite} in validate:tooling`)
   for (const required of [
     'test:gallery',
     'test:stack-contract',
