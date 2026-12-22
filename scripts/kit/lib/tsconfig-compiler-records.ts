@@ -19,10 +19,14 @@ async function checksTypes(compile: Compile, project: string): Promise<boolean> 
   }
 }
 
+// `--listFilesOnly` still writes the trace a project config asks for, and projects can share its
+// directory. Turn it off so that a listing writes nothing.
+const LISTING = '--noEmit --listFilesOnly --pretty false --generateTrace null'.split(' ')
+
 /**
  * List compiler inputs without repeating the separate semantic typecheck. The listings are
- * independent reads that emit nothing, so four run at a time. The root project is always listed;
- * a workspace project that does not check types is absent from the result.
+ * independent reads, so four run at a time. The root project is always listed; a workspace
+ * project that does not check types is absent from the result.
  */
 export async function compilerListings(
   compile: Compile,
@@ -34,8 +38,7 @@ export async function compilerListings(
   const worker = async () => {
     for (const project of pending) {
       if (project !== rootProject && !(await checksTypes(compile, project))) continue
-      const listing = await compile(project, '--noEmit', '--listFilesOnly', '--pretty', 'false')
-      listings.set(project, listing)
+      listings.set(project, await compile(project, ...LISTING))
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker))
