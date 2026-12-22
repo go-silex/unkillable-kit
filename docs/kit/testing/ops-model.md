@@ -180,8 +180,8 @@ A wakeup is an eligibility hint, never admission or evidence that a check passed
   conclusions skip it before runner allocation. PR runs remain eligible with an empty PR list.
 - A created receipt or withdrawal comment can wake evaluation. Its prefix is only a filter;
   the comment, issuer and PR association are read from the PR's comment list. A single-comment
-  read can omit the App that wrote a machine receipt. A rejected wakeup logs one fixed reason:
-  `comment-not-found`, `not-a-receipt` or `untrusted-issuer`.
+  read can omit the App that wrote a machine receipt. A comment that fails this validation logs
+  one fixed reason: `comment-not-found`, `not-a-receipt` or `untrusted-issuer`.
 - A head or base change is reconsidered on a successful CI completion, integration-branch
   push or another trusted wakeup. No direct label or base-edit trigger remains. Labels do not
   authorize a merge. A base edit without a new run waits for a wakeup or authorized dispatch;
