@@ -519,8 +519,9 @@ function replayRun(
   return result.stdout.split('\0').slice(0, -1)
 }
 
-const toolingShards = (role: string, scope: ToolingScope = 'full') => {
-  const count = role === 'kit' ? 3 : scope === 'product-compat' ? 2 : 4
+const hostedScope = (role: string): ToolingScope => (role === 'kit' ? 'full' : 'product-contract')
+const toolingShards = (role: string, scope: ToolingScope = hostedScope(role)) => {
+  const count = role === 'kit' ? 3 : scope === 'full' ? 4 : 2
   return Array.from({ length: count }, (_, offset) => ({
     index: offset + 1,
     count,
@@ -538,7 +539,7 @@ function runPlanStep(
     groups = [],
     parts = [],
     planRole = role,
-    toolingScope = 'full',
+    toolingScope = hostedScope(role),
   }: {
     event?: 'push' | 'pull_request' | 'workflow_dispatch'
     outerProof?: string
@@ -588,7 +589,7 @@ function runPlanStep(
           toolingScope,
           toolingShards: toolingShards(
             planRole,
-            toolingScope === 'product-compat' ? 'product-compat' : 'full',
+            toolingScope === 'full' ? 'full' : hostedScope(planRole),
           ),
         }),
       },
@@ -612,7 +613,7 @@ function plannedToolingMatrix(
   selection: string,
   role: string,
   outerProof: string,
-  toolingScope: ToolingScope = 'full',
+  toolingScope: ToolingScope = hostedScope(role),
 ) {
   const { result, outputs } = runPlanStep(selection, role, {
     event: 'pull_request',
@@ -800,7 +801,7 @@ function kitJobBudget() {
     parts,
   }).result
   assert.equal(productPr.status, 0, productPr.stderr)
-  assert.equal(productPr.stdout.trim(), 'CI job budget: 22 jobs')
+  assert.equal(productPr.stdout.trim(), 'CI job budget: 20 jobs')
 
   // Each part above six adds one Root job; the merge per App is unchanged.
   for (const [count, selection, rootJobs] of [
@@ -808,8 +809,8 @@ function kitJobBudget() {
     [6, 'false', 17],
     [7, 'false', 18],
     [8, 'false', 19],
-    [6, 'true', 21],
-    [8, 'true', 23],
+    [6, 'true', 19],
+    [8, 'true', 21],
   ] as const) {
     // ADR-0023: three ordinary groups, two partitioned Apps and a separate Tooling lane.
     const prParts = [
@@ -910,7 +911,7 @@ function proofSelectionGuard() {
   )
   assert.deepEqual(
     matrix[1].split('|').sort(),
-    expectedPlan.sort(),
+    [...new Set(expectedPlan)].sort(),
     'tooling guard differs from planner',
   )
   assert.deepEqual(
@@ -929,7 +930,8 @@ function proofSelectionGuard() {
     ['false', 'kit', 'tooling-1', '1', '3', '', 0],
     ['true', 'product', 'tooling-1', '1', '2', '', 0],
     ['true', 'product', 'tooling-2', '2', '2', '', 0],
-    ['true', 'product', 'tooling-4', '4', '4', '', 0],
+    ['true', 'product', 'tooling-1', '1', '4', '', 1],
+    ['true', 'product', 'tooling-4', '4', '4', '', 1],
     ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 0],
     ['true', 'kit', 'proof-tooling-3-4', '', '', 'tooling-3-4', 1],
     ['true', 'kit', 'tooling-1', '1', '2', '', 1],
@@ -1068,11 +1070,13 @@ function outerProofParticipation() {
       .status,
     0,
   )
-  assert.notEqual(
-    runPlanStep('true', 'product', { event: 'pull_request', toolingScope: 'unknown' }).result
-      .status,
-    0,
-  )
+  // Hosted Product CI refuses the whole Kit recipe as well as a scope it does not know.
+  for (const toolingScope of ['full', 'unknown'])
+    assert.notEqual(
+      runPlanStep('true', 'product', { event: 'pull_request', toolingScope }).result.status,
+      0,
+      toolingScope,
+    )
   assert.notEqual(runPlanStep('true', 'kit', { outerProof: 'TRUE' }).result.status, 0)
   outerProofDiffs()
   assert.notEqual(runPlanStep('true', 'product', { outerProof: 'true' }).result.status, 0)

@@ -134,9 +134,9 @@ deletions, renames, parsing failures and uncertain context run it.
 Other Product configuration, scripts, documents and workflows do not run it. A base advanced
 past the event runs it.
 
-When Tooling runs on a verified hosted Product pull request (`GITHUB_ACTIONS=true`,
-`GITHUB_EVENT_NAME=pull_request`), `root-gate` selects between two explicit lists without
-adding file-level routing to `scripts/kit/select-tooling.ts`:
+When the Tooling lane is selected, `root-gate` resolves one of three explicit scopes without
+adding file-level routing to `scripts/kit/select-tooling.ts`. Hosted Product CI plans only the
+first two (go-silex/unkillable-kit#938):
 
 - **`product-compat` (two shards):** the compatibility subset of `validate:tooling`
   (`productCompatToolingTasks` in `scripts/kit/root-gate-product-probes.ts`), covering the three
@@ -155,23 +155,33 @@ adding file-level routing to `scripts/kit/select-tooling.ts`:
   as strict JSON with unique paths restricted to `{biome.json, knip.ts, turbo.jsonc}`
   (`Root core` `zero-edit` remains the sole authoritative validator of exception expiry,
   history cap, and metadata).
-- **`full` (four Product shards, three Kit shards):** Kit mode always runs `full` (three Kit
-  shards), and the synthetic Product-mode all-omitted outer proof (`push`) always runs `full`
-  (four Product shards). Product mode fails closed to `full` on `workflow_dispatch`, local
-  direct runs, `bun.lock`, `.github/dependabot.yml`, root tool config, App manifest,
-  `.gitattributes`/`.gitmodules`, or coverage/lock config edits, Kit upgrades, symlinks,
-  omission or exception file edits, invalid/duplicate/out-of-scope carried exceptions, Kit path
-  edits, empty diffs, or missing/unprovable context.
+- **`product-contract` (two shards):** `productContractToolingTasks` in the same file: every
+  `product-compat` task plus `test:merge-gate` and `test:dependabot-alert-slack`, the two delivery
+  suites that [ADR-0034](./0034-public-kit-contract-vs-internal-delivery-tooling.md) D4 keeps on
+  Products. A hosted Product pull request fails closed to it on `bun.lock`,
+  `.github/dependabot.yml`, root tool config, App manifest, `.gitattributes`/`.gitmodules`, or
+  coverage/lock config edits, Kit upgrades, symlinks, omission or exception file edits,
+  invalid/duplicate/out-of-scope carried exceptions, Kit path edits, empty diffs, or
+  missing/unprovable context. `workflow_dispatch` runs it; pushes to `main` and `staging` plan it
+  without running it.
+- **`full` (three Kit shards, four Product shards):** the whole `validate:tooling` recipe. Kit mode
+  always runs it. In Product mode it remains the recipe of a local run and of the synthetic
+  all-omitted outer proof. An event that `ci.yml` does not declare also resolves to it, and the
+  hosted Product plan and shard guard refuse it.
+
+The 29 Kit-only suites and the five opt-in capability suites therefore run in Kit CI and in the
+outer proof, not in hosted Product CI. A Product that uses a capability runs its suites from its
+own validation script ([testing operations](../../testing/ops-model.md#opt-in-capability-suites)).
 
 Plan, shard, and join independently invoke `resolveToolingScope`, which computes scope policy
 purely from exact committed Git blobs at the verified merge checkout and the event payload (no
 working-tree file reads for scope policy, no wall-clock reads; `root-gate.ts` retains its normal
-checkout identity and recipe loading); a two-shard `product-compat` receipt cannot satisfy a
-four-shard `full` join. `scripts/kit/select-tooling.ts` is not modified. For App manifests, working-tree Coverage
+checkout identity and recipe loading). Both hosted Product scopes use two shards: each receipt
+carries its exact task list, so a `product-compat` receipt cannot satisfy a `product-contract` join. `scripts/kit/select-tooling.ts` is not modified. For App manifests, working-tree Coverage
 enrollment (`root-gate-enrollment.ts`) validates fatal UTF-8 and the 64 MiB size cap (following
 an in-tree symlink while `hasSymlink` keeps the full bar), whereas committed-blob
 `hasAppManifestAt` (shared by `select-tooling.ts`, Coverage, and Tooling scope) requires an exact
-regular committed UTF-8 blob within 64 MiB. `full` vs `product-compat` determines the Tooling
+regular committed UTF-8 blob within 64 MiB. The scope determines the Tooling
 recipe and shard count only when `select-tooling.ts` selects the Tooling lane (when Tooling is
 skipped, CI schedules zero Tooling shards).
 

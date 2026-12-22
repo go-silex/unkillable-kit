@@ -30,7 +30,7 @@ import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
 import { joinShards } from './root-gate-join'
 import { partMarginWarning } from './root-gate-part-margin'
 import { stageParts } from './root-gate-parts'
-import { productCompatToolingTasks } from './root-gate-product-probes'
+import { productContractToolingTasks } from './root-gate-product-probes'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import {
   joinTooling,
@@ -214,7 +214,7 @@ function populateFixtureTemplate(dir: string, coverageScript: string): FixtureTe
   // The synthetic recipes hold no live probe; root-gate-tooling-scope.test.ts runs the real contract.
   writeFileSync(
     join(fixtureScripts, 'root-gate-product-probes.ts'),
-    'export const productCompatToolConfigFiles = []\nexport const productCompatToolingTasks = []\n',
+    'export const productCompatToolConfigFiles = []\nexport const productCompatToolingTasks = []\nexport const productContractToolingTasks = []\n',
   )
   mkdirSync(join(fixtureScripts, 'lib'))
   for (const name of [
@@ -1912,15 +1912,16 @@ function toolingDurations() {
     shardWallSeconds(shard, toolingSeconds),
   )
   assert.ok(Math.max(...walls) <= 210, `estimated tooling shard wall times exceed 210 s: ${walls}`)
-  const compatWalls = toolingShardTasks(
-    [...productCompatToolingTasks],
+  // The compatibility scope is a subset of the contract on the same shard count.
+  const contractWalls = toolingShardTasks(
+    [...productContractToolingTasks],
     toolingSeconds,
     wideTasks,
-    toolingShardCount('product', 'product-compat'),
+    toolingShardCount('product', 'product-contract'),
   ).map((shard) => shardWallSeconds(shard, toolingSeconds))
   assert.ok(
-    Math.max(...compatWalls) <= 120,
-    `estimated product-compat tooling shard wall times exceed 120 s: ${compatWalls}`,
+    Math.max(...contractWalls) <= 120,
+    `estimated product-contract tooling shard wall times exceed 120 s: ${contractWalls}`,
   )
 }
 

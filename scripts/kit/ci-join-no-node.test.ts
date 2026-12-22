@@ -41,6 +41,9 @@ type Plan = {
   coverage: string[]
   recipeHash: string
   runnerHash: string
+  toolingScope?: string
+  toolingTasks?: string[]
+  toolingShards?: unknown[]
 }
 type Group = { id: string; workspaces: string[] }
 type Parts = { id: string; workspace: string; count: number }
@@ -232,7 +235,7 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
 function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   const runnerTemp = join(root, mode)
   // Exercise the shell with evaluated job outputs; ci-preflight.test.ts covers Actions expressions.
-  const vars = {
+  const vars: Record<string, string> = {
     ...git,
     GITHUB_REPOSITORY: mode === 'Kit' ? 'go-silex/unkillable-kit' : env.GITHUB_REPOSITORY,
     RUNNER_TEMP: runnerTemp,
@@ -362,8 +365,13 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     )
   }
 
+  // The Product selects Tooling on dispatch and pull requests, never on the fixture's push.
+  if (mode === 'Product') vars.GITHUB_EVENT_NAME = 'workflow_dispatch'
   const tooling = plan<Plan>('validate:tooling', '--plan')
-  const shards = toolingShardTasks(tooling.tasks, undefined, undefined, mode === 'Kit' ? 3 : 4)
+  assert.equal(tooling.toolingScope, mode === 'Kit' ? 'full' : 'product-contract')
+  const { toolingTasks, toolingShards } = tooling
+  assert.ok(toolingTasks && toolingShards)
+  const shards = toolingShardTasks(toolingTasks, undefined, undefined, toolingShards.length)
   for (const [offset, tasks] of shards.entries()) {
     const index = offset + 1
     receipt(

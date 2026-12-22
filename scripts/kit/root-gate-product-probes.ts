@@ -43,3 +43,14 @@ export const productCompatToolingTasks: readonly string[] = [
   'test:bun-version',
   'test:ci-preflight',
 ]
+
+/**
+ * Whole hosted Product recipe outside `product-compat` (ADR-0024 D5): the live probes plus the two
+ * delivery suites that ADR-0034 D4 keeps on Products while D1 holds the merge gate there. The
+ * other `validate:tooling` suites test Kit code and run in Kit CI.
+ */
+export const productContractToolingTasks: readonly string[] = [
+  ...productCompatToolingTasks,
+  'test:merge-gate',
+  'test:dependabot-alert-slack',
+]

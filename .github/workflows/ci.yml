@@ -288,7 +288,7 @@ jobs:
           esac
           # Keep this trust-boundary allowlist independent of the planner it validates.
           case "$TREE_ROLE:$SHARD_ID:$SHARD_INDEX:$SHARD_COUNT:$PROOF_SHARD" in
-            kit:tooling-1:1:3:|kit:tooling-2:2:3:|kit:tooling-3:3:3:|product:tooling-1:1:2:|product:tooling-2:2:2:|product:tooling-1:1:4:|product:tooling-2:2:4:|product:tooling-3:3:4:|product:tooling-4:4:4:) ;;
+            kit:tooling-1:1:3:|kit:tooling-2:2:3:|kit:tooling-3:3:3:|product:tooling-1:1:2:|product:tooling-2:2:2:) ;;
             "$TREE_ROLE:proof-$PROOF_SHARD:::$PROOF_SHARD")
               case "$OUTER_PROOF_SELECTION:$TREE_ROLE:$PROOF_SHARD" in
                 true:kit:core|true:kit:parts|true:kit:tooling-1|true:kit:tooling-2|true:kit:tooling-3|true:kit:tooling-4) ;;

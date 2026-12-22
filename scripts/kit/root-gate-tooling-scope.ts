@@ -8,7 +8,11 @@ import {
   pullRequestCheckout,
   readCommittedBlob,
 } from './root-gate-ci-context'
-import { productCompatToolConfigFiles, productCompatToolingTasks } from './root-gate-product-probes'
+import {
+  productCompatToolConfigFiles,
+  productCompatToolingTasks,
+  productContractToolingTasks,
+} from './root-gate-product-probes'
 import { toolingPlan } from './root-gate-tooling'
 
 const defaultExceptionsFile = 'config/product/zero-edit-exceptions.json'
@@ -40,6 +44,24 @@ function fullScope(
     count: toolingShardCount(role, 'full'),
     reason,
   }
+}
+
+function contractScope(reason: string): ResolvedToolingScope {
+  return {
+    scope: 'product-contract',
+    tasks: [...productContractToolingTasks],
+    count: toolingShardCount('product', 'product-contract'),
+    reason,
+  }
+}
+
+/** Events of `ci.yml` other than a pull request. The outer proof runs a push without a ref. */
+function hostedBranchEvent(): boolean {
+  const { GITHUB_EVENT_NAME: event, GITHUB_REF: ref } = process.env
+  return (
+    event === 'workflow_dispatch' ||
+    (event === 'push' && (ref === 'refs/heads/main' || ref === 'refs/heads/staging'))
+  )
 }
 
 function parseStrictJsonObject(text: string): Record<string, unknown> | undefined {
@@ -169,9 +191,10 @@ function collectPullRequestDiff(
 
 /**
  * Resolves the `validate:tooling` task list and shard count for the current checkout.
- * Kit mode always runs the full Kit contract. Product mode narrows to `product-compat` only on a
- * verified hosted pull request whose diff, tree and zero-edit exceptions leave every omitted
- * self-test's live inputs unchanged (ADR-0024 D5); every other case fails closed to `full`.
+ * Kit mode, a local Product run and the outer proof run the whole recipe. Hosted Product CI runs
+ * `product-contract`; it narrows to `product-compat` only on a verified pull request whose diff,
+ * tree and zero-edit exceptions are eligible (ADR-0024 D5), so an unproven pull request keeps every
+ * contract task, and an event that `ci.yml` does not declare keeps the whole recipe.
  */
 export function resolveToolingScope(
   root: string,
@@ -180,17 +203,19 @@ export function resolveToolingScope(
 ): ResolvedToolingScope {
   if (role !== 'product') return fullScope('kit', fullTasks, 'Kit mode')
   if (process.env.GITHUB_ACTIONS !== 'true') return fullScope('product', fullTasks, 'outside CI')
-  if (process.env.GITHUB_EVENT_NAME !== 'pull_request')
-    return fullScope('product', fullTasks, `event ${process.env.GITHUB_EVENT_NAME || 'unset'}`)
+  if (process.env.GITHUB_EVENT_NAME !== 'pull_request') {
+    const reason = `event ${process.env.GITHUB_EVENT_NAME || 'unset'}`
+    return hostedBranchEvent() ? contractScope(reason) : fullScope('product', fullTasks, reason)
+  }
 
   let fullPath: string | undefined
   try {
     const pr = pullRequestCheckout(root)
-    if (!pr) return fullScope('product', fullTasks, 'missing pull-request checkout')
+    if (!pr) return contractScope('missing pull-request checkout')
     const policy = readCommittedCompatPolicy(root, pr.checkout)
-    if (!policy.ok) return fullScope('product', fullTasks, policy.reason)
+    if (!policy.ok) return contractScope(policy.reason)
     const diff = collectPullRequestDiff(root, pr)
-    if (!diff.ok) return fullScope('product', fullTasks, diff.reason)
+    if (!diff.ok) return contractScope(diff.reason)
     fullPath = firstFullBarPath(
       root,
       diff.paths,
@@ -199,9 +224,9 @@ export function resolveToolingScope(
       policy.kitApps,
     )
   } catch {
-    return fullScope('product', fullTasks, 'unverifiable pull-request checkout')
+    return contractScope('unverifiable pull-request checkout')
   }
-  if (fullPath !== undefined) return fullScope('product', fullTasks, `full-bar path: ${fullPath}`)
+  if (fullPath !== undefined) return contractScope(`full-bar path: ${fullPath}`)
 
   return {
     scope: 'product-compat',
