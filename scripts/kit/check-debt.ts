@@ -137,9 +137,17 @@ const REQUIRED_FAMILY = 'cog-'
 // `biome-ignore-end` closes a range; its `-start` already counts as the suppression.
 const SUPPRESSION_RE = /^(?:biome-ignore(?!-end)|@ts-expect-error|@ts-ignore)\b/
 const BIOME_IGNORE_RE = /^biome-ignore(?!-end)\b/
-/** Biome accepts several selectors before the reason; any of them may cover the rule. */
-const COG_IGNORE_RE =
-  /^biome-ignore(?:-all|-start)?\s+(?:[^\s:]+\s+)*lint(?:\/complexity(?:\/noExcessiveCognitiveComplexity)?)?(?=\s|:|$)/
+const COG_SELECTORS = new Set([
+  'lint',
+  'lint/complexity',
+  'lint/complexity/noExcessiveCognitiveComplexity',
+])
+
+/** Reads Biome's `<selector>[(<value>)] …: <reason>`; a value ends at the first `)`. */
+function suppressesCognitiveComplexity(directive: string): boolean {
+  const [selectors = ''] = directive.replace(/\([^)]*\)/g, ' ').split(':')
+  return selectors.split(/\s+/).some((selector) => COG_SELECTORS.has(selector))
+}
 
 type CeilingFamily = { prefix: string; max: number }
 type CeilingHit = { file: string; line: number; slug: string; label?: string }
@@ -209,7 +217,7 @@ function hitsInFile(file: string, text: string): CeilingHit[] {
     if (!BIOME_IGNORE_RE.test(body)) continue
     const slug = DEBT_RE.exec(body)?.[1] ?? ''
     if (slug) hits.push({ file, line, slug })
-    if (COG_IGNORE_RE.test(body) && !slug.startsWith(REQUIRED_FAMILY)) {
+    if (suppressesCognitiveComplexity(body) && !slug.startsWith(REQUIRED_FAMILY)) {
       hits.push({
         file,
         line,

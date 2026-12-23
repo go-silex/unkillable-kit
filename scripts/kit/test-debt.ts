@@ -178,20 +178,29 @@ function checkScriptsKitBypass(base: (name: string) => string) {
     /FAIL: cog- ceiling 1, found 2:[\s\S]*scripts\/kit\/sneaky\.ts:1:/,
   )
 
-  const kitSelectors = seedCeiling(base('kit-second-selector'), 1, 'cog-gate')
-  writeFixtureFile(
-    kitSelectors,
-    'scripts/kit/selectors.ts',
-    '// biome-ignore lint/suspicious/noExplicitAny lint/complexity/noExcessiveCognitiveComplexity: both — DEBT:not-cog\nexport const h = (a: any) => a',
-  )
-  scan(
-    'cognitive complexity named as a later selector counts against cog- ceiling',
-    1,
-    kitSelectors,
-    'fail',
-    'off',
-    /FAIL: cog- ceiling 1, found 2:[\s\S]*scripts\/kit\/selectors\.ts:1:/,
-  )
+  for (const [name, selectors, counted] of [
+    ['later', 'lint/a/b lint/complexity/noExcessiveCognitiveComplexity', true],
+    ['colon-value', 'lint/a/b(x: y) lint/complexity/noExcessiveCognitiveComplexity', true],
+    ['blanket', 'lint/a/b lint/complexity', true],
+    ['lint-value', "lint/a/b(settings['enable lint output'])", false],
+  ] as const) {
+    const root = seedCeiling(base(`kit-selector-${name}`), 1, 'cog-gate')
+    writeFixtureFile(
+      root,
+      'scripts/kit/selectors.ts',
+      `// biome-ignore ${selectors}: spec — DEBT:not-cog\nexport const h = 1`,
+    )
+    scan(
+      `${name} selector ${counted ? 'counts' : 'does not count'} against cog- ceiling`,
+      counted ? 1 : 0,
+      root,
+      'fail',
+      'off',
+      counted
+        ? /FAIL: cog- ceiling 1, found 2:[\s\S]*scripts\/kit\/selectors\.ts:1:/
+        : /check-debt: clean/,
+    )
+  }
 
   const kitRange = seedCeiling(base('kit-range'), 1)
   writeFixtureFile(
