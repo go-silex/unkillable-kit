@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
 const mockPoll = `
 const { alerts, encoding } = JSON.parse(process.argv[1])
@@ -65,6 +66,27 @@ function check(label: string, run: () => void) {
     console.error(`FAIL: ${label}`, error)
   }
 }
+
+// An App without the alerts permission fails its token mint, which would stop the job
+// before the script can skip or post.
+check('the poll reads alerts with the workflow token, not an App token', () => {
+  const workflow = Bun.YAML.parse(
+    readFileSync('.github/workflows/dependabot-alert-slack.yml', 'utf8'),
+  ) as {
+    jobs: Record<
+      string,
+      {
+        permissions: Record<string, string>
+        steps: { uses?: string; env?: Record<string, string> }[]
+      }
+    >
+  }
+  const { permissions, steps } = workflow.jobs['notify-alerts']
+  assert.equal(permissions['vulnerability-alerts'], 'read')
+  assert.ok(!steps.some((step) => step.uses?.startsWith('actions/create-github-app-token@')))
+  const token = steps.find((step) => step.env?.GH_TOKEN)?.env?.GH_TOKEN ?? ''
+  assert.match(token, /^\$\{\{ github\.token \}\}$/)
+})
 
 check('the daily check lists every open alert in one post, whatever its age', () => {
   const result = poll('schedule', [

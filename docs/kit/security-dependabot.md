@@ -306,7 +306,8 @@ for an operator retry. An unconfirmed delivery keeps it; check the channel befor
 manually. A successful Actions run alone does not prove that a post was delivered.
 
 Set both `SLACK_FLINT_BOT_TOKEN` and `SLACK_CHANNEL_BUGS_ALERT` to enable automatic PR notices.
-Alert snapshots can use `CI_APP_PRIVATE_KEY` and `CI_APP_ID` with **Dependabot alerts: Read**.
+The daily run and manual dispatch read alerts with `GITHUB_TOKEN` and `vulnerability-alerts: read`;
+they need no GitHub App.
 The automatic receiver uses Actions secrets, not Dependabot secrets. Public Products need no
 override of the GitHub Actions event policy for either Dependabot workflow.
 
