@@ -109,18 +109,38 @@ export function assertToolsMatchAllowlist(names: string[], allowlist: readonly s
  * third factory or an adjacent helper (M-04).
  */
 
+type ToolErrorResult = {
+  content: { type: 'text'; text: string }[]
+  structuredContent: Record<string, unknown>
+  isError: true
+}
+
+/** A public infrastructure error as a tool result: FastMCP keeps only the message of a throw. */
+function publicErrorResult(err: unknown): ToolErrorResult {
+  const { code, message } = toPublicToolError(err).body
+  return {
+    content: [{ type: 'text', text: stableJsonWire({ code, message }) }],
+    structuredContent: { code, message },
+    isError: true,
+  }
+}
+
+/**
+ * The tool's input schema for `tools/list`, accepting any arguments: FastMCP would otherwise refuse
+ * invalid ones itself, without a code. `executeRegisteredTool` validates them.
+ */
+function advertisedInput(input: z.ZodTypeAny): z.ZodTypeAny {
+  // `parent` keeps the metadata Zod registers per schema instance.
+  return Object.defineProperty(input.clone(undefined, { parent: true }), '~standard', {
+    value: { ...input['~standard'], validate: (value: unknown) => ({ value }) },
+  })
+}
+
 async function executeRegisteredTool(
   tool: ToolDef,
   args: unknown,
   ctx: ToolContext,
-): Promise<
-  | string
-  | {
-      content: { type: 'text'; text: string }[]
-      structuredContent: Record<string, unknown>
-      isError: true
-    }
-> {
+): Promise<string | ToolErrorResult> {
   // 1) Schema validate first — clear INVALID_ARGUMENTS (not INTERNAL).
   // Catalogue message only (no Zod issue paths / raw input leak).
   const parsedIn = tool.input.safeParse(args)
@@ -203,9 +223,10 @@ export function createToolCatalogue(tools: readonly ToolDef[]): ToolCatalogue {
         server.addTool({
           name: tool.name,
           description: tool.description,
-          parameters: tool.input,
+          parameters: advertisedInput(tool.input),
           ...(annotations === undefined ? {} : { [catalogueToolAnnotations]: annotations }),
-          execute: async (args: unknown) => executeRegisteredTool(tool, args, ctx),
+          execute: (args: unknown) =>
+            executeRegisteredTool(tool, args, ctx).catch(publicErrorResult),
         })
       }
     },

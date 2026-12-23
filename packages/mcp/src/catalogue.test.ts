@@ -4,10 +4,23 @@ import {
   checkInputBudget,
   createToolCatalogue,
   INPUT_BUDGET,
+  PUBLIC_TOOL_ERROR_CODES,
+  PUBLIC_TOOL_ERROR_MESSAGES,
   PublicToolError,
+  type PublicToolErrorCode,
   toolRefusal,
   WHOAMI_STATUS,
 } from './index'
+
+/** The tool result of a public infrastructure error, whole: nothing else may reach the client. */
+function errorResult(code: PublicToolErrorCode) {
+  const message = PUBLIC_TOOL_ERROR_MESSAGES[code]
+  return {
+    content: [{ type: 'text', text: JSON.stringify({ code, message }) }],
+    structuredContent: { code, message },
+    isError: true,
+  }
+}
 
 describe('createToolCatalogue', () => {
   const emptyIn = z.object({})
@@ -65,12 +78,34 @@ describe('createToolCatalogue', () => {
     const values: unknown[] = [null, undefined, [], 'not-an-object', { n: 1n }, cyclic]
     for (const value of values) {
       const run = registerResult(async () => toolRefusal(value as never))
-      await expect(run()).rejects.toBeInstanceOf(PublicToolError)
-      await expect(run()).rejects.toMatchObject({
-        code: 'INTERNAL_ERROR',
-        message: 'Internal tool error.',
-      })
+      expect(await run()).toEqual(errorResult('INTERNAL_ERROR'))
     }
+  })
+
+  it.each(PUBLIC_TOOL_ERROR_CODES)('returns a thrown %s as a structured error', async (code) => {
+    const run = registerResult(async () => {
+      throw new PublicToolError(code)
+    })
+    expect(await run()).toEqual(errorResult(code))
+  })
+
+  it('advertises the input schema unchanged while accepting any arguments', async () => {
+    const input = z
+      .object({ n: z.coerce.number().default(3).describe('count') })
+      .meta({ title: 'Input', description: 'root' })
+    let parameters: z.ZodTypeAny = z.never()
+    createToolCatalogue([
+      { name: 'schema', description: 's', input, execute: async () => null },
+    ]).registerAll({
+      addTool(tool) {
+        parameters = tool.parameters
+      },
+    })
+    expect(z.toJSONSchema(parameters, { io: 'input' })).toEqual(
+      z.toJSONSchema(input, { io: 'input' }),
+    )
+    expect(await parameters['~standard'].validate({ n: {} })).toEqual({ value: { n: {} } })
+    expect(input.safeParse({ n: {} }).success).toBe(false)
   })
 
   it('assertExact fails when runtime names drift (planted extra)', () => {
@@ -124,8 +159,7 @@ describe('createToolCatalogue', () => {
     for (let i = 0; i < INPUT_BUDGET.maxDepth + 5; i++) {
       nested = { a: nested }
     }
-    await expect(handler?.(nested)).rejects.toBeInstanceOf(PublicToolError)
-    await expect(handler?.(nested)).rejects.toMatchObject({ code: 'INVALID_ARGUMENTS' })
+    expect(await handler?.(nested)).toEqual(errorResult('INVALID_ARGUMENTS'))
     expect(execute).not.toHaveBeenCalled()
   })
 
@@ -147,12 +181,9 @@ describe('createToolCatalogue', () => {
       },
     })
 
-    await expect(handler?.({ n: 'not-a-number' })).rejects.toBeInstanceOf(PublicToolError)
-    await expect(handler?.({ n: 'not-a-number' })).rejects.toMatchObject({
-      code: 'INVALID_ARGUMENTS',
-    })
-    await expect(handler?.({})).rejects.toMatchObject({ code: 'INVALID_ARGUMENTS' })
-    await expect(handler?.(null)).rejects.toMatchObject({ code: 'INVALID_ARGUMENTS' })
+    for (const args of [{ n: 'not-a-number' }, {}, null]) {
+      expect(await handler?.(args)).toEqual(errorResult('INVALID_ARGUMENTS'))
+    }
     expect(execute).not.toHaveBeenCalled()
   })
 
@@ -200,17 +231,7 @@ describe('createToolCatalogue', () => {
       },
     })
 
-    try {
-      await handler?.({})
-      expect.fail('expected throw')
-    } catch (err) {
-      expect(err).toBeInstanceOf(PublicToolError)
-      const pe = err as PublicToolError
-      expect(pe.code).toBe('INTERNAL_ERROR')
-      expect(pe.message).not.toContain(secret)
-      expect(pe.message).not.toMatch(/sk_/)
-      expect(JSON.stringify(pe.toJSON())).not.toContain(secret)
-    }
+    expect(await handler?.({})).toEqual(errorResult('INTERNAL_ERROR'))
   })
 
   it('does not authorize by effect/auth annotations (SC12)', async () => {
@@ -255,7 +276,7 @@ describe('createToolCatalogue', () => {
         handler = t.execute
       },
     })
-    await expect(handler?.({})).rejects.toMatchObject({ code: 'INTERNAL_ERROR' })
+    expect(await handler?.({})).toEqual(errorResult('INTERNAL_ERROR'))
   })
 })
 

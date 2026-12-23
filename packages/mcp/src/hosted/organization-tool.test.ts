@@ -32,13 +32,13 @@ function expectAllowed(reply: Reply, id: string, role = 'member') {
 }
 
 describe('hosted Organization tools', () => {
-  it('validates twice without supplying an omitted selector, then designates from input or a server default', async () => {
+  it('validates once without supplying an omitted selector, then designates from input or a server default', async () => {
     const f = organizationFixture({ defaultOrg: ORG })
     const { access_token: token } = await f.issue()
     const before = f.auth.budget.count
     const response = await f.fetchMcp(token, call(1))
     expectAllowed((await response.json()) as Reply, ORG)
-    expect(f.observedInput.mock.calls).toEqual([[false], [false]])
+    expect(f.observedInput.mock.calls).toEqual([[false]])
     expect(f.designate).toHaveBeenCalledExactlyOnceWith({})
     expect(f.auth.budget.count - before).toBe(2)
 
@@ -46,7 +46,7 @@ describe('hosted Organization tools', () => {
       'X-Org-Id': OTHER,
     })
     expectAllowed((await explicit.json()) as Reply, OTHER)
-    expect(f.observedInput.mock.calls).toEqual([[false], [false], [true], [true]])
+    expect(f.observedInput.mock.calls).toEqual([[false], [true]])
     expect(f.auth.budget.count - before).toBe(4)
   })
 
@@ -186,8 +186,10 @@ describe('hosted Organization tools', () => {
     const response = await f.fetchMcp(token, call(1))
     const result = ((await response.json()) as Reply).result
     expect(result.isError).toBe(true)
-    expect(result.structuredContent).toBeUndefined()
-    expect(result.content[0]?.text).toContain(PUBLIC_TOOL_ERROR_MESSAGES.UNAVAILABLE)
+    expect(result.structuredContent).toEqual({
+      code: 'UNAVAILABLE',
+      message: PUBLIC_TOOL_ERROR_MESSAGES.UNAVAILABLE,
+    })
     expect(JSON.stringify(result)).not.toContain(CAUSE)
     expect(JSON.stringify(result)).not.toContain(PRIVATE)
     expect(f.entered).not.toHaveBeenCalled()

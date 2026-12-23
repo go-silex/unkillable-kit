@@ -54,8 +54,23 @@ Never include secrets or internal exception details in the payload.
 
 Ordinary results, including `{ ok: false }`, are not implicitly classified as refusals: they
 remain successes and are validated against `output` when present. Existing `whoami` status
-results remain in this ordinary domain channel. Unexpected throws use the fixed public
-infrastructure error mapping; do not encode domain refusals as infrastructure codes.
+results remain in this ordinary domain channel.
+
+An infrastructure error is also a tool result: `isError: true`, with the same `{ code, message }`
+in `structuredContent` and JSON text. `code` is one of `PUBLIC_TOOL_ERROR_CODES` and `message` is
+the safe text of the `PublicToolError`:
+
+| `code`              | Returned when                                                           |
+| ------------------- | ----------------------------------------------------------------------- |
+| `INVALID_ARGUMENTS` | The arguments fail the tool's schema or size limits, before `execute`   |
+| `INTERNAL_ERROR`    | `execute` throws anything else, or its output fails the `output` schema |
+| Any other           | `execute` throws `new PublicToolError(code)`                            |
+
+Do not throw `INVALID_ARGUMENTS` from `execute`: clients read it as a call that never ran. Clients
+read `structuredContent.code`, never the text. Do not reuse these codes in a `toolRefusal`:
+the code is what tells the two apart. A protocol failure, such as an unknown tool, is a JSON-RPC
+`error` instead, with no tool result. An error raised during a call does not prove that a write
+failed: after `UNREACHABLE` or `INTERNAL_ERROR`, check before repeating it. The Kit never retries.
 
 The catalogue validates successful output locally but does not advertise it as an MCP
 `outputSchema`: MCP clients may validate structured refusals against an advertised schema even
