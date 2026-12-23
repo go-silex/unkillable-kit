@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.39.1 — 2026-12-23
+
 ### Tables
 
 - `@kit/ui` adds `ActivatableTableRow`: a click on a table row, outside its other controls, triggers
