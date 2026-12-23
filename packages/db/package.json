@@ -31,6 +31,7 @@
     "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
     "@types/better-sqlite3": "^9.6.0",
     "better-sqlite3": "^13.2.0",
     "miniflare": "5.20261208.1",

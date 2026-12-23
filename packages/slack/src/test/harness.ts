@@ -44,7 +44,7 @@ export type Call = Readonly<{
   authorization: string | null
   form: Record<string, string> | null
   json: unknown
-  redirect: RequestRedirect | undefined
+  redirect: RequestInit['redirect']
 }>
 
 /** A Slack answer: a JSON body (status 200 unless set), or a thrown network failure. */
@@ -57,7 +57,7 @@ type Handler = (call: Call) => Answer | Promise<Answer>
 /** Scripted Web API: each method answers from a queue (shift) or a fixed handler. */
 export class FakeSlack {
   readonly calls: Call[] = []
-  readonly jwksRequests: Array<RequestRedirect | undefined> = []
+  readonly jwksRequests: Array<RequestInit['redirect']> = []
   jwks: unknown = { keys: [] }
   jwksAnswer: Answer | null = null
   private readonly queues = new Map<string, Answer[]>()
@@ -212,12 +212,16 @@ export async function install(
 }
 
 /** RS256 signing key published at the fixed JWKS URL of the fake. */
-export async function oidcSigner(fake: FakeSlack, kid = 'jwk-1') {
+export async function oidcSigner(
+  fake: FakeSlack,
+  kid = 'jwk-1',
+): Promise<{
+  sign: (claims: JWTPayload, header?: Readonly<{ alg?: string; kid?: string }>) => Promise<string>
+}> {
   const { privateKey, publicKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid, alg: 'RS256', use: 'sig' }
   fake.jwks = { keys: [jwk] }
   return {
-    privateKey,
     sign(claims: JWTPayload, header: Readonly<{ alg?: string; kid?: string }> = {}) {
       return new SignJWT(claims)
         .setProtectedHeader({ alg: header.alg ?? 'RS256', kid: header.kid ?? kid })
