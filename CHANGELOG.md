@@ -163,7 +163,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   to adopt the default, remove it and update any consent text that names the old duration.
 - An OAuth grant revoked through the hosted MCP worker now stays revoked: the worker records the
   revocation in `OAUTH_KV` and refuses the grant and its tokens from then on. A revocation that
-  cannot be recorded fails instead of answering success. No Product change or migration is needed;
+  cannot be recorded fails instead of answering success, and so does a new authorization that
+  cannot revoke the grant it replaces. No Product change or migration is needed;
   the [storage limits](packages/mcp/README.md#known-oauth-storage-limits) still apply.
 
 ### Dependencies

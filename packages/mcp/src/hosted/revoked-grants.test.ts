@@ -133,6 +133,32 @@ describe('hosted grant revocation', () => {
     expect((await f.revoke(clientId, tokens.refresh_token)).status).toBe(200)
     await f.expectRefused(clientId, tokens)
   })
+
+  it.each([
+    ['recorded', 'put', `revoked:${USER}:`],
+    ['started', 'list', `token:${USER}:`],
+  ] as const)(
+    'withholds a new authorization when the replacement cannot be %s',
+    async (_label, method, prefix) => {
+      const f = hosted()
+      const clientId = await f.register()
+      const tokens = await f.connect(clientId)
+      const original = f.kv[method].bind(f.kv) as (...args: unknown[]) => Promise<never>
+      const spy = vi.spyOn(f.kv, method).mockImplementation(async (...args: unknown[]) => {
+        const target = method === 'list' ? (args[0] as { prefix?: string }).prefix : args[0]
+        if (String(target).startsWith(prefix)) throw new Error('KV unavailable')
+        return original(...args)
+      })
+      await expect(f.fetch(new Request(await authorizeUrl(clientId)))).rejects.toThrow(
+        'KV unavailable',
+      )
+
+      spy.mockRestore()
+      const replacement = await f.connect(clientId)
+      await f.expectRefused(clientId, tokens)
+      await f.expectWorking(clientId, replacement)
+    },
+  )
 })
 
 describe('keepRevocations', () => {

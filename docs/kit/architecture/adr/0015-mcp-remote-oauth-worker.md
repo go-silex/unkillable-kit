@@ -160,7 +160,8 @@ storage and consistency.
 **Revocation is final.** The hosted shell owns this rule: once it revokes a grant, neither the
 grant nor its tokens work again. It records the revocation in `OAUTH_KV` before the provider
 deletes the grant, and the provider then reads that grant and its tokens as missing. A revocation
-request that cannot be recorded fails. This stays KV-strength, not atomic: a revocation can take a
+request that cannot be recorded fails, and so does a new authorization that cannot revoke the grant
+it replaces. This stays KV-strength, not atomic: a revocation can take a
 minute or more to be visible everywhere, and is final from then on. The record outlives the grant
 unless a Product lowers an explicit `refreshTokenTTL` longer than 90 days. Deletions made outside
 the shell are not recorded; they need the denial above. Implementation:

@@ -417,9 +417,9 @@ eventually consistent and has no atomic compare-and-set.
 - **Revocation.** A grant revoked through the shell stays revoked: a revocation request, a refused
   exchange or refresh, and replacement by a new authorization all record it in `OAUTH_KV` before
   deleting the grant. While the record exists, the grant and its tokens are refused as unknown, even
-  if they are still stored. If the record cannot be written, a revocation request fails; a new
-  authorization still succeeds, but the grant it replaces may remain until revoked. Each grant or
-  token read also reads the record.
+  if they are still stored. If the grant cannot be revoked, the revocation request fails, and so does a new
+  authorization that would replace it: the client can start again. Each grant or token read also
+  reads the record.
   - The record becomes visible as KV propagates, which can take a minute or more. Until then,
     another location can still accept the grant.
   - The record lasts one day longer than the grant lifetime, and at least 91 days. If you lower an

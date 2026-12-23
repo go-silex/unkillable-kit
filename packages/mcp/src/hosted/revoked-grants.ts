@@ -15,10 +15,25 @@ function recordOf(key: unknown): string | null {
  *
  * The record outlives the grant. It lasts at least the default lifetime, so a Product moving from
  * the default to a shorter `refreshTokenTTL` keeps its earlier revocations.
+ *
+ * `onFailure` hears of every failed list or delete, the steps of a revocation: the provider ignores
+ * them when a new authorization replaces a grant.
  */
-export function keepRevocations(kv: KVNamespace, refreshTokenTTL = 0): KVNamespace {
+export function keepRevocations(
+  kv: KVNamespace,
+  refreshTokenTTL = 0,
+  onFailure: (error: unknown) => void = () => {},
+): KVNamespace {
   const expirationTtl = Math.max(refreshTokenTTL, GRANT_IDLE_TTL_SECONDS) + DAY_SECONDS
   const reader = kv as { get(key: unknown, options?: unknown): Promise<unknown> }
+  async function reported<T>(step: () => Promise<T>): Promise<T> {
+    try {
+      return await step()
+    } catch (error) {
+      onFailure(error)
+      throw error
+    }
+  }
   const overrides = {
     async get(key: unknown, options?: unknown) {
       const record = recordOf(key)
@@ -26,16 +41,21 @@ export function keepRevocations(kv: KVNamespace, refreshTokenTTL = 0): KVNamespa
       const [value, revoked] = await Promise.all([reader.get(key, options), reader.get(record)])
       return revoked === null ? value : null
     },
-    async delete(key: string) {
-      // Record first: if this write fails, the revocation fails instead of reporting success.
-      const record = key.startsWith('grant:') ? recordOf(key) : null
-      if (record) await kv.put(record, '1', { expirationTtl })
-      await kv.delete(key)
+    delete(key: string) {
+      return reported(async () => {
+        // Record first: if this write fails, the revocation fails instead of reporting success.
+        const record = key.startsWith('grant:') ? recordOf(key) : null
+        if (record) await kv.put(record, '1', { expirationTtl })
+        await kv.delete(key)
+      })
+    },
+    list(options?: KVNamespaceListOptions) {
+      return reported(() => kv.list(options))
     },
   }
   return new Proxy(kv, {
     get(target, name) {
-      if (name === 'get' || name === 'delete') return overrides[name]
+      if (name === 'get' || name === 'delete' || name === 'list') return overrides[name]
       const value: unknown = Reflect.get(target, name)
       return typeof value === 'function' ? value.bind(target) : value
     },
