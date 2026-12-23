@@ -1,15 +1,15 @@
 # @kit/core
 
-Shared error, logging, parsing, pagination and civil-date helpers; it does not own product-specific error codes.
+Shared error, logging, parsing, cookie, pagination and civil-date helpers; it does not own product-specific error codes.
 
 ## Entry points
 
-- `@kit/core`: errors, logger, parsing, list pagination and civil-date helpers.
+- `@kit/core`: errors, logger, parsing, RFC 6265bis `Cookie` header parsing, list pagination and civil-date helpers.
 
 ## Composition
 
 - Kit dependencies: `@kit/types`.
-- Example consumers include `packages/auth`, `packages/email`, `packages/notifications`, and `apps/example-api`.
+- Example consumers include `packages/auth`, `packages/email`, `packages/mcp`, `packages/notifications`, `packages/ui`, and `apps/example-api`.
 - Caller rules: [architecture decision](../../docs/kit/architecture/adr/0010-list-page-cursor-envelope.md).
 
 ## Civil dates
