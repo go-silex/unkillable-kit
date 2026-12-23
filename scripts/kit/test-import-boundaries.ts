@@ -116,11 +116,34 @@ try {
   )
   assertCase('3b R3 relative web→api → 1', 1, r3rel, 'R3')
 
-  // --- R4 cloudflare:workers from web ---
+  // --- R4 cloudflare:workers / cloudflare:email forbidden in SPA apps ---
   const r4 = join(tmp, 'r4')
   seedWorkspace(r4)
   put(r4, 'apps/example-web/src/bad-r4.ts', "import { env } from 'cloudflare:workers'\n")
-  assertCase('4 R4 cloudflare:workers → 1', 1, r4, 'R4')
+  assertCase('4 R4 example-web cloudflare:workers → 1', 1, r4, 'R4 apps/example-web/src/bad-r4.ts')
+
+  for (const [label, app, spec] of [
+    ['4c R4 starter-web cloudflare:workers → 1', 'starter-web', 'cloudflare:workers'],
+    ['4d R4 starter-web-shell cloudflare:workers → 1', 'starter-web-shell', 'cloudflare:workers'],
+    ['4e R4 starter-web-shell cloudflare:email → 1', 'starter-web-shell', 'cloudflare:email'],
+    ['4f R4 product *-web cloudflare:workers → 1', 'acme-web', 'cloudflare:workers'],
+  ] as const) {
+    const dir = join(tmp, `r4-${app}-${spec.replace(':', '-')}`)
+    seedWorkspace(dir)
+    put(dir, `apps/${app}/package.json`, `{ "name": "@kit/${app}", "private": true }\n`)
+    put(dir, `apps/${app}/src/bad-r4.ts`, `import { env } from '${spec}'\n`)
+    assertCase(label, 1, dir, `^R4 apps/${app}/src/bad-r4.ts:1`)
+  }
+
+  // --- R4 skips *.test.* files in SPAs and allows Worker apps ---
+  const r4ok = join(tmp, 'r4ok')
+  seedWorkspace(r4ok)
+  put(r4ok, 'apps/starter-web-shell/src/ok.test.ts', "import { env } from 'cloudflare:workers'\n")
+  put(r4ok, 'apps/acme-web/src/ok.test.ts', "import { env } from 'cloudflare:workers'\n")
+  put(r4ok, 'apps/starter-api/src/ok.ts', "import { env } from 'cloudflare:workers'\n")
+  put(r4ok, 'apps/acme-api/src/ok.ts', "import { env } from 'cloudflare:workers'\n")
+  put(r4ok, 'apps/starter-web-shell-worker/src/ok.ts', "import { env } from 'cloudflare:workers'\n")
+  assertCase('4g R4 skips SPA *.test.* and allows non-SPA Workers → 0', 0, r4ok)
 
   // --- R5 example-api ↛ @kit/auth/react ---
   const r5 = join(tmp, 'r5')
@@ -165,7 +188,7 @@ try {
   )
   assertCase('5d R5 mcp-example→auth/react → 1', 1, r5mcp, 'R5 apps/mcp-example')
 
-  // --- R5 example-web MAY import @kit/auth/react ---
+  // --- R5 example-web, starter-web, starter-web-shell MAY import @kit/auth/react ---
   const r5exweb = join(tmp, 'r5exweb')
   seedWorkspace(r5exweb)
   put(
@@ -174,6 +197,35 @@ try {
     "import { ForgotPasswordForm } from '@kit/auth/react'\n",
   )
   assertCase('5e example-web→auth/react allowed → 0', 0, r5exweb)
+
+  for (const [label, app] of [
+    ['5f starter-web→auth/react allowed → 0', 'starter-web'],
+    ['5g starter-web-shell→auth/react allowed → 0', 'starter-web-shell'],
+  ] as const) {
+    const dir = join(tmp, `r5-${app}`)
+    seedWorkspace(dir)
+    put(dir, `apps/${app}/package.json`, `{ "name": "@kit/${app}", "private": true }\n`)
+    put(
+      dir,
+      `apps/${app}/src/ok-auth-react.ts`,
+      "import { ForgotPasswordForm } from '@kit/auth/react'\n",
+    )
+    assertCase(label, 0, dir)
+  }
+
+  const r5prefix = join(tmp, 'r5prefix')
+  seedWorkspace(r5prefix)
+  put(
+    r5prefix,
+    'apps/starter-web-shell-worker/src/bad-auth-react.ts',
+    "import { ForgotPasswordForm } from '@kit/auth/react'\n",
+  )
+  assertCase(
+    '5h R5 starter-web-shell-worker→auth/react → 1',
+    1,
+    r5prefix,
+    'R5 apps/starter-web-shell-worker',
+  )
 
   // --- R6 only the hosted shell, auth internals, and tests may import hosted dispatch ---
   const r6 = join(tmp, 'r6')
@@ -423,7 +475,7 @@ import '@kit/core/tool/exact'
   put(pwild, 'config/product/import-boundary-exemptions.txt', 'apps/acme-web/**  # no\n')
   assertCase('8 product wildcard → 2', 2, pwild, 'wildcard')
 
-  // --- product register: apply on product-api R5 ---
+  // --- product register: apply on product-api R5 and product-web R4 ---
   const papply = join(tmp, 'papply')
   seedWorkspace(papply)
   put(papply, 'apps/acme-api/package.json', '{ "name": "@acme/api", "private": true }\n')
@@ -435,6 +487,18 @@ import '@kit/core/tool/exact'
     'apps/acme-api/src/bad.ts  # temporary dual-boot\n',
   )
   assertCase('9b product-api R5 after product exemption → 0', 0, papply)
+
+  const papplyR4 = join(tmp, 'papply-r4')
+  seedWorkspace(papplyR4)
+  put(papplyR4, 'apps/acme-web/package.json', '{ "name": "@acme/web", "private": true }\n')
+  put(papplyR4, 'apps/acme-web/src/bad.ts', "import { env } from 'cloudflare:workers'\n")
+  assertCase('9e product-web R4 before exemption → 1', 1, papplyR4, 'R4 apps/acme-web/src/bad.ts')
+  put(
+    papplyR4,
+    'config/product/import-boundary-exemptions.txt',
+    'apps/acme-web/src/bad.ts  # temporary bridge\n',
+  )
+  assertCase('9f product-web R4 after product exemption → 0', 0, papplyR4)
 
   // --- product register: duplicate of a kit entry refused ---
   const pdupk = join(tmp, 'pdupk')

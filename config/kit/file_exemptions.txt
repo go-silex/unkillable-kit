@@ -40,7 +40,7 @@ scripts/kit/licenseChecker.ts  # 856 lines — scripts over default; split when 
 scripts/kit/check-import-boundaries.ts  # 744 lines — scripts over default; split when practical
 scripts/kit/test-product-dependabot.ts  # 713 lines — scripts over default; split when practical
 scripts/kit/test-deploy-verify.ts  # 694 lines — scripts over default; split when practical
-scripts/kit/test-import-boundaries.ts  # 726 lines — scripts over default; split when practical
+scripts/kit/test-import-boundaries.ts  # 790 lines — scripts over default; split when practical
 scripts/kit/test-typescript-major.ts  # 683 lines — scripts over default; split when practical
 scripts/kit/check-tsconfig-orphans.ts  # 676 lines — scripts over default; split when practical
 scripts/kit/trufflehog-check.ts  # 666 lines — scripts over default; split when practical
