@@ -41,7 +41,7 @@ Receipts bind recipe, checkout, run, attempt and runner.
 
 Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5).
 Documentation-only Kit changes skip both; `doc:check` still runs in Root core. Other pull requests
-outside the proof's paths run only its Core shard, inside Root core. The outer proof
+outside the proof's paths run only its Core shard, inside Root core (25 to 39 s). The outer proof
 checks discovery and joins synthetic Core, partition and Tooling receipts. The normal Kit join
 still requires the Package coverage receipts.
 

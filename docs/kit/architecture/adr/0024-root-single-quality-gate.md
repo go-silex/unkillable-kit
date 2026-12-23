@@ -200,9 +200,9 @@ request touching `scripts/kit/`, `.github/workflows/`, `config/kit/zero-edit-zon
 an unprovable pull-request context fails the plan.
 Any other Kit pull request that changes more than `docs/kit/` and the root `README.md` runs only the
 proof's Core shard, as a step of Root core: a Product can inherit a file whose only users are Apps it
-omits, and Core rejects it there (go-silex/unkillable-kit#974). The step adds no job and about 35 s
-to Root core, which stays shorter than the slowest Tooling shard; the whole proof adds six jobs and
-about 500 s of runner time.
+omits, and Core rejects it there (go-silex/unkillable-kit#974). The step adds no job and 25 to 39 s
+to Root core. When Tooling is not selected, Root core can then become the longest job, by about 20 s.
+The whole proof adds six jobs and 426 to 560 s of runner time.
 This replaces the trigger and coverage rules of [ADR-0027 D10](./0027-product-omits-kit-apps.md#d10--kit-self-proof)
 for the outer proof (go-silex/unkillable-kit#634).
 The outer proof validates coverage discovery and planning, runs Core, Product coverage partitions and Tooling,
