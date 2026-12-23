@@ -1,31 +1,17 @@
 import { env } from 'node:process'
 
-type Advisory = { severity?: string; ghsa_id?: string; cve_id?: string; summary?: string }
+type Advisory = { severity?: string; ghsa_id?: string }
 type Vulnerability = {
   severity?: string
   first_patched_version?: { identifier?: string } | null
-  vulnerable_version_range?: string
 }
 type Alert = {
   severity?: string
   number?: number | null
   html_url?: string
-  created_at?: string
-  updated_at?: string
-  dependency?: {
-    package?: { name?: string; ecosystem?: string } | null
-    manifest_path?: string
-  } | null
+  dependency?: { package?: { name?: string } | null } | null
   security_advisory?: Advisory | null
   security_vulnerability?: Vulnerability | null
-}
-
-const emoji: Partial<Record<string, string>> = {
-  critical: ':rotating_light:',
-  high: ':warning:',
-  medium: ':large_orange_diamond:',
-  moderate: ':large_orange_diamond:',
-  low: ':large_yellow_circle:',
 }
 
 function requiredEnv(name: string): string {
@@ -187,8 +173,18 @@ function describe(alert: Alert, repo: string) {
   }
 }
 
-async function postManual(alerts: Alert[], repo: string, channel: string, token: string) {
+async function postOpen(
+  alerts: Alert[],
+  repo: string,
+  channel: string,
+  token: string,
+  manual: boolean,
+) {
   if (alerts.length === 0) {
+    if (!manual) {
+      console.log('daily check: 0 open')
+      return
+    }
     await slackPost(
       channel,
       token,
@@ -198,7 +194,7 @@ async function postManual(alerts: Alert[], repo: string, channel: string, token:
     return
   }
   const lines = [
-    `:shield: *${alerts.length} Dependabot alert(s) open* on \`${repo}\` (manual dispatch):`,
+    `:shield: *${alerts.length} Dependabot alert(s) open* on \`${repo}\` (${manual ? 'manual dispatch' : 'daily check'}):`,
   ]
   for (const alert of alerts) {
     const { number, severity, name, ghsa, patched, url } = describe(alert, repo)
@@ -207,87 +203,23 @@ async function postManual(alerts: Alert[], repo: string, channel: string, token:
     )
   }
   await slackPost(channel, token, lines.join('\n'))
-  console.log(`smoke posted ${alerts.length}`)
-}
-
-function timestampMicros(created: string): number {
-  const match =
-    /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2})(?::?(\d{2}))?)$/.exec(
-      created,
-    )
-  if (!match || match[0] !== created || match[1].startsWith('0000-')) {
-    throw new Error(`Invalid alert timestamp: ${created}`)
-  }
-  const [, date, time, fraction = '', sign, hours = '0', minutes = '0'] = match
-  const wallTime = `${date}T${time}.000Z`
-  const millis = Date.parse(wallTime)
-  const offset = Number(hours) * 60 + Number(minutes)
-  // Reject calendar and clock fields that Date.parse silently rolls forward.
-  if (!Number.isFinite(millis) || new Date(millis).toISOString() !== wallTime || offset >= 1440) {
-    throw new Error(`Invalid alert timestamp: ${created}`)
-  }
-  const utcMillis = millis - (sign === '-' ? -offset : offset) * 60_000
-  return utcMillis * 1000 + Number(fraction.slice(0, 6).padEnd(6, '0'))
-}
-
-async function postRecent(
-  alerts: Alert[],
-  repo: string,
-  channel: string,
-  token: string,
-  lookback: number,
-) {
-  const cutoff =
-    Math.round((performance.timeOrigin + performance.now()) * 1000) - lookback * 60_000_000
-  let posted = 0
-  for (const alert of alerts) {
-    const created = firstTruthy(alert.created_at, alert.updated_at)
-    if (created === undefined) continue
-    if (timestampMicros(created) < cutoff) continue
-    const info = describe(alert, repo)
-    const dependency = alert.dependency
-    const ecosystem = firstTruthy(field(field(dependency, 'package'), 'ecosystem')) ?? '?'
-    const manifest = firstTruthy(field(dependency, 'manifest_path')) ?? '?'
-    const advisory = alert.security_advisory
-    const cve = firstTruthy(field(advisory, 'cve_id'))
-    const cveBit = cve === undefined ? '' : ` · \`${cve}\``
-    const summary = prefix(firstTruthy(field(advisory, 'summary')) ?? '', 200)
-    const vulnerable =
-      firstTruthy(field(alert.security_vulnerability, 'vulnerable_version_range')) ?? '—'
-    const icon = Object.hasOwn(emoji, info.severity) ? emoji[info.severity] : ':shield:'
-    await slackPost(
-      channel,
-      token,
-      `${icon} *Dependabot alert* \`${info.severity}\` — *open*\n` +
-        `*Repo:* \`${repo}\` · *#${info.number}*\n` +
-        `*Package:* \`${info.name}\` (\`${ecosystem}\`)\n` +
-        `*Manifest:* \`${manifest}\`\n` +
-        `*Advisory:* \`${info.ghsa}\`${cveBit}\n` +
-        `*Range:* \`${vulnerable}\` → patched \`${info.patched}\`\n` +
-        `${summary}\n` +
-        `<${info.url}|Open alert>`,
-    )
-    posted++
-    console.log('posted', info.number, info.severity, info.name)
-  }
-  console.log(`done posted=${posted} open=${alerts.length}`)
+  console.log(`posted ${alerts.length} open`)
 }
 
 async function main() {
+  const manual = env.EVENT_NAME === 'workflow_dispatch'
   const token = env.SLACK_BOT_TOKEN
-  if (!token) throw new Error('::error::Missing secret SLACK_FLINT_BOT_TOKEN')
+  if (!token) {
+    if (manual) throw new Error('::error::Missing secret SLACK_FLINT_BOT_TOKEN')
+    // Every Product inherits the schedule; one without Slack must not fail each day.
+    console.log('::notice::SLACK_FLINT_BOT_TOKEN unset, daily Dependabot alert check skipped')
+    return
+  }
   const repo = requiredEnv('REPO')
   const channel = requiredEnv('CHANNEL')
   const gh = requiredEnv('GH_TOKEN')
-  const lookback = (env.LOOKBACK_MIN ?? '20').trim()
-  if (!/^[+-]?\d+$/.test(lookback)) throw new Error(`Invalid LOOKBACK_MIN: ${lookback}`)
   const alerts = await getAlerts(repo, gh)
-  if (!alerts) return
-  if (env.EVENT_NAME === 'workflow_dispatch') {
-    await postManual(alerts, repo, channel, token)
-  } else {
-    await postRecent(alerts, repo, channel, token, Number(lookback))
-  }
+  if (alerts) await postOpen(alerts, repo, channel, token, manual)
 }
 
 try {

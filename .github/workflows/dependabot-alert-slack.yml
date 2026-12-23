@@ -1,11 +1,13 @@
-# Optional Dependabot notifications. Manual dispatch polls the alert API;
-# the automatic path uses completed CI runs and reads current PR metadata.
+# Optional Dependabot notifications. A daily run and manual dispatch post the open
+# alerts; the pull-request path uses completed CI runs and reads current PR metadata.
 name: Dependabot alert → Slack
 
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
+  schedule:
+    - cron: "37 6 * * *"
   workflow_dispatch: {}
 
 permissions: {}
@@ -13,11 +15,13 @@ permissions: {}
 jobs:
   notify-alerts:
     name: Poll open alerts
-    # The poll uses secrets. Dispatch only from the default branch; checkout then
-    # uses the event commit that supplied this workflow, not a moving branch tip.
+    # The poll uses secrets. GitHub schedules only the default branch; dispatch must
+    # name it. Checkout then uses the event commit that supplied this workflow, not a
+    # moving branch tip.
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     permissions:
       contents: read
       security-events: read
@@ -26,6 +30,7 @@ jobs:
     steps:
       # GitHub expression equality ignores case; the ref must match exactly.
       - name: Require the exact default branch for dispatch
+        if: github.event_name == 'workflow_dispatch'
         env:
           DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
         run: test "$GITHUB_REF" = "$DEFAULT_REF"
@@ -67,14 +72,12 @@ jobs:
           bun-version-file: package.json
           no-cache: true
 
-      - name: Post new / recent Dependabot alerts to Slack
+      - name: Post open Dependabot alerts to Slack
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_FLINT_BOT_TOKEN }}
           CHANNEL: ${{ vars.SLACK_CHANNEL_BUGS_ALERT || 'C0BDAPS2MG8' }}
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           REPO: ${{ github.repository }}
-          # Minutes of lookback (cron 15m → 20m buffer)
-          LOOKBACK_MIN: "20"
           EVENT_NAME: ${{ github.event_name }}
         run: bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/dependabot-alert-slack.ts
 
