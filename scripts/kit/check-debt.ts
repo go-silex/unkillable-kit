@@ -2,7 +2,7 @@
 /**
  * DEBT hygiene — untagged suppressions + expiry (CP-DEBT).
  *
- * Scans apps/ + packages/ for biome-ignore, ts-expect-error, and ts-ignore line markers.
+ * Scans apps/, packages/, and scripts/kit/ for biome-ignore, @ts-expect-error, and @ts-ignore comment directives.
  * Tagged form: … — DEBT:<slug> [#N]
  *
  * Env:
@@ -13,11 +13,12 @@
  *
  * Exit: 0 clean or warn-only findings · 1 fail-mode finding or Git check failure · 2 bad config
  *
- * Does NOT prove: line-level git blame age, biome.json overrides, tools/scripts ignores.
+ * Does NOT prove: line-level git blame age, biome.json overrides, tools/ or scripts/product/ untagged ignores.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { extractCommentLines } from './lib/debt-comments.ts'
 import { type KitApps, loadKitApps } from './lib/kit-apps.ts'
 
 // Gate scripts run outside Turbo task graph (same pattern as check-import-boundaries).
@@ -26,7 +27,7 @@ const UNTAGGED_MODE = (process.env.DEBT_UNTAGGED_MODE ?? 'fail').toLowerCase()
 const EXPIRY_MODE = (process.env.DEBT_EXPIRY_MODE ?? 'warn').toLowerCase()
 const EXPIRY_MONTHS = Number(process.env.DEBT_EXPIRY_MONTHS ?? '6')
 
-const SCAN_ROOTS = ['apps', 'packages']
+const SCAN_ROOTS = ['apps', 'packages', 'scripts/kit']
 const SOURCE_EXT = new Set(['.ts', '.tsx'])
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -133,8 +134,13 @@ const CEILING_EXT = new Set(['.ts', '.tsx', '.mts', '.cts', '.mjs', '.js'])
 /** Family that must stay ratcheted. A missing ceiling file must not reopen it. */
 const REQUIRED_FAMILY = 'cog-'
 
+const SUPPRESSION_RE = /^(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/
+const BIOME_IGNORE_RE = /^biome-ignore(?:-all|-start)?\b/
+const COG_IGNORE_RE =
+  /^biome-ignore(?:-all|-start)?\s+(?:lint\/complexity\/noExcessiveCognitiveComplexity\b|lint(?:\/complexity)?(?:\s*:|$))/
+
 type CeilingFamily = { prefix: string; max: number }
-type CeilingHit = { file: string; line: number; slug: string }
+type CeilingHit = { file: string; line: number; slug: string; label?: string }
 
 function loadCeilings(): { families: CeilingFamily[] } | 'missing' | 'bad' {
   const path = join(ROOT, CEILING_FILE)
@@ -197,13 +203,20 @@ function liveCeilingHits(abs: string): CeilingHit[] {
 
 function hitsInFile(file: string, text: string): CeilingHit[] {
   const hits: CeilingHit[] = []
-  const lines = text.split(/\r?\n/)
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i] ?? ''
-    if (!raw.includes('biome-ignore')) continue
-    const debt = DEBT_RE.exec(raw)
-    const slug = debt?.[1] ?? ''
-    if (slug) hits.push({ file, line: i + 1, slug })
+  for (const { line, body } of extractCommentLines(text)) {
+    if (!BIOME_IGNORE_RE.test(body)) continue
+    const slug = DEBT_RE.exec(body)?.[1] ?? ''
+    if (slug) hits.push({ file, line, slug })
+    if (COG_IGNORE_RE.test(body) && !slug.startsWith(REQUIRED_FAMILY)) {
+      hits.push({
+        file,
+        line,
+        slug: `${REQUIRED_FAMILY}untagged`,
+        label: slug
+          ? `DEBT:${slug} (counts toward ${REQUIRED_FAMILY})`
+          : `untagged noExcessiveCognitiveComplexity (counts toward ${REQUIRED_FAMILY})`,
+      })
+    }
   }
   return hits
 }
@@ -265,7 +278,9 @@ function collectCeilingHits(apps: KitApps, omitted: ReadonlySet<string>): Ceilin
 }
 
 function printHits(hits: CeilingHit[]): void {
-  for (const hit of hits) console.error(`  ${hit.file}:${hit.line}: DEBT:${hit.slug}`)
+  for (const hit of hits) {
+    console.error(`  ${hit.file}:${hit.line}: ${hit.label ?? `DEBT:${hit.slug}`}`)
+  }
 }
 
 function reportMismatch(family: CeilingFamily, hits: CeilingHit[]): boolean {
@@ -315,10 +330,10 @@ function enforceCeilings(hits: CeilingHit[]): boolean {
   let hard = false
   for (const family of loaded.families) {
     const familyHits = hits.filter(({ slug }) => slug.startsWith(family.prefix))
-    for (const hit of familyHits) covered.add(`${hit.file}:${hit.line}`)
+    for (const hit of familyHits) covered.add(`${hit.file}:${hit.line}:${hit.slug}`)
     if (reportMismatch(family, familyHits)) hard = true
   }
-  const uncovered = required.filter((hit) => !covered.has(`${hit.file}:${hit.line}`))
+  const uncovered = required.filter((hit) => !covered.has(`${hit.file}:${hit.line}:${hit.slug}`))
   if (reportUncovered(uncovered)) hard = true
   return hard
 }
@@ -333,15 +348,6 @@ function collectScanFiles(omitted: ReadonlySet<string>): string[] {
   return files
 }
 
-function isSuppressionComment(raw: string, trimmed: string): boolean {
-  if (!/(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(raw)) return false
-  return (
-    trimmed.startsWith('//') ||
-    trimmed.startsWith('*') ||
-    /\/\/\s*(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/.test(raw)
-  )
-}
-
 function scanSuppressions(files: string[]): { untagged: Finding[]; debtLines: DebtLine[] } {
   const untagged: Finding[] = []
   const debtLines: DebtLine[] = []
@@ -353,21 +359,18 @@ function scanSuppressions(files: string[]): { untagged: Finding[]; debtLines: De
     } catch {
       continue
     }
-    const lines = text.split(/\r?\n/)
-    for (let i = 0; i < lines.length; i++) {
-      const raw = lines[i] ?? ''
-      const trimmed = raw.trim()
-      if (!isSuppressionComment(raw, trimmed)) continue
-      const debt = DEBT_RE.exec(raw)
+    for (const { line, body, raw } of extractCommentLines(text)) {
+      if (!SUPPRESSION_RE.test(body)) continue
+      const debt = DEBT_RE.exec(body)
       if (!debt) {
         untagged.push({
           kind: 'untagged',
           file: rel,
-          line: i + 1,
-          text: trimmed.slice(0, 160),
+          line,
+          text: raw.slice(0, 160),
         })
       } else {
-        debtLines.push({ abs, rel, line: i + 1, text: trimmed.slice(0, 160) })
+        debtLines.push({ abs, rel, line, text: raw.slice(0, 160) })
       }
     }
   }

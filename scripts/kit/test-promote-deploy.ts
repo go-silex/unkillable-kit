@@ -283,8 +283,7 @@ function gitIdentity(dir: string) {
   git('-C', dir, 'config', 'commit.gpgsign', 'false')
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The ordered history fixtures share one evolving Git graph.
-function promoteCases() {
+function promoteKitBaselineCases(): string {
   console.log('== promote-deploy self-test ==')
   mkdir(bin, fixtures, work)
   shim(
@@ -401,7 +400,10 @@ process.stdout.write(existsSync(file) ? readFileSync(file) : '{"total_count":0,"
     rc !== 0 && remoteRef('deploy/main') === S && out.includes('not an ancestor'),
   )
   gitWork('push', '-q', 'origin', `+${D}:refs/heads/deploy/main`)
+  return D
+}
 
+function promoteProductBaselineCases(D: string) {
   // 12.. — product mode is the declaration at the resolved deployed SHA, not the worktree.
   const MISS = commitProduct('inheritance only', '-')
   pinOrigin(MISS)
@@ -414,7 +416,7 @@ process.stdout.write(existsSync(file) ? readFileSync(file) : '{"total_count":0,"
     rc !== 0 && out.includes('deploy-gate.json') && remoteRef('deploy/main') === MISS,
   )
   gitWork('reset', '-q', '--hard', MISS)
-  let BASE = commitProduct('valid product ci', DEFAULT_DECLARATION)
+  const BASE = commitProduct('valid product ci', DEFAULT_DECLARATION)
   pinOrigin(BASE)
   const RED = commit('red-product')
   gitWork('push', '-q', 'origin', 'main')
@@ -493,7 +495,10 @@ process.stdout.write(existsSync(file) ? readFileSync(file) : '{"total_count":0,"
   )
   gitWork('clean', '-q', '-fd')
   restoreKit(D)
-  BASE = commitProduct('deployed product ci', DEFAULT_DECLARATION)
+}
+
+function promoteProductLifecycleCases(D: string) {
+  let BASE = commitProduct('deployed product ci', DEFAULT_DECLARATION)
   pinOrigin(BASE)
   const OLD = commit('older-green')
   gitWork('push', '-q', 'origin', 'main')
@@ -624,6 +629,9 @@ process.stdout.write(existsSync(file) ? readFileSync(file) : '{"total_count":0,"
       out.includes(`git show ${TREE}:config/product/deploy-gate.json`) &&
       out.includes('not green'),
   )
+}
+
+function promoteWorkflowCommandCases() {
   // Append to the current tip. A reset behind origin/main is not a fast-forward.
   remove(join(work, 'config/product'))
   const CMD_OLDER = commitProduct('green before command payload', DEFAULT_DECLARATION)
@@ -703,9 +711,9 @@ process.stdout.write(existsSync(file) ? readFileSync(file) : '{"total_count":0,"
           ),
       ),
   )
-  restoreKit(D)
-  const F = D
+}
 
+function promoteBranchAndHotfixCases(F: string) {
   // 16 — an incomplete API answer (more runs than returned) fails closed.
   const G = commit('g')
   gitWork('push', '-q', 'origin', 'main')
@@ -768,6 +776,15 @@ process.stdout.write(existsSync(file) ? readFileSync(file) : '{"total_count":0,"
   runs('main', MH, 'success', 'success')
   gate('main')
   expect('the green merge of the hotfix promotes', rc === 0 && remoteRef('deploy/main') === MH)
+}
+
+function promoteCases() {
+  const D = promoteKitBaselineCases()
+  promoteProductBaselineCases(D)
+  promoteProductLifecycleCases(D)
+  promoteWorkflowCommandCases()
+  restoreKit(D)
+  promoteBranchAndHotfixCases(D)
 }
 
 // --check reads the working tree and must not use GitHub, even when the fixture has a deploy ref.
@@ -2331,12 +2348,118 @@ exit 2
       .trim()
   }
 
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The signal ordering and cleanup share one installer lifetime.
-  async function interrupt(
-    scope: 'parent' | 'group' | 'child' | 'create' | 'download' | 'launch' | 'cleanup',
-    signal: NodeJS.Signals,
-    shellOptions = '',
+  type InterruptScope = 'parent' | 'group' | 'child' | 'create' | 'download' | 'launch' | 'cleanup'
+  type WaitFor = (done: () => boolean, message: string) => Promise<void>
+
+  function assertStagedPath(scope: InterruptScope, staged: string) {
+    const inTemp = scope === 'download' || scope === 'launch' || scope === 'cleanup'
+    assert.equal(inTemp ? dirname(dirname(staged)) : dirname(staged), inTemp ? tmp : dir)
+    assert.ok(
+      basename(inTemp ? dirname(staged) : staged).startsWith(
+        inTemp ? 'actionlint-pin.' : '.actionlint.',
+      ),
+    )
+    assert.ok(existsSync(staged), 'staged copy must exist before interruption')
+  }
+
+  function processGroups(scope: InterruptScope, foreground: number) {
+    const workerGroup = Number(ps(foreground, 'pgid')) === foreground ? foreground : undefined
+    if (scope === 'launch' || scope === 'cleanup') return { workerGroup, bunGroup: undefined }
+    const parent = Number(ps(foreground, 'ppid'))
+    const bunGroup = parent > 1 && Number(ps(parent, 'pgid')) === parent ? parent : undefined
+    return { workerGroup, bunGroup }
+  }
+
+  async function waitForStaged(
+    scope: InterruptScope,
+    installer: ReturnType<typeof Bun.spawn>,
+    waitFor: WaitFor,
   ) {
+    await waitFor(
+      () => existsSync(marker) || installer.exitCode !== null || installer.signalCode !== null,
+      'foreground command did not start',
+    )
+    assert.ok(existsSync(marker), 'installer exited before the staging marker was ready')
+    const [pid, staged] = chomp(readFileSync(marker, 'utf8')).split('\n')
+    const foreground = Number(pid)
+    assert.ok(Number.isInteger(foreground) && foreground > 0 && staged, 'invalid staging marker')
+    const groups = processGroups(scope, foreground)
+    if (scope !== 'parent' && scope !== 'launch' && scope !== 'cleanup') {
+      await waitFor(() => basename(ps(foreground, 'comm')) === 'sleep', 'shim did not exec sleep')
+    }
+    assertStagedPath(scope, staged)
+    return { foreground, staged, ...groups }
+  }
+
+  async function deliverInterrupt(
+    scope: InterruptScope,
+    signal: NodeJS.Signals,
+    installerPid: number,
+    foreground: number,
+    staged: string,
+    waitFor: WaitFor,
+  ) {
+    const target =
+      scope === 'parent' ? installerPid : scope === 'child' ? foreground : -installerPid
+    if (scope === 'group' || scope === 'create' || scope === 'download' || scope === 'launch') {
+      // Queue the group signal while the installer is stopped, then let it relay
+      // the signal to the blocked command after it resumes.
+      process.kill(installerPid, 'SIGSTOP')
+      await waitFor(() => ps(installerPid, 'stat').startsWith('T'), 'installer did not stop')
+      if (scope === 'launch') {
+        writeFileSync(release, '')
+        await waitFor(() => ps(foreground, 'stat').startsWith('Z'), 'worker did not exit')
+      }
+      process.kill(target, signal)
+      process.kill(installerPid, 'SIGCONT')
+    } else {
+      process.kill(target, signal)
+    }
+    if (scope === 'parent') {
+      await waitFor(() => existsSync(relayed), 'copy did not receive the relayed TERM')
+      assert.ok(existsSync(staged), 'installer removed the staged file before the copy finished')
+      writeFileSync(release, '')
+    }
+    if (scope === 'cleanup') writeFileSync(release, '')
+  }
+
+  async function assertInterrupted(
+    scope: InterruptScope,
+    signal: NodeJS.Signals,
+    installer: ReturnType<typeof Bun.spawn>,
+    deadline: Promise<number>,
+  ) {
+    // The installer ignores QUIT; a signal to cp alone is an ordinary install error.
+    const status = scope === 'child' || signal === 'SIGQUIT' ? 1 : 128 + osConstants.signals[signal]
+    assert.equal(await Promise.race([installer.exited, deadline]), status)
+    if (scope === 'parent') assert.ok(existsSync(copied), 'copy did not finish successfully')
+    if (scope === 'cleanup') {
+      assert.match(readFileSync(installerLog, 'utf8'), /fixture actionlint ran: workflow\.yml/)
+      assert.deepEqual(readdirSync(dir), ['actionlint'])
+    } else if (scope !== 'launch' && (scope !== 'download' || existsSync(dir))) {
+      assert.deepEqual(readdirSync(dir), [])
+    }
+    assert.deepEqual(
+      readdirSync(tmp).filter((entry) => entry.startsWith('actionlint-pin.')),
+      [],
+    )
+    if (scope === 'child') {
+      assert.match(readFileSync(installerLog, 'utf8'), /ERROR: cannot install actionlint at /)
+    }
+  }
+
+  function killProcessGroups(groups: (number | undefined)[]) {
+    for (const group of groups) {
+      if (group === undefined) continue
+      try {
+        process.kill(-group, 'SIGKILL')
+      } catch (killError) {
+        if ((killError as NodeJS.ErrnoException).code !== 'ESRCH') throw killError
+      }
+    }
+  }
+
+  async function interrupt(scope: InterruptScope, signal: NodeJS.Signals, shellOptions = '') {
     remove(
       cache,
       marker,
@@ -2361,94 +2484,26 @@ exit 2
       )
       const { promise: deadline, resolve: expire } = Promise.withResolvers<number>()
       const timer = setTimeout(expire, 3000, -1)
-      async function waitFor(done: () => boolean, message: string) {
+      const waitFor: WaitFor = async (done, message) => {
         while (!done()) assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, message)
       }
       let workerGroup: number | undefined
       let bunGroup: number | undefined
       try {
-        await waitFor(
-          () => existsSync(marker) || installer.exitCode !== null || installer.signalCode !== null,
-          'foreground command did not start',
+        const stagedInfo = await waitForStaged(scope, installer, waitFor)
+        workerGroup = stagedInfo.workerGroup
+        bunGroup = stagedInfo.bunGroup
+        await deliverInterrupt(
+          scope,
+          signal,
+          installer.pid,
+          stagedInfo.foreground,
+          stagedInfo.staged,
+          waitFor,
         )
-        assert.ok(existsSync(marker), 'installer exited before the staging marker was ready')
-        const [pid, staged] = chomp(readFileSync(marker, 'utf8')).split('\n')
-        const foreground = Number(pid)
-        assert.ok(
-          Number.isInteger(foreground) && foreground > 0 && staged,
-          'invalid staging marker',
-        )
-        if (Number(ps(foreground, 'pgid')) === foreground) workerGroup = foreground
-        if (scope !== 'launch' && scope !== 'cleanup') {
-          const parent = Number(ps(foreground, 'ppid'))
-          if (parent > 1 && Number(ps(parent, 'pgid')) === parent) bunGroup = parent
-        }
-        if (scope !== 'parent' && scope !== 'launch' && scope !== 'cleanup') {
-          await waitFor(
-            () => basename(ps(foreground, 'comm')) === 'sleep',
-            'shim did not exec sleep',
-          )
-        }
-        if (scope === 'download' || scope === 'launch' || scope === 'cleanup') {
-          assert.equal(dirname(dirname(staged)), tmp)
-          assert.ok(basename(dirname(staged)).startsWith('actionlint-pin.'))
-        } else {
-          assert.equal(dirname(staged), dir)
-          assert.ok(basename(staged).startsWith('.actionlint.'))
-        }
-        assert.ok(existsSync(staged), 'staged copy must exist before interruption')
-        const target =
-          scope === 'parent' ? installer.pid : scope === 'child' ? foreground : -installer.pid
-        if (scope === 'group' || scope === 'create' || scope === 'download' || scope === 'launch') {
-          // Queue the group signal while the installer is stopped, then let it relay
-          // the signal to the blocked command after it resumes.
-          process.kill(installer.pid, 'SIGSTOP')
-          await waitFor(() => ps(installer.pid, 'stat').startsWith('T'), 'installer did not stop')
-          if (scope === 'launch') {
-            writeFileSync(release, '')
-            await waitFor(() => ps(foreground, 'stat').startsWith('Z'), 'worker did not exit')
-          }
-          process.kill(target, signal)
-          process.kill(installer.pid, 'SIGCONT')
-        } else {
-          process.kill(target, signal)
-        }
-        if (scope === 'parent') {
-          await waitFor(() => existsSync(relayed), 'copy did not receive the relayed TERM')
-          assert.ok(
-            existsSync(staged),
-            'installer removed the staged file before the copy finished',
-          )
-          writeFileSync(release, '')
-        }
-        if (scope === 'cleanup') writeFileSync(release, '')
-        // The installer ignores QUIT; a signal to cp alone is an ordinary install error.
-        const status =
-          scope === 'child' || signal === 'SIGQUIT' ? 1 : 128 + osConstants.signals[signal]
-        assert.equal(await Promise.race([installer.exited, deadline]), status)
-        if (scope === 'parent') assert.ok(existsSync(copied), 'copy did not finish successfully')
-        if (scope === 'cleanup') {
-          assert.match(readFileSync(installerLog, 'utf8'), /fixture actionlint ran: workflow\.yml/)
-          assert.deepEqual(readdirSync(dir), ['actionlint'])
-        } else if (scope !== 'launch' && (scope !== 'download' || existsSync(dir))) {
-          assert.deepEqual(readdirSync(dir), [])
-        }
-        assert.deepEqual(
-          readdirSync(tmp).filter((entry) => entry.startsWith('actionlint-pin.')),
-          [],
-        )
-        if (scope === 'child') {
-          assert.match(readFileSync(installerLog, 'utf8'), /ERROR: cannot install actionlint at /)
-        }
+        await assertInterrupted(scope, signal, installer, deadline)
       } catch (error) {
-        for (const group of [workerGroup, bunGroup, installer.pid]) {
-          if (group === undefined) continue
-          try {
-            process.kill(-group, 'SIGKILL')
-          } catch (killError) {
-            if ((killError as NodeJS.ErrnoException).code !== 'ESRCH') throw killError
-          }
-        }
+        killProcessGroups([workerGroup, bunGroup, installer.pid])
         throw new Error(readFileSync(installerLog, 'utf8'), { cause: error })
       } finally {
         clearTimeout(timer)

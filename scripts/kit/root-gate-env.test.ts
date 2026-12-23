@@ -586,6 +586,7 @@ function policyGuardRecognizesAliasesAndLookups() {
 
 const scannerFiles = [
   'check-debt.ts',
+  'lib/debt-comments.ts',
   'check-zero-edit-zones.ts',
   'check-bun-version.ts',
   'check-actions-pin.ts',

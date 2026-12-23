@@ -133,6 +133,117 @@ function seedCeiling(root: string, max: number, ...slugs: string[]) {
   return root
 }
 
+function writeFixtureFile(root: string, rel: string, content: string) {
+  const abs = join(root, rel)
+  mkdirSync(resolve(abs, '..'), { recursive: true })
+  writeFileSync(abs, `${content}\n`)
+}
+
+function checkScriptsKitBypass(base: (name: string) => string) {
+  const kitCog = seedCeiling(base('kit-untagged-cog'), 1, 'cog-gate')
+  writeFixtureFile(
+    kitCog,
+    'scripts/kit/helper.ts',
+    '// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: untagged bypass\nexport const f = () => 1',
+  )
+  scan(
+    'scripts/kit untagged cognitive complexity fails untagged and ceiling',
+    1,
+    kitCog,
+    'fail',
+    'off',
+    /FAIL: cog- ceiling 1, found 2:[\s\S]*scripts\/kit\/helper\.ts:1:[\s\S]*FAIL: 1 untagged suppression[\s\S]*scripts\/kit\/helper\.ts:1:/,
+  )
+  scan(
+    'scripts/kit untagged cognitive complexity still fails ceiling in warn mode',
+    1,
+    kitCog,
+    'warn',
+    'off',
+    /FAIL: cog- ceiling 1, found 2:[\s\S]*scripts\/kit\/helper\.ts:1:/,
+  )
+
+  const kitOtherSlug = seedCeiling(base('kit-non-cog-slug'), 1, 'cog-gate')
+  writeFixtureFile(
+    kitOtherSlug,
+    'scripts/kit/sneaky.ts',
+    '// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: wrong family — DEBT:not-cog\nexport const g = () => 1',
+  )
+  scan(
+    'non-cog slug on cognitive complexity still counts against cog- ceiling',
+    1,
+    kitOtherSlug,
+    'fail',
+    'off',
+    /FAIL: cog- ceiling 1, found 2:[\s\S]*scripts\/kit\/sneaky\.ts:1:/,
+  )
+
+  const kitAny = seedClean(base('kit-untagged-any'))
+  writeFixtureFile(
+    kitAny,
+    'scripts/kit/any.ts',
+    '// biome-ignore lint/suspicious/noExplicitAny: missing tag\nexport const a: any = 1',
+  )
+  scan(
+    'scripts/kit untagged non-ceiling suppression fails',
+    1,
+    kitAny,
+    'fail',
+    'off',
+    /FAIL: 1 untagged suppression[\s\S]*scripts\/kit\/any\.ts:1:/,
+  )
+
+  const productAny = seedClean(base('product-scripts-any'))
+  writeFixtureFile(
+    productAny,
+    'scripts/product/local.ts',
+    '// biome-ignore lint/suspicious/noExplicitAny: product script\nexport const p: any = 1',
+  )
+  scan(
+    'scripts/product non-ceiling ignore is outside SCAN_ROOTS',
+    0,
+    productAny,
+    'fail',
+    'off',
+    /clean/,
+  )
+
+  const productCog = seedCeiling(base('product-scripts-cog'), 1, 'cog-gate')
+  writeFixtureFile(
+    productCog,
+    'scripts/product/complex.ts',
+    '// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: product script\nexport const p = () => 1',
+  )
+  scan(
+    'scripts/product untagged cognitive complexity still counts against cog- ceiling',
+    1,
+    productCog,
+    'fail',
+    'off',
+    /FAIL: cog- ceiling 1, found 2:[\s\S]*scripts\/product\/complex\.ts:1:/,
+    { forbidden: /untagged suppression/ },
+  )
+
+  const kitStrings = seedCeiling(base('kit-strings-and-jsdoc'), 1, 'cog-gate')
+  writeFixtureFile(
+    kitStrings,
+    'scripts/kit/fixture-like.ts',
+    [
+      '/** * Scans scripts/kit/ for biome-ignore and @ts-ignore markers. */',
+      "export const a = '// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: literal'",
+      'export const b = `// @ts-ignore literal`',
+    ].join('\n'),
+  )
+  scan(
+    'scripts/kit string literals and JSDoc prose do not trigger suppressions or ceiling',
+    0,
+    kitStrings,
+    'fail',
+    'off',
+    /ceiling cog- 1[\s\S]*check-debt: clean/,
+  )
+}
+
 function checkMixedOmission(root: string) {
   seedCeiling(root, 2)
   writeFileSync(
@@ -379,6 +490,7 @@ try {
     'cog.ts',
     `// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: spec — DEBT:${slug}\nexport const cog = 1`,
   )
+  checkScriptsKitBypass(fixture)
   checkMixedOmission(fixture('mixed-omission'))
   scan('ceiling file missing', 1, missingCeiling, 'fail', 'off', /debt-ceilings.json/)
   await suite.finish()

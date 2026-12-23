@@ -23,7 +23,7 @@ apps/example-web/src/routes/items.tsx  # 400 lines — MasterData CRUD demo (go-
 # scripts/kit/ (file-length coverage; gate scripts and self-tests over the default cap)
 scripts/kit/test-merge-gate.ts  # 6367 lines — scripts over default; split when practical
 scripts/kit/test-release-prepare.ts  # 2639 lines — scripts over default; split when practical
-scripts/kit/test-promote-deploy.ts  # 2513 lines — scripts over default; split when practical
+scripts/kit/test-promote-deploy.ts  # 2565 lines — scripts over default; split when practical
 scripts/kit/test-kit-upgrade.ts  # 2220 lines — scripts over default; split when practical
 scripts/kit/test-extract-dry-run.ts  # 1944 lines — scripts over default; split when practical
 scripts/kit/release-prepare.ts  # 1452 lines — scripts over default; split when practical
@@ -65,7 +65,7 @@ scripts/kit/test-cf-builds.ts  # 519 lines — scripts over default; split when 
 scripts/kit/lib/kit-upgrade-omissions.ts  # 509 lines — scripts over default; split when practical
 scripts/kit/test-pin-staging.ts  # 501 lines — scripts over default; split when practical
 scripts/kit/root-gate-better-auth-fixtures.ts  # 492 lines — scripts over default; split when practical
-scripts/kit/check-debt.ts  # 483 lines — scripts over default; split when practical
+scripts/kit/check-debt.ts  # 486 lines — scripts over default; split when practical
 scripts/kit/check-doc-hygiene.ts  # 336 lines — scripts over default; split when practical
 scripts/kit/kit-upgrade.ts  # 478 lines — scripts over default; split when practical
 scripts/kit/test-create-product-preflight.ts  # 470 lines — scripts over default; split when practical
@@ -83,7 +83,7 @@ scripts/kit/check-stack-contract.ts  # 394 lines — scripts over default; split
 scripts/kit/record-merge-gate-transport.ts  # 392 lines — scripts over default; split when practical
 scripts/kit/deps-guard/pr.ts  # 391 lines — scripts over default; split when practical
 scripts/kit/test-coverage.ts  # 387 lines — scripts over default; split when practical
-scripts/kit/test-debt.ts  # 387 lines — scripts over default; split when practical
+scripts/kit/test-debt.ts  # 499 lines — scripts over default; split when practical
 scripts/kit/extract-dry-run.ts  # 385 lines — scripts over default; split when practical
 scripts/kit/lib/kit-schema-upgrade-cases.ts  # 382 lines — scripts over default; split when practical
 scripts/kit/test-qualified-refs.ts  # 463 lines — scripts over default; split when practical
@@ -94,7 +94,7 @@ scripts/kit/root-gate-better-auth-worker.ts  # 337 lines — scripts over defaul
 scripts/kit/lib/materialize-tree.ts  # 334 lines — scripts over default; split when practical
 scripts/kit/smoke-create-product.ts  # 326 lines — scripts over default; split when practical
 scripts/kit/dependabot-pr-slack.ts  # 321 lines — scripts over default; split when practical
-scripts/kit/lib/deploy-verify.ts  # 319 lines — scripts over default; split when practical
+scripts/kit/lib/deploy-verify.ts  # 318 lines — scripts over default; split when practical
 scripts/kit/lib/head-authorization-core.ts  # 318 lines — scripts over default; split when practical
 scripts/kit/test-dogfood-zero-edit.ts  # 316 lines — scripts over default; split when practical
 scripts/kit/outer-proof.ts  # 313 lines — scripts over default; split when practical

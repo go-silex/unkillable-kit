@@ -35,14 +35,14 @@ The scan skips omitted Kit Apps and directories named `node_modules`, `dist`, `.
 
 | Element         | Rule                                                                                                                           |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Markers scanned | `biome-ignore`, `@ts-expect-error`, `@ts-ignore`                                                                               |
-| Scope           | `.ts` / `.tsx` under `apps/` and `packages/`, excluding `.d.ts`                                                                |
+| Markers scanned | `biome-ignore`, `@ts-expect-error`, `@ts-ignore` (real comment directives; string literals and JSDoc prose are ignored)        |
+| Scope           | `.ts` / `.tsx` under `apps/`, `packages/` and `scripts/kit/`, excluding `.d.ts`                                                |
 | Slug            | Use kebab-case: `[a-z0-9]+(-[a-z0-9]+)*`. The scanner matches up to a word boundary, so some malformed suffixes go undetected. |
 | Separator       | `—`, `-` or `--`, followed by optional whitespace and `DEBT:`                                                                  |
 | Issue pin       | Optional `DEBT:<slug> #<N>` (whitespace before `#`); see expiry below                                                          |
 | Prefer          | remove the suppression (fix root cause) over adding DEBT                                                                       |
 
-**Not scanned (v1):** `// @ts-nocheck`, file-level biome config, `tools/` / `scripts/kit/` helper ignores.
+**Not scanned (v1):** `// @ts-nocheck`, file-level biome config, `tools/` / `scripts/product/` untagged ignores (note that any `biome-ignore lint/complexity/noExcessiveCognitiveComplexity` across `apps/`, `packages/`, `scripts/` and `tooling/` still counts against the `cog-` ceiling even if untagged).
 
 ---
 
