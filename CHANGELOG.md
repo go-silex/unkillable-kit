@@ -15,8 +15,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   can stay dismissable while pending and supports non-destructive actions. `ConfirmationDialog` and
   the `FormOverlay` discard prompt now use it.
 - `DialogContent`, `SheetContent`, `FormOverlay` and both confirmations accept a portal `container`;
-  the default is unchanged. `data-form-overlay`, `data-confirmation-prompt` and the
-  `form-overlay-*` slots give stylesheets stable targets
+  the default is unchanged. An overlay opened inside another one ignores its `container` and follows
+  its parent, which now also applies to `AlertDialogContent`. `data-form-overlay`,
+  `data-confirmation-prompt` and the `form-overlay-*` slots give stylesheets stable targets
   ([confirmations and forms](docs/kit/ui-kit.md#confirmations-and-forms)).
 
 ### MCP

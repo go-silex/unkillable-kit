@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
+import { Dialog, DialogContent, DialogTitle } from '../ui/dialog'
+import { Sheet, SheetContent, SheetTitle } from '../ui/sheet'
 import {
   ConfirmationDialog,
   ConfirmationPrompt,
@@ -181,6 +183,33 @@ it('waits for its container, then works inside a shadow root and returns focus',
     expect(opener).toHaveFocus()
   } finally {
     host.remove()
+  }
+})
+
+it.each([
+  { parent: 'dialog', Root: Dialog, Content: DialogContent, Title: DialogTitle },
+  { parent: 'sheet', Root: Sheet, Content: SheetContent, Title: SheetTitle },
+])('stays exposed inside a $parent, whatever container it receives', async (overlay) => {
+  const { Root, Content, Title } = overlay
+  const outside = document.createElement('div')
+  document.body.append(outside)
+  try {
+    const user = userEvent.setup()
+    render(
+      <Root open>
+        <Content>
+          <Title>Parent</Title>
+          <PromptExample container={outside} />
+        </Content>
+      </Root>,
+    )
+    expect(outside).toHaveAttribute('aria-hidden', 'true')
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    const prompt = await screen.findByRole('alertdialog', { name: 'Apply changes?' })
+    expect(prompt.closest('[aria-hidden="true"]')).toBeNull()
+    expect(outside).toBeEmptyDOMElement()
+  } finally {
+    outside.remove()
   }
 })
 

@@ -25,10 +25,7 @@ type ConfirmationProps = {
   children?: ReactNode
   /** Read on close: point it at a lasting control when the action removes the opener. */
   returnFocusRef?: RefObject<HTMLElement | null>
-  /**
-   * Where to mount; defaults to the enclosing overlay, then `document.body`. `null` waits.
-   * Omit it inside another overlay, which hides everything mounted elsewhere.
-   */
+  /** Where to mount; defaults to `document.body`. `null` waits. Ignored inside another overlay. */
   container?: ComponentProps<typeof AlertDialogContent>['container']
 }
 

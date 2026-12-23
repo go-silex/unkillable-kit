@@ -321,8 +321,8 @@ a connected fallback when the action can remove the opener, or at the control fo
 
 `DialogContent`, `SheetContent`, both confirmations and `FormOverlay` accept a portal
 `container`. Omit it for normal portal placement. Pass `null` while waiting for a mount
-point and then pass the element. Omit it for a dialog opened inside another one: the parent hides
-everything mounted outside it from assistive technology. A nested discard prompt follows the form's portal.
+point and then pass the element. An overlay opened inside another one ignores it and follows
+its parent, so assistive technology can still reach it.
 
 For scoped styling, target the popup and its backdrop by `data-form-overlay` (`dialog`
 or `sheet`) or `data-confirmation-prompt` (`destructive` or `default`). A nested prompt
