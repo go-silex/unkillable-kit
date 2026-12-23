@@ -276,6 +276,11 @@ Keep branding and shells in the App; release notes use `@kit/changelog` behind A
 
 Component inventory: [`packages/ui/package.json`](../../packages/ui/package.json) `exports` and the [`src/index.ts`](../../packages/ui/src/index.ts) barrel. Usage rules for those exports follow.
 
+`FieldControl` pairs a label with a single control. Spread the attributes given to its child on the
+focusable element, for example `{(control) => <Input {...control} name="title" />}`. `id` names the
+control and defaults to a generated one. `error` replaces `hint` and marks the control invalid.
+Compose `Field` directly when the hint and the error must both stay visible.
+
 `StateBlock` accepts `state` (`loading`, `empty`, `error`, `forbidden`), App-owned `title`,
 optional `description`, `icon` and `action`. Error text uses an assertive alert separate
 from the action. `ConfirmationDialog` takes controlled `open`/`onOpenChange`, `title`,

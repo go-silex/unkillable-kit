@@ -15,7 +15,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
   Field,
-  FieldError,
+  FieldControl,
   FieldLabel,
   Input,
   SidebarMenu,
@@ -225,21 +225,19 @@ export function OrgSwitcher() {
             <DialogDescription>{m.orgCreateDesc}</DialogDescription>
           </DialogHeader>
           <form id="create-org" className="flex flex-col gap-4" onSubmit={submitCreate}>
-            <Field>
-              <FieldLabel htmlFor="org-name">{m.orgName}</FieldLabel>
-              <Input
-                id="org-name"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value)
-                  if (nameError) setNameError(null)
-                }}
-                autoFocus
-                aria-invalid={Boolean(nameError) || undefined}
-                aria-describedby={nameError ? 'org-name-error' : undefined}
-              />
-              {nameError ? <FieldError id="org-name-error">{nameError}</FieldError> : null}
-            </Field>
+            <FieldControl id="org-name" label={m.orgName} error={nameError}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value)
+                    if (nameError) setNameError(null)
+                  }}
+                  autoFocus
+                />
+              )}
+            </FieldControl>
             <Field>
               <FieldLabel htmlFor="org-slug">{m.orgSlug}</FieldLabel>
               <Input
