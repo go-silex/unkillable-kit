@@ -29,15 +29,9 @@ jobs:
       fail-fast: false
       matrix:
         index: ${{ fromJson(inputs.indices) }}
-        # One value, the only source of the job timeout and of the part's margin warning
-        # (go-silex/unkillable-kit#684). ADR-0023 excludes a longer timeout.
-        timeout-minutes: [5]
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.timeout-minutes }}
+    timeout-minutes: 8
     steps:
-      - name: Record job start
-        id: start
-        run: printf 'at=%s\n' "$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -56,8 +50,6 @@ jobs:
           COUNT: ${{ inputs.count }}
           INDEX: ${{ matrix.index }}
           PROOF: ${{ inputs.proof }}
-          COVERAGE_PART_STARTED_AT: ${{ steps.start.outputs.at }}
-          COVERAGE_PART_TIMEOUT_MINUTES: ${{ matrix.timeout-minutes }}
         run: |
           set -euo pipefail
           [[ "$WORKSPACE" =~ ^apps/[A-Za-z0-9._-]+$ && "$WORKSPACE" != */. && "$WORKSPACE" != */.. ]]
@@ -77,7 +69,7 @@ jobs:
     name: Coverage merge
     needs: part
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

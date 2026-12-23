@@ -64,6 +64,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### CI
 
+- Quality jobs, coverage parts and `ci` are now cancelled at eight minutes instead of five. The
+  target stays 300 seconds: `ci` emits one warning for each job of the run that lasted longer,
+  without changing the result. It replaces the coverage part margin warning
+  (go-silex/unkillable-kit#958).
+
 - Tooling spreads its checks across jobs using recent hosted Kit timings. The Kit now runs
   the two longest Root gate suites on separate jobs and starts fewer processes for coverage
   self-tests. The checks, job counts and timeouts are unchanged (go-silex/unkillable-kit#590).

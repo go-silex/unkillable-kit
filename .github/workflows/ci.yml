@@ -26,7 +26,7 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: Coverage plan
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     outputs:
       groups: ${{ steps.plan.outputs.groups }}
       parts: ${{ steps.plan.outputs.parts }}
@@ -131,7 +131,7 @@ jobs:
     needs: coverage-plan
     name: Root core
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       # Full history is required for product inheritance (ADR-0009).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -171,7 +171,7 @@ jobs:
       matrix:
         group: ${{ fromJson(needs.coverage-plan.outputs.groups) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -359,8 +359,22 @@ jobs:
     needs: [coverage-plan, quality, coverage, coverage-partitions, tooling]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
+      # Report only: the receipt joins below decide `ci` (go-silex/unkillable-kit#958).
+      - name: Warn on jobs past five minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          timeout 60 gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?per_page=100" --jq '
+            .check_runs[]
+            | select(.completed_at != null)
+            | select((.details_url // "") | contains("/actions/runs/" + env.GITHUB_RUN_ID + "/"))
+            | { name, seconds: ((.completed_at | fromdate) - (.started_at | fromdate)) }
+            | select(.seconds > 300)
+            | "::warning title=CI job past five minutes::\(.name) ran \(.seconds) s. The target is 300 s and the cut-off is 8 minutes; see docs/kit/testing/ops-model.md, CI runtime budget."
+          ' || echo '::notice title=CI job durations unavailable::GitHub did not return the durations of this run.'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}

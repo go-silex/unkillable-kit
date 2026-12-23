@@ -745,10 +745,8 @@ function kitJobBudget() {
   assert.equal(partitions.uses, './.github/workflows/coverage-app.yml')
   assert.equal(partitions.with?.indices, `\${{ toJson(matrix.partition.indices) }}`)
   assert.deepEqual(Object.keys(appWorkflow.jobs).sort(), ['merge', 'part'])
-  // One timeout value, so the axis adds no part job.
   assert.deepEqual(appWorkflow.jobs.part.strategy?.matrix, {
     index: `\${{ fromJson(inputs.indices) }}`,
-    'timeout-minutes': [5],
   })
   assert.equal(appWorkflow.jobs.merge.strategy?.matrix, undefined)
   assert.deepEqual(dependencies(appWorkflow.jobs.merge), ['part'])
@@ -1227,6 +1225,80 @@ function rawArtifactPattern() {
   }
 }
 
+// go-silex/unkillable-kit#958: `ci` names every job past the target and never changes its verdict.
+function slowJobWarnings() {
+  const step = jobs.ci.steps?.[0]
+  assert.equal(step?.name, 'Warn on jobs past five minutes', 'it must run whatever fails later')
+  assert.ok(step.run && step.env)
+  const sha = (event: Value) =>
+    evaluate(step.env?.HEAD_SHA ?? '', { github: { event, sha: 'merge-sha' } }, true)
+  assert.equal(sha({ pull_request: { head: { sha: 'head-sha' } } }), 'head-sha')
+  assert.equal(sha({}), 'merge-sha')
+
+  const bin = mkdtempSync(join(tmpdir(), 'ci-slow-jobs-'))
+  const start = Date.parse('2026-01-01T00:00:00Z')
+  const run = (id: string) => `https://github.com/kit/fixture/actions/runs/${id}/job/1`
+  const check = (name: string, seconds: number | null, details_url: string | null = run('88')) => ({
+    name,
+    details_url,
+    started_at: '2026-01-01T00:00:00Z',
+    completed_at:
+      seconds === null
+        ? null
+        : new Date(start + seconds * 1000).toISOString().replace('.000Z', 'Z'),
+  })
+  try {
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh
+[ "$*" = "api --paginate repos/kit/fixture/commits/head-sha/check-runs?per_page=100 --jq $5" ] || exit 64
+[ -s "$CHECK_RUNS" ] || exit 1
+exec jq -r "$5" "$CHECK_RUNS"
+`,
+      { mode: 0o755 },
+    )
+    const replay = (pages: object[][]) => {
+      const fixture = join(bin, 'check-runs.json')
+      writeFileSync(fixture, pages.map((page) => JSON.stringify({ check_runs: page })).join('\n'))
+      const result = spawnSync('bash', ['-e', '-c', step.run ?? ''], {
+        env: {
+          ...invocationEnv(),
+          PATH: `${bin}:${process.env.PATH}`,
+          CHECK_RUNS: fixture,
+          GITHUB_REPOSITORY: 'kit/fixture',
+          GITHUB_RUN_ID: '88',
+          HEAD_SHA: 'head-sha',
+        },
+        encoding: 'utf8',
+      })
+      assert.equal(result.status, 0, result.stderr)
+      return result.stdout.split('\n').filter(Boolean)
+    }
+    const warned = replay([
+      [
+        check('Root core', 317),
+        check('Root coverage coverage-1', 300),
+        check('Tooling tooling-1', 0),
+        check('ci', null),
+        check('Product CI job', 900, run('887')),
+        check('external', 900, null),
+      ],
+      [check('Root coverage partition apps__a / Coverage part 2', 301)],
+    ])
+    assert.deepEqual(
+      warned.map((line) => line.split('. ')[0]),
+      [
+        '::warning title=CI job past five minutes::Root core ran 317 s',
+        '::warning title=CI job past five minutes::Root coverage partition apps__a / Coverage part 2 ran 301 s',
+      ],
+    )
+    assert.deepEqual(replay([[check('Root core', 269)]]), [])
+    assert.match(replay([]).join('\n'), /^::notice title=CI job durations unavailable::/)
+  } finally {
+    rmSync(bin, { recursive: true, force: true })
+  }
+}
+
 function coverageReceiptStaging() {
   const steps = jobs.ci.steps
   const download = steps?.find((step) => step.name === 'Download Coverage receipts')
@@ -1537,4 +1609,5 @@ kitJobBudget()
 outerProofParticipation()
 appIsolation()
 rawArtifactPattern()
+slowJobWarnings()
 console.log('CI preflight workflow fixtures passed')
