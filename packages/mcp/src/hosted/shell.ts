@@ -20,6 +20,7 @@ import {
 import { normalizeIdentity } from './identity-props'
 import { admitKeyLane, isKeyRoute } from './key-lane'
 import type { ResolvedConsentPresentation } from './presentation'
+import { keepRevocations } from './revoked-grants'
 import { type GrantPrincipal, runGrantAdmission, tokenAdmission } from './token-admission'
 
 /** What the factory fixed when the worker was created; the rest is read from its options. */
@@ -266,11 +267,16 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
           resource_name: arrival.name,
         },
       })
+      let unrevoked: { error: unknown } | undefined
+      const OAUTH_KV = keepRevocations(env.OAUTH_KV, refreshTokenTTL, (error) => {
+        unrevoked ??= { error }
+      })
       // The library sets env.OAUTH_PROVIDER only when absent. The router's per-request copy
       // keeps the helper bound to this request's origin instead of the first one served.
-      const response = provider.fetch(request, env, ctx)
-      if (!isTokenRequest) return response
+      const response = provider.fetch(request, { ...env, OAUTH_KV }, ctx)
       return response.then(async (result) => {
+        // The provider ignores a failed replacement. Withhold the code: the client can start again.
+        if (unrevoked && url.pathname === AUTHORIZE_PATH) throw unrevoked.error
         // Successful issuance has finished rewriting the grant; preflight and revocation do not issue tokens.
         if (admittedExchange && result.ok) await waitForGrantWriteWindow()
         return result

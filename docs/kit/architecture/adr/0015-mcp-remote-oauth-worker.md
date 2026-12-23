@@ -149,15 +149,23 @@ A client whose grant is revoked must authorize again. Implementation and exercis
 `packages/mcp/src/hosted/grant-admission.test.ts`.
 
 **Non-claims.** Admission is not atomic with issuance. A request or exchange
-admitted before a concurrent denial is visible can complete, including a
-refresh that re-saves the grant. Later requests and exchanges consult the
+admitted before a concurrent denial is visible can complete. Later requests and exchanges consult the
 predicate again, so a denial keyed on user and grant prevails while it lasts.
 For targeted revocation, that denial must last until no code, access token or
-refresh token of the grant can still be redeemed, including credentials a
-concurrent refresh re-saved. Absence of the grant record alone is not proof of
+refresh token of the grant can still be redeemed. Absence of the grant record alone is not proof of
 cleanup. One Product consumer keeps its barrier without a TTL (D8), but the seam
 does not require every refusal to have a permanent denial. The caller owns the denial's
-storage and consistency; provider revocation is KV-strength, not atomic.
+storage and consistency.
+
+**Revocation is final.** The hosted shell owns this rule: once it revokes a grant, neither the
+grant nor its tokens work again. It records the revocation in `OAUTH_KV` before the provider
+deletes the grant, and the provider then reads that grant and its tokens as missing. A revocation
+request that cannot be recorded fails, and so does a new authorization that cannot revoke the grant
+it replaces. This stays KV-strength, not atomic: a revocation can take a
+minute or more to be visible everywhere, and is final from then on. The record outlives the grant
+unless a Product lowers an explicit `refreshTokenTTL` longer than 90 days. Deletions made outside
+the shell are not recorded; they need the denial above. Implementation:
+`packages/mcp/src/hosted/revoked-grants.ts`. Remove it once the provider makes revocation final.
 
 ### D3 — Identity port never mints
 
