@@ -172,18 +172,8 @@ function describe(alert: Alert, repo: string) {
   }
 }
 
-async function postOpen(
-  alerts: Alert[],
-  repo: string,
-  channel: string,
-  token: string,
-  manual: boolean,
-) {
+async function postOpen(alerts: Alert[], repo: string, channel: string, token: string) {
   if (alerts.length === 0) {
-    if (!manual) {
-      console.log('daily check: 0 open')
-      return
-    }
     await slackPost(
       channel,
       token,
@@ -193,7 +183,7 @@ async function postOpen(
     return
   }
   const lines = [
-    `:shield: *${alerts.length} Dependabot alert(s) open* on \`${repo}\` (${manual ? 'manual dispatch' : 'daily check'}):`,
+    `:shield: *${alerts.length} Dependabot alert(s) open* on \`${repo}\` (manual dispatch):`,
   ]
   for (const alert of alerts) {
     const { number, severity, name, ghsa, patched, url } = describe(alert, repo)
@@ -206,19 +196,13 @@ async function postOpen(
 }
 
 async function main() {
-  const manual = env.EVENT_NAME === 'workflow_dispatch'
   const token = env.SLACK_BOT_TOKEN
-  if (!token) {
-    if (manual) throw new Error('::error::Missing secret SLACK_FLINT_BOT_TOKEN')
-    // Every Product inherits the schedule; one without Slack must not fail each day.
-    console.log('::notice::SLACK_FLINT_BOT_TOKEN unset, daily Dependabot alert check skipped')
-    return
-  }
+  if (!token) throw new Error('::error::Missing secret SLACK_FLINT_BOT_TOKEN')
   const repo = requiredEnv('REPO')
   const channel = requiredEnv('CHANNEL')
   const gh = requiredEnv('GH_TOKEN')
   const alerts = await getAlerts(repo, gh)
-  if (alerts) await postOpen(alerts, repo, channel, token, manual)
+  if (alerts) await postOpen(alerts, repo, channel, token)
 }
 
 try {

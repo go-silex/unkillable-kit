@@ -20,7 +20,6 @@ await import('./scripts/kit/dependabot-alert-slack.ts')
 `
 
 function poll(
-  event: 'schedule' | 'workflow_dispatch',
   alerts: object[],
   options: { encoding?: 'utf16le' | 'utf16le-bom'; slackToken?: string } = {},
 ) {
@@ -36,7 +35,6 @@ function poll(
     ],
     env: {
       CHANNEL: 'test-channel',
-      EVENT_NAME: event,
       GH_TOKEN: mock,
       REPO: 'example/test',
       SLACK_BOT_TOKEN: options.slackToken ?? mock,
@@ -67,20 +65,27 @@ function check(label: string, run: () => void) {
   }
 }
 
+const workflow = Bun.YAML.parse(
+  readFileSync('.github/workflows/dependabot-alert-slack.yml', 'utf8'),
+) as {
+  on: Record<string, unknown>
+  jobs: Record<
+    string,
+    {
+      permissions: Record<string, string>
+      steps: { uses?: string; env?: Record<string, string> }[]
+    }
+  >
+}
+
+// Every Product inherits the workflow: a schedule would post one Kit alert per Product.
+check('the inherited workflow has no schedule', () => {
+  assert.deepEqual(Object.keys(workflow.on).sort(), ['workflow_dispatch', 'workflow_run'])
+})
+
 // An App without the alerts permission fails its token mint, which would stop the job
-// before the script can skip or post.
+// before the script can post.
 check('the poll reads alerts with the workflow token, not an App token', () => {
-  const workflow = Bun.YAML.parse(
-    readFileSync('.github/workflows/dependabot-alert-slack.yml', 'utf8'),
-  ) as {
-    jobs: Record<
-      string,
-      {
-        permissions: Record<string, string>
-        steps: { uses?: string; env?: Record<string, string> }[]
-      }
-    >
-  }
   const { permissions, steps } = workflow.jobs['notify-alerts']
   assert.equal(permissions['vulnerability-alerts'], 'read')
   assert.ok(!steps.some((step) => step.uses?.startsWith('actions/create-github-app-token@')))
@@ -88,38 +93,28 @@ check('the poll reads alerts with the workflow token, not an App token', () => {
   assert.match(token, /^\$\{\{ github\.token \}\}$/)
 })
 
-check('the daily check lists every open alert in one post, whatever its age', () => {
-  const result = poll('schedule', [
+check('a manual dispatch lists every open alert in one post, whatever its age', () => {
+  const result = poll([
     { number: 21, created_at: '2025-01-01T00:00:00Z' },
     { number: 22, created_at: '2026-12-01T00:00:00Z' },
   ])
   assert.equal(result.exitCode, 0, result.stderr.toString())
   const posts = slackPosts(result)
   assert.equal(posts.length, 1)
-  assert.match(posts[0].text, /^:shield: \*2 Dependabot .* \(daily check\):\n.*#21.*\n.*#22.*$/) // qualified-refs:ignore
-})
-
-check('the daily check posts nothing without an open alert', () => {
-  const result = poll('schedule', [])
-  assert.equal(result.exitCode, 0, result.stderr.toString())
-  assert.deepEqual(slackPosts(result), [])
+  assert.match(
+    posts[0].text,
+    /^:shield: \*2 Dependabot .* \(manual dispatch\):\n.*#21.*\n.*#22.*$/, // qualified-refs:ignore
+  )
 })
 
 check('a manual dispatch confirms Slack delivery without an open alert', () => {
-  const result = poll('workflow_dispatch', [])
+  const result = poll([])
   assert.equal(result.exitCode, 0, result.stderr.toString())
   assert.match(slackPosts(result)[0]?.text ?? '', /0 open alerts/)
 })
 
-check('the daily check skips with a notice without a Slack token', () => {
-  const result = poll('schedule', [{ number: 1 }], { slackToken: '' })
-  assert.equal(result.exitCode, 0, result.stderr.toString())
-  assert.match(result.stdout.toString(), /^::notice::SLACK_FLINT_BOT_TOKEN unset/m)
-  assert.deepEqual(slackPosts(result), [])
-})
-
 check('a manual dispatch fails without a Slack token', () => {
-  const result = poll('workflow_dispatch', [{ number: 1 }], { slackToken: '' })
+  const result = poll([{ number: 1 }], { slackToken: '' })
   assert.equal(result.exitCode, 1)
   assert.match(result.stderr.toString(), /Missing secret SLACK_FLINT_BOT_TOKEN/)
   assert.deepEqual(slackPosts(result), [])
@@ -128,7 +123,6 @@ check('a manual dispatch fails without a Slack token', () => {
 for (const encoding of ['utf16le', 'utf16le-bom'] as const) {
   check(`manually posts the alert from a GitHub ${encoding} body`, () => {
     const result = poll(
-      'workflow_dispatch',
       [
         {
           number: 7,
