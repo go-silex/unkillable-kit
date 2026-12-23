@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.38.0 — 2026-12-23
+
 ### Inference
 
 - `@kit/infer` `complete` now returns an optional `finish` (`InferFinish`): `stop` or `length`
