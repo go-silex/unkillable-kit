@@ -49,6 +49,7 @@
     }
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
     "@kit/notifications": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",
     "better-sqlite3": "^13.2.0",

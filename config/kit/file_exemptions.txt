@@ -16,7 +16,6 @@ apps/starter-api/src/worker-configuration.d.ts  # 16970 lines — workerd runtim
 apps/mcp-example/src/worker-configuration.d.ts  # 16970 lines — workerd runtime types (Wrangler 4.173.1); `wrangler types --check` gates drift
 
 # Kit demo routes / packages still above bar (tracked debt)
-packages/email/src/index.ts  # 350 lines — builders + createEmailPort policy; ports in ports.ts (go-silex/silex-boilerplate#59 debt split)
 apps/example-api/src/services/org-roles.ts  # 340 lines — phase-B RBAC service
 apps/example-web/src/routes/items.tsx  # 400 lines — MasterData CRUD demo (go-silex/silex-boilerplate#82); split dialogs if product grows
 
@@ -40,7 +39,7 @@ scripts/kit/licenseChecker.ts  # 856 lines — scripts over default; split when 
 scripts/kit/check-import-boundaries.ts  # 744 lines — scripts over default; split when practical
 scripts/kit/test-product-dependabot.ts  # 713 lines — scripts over default; split when practical
 scripts/kit/test-deploy-verify.ts  # 694 lines — scripts over default; split when practical
-scripts/kit/test-import-boundaries.ts  # 726 lines — scripts over default; split when practical
+scripts/kit/test-import-boundaries.ts  # 790 lines — scripts over default; split when practical
 scripts/kit/test-typescript-major.ts  # 683 lines — scripts over default; split when practical
 scripts/kit/check-tsconfig-orphans.ts  # 676 lines — scripts over default; split when practical
 scripts/kit/trufflehog-check.ts  # 666 lines — scripts over default; split when practical
@@ -55,7 +54,7 @@ scripts/kit/lib/kit-apps.ts  # 593 lines — scripts over default; split when pr
 scripts/kit/test-hermetic-git.ts  # 601 lines — scripts over default; split when practical
 scripts/kit/merge-gate-cli.ts  # 590 lines — scripts over default; split when practical
 scripts/kit/test-stack-contract.ts  # 504 lines — scripts over default; split when practical
-scripts/kit/test-file-length.ts  # 650 lines — scripts over default; split when practical
+scripts/kit/test-file-length.ts  # 721 lines — scripts over default; split when practical
 scripts/kit/lib/deploy-gate-check.ts  # 634 lines — scripts over default; split when practical
 scripts/kit/check-lock-ranges.ts  # 565 lines — scripts over default; split when practical
 scripts/kit/check-actions-pin.ts  # 547 lines — scripts over default; split when practical
@@ -88,7 +87,6 @@ scripts/kit/extract-dry-run.ts  # 385 lines — scripts over default; split when
 scripts/kit/lib/kit-schema-upgrade-cases.ts  # 382 lines — scripts over default; split when practical
 scripts/kit/test-qualified-refs.ts  # 463 lines — scripts over default; split when practical
 scripts/kit/lib/merge-gate-github.ts  # 354 lines — scripts over default; split when practical
-scripts/kit/test-e2e-ci.ts  # 351 lines — scripts over default; split when practical
 scripts/kit/lib/product-dependabot.ts  # 350 lines — scripts over default; split when practical
 scripts/kit/root-gate-better-auth-worker.ts  # 337 lines — scripts over default; split when practical
 scripts/kit/lib/materialize-tree.ts  # 334 lines — scripts over default; split when practical
@@ -96,7 +94,6 @@ scripts/kit/smoke-create-product.ts  # 326 lines — scripts over default; split
 scripts/kit/dependabot-pr-slack.ts  # 321 lines — scripts over default; split when practical
 scripts/kit/lib/deploy-verify.ts  # 318 lines — scripts over default; split when practical
 scripts/kit/lib/head-authorization-core.ts  # 318 lines — scripts over default; split when practical
-scripts/kit/test-dogfood-zero-edit.ts  # 316 lines — scripts over default; split when practical
 scripts/kit/outer-proof.ts  # 313 lines — scripts over default; split when practical
 scripts/kit/lock-provenance/test-registry.fixture.ts  # 311 lines — scripts over default; split when practical
 scripts/kit/test-falsify.ts  # 311 lines — scripts over default; split when practical

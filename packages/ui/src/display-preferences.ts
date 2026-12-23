@@ -3,6 +3,7 @@ import {
   type DisplayPreferences,
   resolveDisplayPreferences,
 } from './display-preference-resolution'
+import type { ColorMode } from './display-theme'
 import { getSystemColorScheme, readDisplayStorage } from './display-theme-browser'
 
 export { createDisplayPreferenceCookies } from './display-preference-cookies'
@@ -29,4 +30,18 @@ export function readBrowserDisplayPreferences<L extends string>(
         ? [navigator.language]
         : undefined,
   })
+}
+
+/** Apply the stored or system color mode to the document root before first paint. */
+export function applyBrowserThemeBoot(
+  storageKeys?: { theme: string; locale: string },
+  root: HTMLElement | null = typeof document === 'undefined' ? null : document.documentElement,
+): ColorMode {
+  const lang = root?.lang ?? ''
+  const { colorMode } = readBrowserDisplayPreferences(
+    { locales: [lang], defaultLocale: lang },
+    storageKeys,
+  )
+  root?.classList.toggle('dark', colorMode === 'dark')
+  return colorMode
 }

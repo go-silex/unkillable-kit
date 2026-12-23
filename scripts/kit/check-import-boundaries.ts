@@ -5,9 +5,9 @@
  * Proves (CP-IMPORT):
  *   R1/R2 packages ↛ apps (workspace name or relative)
  *   R3 example-web ↛ example-api src
- *   R4 example-web ↛ cloudflare:workers (and WORKER_BAR_IMPORTS)
- *   R5 non-SPA apps (example-api and apps/* except *-web) ↛ @kit/auth/react
- *       (SPA password forms: example-web and apps/*-web may import)
+ *   R4 SPA apps (example-web, starter-web, starter-web-shell, apps/*-web) ↛ cloudflare:workers (and WORKER_BAR_IMPORTS)
+ *   R5 non-SPA apps (example-api and other non-SPA apps/*) ↛ @kit/auth/react
+ *       (SPA apps matching isSpaApp may import)
  *   R6 hosted authority internals are private; the MCP shell imports the dispatch subpath only
  *      test code (*.test.*, *.spec.*, *.test-support.*) may import hosted authority;
  *      production code cannot import *.test-support.* (even with an exemption)
@@ -60,7 +60,7 @@ const NETWORK_URL = /\b(?!file:)[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"`]*/gi
 const EXAMPLE_API_ROUTES = 'apps/example-api/src/routes/'
 const EXAMPLE_API_REPOS = 'apps/example-api/src/repos/'
 
-/** Bare specifiers forbidden under apps/example-web (R4). */
+/** Bare specifiers forbidden under browser SPA apps (R4). */
 const WORKER_BAR_IMPORTS = new Set(['cloudflare:workers', 'cloudflare:email'])
 
 const KIT_EXEMPTIONS_REL = join('config', 'kit', 'import-boundary-exemptions.txt')
@@ -504,16 +504,18 @@ function targetUnderExampleApi(
   }
   return false
 }
+/** Browser SPA apps: example-web, starter-web, starter-web-shell, and Product apps/*-web/. */
+function isSpaApp(relPath: string): boolean {
+  return relPath.startsWith('apps/starter-web-shell/') || /^apps\/[^/]+-web\//.test(relPath)
+}
+
 function authReactViolation(
   hit: ImportHit,
   importerZone: Zone,
   specBare: string,
 ): Violation | null {
-  // hit.file is already posix-relative from scanRoot. Allowlist SPA web so
-  // unnamed Workers / mcp-example stay fail-closed (not a *-api denylist).
-  const isProductSpa = /^apps\/[^/]+-web\//.test(hit.file)
-  if (importerZone !== 'example-api' && importerZone !== 'other-app') return null
-  if (isProductSpa) return null
+  // Allowlist SPA apps so unnamed Workers / mcp-example stay fail-closed (not a *-api denylist).
+  if (importerZone === 'package' || importerZone === 'outside' || isSpaApp(hit.file)) return null
   if (specBare !== '@kit/auth/react' && !specBare.startsWith('@kit/auth/react/')) return null
   return { ...hit, rule: 'R5' }
 }
@@ -608,7 +610,7 @@ function classify(
   const specBare = stripSpecifierSuffix(hit.specifier)
   const hosted = hostedAuthorityViolation(hit, specBare, resolved, root)
   if (hosted) return hosted
-  if (importerZone === 'example-web' && WORKER_BAR_IMPORTS.has(specBare)) {
+  if (isSpaApp(hit.file) && WORKER_BAR_IMPORTS.has(specBare)) {
     return { ...hit, rule: 'R4' }
   }
   const auth = authReactViolation(hit, importerZone, specBare)

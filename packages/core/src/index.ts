@@ -1,6 +1,7 @@
 export type { ApiErrorBody, ErrorCodeName, FieldErrors, ValidationDetails } from '@kit/types'
 export { ErrorCode } from '@kit/types'
 export { addCivilDays, instantToCivilDate, isCivilDate } from './civil-date'
+export { parseCookie, parseUniqueCookie, trimCookieOws } from './cookie'
 export { AppError, newRequestId, toApiErrorBody } from './errors'
 export {
   clampListLimit,

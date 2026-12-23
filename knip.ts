@@ -32,6 +32,10 @@ const config: KnipConfig = {
       // The Bun gate self-tests are discovered from their package.json scripts.
       // package.json exports of @kit/* stay entries via each workspace manifest — do not override those.
       entry: [
+        // Only these Kit Apps import it; a Product omitting both still inherits it (ADR-0027).
+        ...(['example-web', 'starter-web-shell'].every((app) => omitted.includes(app))
+          ? ['packages/config/vite-web-identity.mts']
+          : []),
         'commitlint.config.ts',
         'scripts/kit/actionlint-check.ts',
         'scripts/kit/cf-builds/require-bun-version.ts',

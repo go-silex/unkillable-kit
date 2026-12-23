@@ -311,6 +311,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
         "vitest": "^5.1.2",
@@ -323,6 +324,7 @@
         "@kit/types": "workspace:*",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "fast-check": "^5.0.1",
         "vitest": "^5.1.2",
         "zod": "^4.6.7",
@@ -335,6 +337,7 @@
         "drizzle-orm": "^0.45.4",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
         "miniflare": "5.20261208.1",
@@ -349,6 +352,7 @@
         "@kit/ui": "workspace:*",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "vitest": "^5.1.2",
       },
     },
@@ -375,6 +379,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "vitest": "^5.1.2",
       },
     },
@@ -382,6 +387,7 @@
       "name": "@kit/health",
       "version": "0.0.1",
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "vitest": "^5.1.2",
       },
     },
@@ -412,6 +418,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "vitest": "^5.1.2",
       },
     },
@@ -427,6 +434,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
         "vitest": "^5.1.2",
@@ -437,13 +445,13 @@
       "version": "0.0.1",
       "dependencies": {
         "@kit/auth": "workspace:*",
+        "@kit/core": "workspace:*",
         "@kit/ui": "workspace:*",
         "zod": "^4.6.7",
       },
       "devDependencies": {
         "@cloudflare/workers-oauth-provider": "^1.4.2",
         "@cloudflare/workers-types": "^5.20261211.1",
-        "@kit/core": "workspace:*",
         "@kit/db": "workspace:*",
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
@@ -472,6 +480,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
         "vitest": "^5.1.2",
@@ -501,6 +510,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
         "hono": "^4.13.24",
@@ -517,6 +527,7 @@
       "name": "@kit/production-alerts",
       "version": "0.0.1",
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "@kit/db": "workspace:*",
         "@kit/otel": "workspace:*",
         "@types/better-sqlite3": "^9.6.0",
@@ -536,6 +547,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "@kit/notifications": "workspace:*",
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
@@ -552,6 +564,7 @@
       "name": "@kit/storage",
       "version": "0.0.1",
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "vitest": "^5.1.2",
       },
     },
@@ -565,6 +578,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "@types/better-sqlite3": "^9.6.0",
         "better-sqlite3": "^13.2.0",
         "vitest": "^5.1.2",
@@ -577,6 +591,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261211.1",
         "vitest": "^5.1.2",
       },
     },
@@ -586,6 +601,7 @@
       "dependencies": {
         "@base-ui/react": "^1.9.0",
         "@fontsource-variable/geist": "^5.3.1",
+        "@kit/core": "workspace:*",
         "@kit/i18n": "workspace:*",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",

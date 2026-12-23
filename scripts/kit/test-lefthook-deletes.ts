@@ -104,6 +104,7 @@ function checkLengthScrub(): void {
     'check_file_length.ts',
     'check_lib.ts',
     'product_exempt.ts',
+    'resolve-tree-identity.ts',
     'lib/checkout-ls-files.ts',
     'lib/checkout-integrity.ts',
   ]) {

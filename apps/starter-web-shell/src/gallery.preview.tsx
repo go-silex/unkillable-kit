@@ -20,7 +20,7 @@ import { ErrorPage, LoadingPage, NotFoundPage, SessionErrorPage } from './shell/
 // this App's Vite configuration, so `stylesheet` is the App's own compiled CSS.
 
 const { name, storageKeys: _storageKeys, ...layer } = identity
-// The same resolution as scripts/web-identity.ts, which projects this identity into the build.
+// The same resolution as packages/config/vite-web-identity.mts, which projects this identity into the build.
 const visualIdentity = resolveVisualIdentity({ overrides: { ...layer, displayName: name } })
 
 // The preview frame refuses network requests, so the identity's public/ files travel inline. Only

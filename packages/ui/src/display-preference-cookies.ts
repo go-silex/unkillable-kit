@@ -1,32 +1,9 @@
+import { parseUniqueCookie } from '@kit/core'
 import { parseTheme, type Theme } from './display-theme'
 
 const MAX_AGE = 60 * 60 * 24 * 365
 const NAMESPACE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const LOCALE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/
-
-const COOKIE_PADDING = /^[ \t]$/
-
-function uniqueCookie(parts: readonly string[], name: string): string | undefined {
-  let found = false
-  let value: string | undefined
-  for (const part of parts) {
-    // Skip only HTTP separator whitespace; compare the exact wire name.
-    let start = 0
-    while (COOKIE_PADDING.test(part.charAt(start))) start++
-    if (!part.startsWith(name, start)) continue
-
-    const separator = start + name.length
-    let end = part.length
-    while (end > separator && COOKIE_PADDING.test(part.charAt(end - 1))) end--
-    const hasValue = part[separator] === '='
-    if (!hasValue && end !== separator) continue
-
-    if (found) return undefined
-    found = true
-    if (hasValue) value = part.slice(separator + 1, end)
-  }
-  return value
-}
 
 /** Optional, host-only persistence for display preferences. */
 export function createDisplayPreferenceCookies<L extends string>({
@@ -82,11 +59,10 @@ export function createDisplayPreferenceCookies<L extends string>({
       const result: { theme?: Theme; locale?: L } = {}
       if (!cookieHeader) return result
 
-      const parts = cookieHeader.split(';')
-      const theme = parseTheme(uniqueCookie(parts, themeName))
+      const theme = parseTheme(parseUniqueCookie(cookieHeader, themeName))
       if (theme !== undefined) result.theme = theme
-      const locale = uniqueCookie(parts, localeName) as L | undefined
-      if (locale !== undefined && supportedLocales.has(locale)) result.locale = locale
+      const locale = parseUniqueCookie(cookieHeader, localeName) as L | null
+      if (locale !== null && supportedLocales.has(locale)) result.locale = locale
       return result
     },
   }
