@@ -14,9 +14,11 @@ const INTERACTIVE = [
   'label',
   '[contenteditable]:not([contenteditable="false"])',
   ...[
+    'alertdialog',
     'button',
     'checkbox',
     'combobox',
+    'dialog',
     'link',
     'listbox',
     'menuitem',
@@ -37,14 +39,21 @@ const INTERACTIVE = [
 function forwardToRowAction(event: ReactMouseEvent<HTMLTableRowElement>) {
   const row = event.currentTarget
   const target = event.target as Element
-  // React also bubbles clicks from portals (menus, dialogs) rendered inside the row.
-  if (!row.contains(target)) return
+  // Clicks also bubble from nested tables and, through React, from portals opened in the row.
+  if (target.closest('tr') !== row) return
   const control = target.closest(INTERACTIVE)
   if (control && row.contains(control)) return
+  // Kit controls ignore the pointer while disabled, so the cell behind them gets the click.
+  const { clientX, clientY } = event
+  for (const { left, right, top, bottom } of Array.from(
+    row.querySelectorAll(INTERACTIVE),
+    (element) => element.getBoundingClientRect(),
+  )) {
+    if (clientX > left && clientX < right && clientY > top && clientY < bottom) return
+  }
   // A near miss on a checkbox must not open the row.
   const cell = target.closest('td, th')
-  if (cell && row.contains(cell) && cell.querySelector('input[type="checkbox"], [role="checkbox"]'))
-    return
+  if (cell?.querySelector('input[type="checkbox"], [role="checkbox"]')) return
   const { ctrlKey, metaKey, shiftKey, altKey } = event
   // Firefox selects the whole cell on Ctrl/Meta+click, so that selection does not count.
   const selection = ctrlKey || metaKey ? null : window.getSelection()

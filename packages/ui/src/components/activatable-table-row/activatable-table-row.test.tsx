@@ -139,6 +139,69 @@ it.each([
   expect(onOpen).not.toHaveBeenCalled()
 })
 
+it('does nothing on a disabled control that lets the pointer through', () => {
+  const onOpen = vi.fn()
+  renderRow(
+    openButton(onOpen),
+    <TableCell data-testid="secondary-cell">
+      <button type="button" disabled>
+        Archive
+      </button>
+    </TableCell>,
+  )
+  const secondary = screen.getByRole('button', { name: 'Archive' })
+  secondary.getBoundingClientRect = () => new DOMRect(100, 10, 80, 20)
+  const cell = screen.getByTestId('secondary-cell')
+
+  fireEvent.click(cell, { clientX: 140, clientY: 20 })
+  expect(onOpen).not.toHaveBeenCalled()
+
+  fireEvent.click(cell, { clientX: 300, clientY: 20 })
+  expect(onOpen).toHaveBeenCalledTimes(1)
+})
+
+it('leaves a nested table row to itself', async () => {
+  const user = userEvent.setup()
+  const onOpen = vi.fn()
+  const onOpenLine = vi.fn()
+  renderRow(
+    openButton(onOpen),
+    <TableCell>
+      <Table>
+        <TableBody>
+          <ActivatableTableRow>
+            <TableCell>
+              <button type="button" data-row-action onClick={onOpenLine}>
+                Line
+              </button>
+            </TableCell>
+            <TableCell>Nested</TableCell>
+          </ActivatableTableRow>
+        </TableBody>
+      </Table>
+    </TableCell>,
+  )
+
+  await user.click(screen.getByRole('cell', { name: 'Nested' }))
+  expect(onOpenLine).toHaveBeenCalledTimes(1)
+  expect(onOpen).not.toHaveBeenCalled()
+})
+
+it('ignores a dialog mounted inside the row', () => {
+  const onOpen = vi.fn()
+  renderRow(
+    openButton(onOpen),
+    <TableCell>
+      <div role="dialog" aria-label="Details">
+        <p>Dialog text</p>
+      </div>
+    </TableCell>,
+  )
+
+  fireEvent.click(screen.getByText('Dialog text'))
+  expect(onOpen).not.toHaveBeenCalled()
+})
+
 it('lets the row onClick cancel the opening', async () => {
   const user = userEvent.setup()
   const onOpen = vi.fn()
