@@ -2,6 +2,7 @@ import { createToolCatalogue, toolRefusal } from '@kit/mcp'
 import { FastMCP } from 'fastmcp'
 import * as z from 'zod'
 import { createExampleCatalogue } from './catalogue'
+import { createErrorCatalogue } from './error-fixture'
 
 const mode = process.argv[2]
 const server = new FastMCP({ name: 'example-refusal-test', version: '0.0.1' })
@@ -19,4 +20,5 @@ createToolCatalogue([
     execute: async () => ({ ok: false, code: 'ordinary-data' }),
   },
 ]).registerAll(server)
+createErrorCatalogue(process.argv[3] ?? '').registerAll(server)
 await server.start({ transportType: 'stdio' })

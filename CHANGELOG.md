@@ -4,6 +4,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### MCP
+
+- **Product action:** a catalogue tool that fails with a public infrastructure error now returns
+  `{ code, message }` in `structuredContent` and as JSON text, with `isError: true`, on stdio and
+  hosted transports. Clients can read `INVALID_ARGUMENTS`, `UNAUTHORIZED`, `BAD_CONFIG`,
+  `UNREACHABLE`, `UNAVAILABLE` or `INTERNAL_ERROR` without parsing the message. Update any code
+  that matches the former text, and any test that expects the `execute` registered by
+  `registerAll` to throw: it now resolves to that result. Invalid arguments no longer list the
+  failing fields. Successful results, `toolRefusal` payloads and `tools/list` are unchanged
+  ([tool results and errors](packages/mcp/README.md#tool-results-and-errors),
+  go-silex/unkillable-kit#984).
+
 ## unkillable-kit/v0.38.0 — 2026-12-23
 
 ### Inference
