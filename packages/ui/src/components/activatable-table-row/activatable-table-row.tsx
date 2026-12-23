@@ -36,6 +36,8 @@ const INTERACTIVE = [
   ].map((role) => `[role="${role}"]`),
 ].join()
 
+const DISABLED = ':disabled, [aria-disabled="true"], [data-disabled]'
+
 function forwardToRowAction(event: ReactMouseEvent<HTMLTableRowElement>) {
   const row = event.currentTarget
   const target = event.target as Element
@@ -45,9 +47,8 @@ function forwardToRowAction(event: ReactMouseEvent<HTMLTableRowElement>) {
   if (control && row.contains(control)) return
   // Kit controls ignore the pointer while disabled, so the cell behind them gets the click.
   const { clientX, clientY } = event
-  for (const { left, right, top, bottom } of Array.from(
-    row.querySelectorAll(INTERACTIVE),
-    (element) => element.getBoundingClientRect(),
+  for (const { left, right, top, bottom } of Array.from(row.querySelectorAll(DISABLED), (element) =>
+    element.getBoundingClientRect(),
   )) {
     if (clientX > left && clientX < right && clientY > top && clientY < bottom) return
   }

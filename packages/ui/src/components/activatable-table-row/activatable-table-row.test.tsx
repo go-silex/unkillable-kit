@@ -160,6 +160,16 @@ it('does nothing on a disabled control that lets the pointer through', () => {
   expect(onOpen).toHaveBeenCalledTimes(1)
 })
 
+it('opens from the space beside a link that wraps over several lines', () => {
+  const onOpen = vi.fn()
+  renderRow(<RouterLink onClick={onOpen} />)
+  const link = screen.getByRole('link', { name: 'Invoice' })
+  link.getBoundingClientRect = () => new DOMRect(0, 0, 200, 40)
+
+  fireEvent.click(screen.getByRole('cell', { name: 'Invoice' }), { clientX: 180, clientY: 30 })
+  expect(onOpen).toHaveBeenCalledTimes(1)
+})
+
 it('leaves a nested table row to itself', async () => {
   const user = userEvent.setup()
   const onOpen = vi.fn()
