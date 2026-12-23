@@ -302,6 +302,43 @@ describe('createEmailPort (product path — leaves not public)', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ' noreply@example.com ',
+    { email: ' noreply@example.com ' },
+    { email: 'noreply@example.com', name: '' },
+    { email: 'noreply@example.com', name: ' \r\n\u2028 ' },
+  ])('cf port sends a plain address for a sender without a usable name: %j', async (from) => {
+    const send = cfSendMock()
+    const port = createEmailPort({
+      transport: 'cf',
+      environment: 'production',
+      email: { send },
+      from,
+    })
+
+    await port.send({ to: 'user@example.com', subject: 'Hi', text: 'hello' })
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0]?.[0].from).toBe('noreply@example.com')
+  })
+
+  it.each(['a@@example.com', { email: 'a@@example.com', name: 'Kit' }])(
+    'cf port rejects a malformed sender before calling the binding: %j',
+    async (from) => {
+      const send = cfSendMock()
+      const port = createEmailPort({
+        transport: 'cf',
+        environment: 'production',
+        email: { send },
+        from,
+      })
+      await expect(
+        port.send({ to: 'user@example.com', subject: 'Hi', text: 'hello' }),
+      ).rejects.toMatchObject({ code: 'EMAIL_ADDRESS_INVALID' })
+      expect(send).not.toHaveBeenCalled()
+    },
+  )
+
   it('cf port scrubs display name and keeps valid mailbox from/to', async () => {
     const send = cfSendMock()
     const port = createEmailPort({
@@ -390,7 +427,7 @@ describe('createEmailPort (product path — leaves not public)', () => {
     expect(send).toHaveBeenCalledTimes(1)
     expect(send.mock.calls[0]?.[0]).toEqual({
       to: 'recipient@example.test',
-      from: { email: 'noreply@example.com' },
+      from: 'noreply@example.com',
       subject: '[TEST STAGING] Confirm',
       text: 'Proof',
       html: undefined,
