@@ -1,4 +1,4 @@
-import { trimCookieName } from '../session'
+import { parseCookie } from '@kit/core'
 
 export type SessionCookieInput = { header: string | null; name: string; secret: string }
 
@@ -8,16 +8,13 @@ export async function verifySessionCookie({
   name,
   secret,
 }: SessionCookieInput): Promise<string | null> {
-  if (!header) return null
-  let encoded: string | undefined
-  for (const pair of header.split(';')) {
-    const equals = pair.indexOf('=')
-    if (equals < 0 || trimCookieName(pair.slice(0, equals)) !== name) continue
-    encoded = pair.slice(equals + 1).trim()
-    if (encoded.startsWith('"')) encoded = encoded.slice(1, -1)
-    break // Better Auth reads the first occurrence, including when it is invalid.
-  }
+  // Better Auth reads the first occurrence, including when it is invalid.
+  let encoded = parseCookie(header, name)
   if (!encoded) return null
+  if (encoded.length >= 2 && encoded.startsWith('"') && encoded.endsWith('"')) {
+    encoded = encoded.slice(1, -1)
+    if (!encoded) return null
+  }
   let decoded: string
   try {
     decoded = decodeURIComponent(encoded)

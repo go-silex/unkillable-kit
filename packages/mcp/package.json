@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@kit/auth": "workspace:*",
+    "@kit/core": "workspace:*",
     "@kit/ui": "workspace:*",
     "zod": "^4.6.7"
   },
@@ -42,7 +43,6 @@
   "devDependencies": {
     "@cloudflare/workers-oauth-provider": "^1.4.2",
     "@cloudflare/workers-types": "^5.20261211.1",
-    "@kit/core": "workspace:*",
     "@kit/db": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",
     "better-sqlite3": "^13.2.0",

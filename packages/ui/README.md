@@ -22,7 +22,7 @@ Reusable React components and styling; it does not own application-specific scre
 
 ## Composition
 
-- Kit dependency: `@kit/i18n`.
+- Kit dependencies: `@kit/core`, `@kit/i18n`.
 - Example consumers include `packages/auth` and `apps/example-web`.
 - Caller rules: [UI kit contract](../../docs/kit/ui-kit.md).
 
