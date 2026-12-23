@@ -20,7 +20,6 @@ import { productPartitionLocation } from './lib/kit-apps.ts'
 import { requireInventory } from './lib/root-gate-receipt.ts'
 import { commandInert } from './lib/workflow-log.ts'
 import { kitAppPrefixes } from './root-gate-enrollment'
-import { partMarginWarning } from './root-gate-part-margin'
 import { gateEnv, gateFlags } from './root-gate-recipe'
 
 const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
@@ -58,7 +57,6 @@ export function partitionProof(workspace: string, runnerHash: string) {
   }
 }
 
-/** The margin warning reports, whatever the part's outcome, and changes none of it. */
 export function runPart(
   root: string,
   workspace: string,
@@ -67,20 +65,14 @@ export function runPart(
   raw: string,
   bound: Identity,
 ) {
-  let files: number | undefined
-  try {
-    files = discoveredFiles(root, workspace)
-    if (count > files) {
-      const location = productPartitionLocation(root, workspace)
-      fail(
-        `${location ? `${location}: ` : ''}${workspace} declares ${count} coverage parts but Vitest discovered ${files} test files`,
-      )
-    }
-    executePart(root, workspace, index, count, raw, bound)
-  } finally {
-    const warning = partMarginWarning(process.env, Date.now(), workspace, index, count, files)
-    if (warning) console.log(warning)
+  const files = discoveredFiles(root, workspace)
+  if (count > files) {
+    const location = productPartitionLocation(root, workspace)
+    fail(
+      `${location ? `${location}: ` : ''}${workspace} declares ${count} coverage parts but Vitest discovered ${files} test files`,
+    )
   }
+  executePart(root, workspace, index, count, raw, bound)
 }
 
 function discoveredFiles(root: string, workspace: string): number {
