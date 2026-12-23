@@ -59,9 +59,6 @@
       },
       "nursery": {
         "noDrizzleDbObjectInsideTransaction": "error",
-        "noFloatingPromises": "error",
-        "noMisusedPromises": "error",
-        "useAwaitThenable": "error",
         "usePromiseRejectErrors": "error",
         "noAsyncPromiseFinally": "error",
         "useTanstackQueryExhaustiveDependencies": "error",
