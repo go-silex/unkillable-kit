@@ -154,6 +154,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   endpoint returns as `result.instructions` on `initialize`, in JSON and SSE responses alike.
   Guidance for the client model only, never authorization. Omitted, `initialize` is unchanged
   byte for byte; every other reply is unchanged either way (go-silex/unkillable-kit#863).
+- **Product action:** when `createHostedMcpWorker` has no `refreshTokenTTL`, an OAuth grant now
+  expires after 90 days without use instead of 30 days after its code exchange. Each refresh
+  restarts the period, so a client in use stays connected and no absolute cap bounds a stolen
+  refresh token. Existing grants follow the new rule from their next refresh. If your Product keeps
+  revocation or denial records for a limited time, keep them more than 90 days, or a revoked grant
+  could work again. An explicit `refreshTokenTTL` is still a fixed lifetime that no refresh extends;
+  to adopt the default, remove it and update any consent text that names the old duration.
 
 ### Dependencies
 

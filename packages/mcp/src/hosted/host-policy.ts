@@ -2,8 +2,14 @@ import { isLoopbackHostname } from '../loopback-host'
 
 export { isLoopbackHostname } from '../loopback-host'
 
-/** Access token lifetime (~8h). Refresh TTL is a caller parameter, not a package default. */
+/** Access token lifetime (~8h). */
 export const ACCESS_TOKEN_TTL_SECONDS = 8 * 60 * 60
+
+/**
+ * Default OAuth grant lifetime, restarted by each refresh: only a grant left unused for 90 days
+ * expires. A caller that sets `refreshTokenTTL` gets a fixed lifetime instead.
+ */
+export const GRANT_IDLE_TTL_SECONDS = 90 * 24 * 60 * 60
 
 export const MCP_SCOPE = 'mcp'
 

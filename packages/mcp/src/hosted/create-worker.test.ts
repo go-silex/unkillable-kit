@@ -1054,19 +1054,39 @@ describe('hosted authorization-server contract', () => {
     expect(token.expires_in).toBe(8 * 60 * 60)
   })
 
-  it('stores the refresh grant for refreshTokenTTL, else for the provider default', async () => {
-    // 30 days: the provider default when refreshTokenTTL is omitted (workers-oauth-provider 1.2).
-    for (const [refreshTokenTTL, expected] of [
-      [2 * 60 * 60, 2 * 60 * 60],
-      [undefined, 30 * 24 * 60 * 60],
-    ] as const) {
+  it('restarts the default 90-day grant at each refresh and keeps an explicit refreshTokenTTL fixed', async () => {
+    const day = 24 * 60 * 60
+    for (const { refreshTokenTTL, issued, refreshed } of [
+      { refreshTokenTTL: undefined, issued: 90 * day, refreshed: 90 * day },
+      { refreshTokenTTL: 7 * day, issued: 7 * day, refreshed: 2 * day },
+    ]) {
+      const label = String(refreshTokenTTL)
       const kv = new MemoryKv()
       const hosted = worker({ identityPort: port(DEMO), consent: DEMO_LOOPBACK, refreshTokenTTL })
       const token = await exchangeCode(hosted, kv)
-      expect(token.refresh_token, String(refreshTokenTTL)).toBeTruthy()
-      const [grant] = kv.grantKeys()
-      const left = kv.secondsLeft(grant ?? '') ?? 0
-      expect(Math.abs(left - expected), String(refreshTokenTTL)).toBeLessThanOrEqual(2)
+      const [grant = ''] = kv.grantKeys()
+      expect(Math.abs((kv.secondsLeft(grant) ?? 0) - issued), label).toBeLessThanOrEqual(2)
+
+      // The same grant two days before its end.
+      const expiresAt = Math.floor(Date.now() / 1000) + 2 * day
+      const stored = JSON.parse(String(await kv.get(grant)))
+      await kv.put(grant, JSON.stringify({ ...stored, expiresAt }), { expiration: expiresAt })
+      const response = await hosted.fetch(
+        new Request(`${LOCAL}/token`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'refresh_token',
+            refresh_token: token.refresh_token ?? '',
+            client_id: token.clientId,
+            resource: `${LOCAL}/mcp`,
+          }),
+        }),
+        env(kv),
+        ctx(),
+      )
+      expect(response.status, label).toBe(200)
+      expect(Math.abs((kv.secondsLeft(grant) ?? 0) - refreshed), label).toBeLessThanOrEqual(2)
     }
   })
 
