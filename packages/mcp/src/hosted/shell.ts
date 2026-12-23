@@ -11,6 +11,7 @@ import { waitForGrantWriteWindow } from './grant-write-window'
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   AUTHORIZE_PATH,
+  GRANT_IDLE_TTL_SECONDS,
   MCP_PATH,
   MCP_SCOPE,
   REGISTER_PATH,
@@ -245,7 +246,8 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
         tokenEndpoint: TOKEN_PATH,
         ...(registration ? { clientRegistrationEndpoint: REGISTER_PATH } : {}),
         accessTokenTTL: ACCESS_TOKEN_TTL_SECONDS,
-        ...(refreshTokenTTL !== undefined ? { refreshTokenTTL } : {}),
+        refreshTokenTTL: refreshTokenTTL ?? GRANT_IDLE_TTL_SECONDS,
+        ...(refreshTokenTTL === undefined ? { refreshTokenIdleTTL: GRANT_IDLE_TTL_SECONDS } : {}),
         // Custom-scheme apps stay a consent-page redirect class (ADR-0015 D5); remote http never is.
         allowPrivateUseRedirectUris: true,
         allowTokenExchangeGrant: false,

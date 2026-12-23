@@ -56,8 +56,9 @@ export type HostedMcpWorkerOptions<
   /** Static text and bounded branding for Kit-owned authorization pages. */
   consentPresentation?: ConsentPresentation
   /**
-   * Omitted means the provider default. Never implied from the access TTL.
-   * `0` (no refresh tokens) or an integer of at least 60 seconds; otherwise creation throws.
+   * Omitted, an OAuth grant expires after 90 days without a refresh. Set, it is a fixed lifetime
+   * from the code exchange that no refresh extends: `0` (no refresh tokens) or an integer of at
+   * least 60 seconds; otherwise creation throws.
    */
   refreshTokenTTL?: number
   /** Product routes when the shell fronts the product Worker. Omitted: 404. */
