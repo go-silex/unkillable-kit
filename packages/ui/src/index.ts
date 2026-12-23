@@ -1,3 +1,4 @@
+export { ActivatableTableRow } from './components/activatable-table-row/activatable-table-row'
 export {
   CommandPalette,
   type CommandPaletteProps,

@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Tables
+
+- `@kit/ui` adds `ActivatableTableRow`: a click on a table row, outside its other controls, triggers
+  the link or button the row marks `data-row-action`. The Example App task list uses it: the task
+  title is now a button, and the row is no longer a keyboard stop
+  ([UI kit exports](docs/kit/ui-kit.md#exports)).
+
 ## unkillable-kit/v0.39.0 — 2026-12-23
 
 ### UI
