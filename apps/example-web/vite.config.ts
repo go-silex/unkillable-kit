@@ -4,9 +4,10 @@ import { join } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { webIdentity } from '../../packages/config/vite-web-identity.mts'
 import { designGallery } from './scripts/design-gallery.ts'
 import { webComposition } from './scripts/web-composition.ts'
-import { webIdentity } from './scripts/web-identity.ts'
+import { identity, identityAssetUrl } from './src/identity/identity.ts'
 import { buildSpaCsp } from './src/lib/csp.ts'
 
 export default defineConfig(({ mode }) => {
@@ -82,7 +83,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [
-      webIdentity(),
+      webIdentity({ identity, assetUrl: identityAssetUrl }),
       webComposition(),
       designGallery(),
       react(),

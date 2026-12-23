@@ -16,7 +16,9 @@ From `@kit/ui`, import `ThemeProvider`, `useTheme`, and `Theme`. Wrap the App wi
 `.dark` and tracks system changes in `system` mode. Invalid or inaccessible storage uses
 `system`, which resolves to `defaultColorMode` (light by default) without a system preference.
 
-The Example App’s `public/theme-boot.js` uses `kit.theme` before React mounts; match the provider’s key and theme rules.
+The Example App’s `src/identity/theme-boot.ts` calls `applyBrowserThemeBoot(identity.storageKeys)`
+from `@kit/ui/display-preferences`, and `packages/config/vite-web-identity.mts` emits
+`/theme-boot.js` so the same key and theme rules apply before React mounts.
 
 ## Standalone display preferences
 
@@ -29,7 +31,9 @@ unsupported locale uses the first supported browser language, then the Product�
 - **Browser document:** call `readBrowserDisplayPreferences(policy, storageKeys)` with the
   same `theme` and `locale` keys as the App when they share an origin. Omit the keys when
   storage is not shared. This is a snapshot; call it again if the document needs to react to
-  changes. Unavailable storage does not prevent reading browser preferences.
+  changes. Unavailable storage does not prevent reading browser preferences. For a parser-time
+  theme boot script, call `applyBrowserThemeBoot(storageKeys)` to toggle `document.documentElement`’s
+  `.dark` class before first paint.
 - **HTTP document:** import `resolveRequestDisplayPreferences` from `@kit/ui/display-preferences/request`
   in Workers and other non-browser runtimes, then call it with `(request, policy)`. A fresh
   request can use `Accept-Language` and, when supplied, `Sec-CH-Prefers-Color-Scheme`.
