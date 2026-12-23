@@ -743,8 +743,8 @@ describe('verified login addresses on the Kit mount', () => {
       ['bob@example.test', 'ordinary'],
     ])
     expect(transported.map(({ to, from }) => [to, from])).toEqual([
-      [primary, { email: 'auth@example.com' }],
-      ['bob@example.test', { email: 'auth@example.com' }],
+      [primary, 'auth@example.com'],
+      ['bob@example.test', 'auth@example.com'],
     ])
     expect(transported.every(({ subject }) => subject.startsWith('[TEST STAGING] '))).toBe(true)
   })

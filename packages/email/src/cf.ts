@@ -12,11 +12,18 @@ import { EmailPolicyError } from './types'
 
 export type CfEmailAddress = string | { email: string; name?: string }
 
+// The binding requires both fields on an object. Callers may omit the display name.
+type NamedAddress = { email: string; name: string }
+
+function hasDisplayName(address: CfEmailAddress): address is NamedAddress {
+  return typeof address !== 'string' && !!address.name
+}
+
 /** Minimal binding surface used by the kit (mockable in tests). */
 export type SendEmailBinding = {
   send: (msg: {
     to: string | string[]
-    from: CfEmailAddress
+    from: string | NamedAddress
     subject: string
     text?: string
     html?: string
@@ -42,7 +49,7 @@ export async function sendCf(
 ): Promise<{ ok: true; transport: 'cf'; messageId?: string }> {
   const to = scrubHeaderLine(input.to).trim()
   const subject = scrubHeaderLine(input.subject).trimEnd()
-  const safeFrom = scrubEmailAddress(input.from) as CfEmailAddress
+  const safeFrom = scrubEmailAddress(input.from)
   const fromEmail = typeof safeFrom === 'string' ? safeFrom : safeFrom.email
   if (!(isValidMailboxAddress(to) && isValidMailboxAddress(fromEmail))) {
     throw new EmailPolicyError(
@@ -50,13 +57,9 @@ export async function sendCf(
       'EMAIL_ADDRESS_INVALID: to/from must be a single printable-ASCII mailbox (exactly one @)',
     )
   }
-  const from =
-    typeof safeFrom === 'string'
-      ? { email: safeFrom }
-      : { email: safeFrom.email, name: safeFrom.name }
   const res = await binding.send({
     to,
-    from,
+    from: hasDisplayName(safeFrom) ? safeFrom : fromEmail,
     subject,
     text: input.text,
     html: input.html,
