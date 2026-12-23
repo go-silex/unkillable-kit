@@ -6,6 +6,8 @@ export type { Command, CommandSource } from './components/command-palette/source
 export {
   ConfirmationDialog,
   type ConfirmationDialogProps,
+  ConfirmationPrompt,
+  type ConfirmationPromptProps,
 } from './components/confirmation-dialog/confirmation-dialog'
 export {
   FieldControl,

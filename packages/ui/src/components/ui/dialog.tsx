@@ -3,6 +3,7 @@ import { XIcon } from 'lucide-react'
 import type * as React from 'react'
 import { cn } from '../../lib/utils'
 import { Button } from './button'
+import { OverlayPortal } from './overlay-portal'
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -13,7 +14,7 @@ function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
 }
 
 function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />
+  return <OverlayPortal data-slot="dialog-portal" {...props} />
 }
 
 function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
@@ -41,16 +42,20 @@ function DialogPopup({ ...props }: DialogPrimitive.Popup.Props) {
 function DialogContent({
   className,
   children,
+  container,
+  overlayProps,
   showCloseButton = true,
   closeLabel = 'Close',
   ...props
-}: DialogPrimitive.Popup.Props & {
-  showCloseButton?: boolean
-  closeLabel?: string
-}) {
+}: DialogPrimitive.Popup.Props &
+  Pick<DialogPrimitive.Portal.Props, 'container'> & {
+    overlayProps?: DialogPrimitive.Backdrop.Props & { [attribute: `data-${string}`]: string }
+    showCloseButton?: boolean
+    closeLabel?: string
+  }) {
   return (
-    <DialogPortal>
-      <DialogOverlay />
+    <DialogPortal container={container}>
+      <DialogOverlay {...overlayProps} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(

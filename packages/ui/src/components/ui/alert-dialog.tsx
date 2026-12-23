@@ -3,6 +3,7 @@ import type * as React from 'react'
 
 import { cn } from '../../lib/utils'
 import { Button } from './button'
+import { OverlayPortal } from './overlay-portal'
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
@@ -13,7 +14,7 @@ function AlertDialogTrigger({ ...props }: AlertDialogPrimitive.Trigger.Props) {
 }
 
 function AlertDialogPortal({ ...props }: AlertDialogPrimitive.Portal.Props) {
-  return <AlertDialogPrimitive.Portal data-slot="alert-dialog-portal" {...props} />
+  return <OverlayPortal data-slot="alert-dialog-portal" {...props} />
 }
 
 function AlertDialogOverlay({ className, ...props }: AlertDialogPrimitive.Backdrop.Props) {
@@ -32,15 +33,17 @@ function AlertDialogOverlay({ className, ...props }: AlertDialogPrimitive.Backdr
 function AlertDialogContent({
   className,
   container,
+  overlayProps,
   size = 'default',
   ...props
 }: AlertDialogPrimitive.Popup.Props &
   Pick<AlertDialogPrimitive.Portal.Props, 'container'> & {
+    overlayProps?: AlertDialogPrimitive.Backdrop.Props & { [attribute: `data-${string}`]: string }
     size?: 'default' | 'sm'
   }) {
   return (
     <AlertDialogPortal container={container}>
-      <AlertDialogOverlay />
+      <AlertDialogOverlay {...overlayProps} />
       <AlertDialogPrimitive.Popup
         data-slot="alert-dialog-content"
         data-size={size}
