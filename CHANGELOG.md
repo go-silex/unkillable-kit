@@ -33,6 +33,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   ([tool results and errors](packages/mcp/README.md#tool-results-and-errors),
   go-silex/unkillable-kit#984).
 
+### Forms
+
+- `@kit/ui` adds `FieldControl`: it wires a label, a single control and a hint or error message,
+  including the control `id`, `aria-describedby` and `aria-invalid`
+  ([UI kit exports](docs/kit/ui-kit.md#exports)).
+
 ## unkillable-kit/v0.38.0 — 2026-12-23
 
 ### Inference
