@@ -161,6 +161,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   revocation or denial records for a limited time, keep them more than 90 days, or a revoked grant
   could work again. An explicit `refreshTokenTTL` is still a fixed lifetime that no refresh extends;
   to adopt the default, remove it and update any consent text that names the old duration.
+- An OAuth grant revoked through the hosted MCP worker now stays revoked: the worker records the
+  revocation in `OAUTH_KV` and refuses the grant and its tokens from then on. A revocation that
+  cannot be recorded fails instead of answering success. No Product change or migration is needed;
+  the [storage limits](packages/mcp/README.md#known-oauth-storage-limits) still apply.
 
 ### Dependencies
 
