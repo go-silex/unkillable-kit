@@ -242,6 +242,29 @@ function checkScriptsKitBypass(base: (name: string) => string) {
     'off',
     /ceiling cog- 1[\s\S]*check-debt: clean/,
   )
+
+  const tripleSlash = seedClean(base('triple-slash'))
+  writeFixtureFile(
+    tripleSlash,
+    'scripts/kit/bad.ts',
+    '/// @ts-ignore untagged\nexport const w = 1\n',
+  )
+  scan('triple-slash @ts-ignore fails', 1, tripleSlash, 'fail', 'off', /scripts\/kit\/bad\.ts/)
+
+  const unparsable = seedClean(base('unparsable-marker'))
+  writeFixtureFile(
+    unparsable,
+    'scripts/kit/broken.ts',
+    '// @ts-ignore untagged\nexport const = 1\n',
+  )
+  scan(
+    'an unparsable file with a marker fails instead of passing as clean',
+    1,
+    unparsable,
+    'fail',
+    'off',
+    /cannot parse scripts\/kit\/broken\.ts/,
+  )
 }
 
 function checkMixedOmission(root: string) {

@@ -203,7 +203,7 @@ function liveCeilingHits(abs: string): CeilingHit[] {
 
 function hitsInFile(file: string, text: string): CeilingHit[] {
   const hits: CeilingHit[] = []
-  for (const { line, body } of extractCommentLines(text)) {
+  for (const { line, body } of extractCommentLines(file, text)) {
     if (!BIOME_IGNORE_RE.test(body)) continue
     const slug = DEBT_RE.exec(body)?.[1] ?? ''
     if (slug) hits.push({ file, line, slug })
@@ -359,7 +359,7 @@ function scanSuppressions(files: string[]): { untagged: Finding[]; debtLines: De
     } catch {
       continue
     }
-    for (const { line, body, raw } of extractCommentLines(text)) {
+    for (const { line, body, raw } of extractCommentLines(rel, text)) {
       if (!SUPPRESSION_RE.test(body)) continue
       const debt = DEBT_RE.exec(body)
       if (!debt) {
