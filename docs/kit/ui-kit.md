@@ -278,10 +278,7 @@ Component inventory: [`packages/ui/package.json`](../../packages/ui/package.json
 
 `StateBlock` accepts `state` (`loading`, `empty`, `error`, `forbidden`), App-owned `title`,
 optional `description`, `icon` and `action`. Error text uses an assertive alert separate
-from the action. `ConfirmationDialog` takes controlled `open`/`onOpenChange`, `title`,
-`description`, `labels` (`confirm`, `cancel`, `pending`), `onConfirm` and `onError`.
-Confirmation closes only after the action succeeds; rejection calls `onError` and keeps it open.
-Pass `returnFocusRef` with a connected fallback when the action can remove the opener.
+from the action.
 Keep `StateRegion` mounted around the table and its replacement `StateBlock`. Pass an App
 `label` and a text `announcement` for loading, empty and forbidden states (otherwise `''`).
 Only the sibling `StateAnnouncement` stays live under a modal; controls added on refresh
@@ -298,6 +295,32 @@ Existing `Empty`, `AlertDialog`, `TableHead` and `ToggleGroup` remain available 
 `Tabs` + `TabsList` + `TabsTrigger` + `TabsContent` switch local panels.
 Set `activateOnFocus={false}` on `TabsList` for manual activation.
 Pass App i18n labels: `PasswordInput` `showPasswordLabel`/`hidePasswordLabel`; `DialogContent`, `DialogFooter`, `SheetContent` `closeLabel`; `Sidebar` `mobileTitle`/`mobileDescription`; `SidebarTrigger`, `SidebarRail` `toggleLabel`.
+
+### Confirmations and forms
+
+Choose one owner for completion. Both confirmations take `open`, `onOpenChange`, `title`,
+`description`, `onConfirm` and App-localized `labels` (`confirm`, `cancel`, `pending`).
+
+- `ConfirmationDialog` waits for the promise returned by `onConfirm`, blocks dismissal
+  while waiting and closes on success. A rejection calls `onError` and keeps the dialog open.
+- `ConfirmationPrompt` requests the action without closing. Use it when the App tracks the
+  operation itself: pass `pending` and close on the appropriate result. `labels.pending` is
+  optional. `dismissWhilePending` allows Cancel and Escape without cancelling the operation.
+  If another prompt can open before completion, apply the result only to its original request.
+  Destructive prompts focus Cancel first. Set `destructive={false}` to focus the enabled action.
+
+While pending, the confirmation action stays focusable but cannot run again. Check
+`aria-disabled` rather than the native `disabled` property. Pass `returnFocusRef` with
+a connected fallback when the action can remove the opener.
+
+`DialogContent`, `SheetContent`, both confirmations and `FormOverlay` accept a portal
+`container`. Omit it for normal portal placement. Pass `null` while waiting for a mount
+point and then pass the element. A nested discard prompt follows the form's portal.
+
+For scoped styling, target the popup and its backdrop by `data-form-overlay` (`dialog`
+or `sheet`) or `data-confirmation-prompt` (`destructive` or `default`). A nested prompt
+can share its parent's backdrop. Within a form, `data-slot` identifies `form-overlay-body`,
+`form-overlay-error` and `form-overlay-footer`. Bare dialogs and sheets do not opt in.
 
 `FormOverlay` is a controlled Dialog (default) or Sheet. It focuses the first field on open and
 confirms before discarding a dirty draft. While saving it keeps focus inside the overlay and locks

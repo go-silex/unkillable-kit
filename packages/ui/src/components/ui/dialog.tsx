@@ -41,16 +41,20 @@ function DialogPopup({ ...props }: DialogPrimitive.Popup.Props) {
 function DialogContent({
   className,
   children,
+  container,
+  overlayProps,
   showCloseButton = true,
   closeLabel = 'Close',
   ...props
-}: DialogPrimitive.Popup.Props & {
-  showCloseButton?: boolean
-  closeLabel?: string
-}) {
+}: DialogPrimitive.Popup.Props &
+  Pick<DialogPrimitive.Portal.Props, 'container'> & {
+    overlayProps?: DialogPrimitive.Backdrop.Props & { [attribute: `data-${string}`]: string }
+    showCloseButton?: boolean
+    closeLabel?: string
+  }) {
   return (
-    <DialogPortal>
-      <DialogOverlay />
+    <DialogPortal container={container}>
+      <DialogOverlay {...overlayProps} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(

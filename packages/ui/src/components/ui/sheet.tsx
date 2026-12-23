@@ -38,18 +38,22 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
 function SheetContent({
   className,
   children,
+  container,
+  overlayProps,
   side = 'right',
   showCloseButton = true,
   closeLabel = 'Close',
   ...props
-}: SheetPrimitive.Popup.Props & {
-  side?: 'top' | 'right' | 'bottom' | 'left'
-  showCloseButton?: boolean
-  closeLabel?: string
-}) {
+}: SheetPrimitive.Popup.Props &
+  Pick<SheetPrimitive.Portal.Props, 'container'> & {
+    overlayProps?: SheetPrimitive.Backdrop.Props & { [attribute: `data-${string}`]: string }
+    side?: 'top' | 'right' | 'bottom' | 'left'
+    showCloseButton?: boolean
+    closeLabel?: string
+  }) {
   return (
-    <SheetPortal>
-      <SheetOverlay />
+    <SheetPortal container={container}>
+      <SheetOverlay {...overlayProps} />
       <SheetPrimitive.Popup
         data-slot="sheet-content"
         data-side={side}

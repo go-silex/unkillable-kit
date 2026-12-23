@@ -9,7 +9,8 @@ function focusControl(element: HTMLElement | null) {
     return false
   }
   element.focus()
-  return element.ownerDocument.activeElement === element
+  // Inside a shadow root, the document reports the host as the active element.
+  return (element.getRootNode() as Document | ShadowRoot).activeElement === element
 }
 
 function restoreFocus(

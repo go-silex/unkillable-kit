@@ -4,6 +4,20 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### UI
+
+- **Product action:** while a `ConfirmationDialog` action runs, its button now keeps focus and is
+  `aria-disabled` instead of natively `disabled`. Update any test or selector that relies on
+  `disabled`. A run also ends when its dialog closes, so a late success no longer closes the next
+  opening.
+- `ConfirmationPrompt` is a controlled confirmation for Apps that track the action themselves. It
+  can stay dismissable while pending and supports non-destructive actions. `ConfirmationDialog` and
+  the `FormOverlay` discard prompt now use it.
+- `DialogContent`, `SheetContent`, `FormOverlay` and both confirmations accept a portal `container`;
+  the default is unchanged. `data-form-overlay`, `data-confirmation-prompt` and the
+  `form-overlay-*` slots give stylesheets stable targets
+  ([confirmations and forms](docs/kit/ui-kit.md#confirmations-and-forms)).
+
 ### MCP
 
 - **Product action:** a catalogue tool that fails with a public infrastructure error now returns
