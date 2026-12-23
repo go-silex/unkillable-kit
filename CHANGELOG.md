@@ -12,7 +12,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `UNREACHABLE`, `UNAVAILABLE` or `INTERNAL_ERROR` without parsing the message. Update any code
   that matches the former text, and any test that expects the `execute` registered by
   `registerAll` to throw: it now resolves to that result. Invalid arguments no longer list the
-  failing fields. Successful results, `toolRefusal` payloads and `tools/list` are unchanged
+  failing fields. Input is now parsed once, not twice, before `execute`, which matters only to a
+  schema whose transform is not idempotent. `toolRefusal` payloads are unchanged, and so is
+  `tools/list`, except that a root schema with `.meta({ id })` may be wrapped in `allOf`
   ([tool results and errors](packages/mcp/README.md#tool-results-and-errors),
   go-silex/unkillable-kit#984).
 

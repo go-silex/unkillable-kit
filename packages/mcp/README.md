@@ -62,11 +62,12 @@ the safe text of the `PublicToolError`:
 
 | `code`              | Returned when                                                           |
 | ------------------- | ----------------------------------------------------------------------- |
-| `INVALID_ARGUMENTS` | The arguments fail the tool's schema or size limits; it did not run     |
+| `INVALID_ARGUMENTS` | The arguments fail the tool's schema or size limits, before `execute`   |
 | `INTERNAL_ERROR`    | `execute` throws anything else, or its output fails the `output` schema |
 | Any other           | `execute` throws `new PublicToolError(code)`                            |
 
-Clients read `structuredContent.code`, never the text. Do not reuse these codes in a `toolRefusal`:
+Do not throw `INVALID_ARGUMENTS` from `execute`: clients read it as a call that never ran. Clients
+read `structuredContent.code`, never the text. Do not reuse these codes in a `toolRefusal`:
 the code is what tells the two apart. A protocol failure, such as an unknown tool, is a JSON-RPC
 `error` instead, with no tool result. An error raised during a call does not prove that a write
 failed: after `UNREACHABLE` or `INTERNAL_ERROR`, check before repeating it. The Kit never retries.
