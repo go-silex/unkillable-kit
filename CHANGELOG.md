@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.39.0 — 2026-12-23
+
 ### UI
 
 - **Product action:** while a `ConfirmationDialog` action runs, both buttons are `aria-disabled`
