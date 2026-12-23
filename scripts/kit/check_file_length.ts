@@ -8,6 +8,7 @@ import {
   exceeds,
   exemptions,
   fail,
+  fields,
   hasSpacedPath,
   isFile,
   isTypeScript,
@@ -21,6 +22,7 @@ import {
 } from './check_lib'
 import { rawRecords, stagedDiff } from './lib/checkout-ls-files'
 import { validateProduct } from './product_exempt'
+import { hasProductMarker, resolveTreeIdentity } from './resolve-tree-identity'
 
 const OVERRIDES = [
   'QG_FILE_MAX',
@@ -104,6 +106,63 @@ function* stagedFiles(roots: string[]): Generator<string> {
   }
 }
 
+function isExistingFile(file: string): boolean {
+  try {
+    return statSync(file, { throwIfNoEntry: false })?.isFile() ?? false
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOTDIR') return false
+    throw error
+  }
+}
+
+function countLines(file: string): number {
+  let count = 0
+  for (const byte of readFileSync(file)) if (byte === 10) count++
+  return count
+}
+
+function isProductTree(): boolean {
+  const root = process.cwd()
+  if (!isFile('config/kit/zero-edit-zones.json')) return false
+  return hasProductMarker(root) && resolveTreeIdentity({ root }).mode === 'product'
+}
+
+function staleKitExemptions(kitText: string, kitPath: string, max: string): boolean {
+  const seen = new Set<string>()
+  let stale = false
+  for (const line of kitText.split('\n')) {
+    if (/^[ \t\v\f\r]*(?:#|$)/.test(line)) continue
+    const file = fields(line)[0]
+    if (!file || seen.has(file)) continue
+    seen.add(file)
+    if (!isExistingFile(file)) {
+      console.error(
+        `ERROR: ${kitPath}: ${file} — stale exemption (file not found); remove the stale entry from ${kitPath}`,
+      )
+      stale = true
+      continue
+    }
+    const count = countLines(file)
+    if (!exceeds(count, max, 'check_file_length')) {
+      console.error(
+        `ERROR: ${kitPath}: ${file} — stale exemption (${count} lines <= max ${max}); remove the stale entry from ${kitPath}`,
+      )
+      stale = true
+    }
+  }
+  return stale
+}
+
+function hasStaleKitExemptions(
+  mode: string,
+  kitText: string,
+  kitPath: string,
+  max: string,
+): boolean {
+  if (mode !== 'tree' || !kitText || isProductTree()) return false
+  return staleKitExemptions(kitText, kitPath, max)
+}
+
 function fileViolation(
   file: string,
   max: string,
@@ -111,17 +170,11 @@ function fileViolation(
   registerPath: string,
 ): string | undefined {
   if (TEST.test(file)) return
-  try {
-    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOTDIR') return
-    throw error
-  }
+  if (!isExistingFile(file)) return
   const exempt = register.has(file)
   const cap = exempt ? register.get(file) : max
   if (cap === undefined) return
-  let count = 0
-  for (const byte of readFileSync(file)) if (byte === 10) count++
+  const count = countLines(file)
   if (!exceeds(count, cap, 'check_file_length')) return
   const limit = exempt
     ? `exceeds exemption cap ${cap} — refactor or update ${registerPath}`
@@ -181,7 +234,7 @@ function main(): number {
 
   const register = exemptions(kitText + applied, 'lines')
   const productEntries = exemptions(applied, 'lines')
-  let status = 0
+  let status = hasStaleKitExemptions(mode, kitText, kit, max) ? 1 : 0
   for (const file of scannedFiles(mode, roots)) {
     const registerPath = productEntries.has(file) ? product : kit
     const violation = fileViolation(file, max, register, registerPath)
