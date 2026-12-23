@@ -11,15 +11,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** while a `ConfirmationDialog` action runs, both buttons are `aria-disabled`
   instead of natively `disabled`, so focus stays in the dialog. Update any test or selector that
   relies on `disabled`.
+- **Product action:** an overlay opened inside another one now ignores its `container` and mounts with
+  its parent. If you pass `container` to a nested `AlertDialogContent`, `AlertDialogPortal` or
+  `DialogPortal`, check the styles and tests that expect to find it in that element.
 - `ConfirmationDialog` always focuses Cancel first, even when its content has a link. A late success
   no longer closes a dialog opened again since; a late failure still calls `onError`.
 - `ConfirmationPrompt` is a controlled confirmation for Apps that track the action themselves. It
   can stay dismissable while pending and supports non-destructive actions. `ConfirmationDialog` and
   the `FormOverlay` discard prompt now use it.
 - `DialogContent`, `SheetContent`, `FormOverlay` and both confirmations accept a portal `container`;
-  the default is unchanged. An overlay opened inside another one ignores its `container` and follows
-  its parent, which now also applies to `AlertDialogContent`. `data-form-overlay`,
-  `data-confirmation-prompt` and the `form-overlay-*` slots give stylesheets stable targets
+  the default is unchanged. `data-form-overlay`, `data-confirmation-prompt` and the
+  `form-overlay-*` slots give stylesheets stable targets
   ([confirmations and forms](docs/kit/ui-kit.md#confirmations-and-forms)).
 
 ### MCP
@@ -30,9 +32,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `UNREACHABLE`, `UNAVAILABLE` or `INTERNAL_ERROR` without parsing the message. Update any code
   that matches the former text, and any test that expects the `execute` registered by
   `registerAll` to throw: it now resolves to that result. Invalid arguments no longer list the
-  failing fields. Input is now parsed once, not twice, before `execute`, which matters only to a
-  schema whose transform is not idempotent. `toolRefusal` payloads are unchanged, and so is
-  `tools/list`, except that a root schema with `.meta({ id })` may be wrapped in `allOf`
+  failing fields. Input is now parsed once, not twice, before `execute`, which matters to a
+  schema whose validation has a side effect or whose transform is not idempotent. `toolRefusal`
+  payloads are unchanged, and so is `tools/list`, except that a root schema with `.meta({ id })`
+  may be wrapped in `allOf`
   ([tool results and errors](packages/mcp/README.md#tool-results-and-errors),
   go-silex/unkillable-kit#984).
 
