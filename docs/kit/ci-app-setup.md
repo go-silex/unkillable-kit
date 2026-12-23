@@ -267,7 +267,7 @@ none. Neither wakeup nor mint proves admission.
 - `staging-pin.yml`: checks the push sender against required `HEAD_AUTH_BOT_USER_ID`
   before checkout.
 - `dependabot-alert-slack.yml`: optional security PR notification after the same `CI` completion;
-  manual dispatch uses an App token scoped to read Dependabot alerts when configured.
+  the daily run and manual dispatch read Dependabot alerts with `GITHUB_TOKEN`, not an App token.
 
 Public Products that inherit these workflows do not need an Actions policy exception for
 `pull_request_target`. Standard App, repository Actions secrets and variables still apply.
