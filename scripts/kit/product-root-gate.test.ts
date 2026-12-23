@@ -788,23 +788,12 @@ test('second fixture value', () => expect(value).toBe(2))
     try {
       for (const [offset, count] of [6, 7, 8].entries()) {
         put('config/product/coverage-partitions.txt', `# partition boundary\n${app} ${count}\n`)
-        // A refused part late in its job warns toward the count discovery accepts, never higher.
-        env.COVERAGE_PART_STARTED_AT = `${Math.floor(Date.now() / 1000) - 230}`
-        env.COVERAGE_PART_TIMEOUT_MINUTES = '5'
-        const refused = await gate('--ci-coverage-part', app, `1/${count}`, '--raw', boundaryRaw)
-        delete env.COVERAGE_PART_STARTED_AT
-        delete env.COVERAGE_PART_TIMEOUT_MINUTES
         failed(
-          refused,
+          await gate('--ci-coverage-part', app, `1/${count}`, '--raw', boundaryRaw),
           new RegExp(
             `config/product/coverage-partitions\\.txt:2: ${app} declares ${count} coverage parts but Vitest discovered ${count - 1} test files`,
           ),
         )
-        assert.match(
-          refused.stdout,
-          new RegExp(`refused this declaration for its discovered test files \\(${count - 1}\\)`),
-        )
-        assert.doesNotMatch(refused.stdout, /Raise the declared count|Lower the declared count/)
         assert.equal(existsSync(boundaryRaw), false)
         assert.equal(existsSync(coverageReceipt), false)
         put(removedTests[offset].path, removedTests[offset].text)

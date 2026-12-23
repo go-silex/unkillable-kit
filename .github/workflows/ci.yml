@@ -26,7 +26,7 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: Coverage plan
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     outputs:
       groups: ${{ steps.plan.outputs.groups }}
       parts: ${{ steps.plan.outputs.parts }}
@@ -131,7 +131,7 @@ jobs:
     needs: coverage-plan
     name: Root core
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       # Full history is required for product inheritance (ADR-0009).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -171,7 +171,7 @@ jobs:
       matrix:
         group: ${{ fromJson(needs.coverage-plan.outputs.groups) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -359,7 +359,7 @@ jobs:
     needs: [coverage-plan, quality, coverage, coverage-partitions, tooling]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -468,6 +468,23 @@ jobs:
             echo 'Light Product push mode: coverage and tooling were not run; see join result for Core proof.' >> "$GITHUB_STEP_SUMMARY"
           fi
           bun run validate:full -- --ci-join "$RUNNER_TEMP/root-receipts" --producers-result "$PRODUCERS_RESULT" --coverage-result "$COVERAGE_RESULT" --parts-result "$PARTS_RESULT"
+      # Report only: the joins above decide `ci` (go-silex/unkillable-kit#958). The one unfinished
+      # job of the run is `ci` itself, measured up to now.
+      - name: Warn on jobs past five minutes
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -o pipefail
+          timeout 60 gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?per_page=100" | jq -r '
+            [.[].check_runs[]
+              | select(.started_at and ((.details_url // "") | contains("/actions/runs/" + env.GITHUB_RUN_ID + "/")))
+              | { name, seconds: ((.completed_at // (now | todate) | fromdate) - (.started_at | fromdate)) }]
+            | if . == [] then error("no job of this run") else .[] end
+            | select(.seconds > 300)
+            | "::warning title=CI job past five minutes::\(.name) ran \(.seconds) s. The target is 300 s and the cut-off is 8 minutes; see docs/kit/testing/ops-model.md, CI runtime budget."
+          ' || echo '::notice title=CI job durations unavailable::GitHub did not return the durations of this run.'
 
   # Showcase CD = Cloudflare Builds (git pull), not GH deploy. See docs/kit/deploy-cloudflare.md.
   # Browser e2e is local-only (Free CI minutes + flake risk).

@@ -3,7 +3,7 @@ title: 'ADR-0023 — CI coverage partitions for heavy Apps'
 status: proposed
 normative: false
 date: 2026-11-14
-amended: 2026-12-16
+amended: 2026-12-23
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -20,6 +20,7 @@ supersedes_notes: >
   2026-12-11: Allow five or six parts for a Product App and spell out the Product PR job budget (go-silex/unkillable-kit#633).
   2026-12-12: A part warns when it ends less than 25 % under its job timeout; the warning changes no outcome (go-silex/unkillable-kit#684).
   2026-12-16: Allow seven or eight parts for a Product App, cap the warning's advice at the accepted count and separate total from peak runnable jobs (go-silex/unkillable-kit#831).
+  2026-12-23: Cancel quality jobs at eight minutes instead of five, keep 300 seconds as the target, and replace the part warning with one `ci` warning for every job over it (go-silex/unkillable-kit#958).
 summary: 'CI coverage partitions for heavy Apps; full floors apply at merge'
 ---
 
@@ -31,7 +32,8 @@ These rules grant no merge, deployment or Product adoption admission; each keeps
 
 The `ci` check must prove the whole quality DAG within 300 seconds, including every producer's queue, setup, installation, artifact and report handling, receipts, join and cleanup ([ops model](../../testing/ops-model.md#ci-runtime-budget)).
 Before partitioning, the Coverage plan gave each App one dedicated job, so one App's single Vitest run could bound the whole DAG.
-A longer timeout, paid or larger runners, removed tests, lowered floors and weakened per-file isolation are excluded.
+Paid or larger runners, removed tests, lowered floors and weakened per-file isolation are excluded.
+Jobs are cancelled at eight minutes, not at the 300-second target: a five-minute timeout cancelled jobs whose checks had all passed, because the same work can take 1.7 times longer on another hosted runner (go-silex/unkillable-kit#958).
 Hosted runs vary with the VM and the queue, and the cause of slow legs is not identified: this decision adds capacity and is not a causal fix.
 
 ## Decision
@@ -88,8 +90,7 @@ check still applies. The merge independently proves the native file inventory.
 A successful part writes one blob and the exclusive-create manifest `part-<index>-<count>.json`.
 The manifest holds `version`, `kind`, `workspace`, `index`, `count`, the CI identity, `vitestVersion`, `blobSha256`, `exitCode` and `complete`.
 A failed part writes no manifest and uploads nothing.
-A part that ends past 75 % of its job timeout also emits one warning annotation asking for a higher count or recalibrated weights; it changes no exit status, RAW evidence or merge.
-The count it suggests never exceeds 8 or the discovered test files. At that ceiling it asks instead for recalibrated weights or faster, shorter or split slow test files, without removing tests or weakening isolation; a part refused for declaring more parts than files gives no repair advice and refers to the discovery error.
+A part that runs past 300 seconds gets the same `ci` warning as any other job; the [ops model](../../testing/ops-model.md#ci-runtime-budget) owns that rule and the remedies.
 
 This RAW evidence never authorizes and never enters the receipts directory.
 It is uploaded as `coverage-raw-<run>-<attempt>-<workspace__>-<index>-of-<count>`, which the join's `root-coverage-<run>-<attempt>-*` receipt pattern cannot match, and is retained for one day.
@@ -209,7 +210,7 @@ Fixture evidence in `scripts/kit/test-coverage-order.ts`, `scripts/kit/root-gate
 - **Seven and eight parts:** each part above six adds one job to the total and to the
   peak runnable jobs; the App keeps one merge. Each added part repeats checkout, setup,
   frozen install and RAW upload around a smaller shard, so it adds capacity against the
-  five-minute part timeout, not a guaranteed shorter DAG, and fixed per-job costs stay
+  part timeout, not a guaranteed shorter DAG, and fixed per-job costs stay
   a separate concern (go-silex/unkillable-kit#223). A Product adopts such a count only
   with its own native equality and hosted run proofs below; the Kit changes no Product
   declaration.
@@ -225,7 +226,8 @@ Fixture evidence in `scripts/kit/test-coverage-order.ts`, `scripts/kit/root-gate
 
 ## Alternatives rejected
 
-- A longer timeout, paid or larger runners, `isolate: false`, lowered floors or removed tests.
+- Paid or larger runners, `isolate: false`, lowered floors or removed tests.
+- Cancelling jobs at the 300-second target, which turned slow hosted runners into red `ci` runs with every check passed (go-silex/unkillable-kit#958).
 - Product-declared file lists or globs per part, which could exclude tests arbitrarily.
 - Arbitrary Product-declared membership, which could exclude tests. Duration weights affect only
   placement of the native discovered files; D4 still refuses an incomplete or duplicated union.

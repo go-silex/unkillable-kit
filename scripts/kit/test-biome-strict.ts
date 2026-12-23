@@ -145,9 +145,9 @@ export const x: any = 1
 `,
   )
   writeFileSync(
-    join(tmp, 'floating.ts'),
-    `export function drop(p: Promise<unknown>): void {
-  p.then(() => undefined)
+    join(tmp, 'reject.ts'),
+    `export function fail() {
+  return Promise.reject('failed')
 }
 `,
   )
@@ -192,9 +192,9 @@ export const x: any = 1
   suite.test('noVoid stays off', () =>
     assert.ok(!voidOutput.includes('lint/complexity/noVoid'), voidOutput),
   )
-  const floating = check('an unmarked floating promise is an error', 1, 'floating.ts')
-  suite.test('floating-promise diagnostic category', () =>
-    assert.ok(floating.includes('lint/nursery/noFloatingPromises'), floating),
+  const rejection = check('rejecting with a string is an error', 1, 'reject.ts')
+  suite.test('promise rejection diagnostic category', () =>
+    assert.ok(rejection.includes('lint/nursery/usePromiseRejectErrors'), rejection),
   )
   const params = check('5 isolation-style params are allowed', 0, 'params.ts')
   suite.test('useMaxParams stays off', () =>

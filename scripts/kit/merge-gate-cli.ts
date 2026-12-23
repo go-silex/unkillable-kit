@@ -233,13 +233,12 @@ async function preflight(context: Context, deps: Dependencies) {
     comment_id: payload.comment!.id,
   })
   const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: issue.number })
-  if (
-    comment.issue_url === issue.url &&
-    pr.number === issue.number &&
-    comment.body?.startsWith(PREFIX) &&
-    classifyIssuer(comment, policy)
-  )
-    core.setOutput('eligible', 'true')
+  let rejection = ''
+  if (comment.issue_url !== issue.url || pr.number !== issue.number) rejection = 'wrong-pr'
+  else if (!comment.body?.startsWith(PREFIX)) rejection = 'not-a-receipt'
+  else if (!classifyIssuer(comment, policy)) rejection = 'untrusted-issuer'
+  if (rejection) core.info(`Comment wakeup rejected: ${rejection}`)
+  else core.setOutput('eligible', 'true')
 }
 
 async function publishDepsVerdict(context: Context, deps: Dependencies) {

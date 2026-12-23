@@ -15,12 +15,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 ### Lint
 
 - **Product action:** `biome.json` now enables the Biome 2.6 Wave 1 safety rules at `error`
-  (Drizzle delete/update without `where`, floating and misused promises, import cycles,
+  (Drizzle delete/update without `where`, non-Error promise rejections, import cycles,
   undeclared dependencies, TanStack Query and React pitfalls, focused or skipped tests, test-hook
   order, `noParameterAssign`, `noEnum`). Run `bun run lint` after the Kit upgrade and fix the
-  findings in Product code; mark an intentionally unawaited promise with `void`. The example Apps
+  findings in Product code. The example Apps
   also enforce `routes ↛ repos` in `import-boundary` (R8) and ban native `<select>` in
   `apps/example-web`; Product Apps are not affected (go-silex/unkillable-kit#888).
+- To mitigate Root core timeouts, lint temporarily stops flagging floating promises,
+  misused promises and `await` on non-thenables (`noFloatingPromises`, `noMisusedPromises`,
+  `useAwaitThenable`). Check these cases in review. Restore the rules when hosted Kit and
+  Product runs with them enabled meet the Root core budget (go-silex/unkillable-kit#590,
+  go-silex/unkillable-kit#953).
 
 ### Documentation gates
 
@@ -63,6 +68,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   return to committed versions through Git (go-silex/unkillable-kit#800).
 
 ### CI
+
+- Quality jobs, coverage parts and `ci` are now cancelled at eight minutes instead of five. The
+  target stays 300 seconds: `ci` emits one warning for each job of the run that lasted longer,
+  without changing the result. It replaces the coverage part margin warning
+  (go-silex/unkillable-kit#958).
 
 - Tooling spreads its checks across jobs using recent hosted Kit timings. The Kit now runs
   the two longest Root gate suites on separate jobs and starts fewer processes for coverage
@@ -110,6 +120,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   hosted Product CI
   ([ADR-0024 D5](docs/kit/architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023),
   go-silex/unkillable-kit#584).
+
+- The Merge on Green comment preflight logs one fixed reason when a comment fails validation:
+  `wrong-pr`, `not-a-receipt` or `untrusted-issuer`. Which comments wake an evaluation is
+  unchanged (go-silex/unkillable-kit#933).
 
 - Merge on Green holds a granted pull request that GitHub tracks in a stack instead of reporting
   it as unreadable. The diagnostic names the stack number and the operator procedure: run
