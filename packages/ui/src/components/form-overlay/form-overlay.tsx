@@ -1,5 +1,6 @@
 import { XIcon } from 'lucide-react'
 import {
+  type ComponentProps,
   type FormEvent,
   type ReactNode,
   type RefObject,
@@ -8,16 +9,7 @@ import {
   useState,
 } from 'react'
 import { cn } from '../../lib/utils'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '../ui/alert-dialog'
+import { ConfirmationPrompt } from '../confirmation-dialog/confirmation-dialog'
 import { Button } from '../ui/button'
 import {
   Dialog,
@@ -54,6 +46,8 @@ export type FormOverlayProps = {
   confirmDiscard?: () => Promise<boolean>
   /** The opener to focus on close; defaults to the previously focused element. */
   returnFocusRef?: RefObject<HTMLElement | null>
+  /** Where to mount, discard prompt included. `null` waits. */
+  container?: ComponentProps<typeof DialogContent>['container']
   labels: {
     submit: string
     pending?: string
@@ -81,6 +75,7 @@ export function FormOverlay({
   submitDisabled = false,
   confirmDiscard,
   returnFocusRef,
+  container,
   labels,
   className,
 }: FormOverlayProps) {
@@ -114,6 +109,9 @@ export function FormOverlay({
     >
       <Content
         ref={popupRef}
+        container={container}
+        data-form-overlay={variant}
+        overlayProps={{ 'data-form-overlay': variant }}
         onFocusCapture={rememberFocus}
         className={cn(
           isSheet
@@ -134,17 +132,23 @@ export function FormOverlay({
           {description != null && <Description>{description}</Description>}
         </Header>
         <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit} aria-busy={busy}>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-1 pb-4">
+          <div
+            data-slot="form-overlay-body"
+            className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-1 pb-4"
+          >
             <div ref={editorRef} inert={busy} className="flex flex-col gap-4">
               {children}
             </div>
             {error != null && (
-              <div role="alert" className="text-sm text-destructive">
+              <div data-slot="form-overlay-error" role="alert" className="text-sm text-destructive">
                 {error}
               </div>
             )}
           </div>
-          <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t bg-muted/50 p-4">
+          <div
+            data-slot="form-overlay-footer"
+            className="flex shrink-0 flex-wrap justify-end gap-2 border-t bg-muted/50 p-4"
+          >
             <Button type="button" variant="outline" disabled={busy} onClick={() => void dismiss()}>
               {labels.cancel}
             </Button>
@@ -167,25 +171,16 @@ export function FormOverlay({
         >
           <XIcon aria-hidden="true" />
         </Close>
-        <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
-          <AlertDialogContent inert={!discardOpen}>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{labels.discardTitle}</AlertDialogTitle>
-              <AlertDialogDescription>{labels.discardDescription}</AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>{labels.discardKeep}</AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                disabled={busy}
-                focusableWhenDisabled
-                onClick={discardDraft}
-              >
-                {labels.discardConfirm}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmationPrompt
+          open={discardOpen}
+          onOpenChange={setDiscardOpen}
+          title={labels.discardTitle}
+          description={labels.discardDescription}
+          labels={{ confirm: labels.discardConfirm, cancel: labels.discardKeep }}
+          pending={busy}
+          dismissWhilePending
+          onConfirm={discardDraft}
+        />
       </Content>
     </Root>
   )

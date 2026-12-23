@@ -9,7 +9,8 @@ function focusControl(element: HTMLElement | null) {
     return false
   }
   element.focus()
-  return element.ownerDocument.activeElement === element
+  // Inside a shadow root, the document reports the host as the active element.
+  return (element.getRootNode() as Document | ShadowRoot).activeElement === element
 }
 
 function restoreFocus(
@@ -39,10 +40,11 @@ export function usePendingFocus(open: boolean, busy: boolean, discardOpen: boole
       wasBusy.current = false
       return
     }
+    // Recorded before the popup exists: a delayed container can mount it mid-save.
+    if (busy) wasBusy.current = true
     const popup = popupRef.current
     if (!popup || discardOpen) return
     if (busy) {
-      wasBusy.current = true
       popup.focus({ preventScroll: true })
       return
     }

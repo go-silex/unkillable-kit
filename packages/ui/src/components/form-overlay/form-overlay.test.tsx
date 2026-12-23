@@ -303,6 +303,74 @@ it('focuses the invalid field instead of the previously focused Save button afte
   expect(screen.getByRole('textbox', { name: 'Title' })).toHaveFocus()
 })
 
+it.each(['dialog', 'sheet'] as const)(
+  '%s mounts with its discard prompt in the given shadow root and refocuses a refused field',
+  async (variant) => {
+    const host = document.createElement('div')
+    const container = document.createElement('div')
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.append(container)
+    document.body.append(host)
+    try {
+      const completions: Array<() => void> = []
+      const onSubmit = () => new Promise<void>((resolve) => completions.push(resolve))
+      const props = { open: true, variant, onSubmit } as const
+      const view = within(container)
+      const { rerender } = render(<Example {...props} container={null} />)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+      rerender(<Example {...props} container={container} />)
+      const field = await view.findByRole('textbox', { name: 'Title' })
+      fireEvent.change(field, { target: { value: 'Draft' } })
+      fireEvent.click(view.getByRole('button', { name: labels.submit }))
+      rerender(<Example {...props} container={container} invalidTitle />)
+      await act(async () => completions[0]())
+      expect(shadow.activeElement).toBe(field)
+
+      fireEvent.click(view.getByRole('button', { name: labels.cancel }))
+      expect(view.getByRole('alertdialog', { name: labels.discardTitle })).toBeInTheDocument()
+    } finally {
+      host.remove()
+    }
+  },
+)
+
+it.each(['dialog', 'sheet'] as const)(
+  'identifies the %s popup and backdrop, and its discard prompt without a second backdrop',
+  async (variant) => {
+    const { user, field } = await setup({ variant })
+    await user.type(field, 'Draft')
+    await dismiss(user, 'Cancel')
+    const identified = (attribute: string) =>
+      Array.from(document.querySelectorAll(`[${attribute}]`), (element) => [
+        element.getAttribute('data-slot'),
+        element.getAttribute(attribute),
+      ])
+    expect(identified('data-form-overlay')).toEqual([
+      [`${variant}-overlay`, variant],
+      [`${variant}-content`, variant],
+    ])
+    expect(identified('data-confirmation-prompt')).toEqual([
+      ['alert-dialog-content', 'destructive'],
+    ])
+    expect(document.querySelector('[data-slot="alert-dialog-overlay"]')).not.toBeInTheDocument()
+  },
+)
+
+it('focuses a refused field when its container arrived during the save', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  try {
+    const { rerender } = render(<Example open pending container={null} />)
+    rerender(<Example open pending container={container} />)
+    await screen.findByRole('dialog')
+    rerender(<Example open container={container} invalidTitle />)
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveFocus())
+  } finally {
+    container.remove()
+  }
+})
+
 function Suspend({ until }: { until?: Promise<never> }) {
   if (until !== undefined) throw until
   return null

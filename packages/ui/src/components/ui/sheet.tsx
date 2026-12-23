@@ -5,6 +5,7 @@ import { XIcon } from 'lucide-react'
 import type * as React from 'react'
 import { cn } from '../../lib/utils'
 import { Button } from './button'
+import { OverlayPortal } from './overlay-portal'
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -19,7 +20,7 @@ function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
 }
 
 function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
+  return <OverlayPortal data-slot="sheet-portal" {...props} />
 }
 
 function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
@@ -38,18 +39,22 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
 function SheetContent({
   className,
   children,
+  container,
+  overlayProps,
   side = 'right',
   showCloseButton = true,
   closeLabel = 'Close',
   ...props
-}: SheetPrimitive.Popup.Props & {
-  side?: 'top' | 'right' | 'bottom' | 'left'
-  showCloseButton?: boolean
-  closeLabel?: string
-}) {
+}: SheetPrimitive.Popup.Props &
+  Pick<SheetPrimitive.Portal.Props, 'container'> & {
+    overlayProps?: SheetPrimitive.Backdrop.Props & { [attribute: `data-${string}`]: string }
+    side?: 'top' | 'right' | 'bottom' | 'left'
+    showCloseButton?: boolean
+    closeLabel?: string
+  }) {
   return (
-    <SheetPortal>
-      <SheetOverlay />
+    <SheetPortal container={container}>
+      <SheetOverlay {...overlayProps} />
       <SheetPrimitive.Popup
         data-slot="sheet-content"
         data-side={side}
