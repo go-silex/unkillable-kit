@@ -2225,17 +2225,25 @@ test('comment preflight validates the freshly fetched issuer and PR association'
   )
   assert.ok(source)
   const execute = workflowScript(source)
-  for (const variant of ['valid', 'foreign', 'wrong issue', 'ordinary', 'not PR'] as const) {
+  for (const [variant, reason] of [
+    ['valid', null],
+    ['foreign', 'untrusted-issuer'],
+    ['hidden App', 'untrusted-issuer'],
+    ['wrong issue', 'wrong-pr'],
+    ['ordinary', 'not-a-receipt'],
+    ['not PR', null],
+  ] as const) {
     const fake = new Fake()
     const comment = {
       ...fake.comments[7][0],
       issue_url: 'https://api.github.com/repos/kit/fixture/issues/7',
     }
     if (variant === 'foreign') comment.user = { id: 999, type: 'User' }
+    if (variant === 'hidden App') comment.user = { id: 21, type: 'Bot' }
     if (variant === 'wrong issue')
       comment.issue_url = 'https://api.github.com/repos/kit/fixture/issues/8'
     if (variant === 'ordinary') comment.body = 'ordinary'
-    const commands = stepCore()
+    const commands = { ...core(), ...stepCore() }
     const github = {
       rest: {
         issues: { getComment: async () => ({ data: comment }) },
@@ -2259,6 +2267,7 @@ test('comment preflight validates the freshly fetched issuer and PR association'
       commands,
     )
     assert.equal(commands.outputs.eligible === 'true', variant === 'valid', variant)
+    assert.deepEqual(commands.lines, reason ? [`Comment wakeup rejected: ${reason}`] : [])
   }
 })
 

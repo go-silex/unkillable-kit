@@ -121,6 +121,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   ([ADR-0024 D5](docs/kit/architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023),
   go-silex/unkillable-kit#584).
 
+- The Merge on Green comment preflight logs one fixed reason when a comment fails validation:
+  `wrong-pr`, `not-a-receipt` or `untrusted-issuer`. Which comments wake an evaluation is
+  unchanged (go-silex/unkillable-kit#933).
+
 - Merge on Green holds a granted pull request that GitHub tracks in a stack instead of reporting
   it as unreadable. The diagnostic names the stack number and the operator procedure: run
   `gh stack unstack <number>`, then dispatch Merge on Green on the default branch; retargeting

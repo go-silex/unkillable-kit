@@ -196,7 +196,8 @@ A wakeup is an eligibility hint, never admission or evidence that a check passed
 - Successful `CI` or `Product CI` completions, including reruns, wake the gate. Other
   conclusions skip it before runner allocation. PR runs remain eligible with an empty PR list.
 - A created receipt or withdrawal comment can wake evaluation. Its prefix is only a filter;
-  the comment, issuer and PR association are read from the API.
+  the comment, issuer and PR association are read from the API. A comment that fails this
+  validation logs one fixed reason: `wrong-pr`, `not-a-receipt` or `untrusted-issuer`.
 - A head or base change is reconsidered on a successful CI completion, integration-branch
   push or another trusted wakeup. No direct label or base-edit trigger remains. Labels do not
   authorize a merge. A base edit without a new run waits for a wakeup or authorized dispatch;
