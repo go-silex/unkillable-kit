@@ -302,7 +302,7 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
       git(tree, 'add', KIT)
       rmSync(join(tree, parent), { recursive: true })
       write(join(tree, parent), 'replacement\n')
-      expectExit(check(tree, 'tree'), 0)
+      expectExit(check(tree, 'tree'), 1, /stale exemption \(file not found\)/)
       expectExit(check(tree, 'staged'), 0)
     })
   }
@@ -321,6 +321,77 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     plant(tree, GOD, 320)
     plant(tree, KIT_PATH, 300)
     product(tree, `${GOD} # 320 lines`)
+    expectExit(check(tree, 'tree'), 0)
+  })
+
+  test('Kit exemptions fail in tree mode when at/below QG_FILE_MAX or missing', () => {
+    const under = make('kit-stale-under')
+    plant(under, KIT_PATH, 250)
+    kit(under, `${KIT_PATH}  # 350 lines — shrunk below default\n`)
+    expectExit(
+      check(under, 'tree'),
+      1,
+      /stale exemption \(250 lines <= max 300\); remove the stale entry from config\/kit\/file_exemptions\.txt/,
+    )
+    expectExit(check(under, 'staged'), 0)
+
+    plant(under, KIT_PATH, 300)
+    expectExit(
+      check(under, 'tree'),
+      1,
+      /stale exemption \(300 lines <= max 300\); remove the stale entry from config\/kit\/file_exemptions\.txt/,
+    )
+
+    plant(under, KIT_PATH, 301)
+    expectExit(check(under, 'tree'), 0)
+
+    const missingKit = make('kit-stale-missing')
+    cpSync(
+      join(ROOT, 'config/kit/zero-edit-zones.json'),
+      join(missingKit, 'config/kit/zero-edit-zones.json'),
+    )
+    kit(missingKit, 'packages/email/src/deleted.ts  # 350 lines — removed file\n')
+    expectExit(
+      check(missingKit, 'tree'),
+      1,
+      /stale exemption \(file not found\); remove the stale entry from config\/kit\/file_exemptions\.txt/,
+    )
+    expectExit(check(missingKit, 'staged'), 0)
+  })
+
+  test('Product mode skips Kit exemption staleness while keeping Product and Kit caps', () => {
+    const tree = make('product-skips-kit-staleness')
+    cpSync(
+      join(ROOT, 'config/kit/zero-edit-zones.json'),
+      join(tree, 'config/kit/zero-edit-zones.json'),
+    )
+    write(
+      join(tree, 'config/product/inheritance.json'),
+      `{ "upstreamCommit": "${'a'.repeat(40)}" }\n`,
+    )
+    git(tree, 'remote', 'add', 'origin', 'https://github.com/acme/product.git')
+    plant(tree, KIT_PATH, 250)
+    plant(tree, GOD, 250)
+    kit(
+      tree,
+      [
+        'apps/example-web/src/messages/fr.ts  # 620 lines — omitted Kit App',
+        `${KIT_PATH}  # 350 lines — under cap in Product`,
+      ].join('\n'),
+    )
+    product(tree, `${GOD}  # 350 lines — under-cap Product exemption`)
+    expectExit(check(tree, 'tree'), 0)
+
+    // Existing Kit-exempted files exceeding their Kit cap still fail in Product mode.
+    plant(tree, KIT_PATH, 351)
+    expectExit(check(tree, 'tree'), 1, /exceeds exemption cap 350/)
+  })
+
+  test('under-cap Product exemption still passes in Kit and Product modes', () => {
+    const tree = make('product-under-cap')
+    kit(tree)
+    plant(tree, GOD, 250)
+    product(tree, `${GOD}  # 350 lines — product headroom`)
     expectExit(check(tree, 'tree'), 0)
   })
 
