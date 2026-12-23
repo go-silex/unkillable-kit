@@ -147,7 +147,7 @@ function productPushReason(paths: string[]): string | undefined {
   }
 }
 
-function documentaryPath(path: string): boolean {
+export function documentaryPath(path: string): boolean {
   return path === 'README.md' || path === 'docs/kit' || path.startsWith('docs/kit/')
 }
 
