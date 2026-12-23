@@ -198,6 +198,11 @@ Kit CI selects the all-omitted Product outer proof on `main` pushes and dispatch
 request touching `scripts/kit/`, `.github/workflows/`, `config/kit/zero-edit-zones.json`,
 `package.json` or `bun.lock`. A verified checkout with an advanced base also runs the proof;
 an unprovable pull-request context fails the plan.
+Any other Kit pull request that changes more than `docs/kit/` and the root `README.md` runs only the
+proof's Core shard, as a step of Root core: a Product can inherit a file whose only users are Apps it
+omits, and Core rejects it there (go-silex/unkillable-kit#974). The step adds no job and about 35 s
+to Root core, which stays shorter than the slowest Tooling shard; the whole proof adds six jobs and
+about 500 s of runner time.
 This replaces the trigger and coverage rules of [ADR-0027 D10](./0027-product-omits-kit-apps.md#d10--kit-self-proof)
 for the outer proof (go-silex/unkillable-kit#634).
 The outer proof validates coverage discovery and planning, runs Core, Product coverage partitions and Tooling,

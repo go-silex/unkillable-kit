@@ -829,9 +829,11 @@ function kitJobBudget() {
     assert.equal(result.stdout.trim(), `CI job budget: ${rootJobs} jobs`)
   }
 
-  const pr = runPlanStep('false', 'kit', { event: 'pull_request', outerProof: 'false' }).result
-  assert.equal(pr.status, 0, pr.stderr)
-  assert.equal(pr.stdout.trim(), 'CI job budget: 3 jobs')
+  for (const outerProof of ['false', 'core']) {
+    const pr = runPlanStep('false', 'kit', { event: 'pull_request', outerProof }).result
+    assert.equal(pr.status, 0, pr.stderr)
+    assert.equal(pr.stdout.trim(), 'CI job budget: 3 jobs', `${outerProof} adds no job`)
+  }
   const push = runPlanStep('false', 'kit', { groups: groups(3), parts }).result
   assert.equal(push.status, 0, push.stderr)
   assert.equal(push.stdout.trim(), 'CI job budget: 18 jobs')
@@ -865,8 +867,24 @@ function outerProofProducer(event: 'push' | 'pull_request', results: Record<stri
       )
     }
   }
-  for (const outerProof of ['', 'True', 'False', 'invalid']) {
+  for (const outerProof of ['', 'True', 'False', 'Core', 'invalid']) {
     assert.equal(joinVerdict(event, results, 'true', { outerProof }), 'failure')
+  }
+  assert.equal(joinVerdict(event, results, 'true', { outerProof: 'core' }), 'success')
+  assert.equal(
+    joinVerdict(event, { ...results, quality: 'failure' }, 'true', { outerProof: 'core' }),
+    'failure',
+  )
+  const coreStep = jobs.quality.steps?.find(
+    ({ name }) => name === 'Prove the all-omitted Product core',
+  )
+  assert.ok(coreStep?.if)
+  for (const outerProof of ['true', 'core', 'false']) {
+    assert.equal(
+      evaluate(coreStep.if, context(event, results, 'true', { outerProof }), true),
+      String(outerProof === 'core'),
+      `Core proof step with outer-proof=${outerProof}`,
+    )
   }
   assert.equal(
     joinVerdict(event, results, 'true', { outerProof: 'true', outerProofRole: 'product' }),
@@ -1000,8 +1018,11 @@ function outerProofDiffs() {
     }
     for (const [paths, expected] of [
       [[], 'false'],
-      [['packages/ui/src/fixture.ts', 'docs/kit/fixture.md', 'README.md'], 'false'],
-      [['packages/auth/src/fixture.ts'], 'false'],
+      [['docs/kit/fixture.md', 'README.md'], 'false'],
+      [['packages/ui/src/fixture.ts', 'docs/kit/fixture.md', 'README.md'], 'core'],
+      [['packages/config/fixture.mts'], 'core'],
+      [['apps/example-api/src/fixture.ts'], 'core'],
+      [['knip.ts'], 'core'],
       [['scripts/kit/fixture.ts'], 'true'],
       [['.github/workflows/fixture.yml'], 'true'],
       [['config/kit/zero-edit-zones.json'], 'true'],
@@ -1078,6 +1099,7 @@ function outerProofParticipation() {
   assert.notEqual(runPlanStep('true', 'kit', { outerProof: 'TRUE' }).result.status, 0)
   outerProofDiffs()
   assert.notEqual(runPlanStep('true', 'product', { outerProof: 'true' }).result.status, 0)
+  assert.notEqual(runPlanStep('true', 'product', { outerProof: 'core' }).result.status, 0)
   function assertProofDiagnostics() {
     const fixture = mkdtempSync(join(tmpdir(), 'ci-proof-kit-'))
     const bin = join(fixture, 'bin')

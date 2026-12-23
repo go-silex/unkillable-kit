@@ -106,7 +106,7 @@ jobs:
           printf 'tooling-shards=%s\n' "$tooling_shards" >> "$GITHUB_OUTPUT"
           printf 'outer-proof-role=%s\n' "$role" >> "$GITHUB_OUTPUT"
           outer_proof="$(bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/select-outer-proof.ts "$role")"
-          case "$outer_proof:$role" in true:kit|false:kit|false:product) ;; *) echo 'Invalid outer proof selection' >&2; exit 1 ;; esac
+          case "$outer_proof:$role" in true:kit|core:kit|false:kit|false:product) ;; *) echo 'Invalid outer proof selection' >&2; exit 1 ;; esac
           printf 'outer-proof=%s\n' "$outer_proof" >> "$GITHUB_OUTPUT"
           matrix="$tooling_shards"
           matrix_selection="$TOOLING_SELECTION"
@@ -161,6 +161,10 @@ jobs:
           path: ${{ runner.temp }}/root-receipts/root-core.json
           if-no-files-found: error
           retention-days: 7
+      # The full outer proof runs this shard in its own job; its receipt is not joined here.
+      - name: Prove the all-omitted Product core
+        if: needs.coverage-plan.outputs.outer-proof == 'core'
+        run: bun run kit:outer-proof -- --shard core "$RUNNER_TEMP/outer-proof-core"
 
   coverage:
     if: (github.event_name != 'push' || needs.coverage-plan.outputs.outer-proof-role != 'product') && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.coverage-plan.outputs.groups != '[]'))
@@ -461,7 +465,7 @@ jobs:
         run: |
           case "$TOOLING_SELECTION" in true | false) ;; *) PRODUCERS_RESULT=failure ;; esac
           case "$OUTER_PROOF_SELECTION:$TREE_ROLE:$TOOLING_RESULT" in
-            false:kit:*|false:product:*|true:kit:success) ;;
+            false:kit:*|core:kit:*|false:product:*|true:kit:success) ;;
             *) PRODUCERS_RESULT=failure ;;
           esac
           if [ "${GITHUB_EVENT_NAME:-}" = push ] && { [ "${GITHUB_REF:-}" = refs/heads/main ] || [ "${GITHUB_REF:-}" = refs/heads/staging ]; } && [ "$TREE_ROLE" = product ]; then
