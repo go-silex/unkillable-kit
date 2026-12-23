@@ -134,10 +134,12 @@ const CEILING_EXT = new Set(['.ts', '.tsx', '.mts', '.cts', '.mjs', '.js'])
 /** Family that must stay ratcheted. A missing ceiling file must not reopen it. */
 const REQUIRED_FAMILY = 'cog-'
 
-const SUPPRESSION_RE = /^(?:biome-ignore|@ts-expect-error|@ts-ignore)\b/
-const BIOME_IGNORE_RE = /^biome-ignore(?:-all|-start)?\b/
+// `biome-ignore-end` closes a range; its `-start` already counts as the suppression.
+const SUPPRESSION_RE = /^(?:biome-ignore(?!-end)|@ts-expect-error|@ts-ignore)\b/
+const BIOME_IGNORE_RE = /^biome-ignore(?!-end)\b/
+/** Biome accepts several selectors before the reason; any of them may cover the rule. */
 const COG_IGNORE_RE =
-  /^biome-ignore(?:-all|-start)?\s+(?:lint\/complexity\/noExcessiveCognitiveComplexity\b|lint(?:\/complexity)?(?:\s*:|$))/
+  /^biome-ignore(?:-all|-start)?\s+(?:[^\s:]+\s+)*lint(?:\/complexity(?:\/noExcessiveCognitiveComplexity)?)?(?=\s|:|$)/
 
 type CeilingFamily = { prefix: string; max: number }
 type CeilingHit = { file: string; line: number; slug: string; label?: string }

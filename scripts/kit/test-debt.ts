@@ -178,6 +178,33 @@ function checkScriptsKitBypass(base: (name: string) => string) {
     /FAIL: cog- ceiling 1, found 2:[\s\S]*scripts\/kit\/sneaky\.ts:1:/,
   )
 
+  const kitSelectors = seedCeiling(base('kit-second-selector'), 1, 'cog-gate')
+  writeFixtureFile(
+    kitSelectors,
+    'scripts/kit/selectors.ts',
+    '// biome-ignore lint/suspicious/noExplicitAny lint/complexity/noExcessiveCognitiveComplexity: both — DEBT:not-cog\nexport const h = (a: any) => a',
+  )
+  scan(
+    'cognitive complexity named as a later selector counts against cog- ceiling',
+    1,
+    kitSelectors,
+    'fail',
+    'off',
+    /FAIL: cog- ceiling 1, found 2:[\s\S]*scripts\/kit\/selectors\.ts:1:/,
+  )
+
+  const kitRange = seedCeiling(base('kit-range'), 1)
+  writeFixtureFile(
+    kitRange,
+    'scripts/kit/range.ts',
+    [
+      '// biome-ignore-start lint/complexity/noExcessiveCognitiveComplexity: range — DEBT:cog-range',
+      'export const r = () => 1',
+      '// biome-ignore-end lint/complexity/noExcessiveCognitiveComplexity: range',
+    ].join('\n'),
+  )
+  scan('a suppression range counts once', 0, kitRange, 'fail', 'off', /check-debt: clean/)
+
   const kitAny = seedClean(base('kit-untagged-any'))
   writeFixtureFile(
     kitAny,

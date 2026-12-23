@@ -2364,16 +2364,17 @@ exit 2
 
   function processGroups(scope: InterruptScope, foreground: number) {
     const workerGroup = Number(ps(foreground, 'pgid')) === foreground ? foreground : undefined
-    if (scope === 'launch' || scope === 'cleanup') return { workerGroup, bunGroup: undefined }
+    if (scope === 'launch' || scope === 'cleanup') return [workerGroup]
     const parent = Number(ps(foreground, 'ppid'))
     const bunGroup = parent > 1 && Number(ps(parent, 'pgid')) === parent ? parent : undefined
-    return { workerGroup, bunGroup }
+    return [workerGroup, bunGroup]
   }
 
   async function waitForStaged(
     scope: InterruptScope,
     installer: ReturnType<typeof Bun.spawn>,
     waitFor: WaitFor,
+    groups: (number | undefined)[],
   ) {
     await waitFor(
       () => existsSync(marker) || installer.exitCode !== null || installer.signalCode !== null,
@@ -2383,12 +2384,13 @@ exit 2
     const [pid, staged] = chomp(readFileSync(marker, 'utf8')).split('\n')
     const foreground = Number(pid)
     assert.ok(Number.isInteger(foreground) && foreground > 0 && staged, 'invalid staging marker')
-    const groups = processGroups(scope, foreground)
+    // Record the groups before any check can fail, so the caller can still kill them.
+    groups.push(...processGroups(scope, foreground))
     if (scope !== 'parent' && scope !== 'launch' && scope !== 'cleanup') {
       await waitFor(() => basename(ps(foreground, 'comm')) === 'sleep', 'shim did not exec sleep')
     }
     assertStagedPath(scope, staged)
-    return { foreground, staged, ...groups }
+    return { foreground, staged }
   }
 
   async function deliverInterrupt(
@@ -2487,23 +2489,13 @@ exit 2
       const waitFor: WaitFor = async (done, message) => {
         while (!done()) assert.notEqual(await Promise.race([Bun.sleep(10), deadline]), -1, message)
       }
-      let workerGroup: number | undefined
-      let bunGroup: number | undefined
+      const groups: (number | undefined)[] = []
       try {
-        const stagedInfo = await waitForStaged(scope, installer, waitFor)
-        workerGroup = stagedInfo.workerGroup
-        bunGroup = stagedInfo.bunGroup
-        await deliverInterrupt(
-          scope,
-          signal,
-          installer.pid,
-          stagedInfo.foreground,
-          stagedInfo.staged,
-          waitFor,
-        )
+        const { foreground, staged } = await waitForStaged(scope, installer, waitFor, groups)
+        await deliverInterrupt(scope, signal, installer.pid, foreground, staged, waitFor)
         await assertInterrupted(scope, signal, installer, deadline)
       } catch (error) {
-        killProcessGroups([workerGroup, bunGroup, installer.pid])
+        killProcessGroups([...groups, installer.pid])
         throw new Error(readFileSync(installerLog, 'utf8'), { cause: error })
       } finally {
         clearTimeout(timer)

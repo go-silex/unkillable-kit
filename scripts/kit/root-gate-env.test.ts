@@ -909,6 +909,10 @@ async function scannerOverridesDoNotReachTasks() {
       { ZERO_EDIT_MODE: 'kit', ZERO_EDIT_HARNESS_SENTINEL: empty },
     ])
     await zeroEditIdentityParity(fixture, env)
+    // Link the pinned parser first: Bun would otherwise fetch it from the registry.
+    mkdirSync(join(fixture, 'node_modules'))
+    const oxc = createRequire(join(kitRoot, 'package.json')).resolve('oxc-parser/package.json')
+    symlinkSync(dirname(oxc), join(fixture, 'node_modules/oxc-parser'), 'dir')
     await scannerParity(fixture, env, 'debt:check', /FAIL: 1 untagged suppression/, [
       { DEBT_ROOT: empty },
       { DEBT_UNTAGGED_MODE: 'warn' },
@@ -953,13 +957,10 @@ async function scannerOverridesDoNotReachTasks() {
       { IMPORT_BOUNDARY_ROOT: empty },
     ])
     writeFileSync(join(fixture, '.github/workflows/ci.yml'), 'jobs: {}\n')
-    mkdirSync(join(fixture, 'node_modules'))
     const yaml = createRequire(join(kitRoot, 'packages/flows/package.json')).resolve(
       'yaml/package.json',
     )
     symlinkSync(dirname(yaml), join(fixture, 'node_modules/yaml'), 'dir')
-    const oxc = createRequire(join(kitRoot, 'package.json')).resolve('oxc-parser/package.json')
-    symlinkSync(dirname(oxc), join(fixture, 'node_modules/oxc-parser'), 'dir')
     await scannerParity(
       fixture,
       env,
