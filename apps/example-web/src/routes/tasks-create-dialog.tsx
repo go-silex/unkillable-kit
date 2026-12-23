@@ -1,7 +1,5 @@
 import {
-  Field,
-  FieldError,
-  FieldLabel,
+  FieldControl,
   FormOverlay,
   Input,
   Select,
@@ -13,7 +11,7 @@ import {
   Textarea,
 } from '@kit/ui'
 import { useForm, useStore } from '@tanstack/react-form'
-import { type RefObject, useId, useState } from 'react'
+import { type RefObject, useState } from 'react'
 import { apiErrorFieldErrors, apiErrorToMessage, fieldErrorsFirstMessages } from '../lib/api'
 import { createTaskSchema } from '../lib/schemas'
 import type { Messages } from '../messages/fr'
@@ -40,9 +38,6 @@ export function TaskCreateDialog({
   pending,
   onSubmit,
 }: Props) {
-  const titleId = useId()
-  const descriptionId = useId()
-  const visibilityId = useId()
   const [submitError, setSubmitError] = useState<string>()
   const form = useForm({
     defaultValues: {
@@ -130,18 +125,16 @@ export function TaskCreateDialog({
         {(field) => {
           const err = field.state.meta.errors[0]
           return (
-            <Field>
-              <FieldLabel htmlFor={titleId}>{m.taskTitle}</FieldLabel>
-              <Input
-                id={titleId}
-                value={field.state.value}
-                onChange={(e) => field.handleChange(e.target.value)}
-                onBlur={field.handleBlur}
-                aria-invalid={Boolean(err) || undefined}
-                aria-describedby={err ? `${titleId}-error` : undefined}
-              />
-              {err ? <FieldError id={`${titleId}-error`}>{String(err)}</FieldError> : null}
-            </Field>
+            <FieldControl label={m.taskTitle} error={err && String(err)}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={field.state.value}
+                  onChange={(e) => field.handleChange(e.target.value)}
+                  onBlur={field.handleBlur}
+                />
+              )}
+            </FieldControl>
           )
         }}
       </form.Field>
@@ -149,18 +142,16 @@ export function TaskCreateDialog({
         {(field) => {
           const err = field.state.meta.errors[0]
           return (
-            <Field>
-              <FieldLabel htmlFor={descriptionId}>{m.taskDescription}</FieldLabel>
-              <Textarea
-                id={descriptionId}
-                value={field.state.value}
-                onChange={(e) => field.handleChange(e.target.value)}
-                rows={3}
-                aria-invalid={Boolean(err) || undefined}
-                aria-describedby={err ? `${descriptionId}-error` : undefined}
-              />
-              {err ? <FieldError id={`${descriptionId}-error`}>{String(err)}</FieldError> : null}
-            </Field>
+            <FieldControl label={m.taskDescription} error={err && String(err)}>
+              {(control) => (
+                <Textarea
+                  {...control}
+                  value={field.state.value}
+                  onChange={(e) => field.handleChange(e.target.value)}
+                  rows={3}
+                />
+              )}
+            </FieldControl>
           )
         }}
       </form.Field>
@@ -168,32 +159,30 @@ export function TaskCreateDialog({
         {(field) => {
           const err = field.state.meta.errors[0]
           return (
-            <Field>
-              <FieldLabel htmlFor={visibilityId}>{m.taskVisibility}</FieldLabel>
-              <Select
-                value={field.state.value}
-                onValueChange={(v) => field.handleChange((v as 'internal' | 'shared') ?? 'shared')}
-                items={[
-                  { label: m.taskVisibilityShared, value: 'shared' },
-                  { label: m.taskVisibilityInternal, value: 'internal' },
-                ]}
-              >
-                <SelectTrigger
-                  id={visibilityId}
-                  aria-invalid={Boolean(err) || undefined}
-                  aria-describedby={err ? `${visibilityId}-error` : undefined}
+            <FieldControl label={m.taskVisibility} error={err && String(err)}>
+              {(control) => (
+                <Select
+                  value={field.state.value}
+                  onValueChange={(v) =>
+                    field.handleChange((v as 'internal' | 'shared') ?? 'shared')
+                  }
+                  items={[
+                    { label: m.taskVisibilityShared, value: 'shared' },
+                    { label: m.taskVisibilityInternal, value: 'internal' },
+                  ]}
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="shared">{m.taskVisibilityShared}</SelectItem>
-                    <SelectItem value="internal">{m.taskVisibilityInternal}</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              {err ? <FieldError id={`${visibilityId}-error`}>{String(err)}</FieldError> : null}
-            </Field>
+                  <SelectTrigger {...control}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="shared">{m.taskVisibilityShared}</SelectItem>
+                      <SelectItem value="internal">{m.taskVisibilityInternal}</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              )}
+            </FieldControl>
           )
         }}
       </form.Field>

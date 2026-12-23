@@ -1,4 +1,4 @@
-import { Field, FieldError, FieldLabel, FormOverlay, Input, Textarea } from '@kit/ui'
+import { FieldControl, FormOverlay, Input, Textarea } from '@kit/ui'
 import { useForm, useStore } from '@tanstack/react-form'
 import { type RefObject, useState } from 'react'
 import { toast } from 'sonner'
@@ -107,44 +107,36 @@ export function NotesCreateDialog({
       <form.Field name="title">
         {(field) => {
           const err = field.state.meta.errors[0]
-          const errId = `${field.name}-error`
-          const invalid = Boolean(err)
           return (
-            <Field>
-              <FieldLabel htmlFor={field.name}>{m.title}</FieldLabel>
-              <Input
-                id={field.name}
-                value={field.state.value}
-                onChange={(e) => field.handleChange(e.target.value)}
-                onBlur={field.handleBlur}
-                aria-invalid={invalid || undefined}
-                aria-describedby={invalid ? errId : undefined}
-              />
-              {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-            </Field>
+            <FieldControl id={field.name} label={m.title} error={err && String(err)}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={field.state.value}
+                  onChange={(e) => field.handleChange(e.target.value)}
+                  onBlur={field.handleBlur}
+                />
+              )}
+            </FieldControl>
           )
         }}
       </form.Field>
       <form.Field name="body">
         {(field) => {
           const err = field.state.meta.errors[0]
-          const errId = `${field.name}-error`
-          const invalid = Boolean(err)
           return (
-            <Field>
-              <FieldLabel htmlFor={field.name}>{m.body}</FieldLabel>
-              <Textarea
-                id={field.name}
-                value={field.state.value}
-                onChange={(e) => field.handleChange(e.target.value)}
-                onBlur={field.handleBlur}
-                rows={4}
-                placeholder={m.noteBodyHint}
-                aria-invalid={invalid || undefined}
-                aria-describedby={invalid ? errId : undefined}
-              />
-              {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-            </Field>
+            <FieldControl id={field.name} label={m.body} error={err && String(err)}>
+              {(control) => (
+                <Textarea
+                  {...control}
+                  value={field.state.value}
+                  onChange={(e) => field.handleChange(e.target.value)}
+                  onBlur={field.handleBlur}
+                  rows={4}
+                  placeholder={m.noteBodyHint}
+                />
+              )}
+            </FieldControl>
           )
         }}
       </form.Field>

@@ -7,6 +7,11 @@ export {
   ConfirmationDialog,
   type ConfirmationDialogProps,
 } from './components/confirmation-dialog/confirmation-dialog'
+export {
+  FieldControl,
+  type FieldControlAttributes,
+  type FieldControlProps,
+} from './components/field-control/field-control'
 export { FormOverlay, type FormOverlayProps } from './components/form-overlay/form-overlay'
 /** sidebar-07 primitives. Acme sample chrome is not kit API (M-07). */
 export { NavUser, type NavUserData } from './components/nav-user'
