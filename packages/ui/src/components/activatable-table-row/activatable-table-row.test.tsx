@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
+import { Checkbox } from '../ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '../ui/dialog'
 import { Table, TableBody, TableCell } from '../ui/table'
 import { ActivatableTableRow } from './activatable-table-row'
@@ -9,7 +10,7 @@ import { ActivatableTableRow } from './activatable-table-row'
 function renderRow(
   action: ReactNode,
   cells?: ReactNode,
-  onClick?: React.ComponentProps<'tr'>['onClick'],
+  onClick?: ComponentProps<'tr'>['onClick'],
 ) {
   return render(
     <Table>
@@ -32,6 +33,14 @@ function openButton(onOpen: () => void) {
   )
 }
 
+function RouterLink(props: ComponentProps<'a'>) {
+  return (
+    <a href="#invoice" data-row-action {...props}>
+      Invoice
+    </a>
+  )
+}
+
 it('opens once from a click on the row or on the control', async () => {
   const user = userEvent.setup()
   const onOpen = vi.fn()
@@ -48,12 +57,7 @@ it.each(['ctrlKey', 'metaKey'] as const)(
   'passes %s to the row link and leaves the click to the browser',
   (modifier) => {
     const clicks: MouseEvent[] = []
-    renderRow(
-      // biome-ignore lint/a11y/useValidAnchor: a link whose handler records what reaches it.
-      <a href="#invoice" data-row-action onClick={(event) => clicks.push(event.nativeEvent)}>
-        Invoice
-      </a>,
-    )
+    renderRow(<RouterLink onClick={(event) => clicks.push(event.nativeEvent)} />)
 
     fireEvent.click(screen.getByRole('cell', { name: 'Draft' }), { [modifier]: true })
 
@@ -74,8 +78,7 @@ it('leaves checkboxes, their cells and other controls alone', async () => {
         <input type="checkbox" aria-label="Select" />
       </TableCell>
       <TableCell data-testid="custom-cell">
-        {/* biome-ignore lint/a11y/useSemanticElements: the custom checkbox case. */}
-        <span role="checkbox" aria-checked="false" aria-label="Pin" tabIndex={0} />
+        <Checkbox aria-label="Pin" />
       </TableCell>
       <TableCell>
         <button type="button" onClick={onArchive}>
@@ -125,12 +128,7 @@ it.each([
   ],
   [
     'aria-disabled link',
-    (onOpen: () => void) => (
-      // biome-ignore lint/a11y/useValidAnchor: the disabled link case.
-      <a href="#invoice" data-row-action aria-disabled="true" onClick={onOpen}>
-        Invoice
-      </a>
-    ),
+    (onOpen: () => void) => <RouterLink aria-disabled="true" onClick={onOpen} />,
   ],
 ])('does nothing with a %s', (_name, action) => {
   const onOpen = vi.fn()
