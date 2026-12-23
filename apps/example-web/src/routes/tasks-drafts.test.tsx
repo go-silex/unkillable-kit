@@ -71,10 +71,9 @@ it.each(['pointer', 'keyboard'] as const)(
     fireEvent.change(screen.getByLabelText(en.taskCommentPlaceholder), {
       target: { value: 'draft a' },
     })
-    const taskB = screen.getByText('Task b').closest('tr')!
-    if (method === 'pointer') await user.click(taskB)
+    if (method === 'pointer') await user.click(screen.getByText('Task b').closest('tr')!)
     else {
-      taskB.focus()
+      screen.getByRole('button', { name: 'Task b' }).focus()
       await user.keyboard('{Enter}')
     }
     expect((screen.getByLabelText(en.taskCommentPlaceholder) as HTMLTextAreaElement).value).toBe('')
@@ -110,7 +109,7 @@ it('updates stage labels without losing the selected task draft', async () => {
   })
 
   expect(await screen.findAllByText('In progress')).toHaveLength(2)
-  expect(screen.getByText('Task a').closest('tr')).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByText('Task a').closest('tr')).toHaveAttribute('aria-current', 'true')
   expect((screen.getByLabelText(en.taskCommentPlaceholder) as HTMLTextAreaElement).value).toBe(
     'draft a',
   )

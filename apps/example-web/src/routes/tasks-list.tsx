@@ -1,5 +1,7 @@
 import {
+  ActivatableTableRow,
   Badge,
+  Button,
   Card,
   CardContent,
   CardHeader,
@@ -52,21 +54,22 @@ export const TaskList = memo(function TaskList({
           </TableHeader>
           <TableBody>
             {tasks?.map((t) => (
-              <TableRow
+              <ActivatableTableRow
                 key={t.id}
                 data-state={selectedId === t.id ? 'selected' : undefined}
-                className="cursor-pointer"
-                tabIndex={0}
-                aria-selected={selectedId === t.id}
-                onClick={() => onSelect(t.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    onSelect(t.id)
-                  }
-                }}
+                aria-current={selectedId === t.id ? 'true' : undefined}
               >
-                <TableCell className="font-medium">{t.title}</TableCell>
+                <TableCell>
+                  <Button
+                    type="button"
+                    variant="link"
+                    className="h-auto cursor-pointer select-text border-0 p-0 text-foreground"
+                    data-row-action
+                    onClick={() => onSelect(t.id)}
+                  >
+                    {t.title}
+                  </Button>
+                </TableCell>
                 <TableCell>{stageLabel(t.stageId)}</TableCell>
                 <TableCell>
                   <Badge variant={t.visibility === 'internal' ? 'secondary' : 'default'}>
@@ -75,7 +78,7 @@ export const TaskList = memo(function TaskList({
                       : m.taskVisibilityShared}
                   </Badge>
                 </TableCell>
-              </TableRow>
+              </ActivatableTableRow>
             ))}
           </TableBody>
         </Table>
