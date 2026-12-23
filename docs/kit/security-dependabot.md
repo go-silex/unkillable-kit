@@ -271,8 +271,12 @@ branch (the SHA is then "on the default branch"); the 3-day cooldown is the only
 ## Alerts and notification setup
 
 Keep Dependabot alerts enabled and security updates enabled where supported. The optional
-[Slack workflow](../../.github/workflows/dependabot-alert-slack.yml) has no active schedule or
-Actions-native `dependabot_alert` trigger. It wakes after `CI` completes for a Dependabot PR,
+[Slack workflow](../../.github/workflows/dependabot-alert-slack.yml) posts the open alerts once a
+day and nothing when there is none; an unresolved alert returns each day until it is fixed or
+dismissed. Without `SLACK_FLINT_BOT_TOKEN` the daily run skips with a notice in Actions, so alerts
+then show only in the Security tab. Actions has no native `dependabot_alert` trigger.
+
+The pull-request path wakes after `CI` completes for a Dependabot PR,
 reads current PR metadata from GitHub and never checks out PR code. It posts only when it finds
 a recognized generated security notice; the post contains only the repository and PR link.
 If there is no recognized notice, Actions logs that no post was sent. An unmarked group cannot
@@ -282,10 +286,11 @@ be confirmed this way: check the repository Security tab rather than inferring f
 Without CI there is no automatic Slack run. Let Dependabot resolve the conflict or request it
 with `@dependabot rebase`; the first completed CI on the resulting head wakes the receiver.
 
-The default-branch manual `workflow_dispatch` reads up to 100 open repository Dependabot alerts
-and can post a snapshot. It checks Slack delivery and the current alerts independently of CI:
-it does not replay a PR notification or verify the automatic trigger. Neither path continuously
-monitors advisories; Bun has no native security-update PRs.
+The daily run and the default-branch manual `workflow_dispatch` read up to 100 open repository
+Dependabot alerts and post the same list. The dispatch also posts when there is none, and fails
+without the token: use it to check Slack delivery independently of CI. It does not replay a PR
+notification or verify the automatic triggers. Bun has no native security-update PRs: the daily
+list is how its open alerts reach Slack.
 
 Review the repository Security tab / paginated alerts API and the relevant advisories; the guard's
 registry bulk-advisory check covers changed lock versions, not continuous scanning of unchanged
@@ -301,7 +306,8 @@ for an operator retry. An unconfirmed delivery keeps it; check the channel befor
 manually. A successful Actions run alone does not prove that a post was delivered.
 
 Set both `SLACK_FLINT_BOT_TOKEN` and `SLACK_CHANNEL_BUGS_ALERT` to enable automatic PR notices.
-Alert snapshots can use `CI_APP_PRIVATE_KEY` and `CI_APP_ID` with **Dependabot alerts: Read**.
+The daily run and manual dispatch read alerts with `GITHUB_TOKEN` and `vulnerability-alerts: read`;
+they need no GitHub App.
 The automatic receiver uses Actions secrets, not Dependabot secrets. Public Products need no
 override of the GitHub Actions event policy for either Dependabot workflow.
 
