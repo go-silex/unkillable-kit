@@ -46,7 +46,7 @@ export type FormOverlayProps = {
   confirmDiscard?: () => Promise<boolean>
   /** The opener to focus on close; defaults to the previously focused element. */
   returnFocusRef?: RefObject<HTMLElement | null>
-  /** Where to mount, discard prompt included; defaults to `document.body`. `null` waits. */
+  /** Where to mount, discard prompt included. `null` waits. */
   container?: ComponentProps<typeof DialogContent>['container']
   labels: {
     submit: string

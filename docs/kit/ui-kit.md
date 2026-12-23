@@ -302,20 +302,22 @@ Choose one owner for completion. Both confirmations take `open`, `onOpenChange`,
 `description`, `onConfirm` and App-localized `labels` (`confirm`, `cancel`, `pending`).
 
 - `ConfirmationDialog` waits for the promise returned by `onConfirm`, blocks dismissal
-  while waiting and closes on success. A rejection calls `onError` and keeps the dialog open.
+  while waiting and closes on success. A rejection calls `onError` and keeps the dialog open;
+  `onError` also runs if the App closed the dialog first.
 - `ConfirmationPrompt` requests the action without closing. Use it when the App tracks the
   operation itself: pass `pending` and close on the appropriate result. `labels.pending` is
   optional. `dismissWhilePending` allows Cancel and Escape without cancelling the operation.
   If another prompt can open before completion, apply the result only to its original request.
   Destructive prompts focus Cancel first. Set `destructive={false}` to focus the enabled action.
 
-While pending, the confirmation action stays focusable but cannot run again. Check
+While pending, locked buttons stay focusable but do nothing. Check
 `aria-disabled` rather than the native `disabled` property. Pass `returnFocusRef` with
-a connected fallback when the action can remove the opener.
+a connected fallback when the action can remove the opener, or at the control for the next step.
 
 `DialogContent`, `SheetContent`, both confirmations and `FormOverlay` accept a portal
 `container`. Omit it for normal portal placement. Pass `null` while waiting for a mount
-point and then pass the element. A nested discard prompt follows the form's portal.
+point and then pass the element. Omit it for a dialog opened inside another one: the parent hides
+everything mounted outside it from assistive technology. A nested discard prompt follows the form's portal.
 
 For scoped styling, target the popup and its backdrop by `data-form-overlay` (`dialog`
 or `sheet`) or `data-confirmation-prompt` (`destructive` or `default`). A nested prompt

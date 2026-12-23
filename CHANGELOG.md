@@ -6,10 +6,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### UI
 
-- **Product action:** while a `ConfirmationDialog` action runs, its button now keeps focus and is
-  `aria-disabled` instead of natively `disabled`. Update any test or selector that relies on
-  `disabled`. A run also ends when its dialog closes, so a late success no longer closes the next
-  opening.
+- **Product action:** while a `ConfirmationDialog` action runs, both buttons are `aria-disabled`
+  instead of natively `disabled`, so focus stays in the dialog. Update any test or selector that
+  relies on `disabled`.
+- `ConfirmationDialog` always focuses Cancel first, even when its content has a link. A late success
+  no longer closes a dialog opened again since; a late failure still calls `onError`.
 - `ConfirmationPrompt` is a controlled confirmation for Apps that track the action themselves. It
   can stay dismissable while pending and supports non-destructive actions. `ConfirmationDialog` and
   the `FormOverlay` discard prompt now use it.

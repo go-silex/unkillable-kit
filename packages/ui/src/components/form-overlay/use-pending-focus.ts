@@ -40,10 +40,11 @@ export function usePendingFocus(open: boolean, busy: boolean, discardOpen: boole
       wasBusy.current = false
       return
     }
+    // Recorded before the popup exists: a delayed container can mount it mid-save.
+    if (busy) wasBusy.current = true
     const popup = popupRef.current
     if (!popup || discardOpen) return
     if (busy) {
-      wasBusy.current = true
       popup.focus({ preventScroll: true })
       return
     }

@@ -357,6 +357,20 @@ it.each(['dialog', 'sheet'] as const)(
   },
 )
 
+it('focuses a refused field when its container arrived during the save', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  try {
+    const { rerender } = render(<Example open pending container={null} />)
+    rerender(<Example open pending container={container} />)
+    await screen.findByRole('dialog')
+    rerender(<Example open container={container} invalidTitle />)
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveFocus())
+  } finally {
+    container.remove()
+  }
+})
+
 function Suspend({ until }: { until?: Promise<never> }) {
   if (until !== undefined) throw until
   return null

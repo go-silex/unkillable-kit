@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import {
   ConfirmationDialog,
@@ -148,38 +148,16 @@ it.each(['Cancel', 'Escape'])('can be left via %s while pending when allowed', a
   expect(opener).toHaveFocus()
 })
 
-function NextStepExample() {
-  const [open, setOpen] = useState(true)
-  const opener = useRef<HTMLButtonElement>(null)
-  const next = useRef<HTMLInputElement>(null)
-  return (
-    <>
-      <button ref={opener} type="button">
-        Opener
-      </button>
-      <input ref={next} aria-label="Next step" />
-      <ConfirmationPrompt
-        open={open}
-        onOpenChange={setOpen}
-        returnFocusRef={opener}
-        title="Apply changes?"
-        description="This affects everyone."
-        labels={labels}
-        onConfirm={() => {
-          next.current?.focus()
-          setOpen(false)
-        }}
-      />
-    </>
-  )
-}
-
-it('does not take focus back from a control the caller focused on close', async () => {
-  const user = userEvent.setup()
-  render(<NextStepExample />)
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
-  expect(screen.getByRole('textbox', { name: 'Next step' })).toHaveFocus()
+it('keeps focus on Cancel when the wait starts from it, without letting it close', async () => {
+  const { user, dialog, update } = await openPrompt()
+  const cancel = screen.getByRole('button', { name: 'Cancel' })
+  update({ pending: true })
+  expect(cancel).toHaveFocus()
+  expect(cancel).toHaveAttribute('aria-disabled', 'true')
+  await user.keyboard('{Enter}')
+  await user.keyboard(' ')
+  expect(dialog).toBeInTheDocument()
+  expect(cancel).toHaveFocus()
 })
 
 it('waits for its container, then works inside a shadow root and returns focus', async () => {
@@ -278,3 +256,26 @@ it.each(['reopened', 'remounted'])(
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
   },
 )
+
+it('still reports a failure that arrives after its dialog closed', async () => {
+  const user = userEvent.setup()
+  const { runs, onConfirm } = deferredActions()
+  const onError = vi.fn()
+  const dialog = (open: boolean) => (
+    <ConfirmationDialog
+      open={open}
+      onOpenChange={() => {}}
+      title="Delete?"
+      description="This cannot be undone."
+      labels={labels}
+      onConfirm={onConfirm}
+      onError={onError}
+    />
+  )
+  const { rerender } = render(dialog(true))
+  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  rerender(dialog(false))
+  const refusal = new Error('refused')
+  await act(async () => runs[0].reject(refusal))
+  expect(onError).toHaveBeenCalledExactlyOnceWith(refusal)
+})

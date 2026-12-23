@@ -25,7 +25,10 @@ type ConfirmationProps = {
   children?: ReactNode
   /** Read on close: point it at a lasting control when the action removes the opener. */
   returnFocusRef?: RefObject<HTMLElement | null>
-  /** Where to mount; defaults to the enclosing overlay, then `document.body`. `null` waits. */
+  /**
+   * Where to mount; defaults to the enclosing overlay, then `document.body`. `null` waits.
+   * Omit it inside another overlay, which hides everything mounted elsewhere.
+   */
   container?: ComponentProps<typeof AlertDialogContent>['container']
 }
 
@@ -55,7 +58,6 @@ export function ConfirmationPrompt({
   returnFocusRef,
   container,
 }: ConfirmationPromptProps) {
-  const popupRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const locked = pending && !dismissWhilePending
@@ -69,7 +71,6 @@ export function ConfirmationPrompt({
       }}
     >
       <AlertDialogContent
-        ref={popupRef}
         container={container}
         data-confirmation-prompt={tone}
         overlayProps={{ 'data-confirmation-prompt': tone }}
@@ -77,7 +78,6 @@ export function ConfirmationPrompt({
           (destructive || pending) && !locked ? cancelRef.current : confirmRef.current
         }
         finalFocus={() => {
-          if (focusMovedOutside(popupRef.current)) return false
           const target = returnFocusRef?.current
           return target?.isConnected ? target : true
         }}
@@ -89,7 +89,12 @@ export function ConfirmationPrompt({
         </AlertDialogHeader>
         {children}
         <AlertDialogFooter>
-          <AlertDialogCancel ref={cancelRef} disabled={locked}>
+          {/* Not natively disabled: it may hold focus when the caller starts the wait. */}
+          <AlertDialogCancel
+            ref={cancelRef}
+            aria-disabled={locked || undefined}
+            className="aria-disabled:opacity-50"
+          >
             {labels.cancel}
           </AlertDialogCancel>
           <AlertDialogAction
@@ -109,16 +114,10 @@ export function ConfirmationPrompt({
   )
 }
 
-function focusMovedOutside(popup: HTMLElement | null) {
-  if (!popup) return false
-  let active = popup.ownerDocument.activeElement
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
-  return active !== null && active !== popup.ownerDocument.body && !popup.contains(active)
-}
-
 export type ConfirmationDialogProps = ConfirmationProps & {
   labels: { confirm: string; cancel: string; pending: string }
   onConfirm: () => void | Promise<void>
+  /** Also called when the dialog closed before the action failed. */
   onError: (error: unknown) => void
 }
 
