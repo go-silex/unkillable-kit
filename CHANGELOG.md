@@ -28,6 +28,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `useAwaitThenable`). Check these cases in review. Restore the rules when hosted Kit and
   Product runs with them enabled meet the Root core budget (go-silex/unkillable-kit#590,
   go-silex/unkillable-kit#953).
+- **Product action:** `import-boundary` rule R4, which forbids importing `cloudflare:workers` and
+  `cloudflare:email` in browser Apps, now covers `apps/starter-web-shell` and every `apps/*-web`,
+  not only `apps/example-web`. If one of your web Apps imports either module, move that code to a
+  Worker (go-silex/unkillable-kit#966).
 
 ### Documentation gates
 
@@ -169,8 +173,24 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   cannot revoke the grant it replaces. No Product change or migration is needed;
   the [storage limits](packages/mcp/README.md#known-oauth-storage-limits) still apply.
 
+### Auth
+
+- `endOidcUserSessions(auth, userId, sessionIds)` ends only the listed sessions, so a logout
+  decided earlier and finished in deferred work leaves a later sign-in active. Calls without
+  `sessionIds` are unchanged (go-silex/unkillable-kit#948).
+
+### Email
+
+- The Cloudflare transport sends a plain address when the sender has no display name
+  (go-silex/unkillable-kit#978).
+
 ### Dependencies
 
+- **Product action:** Kit workflows move `actions/create-github-app-token` from 3.4.0 to 3.5.0
+  (go-silex/unkillable-kit#929), so `kit-upgrade` stops before the merge. Establish the effective
+  `CI_APP_ID` mode with the Kit's [CI App setup](docs/kit/ci-app-setup.md#trust-and-setup), then
+  complete the [manual Kit sync](docs/kit/product-consumer-contract.md#pulling-kit-upgrades)
+  (“For a new token pin…”).
 - Refresh the Kit Bun dependency group: oxc-parser 0.163.0, Lucide React 1.92.0, React
   types 19.3.4, Vite 8.4.3, FastMCP 4.30.35 and Cloudflare Workers types 5.20261211.1
   (replaces go-silex/unkillable-kit#862).
