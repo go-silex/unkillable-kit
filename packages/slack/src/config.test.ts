@@ -58,7 +58,7 @@ describe('Slack construction', () => {
     label: string
     length: number
     extractable: boolean
-    usages: KeyUsage[]
+    usages: ('encrypt' | 'decrypt')[]
   }>([
     { label: 'extractable', length: 256, extractable: true, usages: ['encrypt', 'decrypt'] },
     { label: '128-bit', length: 128, extractable: false, usages: ['encrypt', 'decrypt'] },

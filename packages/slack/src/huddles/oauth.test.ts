@@ -37,10 +37,10 @@ async function setup(
   responder: (url: URL, init: RequestInit) => Response | Promise<Response>,
   active = async () => true,
 ) {
-  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+  const key = (await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
     'encrypt',
     'decrypt',
-  ])
+  ])) as CryptoKey
   const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) =>
     responder(new URL(String(url)), init ?? {}),
   )
