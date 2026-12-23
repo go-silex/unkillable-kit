@@ -100,8 +100,10 @@ function printable(text: string, max = 80): string {
 function checkUrl(value: unknown): string | { error: string } {
   if (typeof value !== 'string') return { error: 'is not a string' }
   if (value.length > MAX_URL_LENGTH) return { error: `is longer than ${MAX_URL_LENGTH} characters` }
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
-  if (/[\s\x00-\x1f\x7f]/.test(value))
+  if (
+    /\s/.test(value) ||
+    [...value].some((ch) => ch.charCodeAt(0) <= 0x1f || ch.charCodeAt(0) === 0x7f)
+  )
     return { error: 'contains whitespace or a control character' }
   let url: URL
   try {

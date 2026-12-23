@@ -66,7 +66,7 @@ function reportMaterializeCase(label: string, result: Result, marker: string) {
     result.code === 0 &&
     last.startsWith('SKIP: raw-path test skipped (filesystem refused non-UTF-8 names: ')
   ) {
-    // biome-ignore lint/suspicious/noSkippedTests: self-test harness skip report for a filesystem that refuses the fixture, not a disabled test
+    // biome-ignore lint/suspicious/noSkippedTests: self-test harness skip report for a filesystem that refuses the fixture, not a disabled test — DEBT:self-test-suite-skip
     suite.skip(last.slice('SKIP: '.length))
     return
   }
