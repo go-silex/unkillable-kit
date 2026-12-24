@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Dependencies
+
+- Refresh compatible Bun dependencies: TanStack Table 9.3.3, Vite 8.4.5 and
+  `@cloudflare/workers-types` 5.20261216.1 (replaces go-silex/unkillable-kit#998). Bun types stay
+  at 1.4.5, the pinned Bun version.
+
 ## unkillable-kit/v0.40.0 — 2026-12-24
 
 ### Slack

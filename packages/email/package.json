@@ -27,7 +27,7 @@
     "@kit/ui": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261211.1",
+    "@cloudflare/workers-types": "^5.20261216.1",
     "vitest": "^5.1.2"
   }
 }
