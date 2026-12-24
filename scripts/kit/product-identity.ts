@@ -1,7 +1,7 @@
 // Project one Product-owned identity (DESIGN.md, optional Skin, overrides) into the Apps that use it.
 // A generated Product calls this from its own config/product/identity/build.ts.
 import { spawnSync } from 'node:child_process'
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import {
   type ResolvedVisualIdentity,
@@ -161,7 +161,31 @@ export const visualIdentity: VisualIdentityLayer & { displayName: string } = ${J
   return { files, notices }
 }
 
-/** Command-line entry: write the changed outputs, or with `check` only report them. */
+/** Files in the generated asset directories that the current sources no longer produce. */
+function obsoleteAssets(
+  root: string,
+  { outputs }: ProductIdentityInput,
+  files: ReadonlyMap<string, unknown>,
+) {
+  const directories = new Set(
+    outputs.flatMap(({ assets }) => (assets === undefined ? [] : [join(assets, assetDirectory)])),
+  )
+  return [...directories]
+    .map((directory) => join(root, directory))
+    .filter((directory) => existsSync(directory))
+    .flatMap((directory) =>
+      readdirSync(directory, { recursive: true, withFileTypes: true })
+        // A Skin file name never starts with a dot; desktop metadata does.
+        .filter((entry) => !(entry.isDirectory() || entry.name.startsWith('.')))
+        .map((entry) => relative(root, join(entry.parentPath, entry.name))),
+    )
+    .filter((file) => !files.has(file))
+}
+
+/**
+ * Command-line entry: write the changed outputs, or with `check` only report them. An obsolete
+ * asset is reported, never deleted: this command cannot tell who put the file there.
+ */
 export function runProductIdentity({
   check = false,
   ...input
@@ -185,6 +209,9 @@ export function runProductIdentity({
       mkdirSync(dirname(join(root, file)), { recursive: true })
       writeFileSync(join(root, file), content)
     }
+    const obsolete = obsoleteAssets(root, input, files)
+    if (obsolete.length > 0)
+      throw new Error(`${obsolete.join(', ')} no longer generated and still public; delete it`)
   } catch (error) {
     console.error(`visual identity: ${error instanceof Error ? error.message : error}`)
     process.exitCode = 1

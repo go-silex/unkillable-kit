@@ -91,6 +91,7 @@ scripts/kit/lib/product-dependabot.ts  # 350 lines — scripts over default; spl
 scripts/kit/root-gate-better-auth-worker.ts  # 337 lines — scripts over default; split when practical
 scripts/kit/lib/materialize-tree.ts  # 334 lines — scripts over default; split when practical
 scripts/kit/smoke-create-product.ts  # 357 lines — scripts over default; split when practical
+scripts/kit/test-create-product-identity.ts  # 360 lines — scripts over default; split when practical
 scripts/kit/dependabot-pr-slack.ts  # 321 lines — scripts over default; split when practical
 scripts/kit/lib/deploy-verify.ts  # 318 lines — scripts over default; split when practical
 scripts/kit/lib/head-authorization-core.ts  # 318 lines — scripts over default; split when practical

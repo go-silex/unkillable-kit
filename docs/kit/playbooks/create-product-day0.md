@@ -47,7 +47,7 @@ A supplied Document or Skin is checked last, in a temporary copy of the clone th
 | `apps/<name>-web/src/identity/identity.ts`, `tokens.css` (shell)                                      | Product                       | Editing: storage keys and App-only CSS                                                          |
 | `scripts/kit/product-identity.ts`                                                                     | Kit                           | Kit upgrades                                                                                    |
 
-`scripts/product/validate.sh` fails when a generated file does not match its sources.
+`scripts/product/validate.sh` fails when a generated file does not match its sources, or when an asset of an earlier Skin is still public. The root `.gitattributes` keeps Git from converting the line endings of Skin files, which are pinned by digest.
 
 ## Failures and handoff
 

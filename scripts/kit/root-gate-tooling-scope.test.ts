@@ -1301,6 +1301,7 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/lib/tsconfig-compiler-records.ts',
   'scripts/kit/lib/wrangler-d1.ts',
   'scripts/kit/lock-provenance/policy.ts',
+  'scripts/kit/product-identity.ts',
   'scripts/kit/product-root-gate.test.ts',
   'scripts/kit/root-gate-ci-context.test.ts',
   'scripts/kit/root-gate-coverage-measure.ts',

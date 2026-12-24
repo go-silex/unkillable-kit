@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -28,6 +29,7 @@ import { chomp, run } from './lib/self-test'
 import { projectProductIdentity } from './product-identity'
 import { specimenCatalog } from './skin/build-specimen'
 import { applySkinChange, planSkinChange } from './skin/skin-sync'
+import { readSkinTree } from './skin/skin-tree'
 import { syntheticAdapter } from './skin/synthetic-adapter'
 
 const root = resolve(import.meta.dir, '../..')
@@ -54,6 +56,25 @@ await lifecycleFixtures(
       writeIdentitySources(tree, { name, webStarter: 'web-shell' }, options)
       return { tree, directory: join(tree, identityDirectory) }
     }
+    function adoptSkin(directory: string, source: string) {
+      const change = {
+        manifestPath: join(directory, 'skin.json'),
+        target: { source },
+        adapter: syntheticAdapter,
+        catalog: specimenCatalog,
+      }
+      applySkinChange({ ...change, plan: planSkinChange(change).id })
+    }
+    function command(tree: string) {
+      // The generated command imports the Kit by its path in the Product.
+      symlinkSync(join(root, 'scripts'), join(tree, 'scripts'))
+      return (...flags: string[]) =>
+        run(process.execPath, ['--no-env-file', `${identityDirectory}/build.ts`, ...flags], {
+          cwd: tree,
+          env: fixtureEnv,
+          mergeOutput: true,
+        })
+    }
     const file = 'apps/sample-web/src/identity/visual-identity.generated.ts'
     const css = 'apps/sample-web/src/identity/visual-identity.generated.css'
 
@@ -77,13 +98,7 @@ await lifecycleFixtures(
 
     suite.test('a Skin keeps its contexts and hands over only its own assets', () => {
       const { directory } = sources('skin', { design: document })
-      const change = {
-        manifestPath: join(directory, 'skin.json'),
-        target: { source: skinSource },
-        adapter: syntheticAdapter,
-        catalog: specimenCatalog,
-      }
-      applySkinChange({ ...change, plan: planSkinChange(change).id })
+      adoptSkin(directory, skinSource)
       const skin = { adapter: syntheticAdapter, catalog: specimenCatalog }
       const project = (assets?: string) =>
         projectProductIdentity({ directory, skin, outputs: [{ file, assets }] }).files
@@ -106,14 +121,7 @@ await lifecycleFixtures(
 
     suite.test('the Product command writes, detects drift and keeps output on a bad edit', () => {
       const { tree, directory } = sources('command', { design: document })
-      // The generated command imports the Kit by its path in the Product.
-      symlinkSync(join(root, 'scripts'), join(tree, 'scripts'))
-      const build = (...flags: string[]) =>
-        run(process.execPath, ['--no-env-file', `${identityDirectory}/build.ts`, ...flags], {
-          cwd: tree,
-          env: fixtureEnv,
-          mergeOutput: true,
-        })
+      const build = command(tree)
       const output = join(tree, file)
       assert.equal(build('--check').code, 1)
       assert.ok(!existsSync(output), '--check wrote a file')
@@ -130,6 +138,58 @@ await lifecycleFixtures(
       assert.equal(refused.code, 1)
       assert.ok(refused.stdout.includes('below 4.5:1 contrast'), refused.stdout)
       assert.equal(readUtf8(output), valid)
+    })
+
+    suite.test('a Skin update names the asset it no longer generates, without deleting it', () => {
+      const { tree, directory } = sources('renamed', { skin: { source: skinSource, adapter } })
+      const build = command(tree)
+      adoptSkin(directory, skinSource)
+      const assets = 'apps/sample-web/public/visual-identity'
+      const first = build()
+      assert.equal(first.code, 0, first.stdout)
+      const update = join(supplied, 'renamed-logo')
+      cpSync(skinSource, update, { recursive: true })
+      renameSync(join(update, 'logo.svg'), join(update, 'mark.svg'))
+      const design = join(update, 'design.json')
+      writeFileSync(design, readUtf8(design).replace('"logo.svg"', '"mark.svg"'))
+      adoptSkin(directory, update)
+      for (const result of [build(), build('--check')]) {
+        assert.equal(result.code, 1, result.stdout)
+        assert.ok(result.stdout.includes(`${assets}/logo.svg no longer generated`), result.stdout)
+      }
+      assert.ok(existsSync(join(tree, assets, 'mark.svg')))
+      rmSync(join(tree, assets, 'logo.svg'))
+      const settled = build('--check')
+      assert.equal(settled.code, 0, settled.stdout)
+    })
+
+    suite.test('Git keeps the exact bytes of a Skin, whatever its line-ending settings', () => {
+      const { tree, directory } = sources('bytes')
+      const crlf = join(supplied, 'crlf')
+      cpSync(skinSource, crlf, { recursive: true })
+      const logo = join(crlf, 'logo.svg')
+      writeFileSync(logo, readUtf8(logo).replace(/\r?\n/g, '\r\n'))
+      adoptSkin(directory, crlf)
+      const assets = 'apps/sample-web/public/visual-identity'
+      cpSync(crlf, join(tree, assets), { recursive: true })
+      cpSync(join(root, '.gitattributes'), join(tree, '.gitattributes'))
+      const inGit = (cwd: string, ...args: string[]) => {
+        const result = run('git', args, { cwd, env: fixtureEnv })
+        assert.equal(result.code, 0, result.stderr)
+      }
+      inGit(tree, 'init', '-q')
+      inGit(tree, '-c', 'core.autocrlf=input', 'add', '.')
+      const identity = ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com']
+      inGit(tree, ...identity, 'commit', '-qm', 'fixture')
+      for (const setting of ['false', 'true']) {
+        const checkout = join(tmp, `bytes-${setting}`)
+        inGit(tmp, '-c', `core.autocrlf=${setting}`, 'clone', '-q', tree, checkout)
+        for (const path of [`${identityDirectory}/skin.json.skin-1`, assets])
+          assert.deepEqual(
+            readSkinTree(join(checkout, path)).files,
+            readSkinTree(join(tree, path)).files,
+          )
+      }
     })
 
     suite.test('option pairs and duplicates are refused', () => {
