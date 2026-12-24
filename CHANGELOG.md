@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Tables
+
+- `ActivatableTableRow` now forwards the whole click to the row action, including `detail` and the
+  pointer position. `detail` was always 0 before, so an App could mistake a click on the row for a
+  keyboard activation.
+
 ## unkillable-kit/v0.39.1 — 2026-12-23
 
 ### Tables
