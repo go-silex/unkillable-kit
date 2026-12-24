@@ -295,7 +295,7 @@ For error blocks, `announce={false}` suppresses their alert when the App provide
 and include their priority in the announcement. Use `TableHead` for unsortable columns.
 Use `ActivatableTableRow` (same props as `TableRow`) when a click on a row opens it. Render the
 row's main control in a cell, an `<a href>` or `<button>`, and mark it `data-row-action`: a click
-elsewhere on the row goes to that control with its Ctrl, Meta, Shift and Alt keys. Keyboard and
+elsewhere on the row goes to that control with its keys, `detail` and position. Keyboard and
 screen reader users use the control, so give the row no `tabIndex`, role or key handler. The row
 ignores clicks on other controls (disabled ones included) and labels, in cells with a checkbox, inside portalled menus and
 dialogs, and a plain click that ends a text selection. `preventDefault()` in the row `onClick` stops
