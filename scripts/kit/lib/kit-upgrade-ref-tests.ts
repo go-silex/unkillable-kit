@@ -19,12 +19,13 @@ type Harness = {
   push: (...args: string[]) => void
   sg: (...args: string[]) => string
   snapshot: () => { status: string }
-  upgrade: (args?: string[]) => CommandResult
+  upgrade: (args?: string[], extra?: NodeJS.ProcessEnv) => CommandResult
+  wrappedGit: (body: string) => NodeJS.ProcessEnv
 }
 
 export function registerRefTests(suite: SelfTestSuite, harness: Harness) {
-  const { paths, advance, fetch, fixture, git, initProduct, pg, push, sg, snapshot, upgrade } =
-    harness
+  const { paths, advance, fetch, fixture, git, initProduct, pg, push, sg, snapshot } = harness
+  const { upgrade, wrappedGit } = harness
   suite.test('invalid argument reports the supported upgrade command', () => {
     fixture('usage')
     const state = snapshot()
@@ -130,9 +131,14 @@ export function registerRefTests(suite: SelfTestSuite, harness: Harness) {
       git(product, ['cat-file', '-e', `${release}:change`], { env: { GIT_NO_LAZY_FETCH: '1' } })
     assert.notEqual(missing().code, 0)
     const state = snapshot()
-    for (const args of [['--check'], []]) {
-      refused(upgrade([...args, '--ref', unfetched]), /does not resolve to a local commit/, 1)
-      assert.deepEqual(snapshot(), state)
+    // Git before 2.45 ignores GIT_NO_LAZY_FETCH.
+    const olderGit = wrappedGit('delete process.env.GIT_NO_LAZY_FETCH')
+    for (const env of [{}, olderGit]) {
+      for (const args of [['--check'], []]) {
+        const result = upgrade([...args, '--ref', unfetched], env)
+        refused(result, /does not resolve to a local commit/, 1)
+        assert.deepEqual(snapshot(), state)
+      }
     }
     passed(upgrade(['--ref', releaseTag]))
     assert.equal(missing().code, 0)

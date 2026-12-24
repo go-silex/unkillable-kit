@@ -1412,6 +1412,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       sg,
       snapshot,
       upgrade,
+      wrappedGit,
     })
     suite.test('kit mode refused', () => {
       fixture('kit')

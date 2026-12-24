@@ -49,13 +49,17 @@ export async function resolveLocally(
   env: NodeJS.ProcessEnv,
   git: Git,
 ) {
-  const lazyFetch = env.GIT_NO_LAZY_FETCH
+  const { GIT_NO_LAZY_FETCH, GIT_ALLOW_PROTOCOL } = env
   env.GIT_NO_LAZY_FETCH = '1'
+  // Git before 2.45 ignores that variable; an empty protocol allowlist refuses any transport.
+  if (ref !== undefined) env.GIT_ALLOW_PROTOCOL = ''
   const tip = await resolveTarget(ref, git)
   if (!check) {
     // The merge of an accepted ref may still need objects a partial clone lacks.
-    if (lazyFetch === undefined) delete env.GIT_NO_LAZY_FETCH
-    else env.GIT_NO_LAZY_FETCH = lazyFetch
+    for (const [name, value] of Object.entries({ GIT_NO_LAZY_FETCH, GIT_ALLOW_PROTOCOL })) {
+      if (value === undefined) delete env[name]
+      else env[name] = value
+    }
   }
   return tip
 }
