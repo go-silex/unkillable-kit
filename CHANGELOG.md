@@ -13,6 +13,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** If a Product Worker App commits its Wrangler declarations and checks them
   with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
   result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
+- Refresh the Kit Bun dependency group: Base UI 1.10.0, Lucide React 1.94.0, tw-animate-css
+  1.5.0, TanStack Query 5.108.9, TanStack Markdown 1.2.3, Vite 8.4.4, FastMCP 4.30.39,
+  `@cloudflare/workers-oauth-provider` 1.5.0, TypeScript 7.1.2, Turbo 2.11.17, Knip 6.57.0,
+  playwright-core 1.66.1 and Bun types 1.5.0 (replaces go-silex/unkillable-kit#946). The
+  `@kit/mcp` peer range for `@cloudflare/workers-oauth-provider` stays `^1.4.2`.
 
 ## unkillable-kit/v0.39.1 — 2026-12-23
 
