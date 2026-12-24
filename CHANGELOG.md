@@ -4,6 +4,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Tooling
+
+- `kit-upgrade --ref <tag|commit>` upgrades a Product to a published release, or to any commit
+  reachable from `upstream/main`, instead of the latest `upstream/main`. It reads local refs only:
+  run `git fetch upstream` first. It also works with `--check`. Without `--ref`, the script still
+  fetches and targets the latest `upstream/main`
+  ([Pulling kit upgrades](docs/kit/product-consumer-contract.md#pulling-kit-upgrades)).
+
 ## unkillable-kit/v0.40.0 — 2026-12-24
 
 ### Slack

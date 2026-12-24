@@ -594,13 +594,29 @@ The ignored-file preview requires Git 2.38+ when ignored files exist and stops o
 Lock conflicts resolve row by row only if no other conflict remains and the Product lock pruned
 omitted-App rows; otherwise resolve by hand.
 
+To take a published release while `upstream/main` already holds later changes, name its tag:
+
+```bash
+git fetch upstream
+bun run kit-upgrade --ref unkillable-kit/v0.22.0
+```
+
+`--ref` takes an exact tag name or a full commit ID, and defaults to `upstream/main`. With `--ref`,
+the script skips the fetch in step 1 and reads local refs only, so fetch first. It merges that
+commit and records it as `upstreamCommit`; the other steps are the same. A ref that is missing
+locally, is not a commit or is not reachable from the cached `upstream/main` is refused before any
+write, Git refs and `FETCH_HEAD` included. If your `upstream` remote does not fetch tags, also run
+`git fetch upstream tag <tag>`. A commit the Product already contains is reported as up to date;
+`--ref` never downgrades. When you resume by hand, use the same commit instead of `upstream/main`.
+
 For a token pin, conflict, lock-ranges resume, or independent-lineage join, follow the applicable
 lines in `scripts/kit/kit-upgrade.ts` by hand, including the preview and `LICENSE` restore. Add
 `--allow-unrelated-histories` for a join.
 
 `bun run kit-upgrade -- --check` prints notices and the cached `upstream/main` range (commits,
-Kit merges, CHANGELOG pointer), without fetching or writing. At pins predating the script use
-the manual block at that pin. If commitlint stops an older script, use
+Kit merges, CHANGELOG pointer), without fetching or writing. Add `--ref <tag|commit>` for the range
+up to that commit; the tag must already be local. At pins predating the script or its `--ref`
+option, use the manual block at that pin. If commitlint stops an older script, use
 `git commit -m 'chore(kit): merge Kit'`, then refresh the scan and run `zero-edit`.
 
 For a new `actions/create-github-app-token` pin, establish `CI_APP_ID` mode
