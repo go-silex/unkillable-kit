@@ -24,7 +24,7 @@ scripts/kit/test-merge-gate.ts  # 6367 lines — scripts over default; split whe
 scripts/kit/test-release-prepare.ts  # 2639 lines — scripts over default; split when practical
 scripts/kit/test-promote-deploy.ts  # 2557 lines — scripts over default; split when practical
 scripts/kit/test-kit-upgrade.ts  # 2220 lines — scripts over default; split when practical
-scripts/kit/test-extract-dry-run.ts  # 1944 lines — scripts over default; split when practical
+scripts/kit/test-extract-dry-run.ts  # 1945 lines — scripts over default; split when practical
 scripts/kit/release-prepare.ts  # 1452 lines — scripts over default; split when practical
 scripts/kit/test-lock-ranges.ts  # 1169 lines — scripts over default; split when practical
 scripts/kit/test-trufflehog-pin.ts  # 1156 lines — scripts over default; split when practical
@@ -67,12 +67,12 @@ scripts/kit/root-gate-better-auth-fixtures.ts  # 492 lines — scripts over defa
 scripts/kit/check-debt.ts  # 496 lines — scripts over default; split when practical
 scripts/kit/check-doc-hygiene.ts  # 336 lines — scripts over default; split when practical
 scripts/kit/kit-upgrade.ts  # 478 lines — scripts over default; split when practical
-scripts/kit/test-create-product-preflight.ts  # 470 lines — scripts over default; split when practical
+scripts/kit/test-create-product-preflight.ts  # 474 lines — scripts over default; split when practical
 scripts/kit/test-coverage-order.ts  # 465 lines — scripts over default; split when practical
 scripts/kit/lib/head-authorization.ts  # 455 lines — scripts over default; split when practical
 scripts/kit/select-tooling.ts  # 529 lines — scripts over default; split when practical
 scripts/kit/test-wrangler-migrations-dir.ts  # 451 lines — scripts over default; split when practical
-scripts/kit/create-product.ts  # 443 lines — scripts over default; split when practical
+scripts/kit/create-product.ts  # 407 lines — scripts over default; split when practical
 scripts/kit/lib/omitted-lock-rows.ts  # 440 lines — scripts over default; split when practical
 scripts/kit/deploy-verify.ts  # 432 lines — scripts over default; split when practical
 scripts/kit/promote-deploy.ts  # 424 lines — scripts over default; split when practical
@@ -90,7 +90,7 @@ scripts/kit/lib/merge-gate-github.ts  # 354 lines — scripts over default; spli
 scripts/kit/lib/product-dependabot.ts  # 350 lines — scripts over default; split when practical
 scripts/kit/root-gate-better-auth-worker.ts  # 337 lines — scripts over default; split when practical
 scripts/kit/lib/materialize-tree.ts  # 334 lines — scripts over default; split when practical
-scripts/kit/smoke-create-product.ts  # 326 lines — scripts over default; split when practical
+scripts/kit/smoke-create-product.ts  # 357 lines — scripts over default; split when practical
 scripts/kit/dependabot-pr-slack.ts  # 321 lines — scripts over default; split when practical
 scripts/kit/lib/deploy-verify.ts  # 318 lines — scripts over default; split when practical
 scripts/kit/lib/head-authorization-core.ts  # 318 lines — scripts over default; split when practical

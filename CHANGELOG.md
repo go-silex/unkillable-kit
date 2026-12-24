@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- `create-product` gives every new Product an editable visual identity in
+  `config/product/identity/`, optionally from a DESIGN.md (`--design`) or a local Skin (`--skin`,
+  `--skin-adapter`). It checks them before changing the clone. Web Apps read the generated
+  projection, and a surface added later can use the same source
+  ([visual identity](docs/kit/playbooks/create-product-day0.md#visual-identity)). Existing Products
+  are unchanged.
+
 ## unkillable-kit/v0.40.0 — 2026-12-24
 
 ### Slack

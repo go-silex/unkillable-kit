@@ -33,16 +33,16 @@ Add a page under `src/pages/`, register its route below the shell layout in `src
 
 In a Product, these paths apply to your generated copy of this starter. Product domain stays out of the Kit starter ([ADR-0022](../../docs/kit/architecture/adr/0022-minimal-starter-apps.md)).
 
-| To add                 | Edit                                                                                                                        |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Page                   | A file in `src/pages/`, registered below the shell layout in `src/router.tsx`, then listed in `src/navigation.tsx`.         |
-| API client call        | `src/api.ts`.                                                                                                               |
-| Organization query     | `organizationQueryKey` in `src/organization.tsx`. The member list in `src/pages/members.tsx` is the sample.                 |
-| Session                | `src/session.ts` (`useSignedInSession`).                                                                                    |
-| FR/EN catalogue string | `src/messages/en.ts` and `src/messages/fr.ts`, wired in `src/messages/index.ts`. One catalogue hides the language switcher. |
-| UI component           | Shell slots in `src/shell/`. Shared primitives come from `@kit/ui` ([UI kit](../../docs/kit/ui-kit.md)).                    |
-| Name or brand          | `src/identity/identity.ts` and `src/identity/tokens.css`.                                                                   |
-| Test                   | A colocated `*.test.tsx`. Setup is `src/test/setup.ts`; fixtures are `src/test/fixtures.tsx`.                               |
+| To add                 | Edit                                                                                                                                                                       |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Page                   | A file in `src/pages/`, registered below the shell layout in `src/router.tsx`, then listed in `src/navigation.tsx`.                                                        |
+| API client call        | `src/api.ts`.                                                                                                                                                              |
+| Organization query     | `organizationQueryKey` in `src/organization.tsx`. The member list in `src/pages/members.tsx` is the sample.                                                                |
+| Session                | `src/session.ts` (`useSignedInSession`).                                                                                                                                   |
+| FR/EN catalogue string | `src/messages/en.ts` and `src/messages/fr.ts`, wired in `src/messages/index.ts`. One catalogue hides the language switcher.                                                |
+| UI component           | Shell slots in `src/shell/`. Shared primitives come from `@kit/ui` ([UI kit](../../docs/kit/ui-kit.md)).                                                                   |
+| Name or brand          | In a generated Product, `config/product/identity/DESIGN.md` ([how](../../docs/kit/playbooks/design-document.md#product-identity)); local CSS in `src/identity/tokens.css`. |
+| Test                   | A colocated `*.test.tsx`. Setup is `src/test/setup.ts`; fixtures are `src/test/fixtures.tsx`.                                                                              |
 
 ## Organization data
 
@@ -63,4 +63,4 @@ The App uses `POST /api/auth/sign-in/email` with `{ email, password }`, `POST /a
 
 ## Rename map
 
-`create-product --web-shell` copies this App to `apps/<product>-web` and renames `starter-web-shell` to `<product>-web` in `package.json`, `vitest.config.ts`, this README and `src/identity/identity.ts`, `starter-api` to `<product>-api` in this README, and the display name `Starter Web Shell` to `<product>` in `src/identity/identity.ts` and this README. The generated document and theme boot use the renamed identity. If the API App is renamed, retain the API contract and proxy alignment.
+`create-product --web-shell` copies this App to `apps/<product>-web` and renames `starter-web-shell` to `<product>-web` in `package.json`, `vitest.config.ts`, this README and `src/identity/identity.ts`, `starter-api` to `<product>-api` in this README, and the display name `Starter Web Shell` to `<product>` in `src/identity/identity.ts` and this README. The generated document and theme boot use the renamed identity. If the API App is renamed, retain the API contract and proxy alignment. It also makes `src/identity/identity.ts` read the name, assets, tokens and modes from the generated `src/identity/visual-identity.generated.ts`.

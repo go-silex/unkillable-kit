@@ -28,6 +28,7 @@
   },
   "include": [
     "scripts/kit/**/*.ts",
+    "config/product/identity/*.ts",
     "apps/*/vitest.config.ts",
     "packages/*/vitest.config.ts",
     "packages/*/*.mts",

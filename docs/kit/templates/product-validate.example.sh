@@ -37,6 +37,11 @@ bun --no-env-file scripts/kit/release-prepare.ts --check-changelog --product
 # not prove remote migrations were applied. Drop it only if the Product has no API.
 env -u KIT_SCHEMA_CATALOG bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts --app apps/<product>-api --check
 
+# Generated visual identity files match config/product/identity.
+if [[ -f config/product/identity/build.ts ]]; then
+  bun --no-env-file config/product/identity/build.ts --check
+fi
+
 # Bundle the SPA without the starter's `tsc -b` (Root already typechecks it).
 (cd "apps/<product>-web" && bun x --no-install vite build)
 

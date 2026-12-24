@@ -48,7 +48,40 @@ Optional standard fields can be omitted; the lower Kit layers supply them. Valid
 fields without a Kit mapping produce path-specific diagnostics and do not block import. The
 resolver still owns precedence, provenance and mode contrast checks.
 
+## Product identity
+
+A generated Product keeps its Document in `config/product/identity/DESIGN.md`
+([inputs and ownership](create-product-day0.md#visual-identity)). After an edit, run from the
+repository root:
+
+```sh
+bun --no-env-file config/product/identity/build.ts          # write the generated files
+bun --no-env-file config/product/identity/build.ts --check  # compare only
+```
+
+Invalid input stops the command before it writes, so the Apps keep their last valid identity.
+Values a Document cannot express (shadows, density, contexts, Product asset paths) go in
+`overrides` in `build.ts`.
+
+To use the identity in a surface added later, add its file to `outputs` and run the command:
+
+```ts
+outputs: [
+  { file: 'apps/sample-api/src/identity/visual-identity.generated.ts' },
+  { file: 'apps/sample-site/src/visual-identity.generated.css' },
+],
+```
+
+- A `.ts` output exports `visualIdentity`, holding only the explicit choices and any named contexts.
+  Pass it to the resolver: `resolveVisualIdentity({ overrides: visualIdentity })`. The App needs
+  `@kit/ui` as a dependency, but not React or a web App.
+- A `.css` output declares every custom property for both modes and needs no dependency.
+- `assets: 'apps/<app>/public'` on a `.ts` output copies the Skin's logo and icon there, under
+  `visual-identity/`. Without it, the output leaves them out. Skin fonts are never installed.
+
 ## Compose in a Product build
+
+An existing Product, or a renderer with its own needs, can call the same functions directly.
 
 Use the Kit checkout's [`scripts/kit/design-document/index.ts`](../../../scripts/kit/design-document/index.ts)
 from a Product-owned build script. From a script at the repository root:
