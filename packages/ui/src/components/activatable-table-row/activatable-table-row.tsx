@@ -55,7 +55,7 @@ function forwardToRowAction(event: ReactMouseEvent<HTMLTableRowElement>) {
   // A near miss on a checkbox must not open the row.
   const cell = target.closest('td, th')
   if (cell?.querySelector('input[type="checkbox"], [role="checkbox"]')) return
-  const { ctrlKey, metaKey, shiftKey, altKey } = event
+  const { ctrlKey, metaKey } = event
   // Firefox selects the whole cell on Ctrl/Meta+click, so that selection does not count.
   const selection = ctrlKey || metaKey ? null : window.getSelection()
   if (
@@ -65,16 +65,8 @@ function forwardToRowAction(event: ReactMouseEvent<HTMLTableRowElement>) {
     return
   const action = row.querySelector('[data-row-action]')
   if (!action || action.matches(':disabled, [aria-disabled="true"]')) return
-  action.dispatchEvent(
-    new MouseEvent('click', {
-      bubbles: true,
-      cancelable: true,
-      ctrlKey,
-      metaKey,
-      shiftKey,
-      altKey,
-    }),
-  )
+  // Copy the whole click: Apps also read its keys, `detail` and position.
+  action.dispatchEvent(new MouseEvent('click', event.nativeEvent))
 }
 
 /**

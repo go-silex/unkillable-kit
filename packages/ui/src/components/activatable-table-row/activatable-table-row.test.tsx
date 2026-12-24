@@ -67,6 +67,29 @@ it.each(['ctrlKey', 'metaKey'] as const)(
   },
 )
 
+it('forwards a pointer click as one, and leaves a keyboard click as is', async () => {
+  const user = userEvent.setup()
+  const clicks: MouseEvent[] = []
+  renderRow(
+    <button type="button" data-row-action onClick={(event) => clicks.push(event.nativeEvent)}>
+      Invoice
+    </button>,
+  )
+
+  fireEvent.click(screen.getByRole('cell', { name: 'Draft' }), {
+    detail: 1,
+    clientX: 40,
+    clientY: 12,
+  })
+  screen.getByRole('button', { name: 'Invoice' }).focus()
+  await user.keyboard('{Enter}')
+
+  expect(clicks.map(({ detail, clientX, clientY }) => [detail, clientX, clientY])).toEqual([
+    [1, 40, 12],
+    [0, 0, 0],
+  ])
+})
+
 it('leaves checkboxes, their cells and other controls alone', async () => {
   const user = userEvent.setup()
   const onOpen = vi.fn()
