@@ -34,8 +34,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - **Product action:** In Product code, follow what Hono changed from
   v4 to v5 ([migration guide](https://github.com/honojs/hono/blob/main/docs/MIGRATION.md)). Check
   route and guard paths that contain `*`: a `*` inside a segment (`/x*y`) no longer matches as a
-  wildcard, a segment that is only `*` matches exactly one non-empty segment, and an optional
-  parameter right after a wildcard is refused.
+  wildcard, a middle segment that is only `*` matches exactly one non-empty segment, and an
+  optional parameter right after a wildcard is refused. A final `/*` still covers every path below.
 - **Product action:** Set again any cookie written with `hono/cookie` `setSignedCookie`: those
   issued before the upgrade are rejected.
 - **Product action:** Type `c.req.json()`, which now returns `unknown`, and handle `undefined`
@@ -44,7 +44,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   replace the removed `app.mount()`, `c.req.routePath` and `c.req.matchedRoutes`.
 - **Product action:** In an `@kit/mcp/hosted` `register` callback, `server.getApp()` is still a
   Hono 4 app. A middleware imported from `hono` or a Kit package no longer type-checks there:
-  write it inline, or mount it on the Product's own app.
+  write it inline in that callback. Do not move it to the Product's own app, which never receives
+  the `/mcp` requests.
 
 ### Tables
 
