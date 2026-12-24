@@ -48,6 +48,7 @@ After inspection, the App checks participant consent and calls `verify` for each
 
 ## Known limits
 
+- `read` reports the huddle end it verified just before requesting the text. If the response gives a different end, `read` returns no document. If Slack changes the end on the room or canvas after that check and the response does not show the change, `endedAt` still reflects the earlier check.
 - The active-generation recheck is one read before each bot call: a disconnect that commits between that read and the request does not stop the request.
 - A DM attempt whose email lookup is under way when the User's OIDC link commits may still address the email-matched Slack User; the next attempt uses the link.
 - If every key that sealed a `disconnecting` envelope is lost, the Package cannot revoke it (`secret_unavailable`). An operator revokes the App in Slack, then deletes the row.
