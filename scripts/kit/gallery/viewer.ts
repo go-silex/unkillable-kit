@@ -137,6 +137,19 @@ export function mountGallery(
     return html.slice(0, end) + head + html.slice(end)
   }
 
+  const neutralFallback = (resolution: number | undefined) => {
+    if (resolution === undefined)
+      return { label: 'Not reported by this renderer', properties: [] as string[] }
+    const { provenance } = data.resolutions[resolution]!.identity
+    const total = Object.keys(provenance).length
+    const properties = Object.keys(provenance).filter((path) => provenance[path] === 'neutral')
+    const label =
+      properties.length === total
+        ? `Entirely neutral: all ${total} identity properties`
+        : `${properties.length} of ${total} identity properties`
+    return { label, properties }
+  }
+
   const update = () => {
     const entry = data.entries.find(({ id }) => id === surface.value) ?? data.entries[0]!
     surface.value = entry.id
@@ -162,14 +175,10 @@ export function mountGallery(
     owner.textContent = entry.owner
     source.textContent = entry.source
     note.textContent = entry.note ?? '—'
-    const { neutral, total } = variant
-    fallback.textContent = !neutral
-      ? 'Not reported by this renderer'
-      : neutral.length === total
-        ? `Entirely neutral: all ${total} identity properties`
-        : `${neutral.length} of ${total} identity properties`
-    fallbackList.textContent = neutral?.join(', ') ?? ''
-    fallbackDetails.hidden = !neutral?.length
+    const { label, properties } = neutralFallback(variant.resolution)
+    fallback.textContent = label
+    fallbackList.textContent = properties.join(', ')
+    fallbackDetails.hidden = !properties.length
 
     if (format.value === 'text' && variant.text !== undefined) {
       const text = element('pre', { tabIndex: 0, textContent: data.documents[variant.text] })

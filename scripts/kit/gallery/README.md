@@ -16,16 +16,32 @@ Choose the surface, a viewport (390, 768 or 1440 px), light or dark mode, Englis
 visual context and, for email, HTML or plain text. **Neutral fallback** counts the Visual Identity
 properties a surface takes from the Kit neutral defaults; open **Properties** for the list.
 
+## Guidance for coding agents
+
+The same command writes `.gallery/guidance.md` from the same collection. It lists the surfaces
+with their renderers, modes and contexts, each resolved identity with the layer that supplies
+each value, the neutral baseline, the layout and component slots with their Skin gaps, and the
+`@kit/ui` components with catalog examples. Each context links to its preview.
+
+- Computed values and authored text are in separate sections. Imported names and notes appear
+  only as escaped JSON strings; rationale files are linked, never copied.
+- The file is a snapshot. Rebuild it after changing an override or after adopting or removing a
+  Skin. The command deletes the previous guidance first, so a failed build leaves none.
+- Generation reads local files only and calls no model. It does not edit `AGENTS.md` or any
+  other instruction file; point an agent to the guidance yourself.
+
 ## What it shows
 
 | Owner                    | Surfaces                                                              | Renderer                        |
 | ------------------------ | --------------------------------------------------------------------- | ------------------------------- |
 | Kit                      | Consent, consent with a loopback redirect, local authorization errors | `packages/mcp/src/hosted/`      |
 | Kit                      | Magic link, invitation, password reset, welcome, address proof        | `packages/email/src/templates/` |
+| Kit                      | Synthetic Skin specimen, in English                                   | `scripts/kit/skin/`             |
 | `apps/starter-api`       | Maintenance without estimate, with an estimate ahead and overdue      | `src/maintenance/page.ts`       |
 | `apps/starter-web-shell` | Sign-in, loading, session error, error, not found                     | `src/pages/`, `src/shell/`      |
 
 Kit surfaces use three visual contexts: Kit neutral, a synthetic Product and its handout context.
+The specimen shows Kit neutral and the two contexts of its Skin.
 An App previews itself with its own resolved identity.
 
 ## Read-only by construction
@@ -37,7 +53,8 @@ An App previews itself with its own resolved identity.
 - Links in a preview stay visible but do not navigate. Images an App serves from `public/`
   travel inline.
 - The choices change only the preview. Nothing is saved or exported. The command writes only
-  `.gallery/index.html` and refuses to replace a file there that it did not write.
+  `.gallery/index.html` and `.gallery/guidance.md`, and refuses to replace a file there that it
+  did not write.
 
 ## App previews
 
@@ -49,7 +66,9 @@ it. Each entry renders the App's own sources:
 - `modes` and `contexts` list the variants it supports. Leave them out for light and dark with
   the App's default context.
 - `render({ locale, mode, context })` returns `html`, optionally `text`, a shared `stylesheet`
-  and the resolved `identity` used for the neutral-fallback report.
+  and the resolved `identity` used for the neutral-fallback report and the guidance. With an
+  identity, it can also return the `bindings` and `gaps` of `resolveLocalSkin`, and `rationale`:
+  the files, relative to the App, that explain its choices.
 
 An App with `vite.config.ts` is loaded through its own Vite, so CSS and asset imports resolve as
 in its build. An omitted App contributes nothing, so a Product without the Example App builds the
@@ -61,4 +80,5 @@ viewer, behind its existing access rules.
 ## Check
 
 `bun run test:gallery` compares previews with their production responses, builds the gallery
-for a checkout without the Example App and checks that collection makes no request.
+for a checkout without the Example App and checks that collection makes no request. It also
+installs, overrides, upgrades and removes a disposable Skin and checks the guidance each time.

@@ -98,7 +98,8 @@ const source = identity.provenance['modes.light.colors.accent'] // 'document'
 
 `bun run gallery` writes a local, read-only page that previews consent, local authorization
 errors, transactional email and the opted-in App surfaces. It shows each mode, locale and visual
-context, and which identity properties fall back to neutral. See the
+context, and which identity properties fall back to neutral. It also writes
+`.gallery/guidance.md`, the same resolved values, slots and components for coding agents. See the
 [surface gallery](../../scripts/kit/gallery/README.md).
 
 ## Zero-edit / product brand

@@ -18,6 +18,14 @@ export type PreviewRender = {
   stylesheet?: string
   /** The resolved identity the renderer used; properties still from `neutral` are listed. */
   identity?: ResolvedVisualIdentity
+  /** With `identity`: the implementation chosen per slot, and what the Skin does not supply. */
+  bindings?: Record<'components' | 'templates', Record<string, string>>
+  gaps?: readonly string[]
+  /**
+   * With `identity`: files explaining its choices, relative like `source`. The guidance links
+   * them and never copies their text.
+   */
+  rationale?: readonly string[]
 }
 
 /**

@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Tooling
+
+- `bun run gallery` also writes `.gallery/guidance.md`: the resolved visual values and their
+  sources, layout and component slots, Skin gaps and links to previews, for coding agents
+  (go-silex/unkillable-kit#805).
+
 ## unkillable-kit/v0.40.0 — 2026-12-24
 
 ### Slack
