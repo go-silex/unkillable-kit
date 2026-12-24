@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.40.0 — 2026-12-24
+
 ### Slack
 
 - `@kit/slack/huddles` exposes the verified end of a completed huddle as `endedAt`, in Unix
