@@ -9,7 +9,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - Update Wrangler to 4.176.0 with regenerated Worker declarations for every Kit Worker
   (go-silex/unkillable-kit#931). The new declarations add `QuotaExceededError` and make the
   `TextDecoder` options optional; no type is removed. Kit Worker configuration is unchanged.
-  Miniflare moves to 5.20261216.0 in the `@kit/auth` and `@kit/db` tests, the version this Wrangler uses.
+  The `@kit/auth` and `@kit/db` tests move to Miniflare 5.20261216.0, the version this Wrangler
+  uses.
 - **Product action:** If a Product Worker App commits its Wrangler declarations and checks them
   with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
   result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
