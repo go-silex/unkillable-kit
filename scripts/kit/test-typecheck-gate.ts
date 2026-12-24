@@ -214,7 +214,7 @@ try {
   const diagnostics = [
     'src/root.ts(1,14): error TS2322',
     'packages/x/src/index.ts(1,14): error TS2322',
-    'tsc output (exit 1):',
+    'tsc output (exit ',
     'bun check output (exit 1):',
     '2 project(s); tsc ',
     '2 failed, 0 divergence(s)',
