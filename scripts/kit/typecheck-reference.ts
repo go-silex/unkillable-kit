@@ -158,7 +158,8 @@ function printResult(checker: string, result: CheckResult) {
 
 function compareProject(project: string, tsc: CheckResult, bun: CheckResult) {
   const label = relative(ROOT, project)
-  const diverged = tsc.code !== bun.code
+  // The failure code differs between checkers and TypeScript versions; only the outcome compares.
+  const diverged = (tsc.code === 0) !== (bun.code === 0)
   if (diverged) {
     console.error(`DIVERGENCE ${label}: tsc exit ${tsc.code}, bun check exit ${bun.code}`)
   } else if (tsc.code !== 0) {
