@@ -4,11 +4,22 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Dependencies
+
+- Update Wrangler to 4.176.0 with regenerated Worker declarations for every Kit Worker
+  (go-silex/unkillable-kit#931). The new declarations add `QuotaExceededError` and make the
+  `TextDecoder` options optional; no type is removed. Kit Worker configuration is unchanged.
+  The `@kit/auth` and `@kit/db` tests move to Miniflare 5.20261216.0, the version this Wrangler
+  uses.
+- **Product action:** If a Product Worker App commits its Wrangler declarations and checks them
+  with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
+  result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
+
 ### Tables
 
-- `ActivatableTableRow` now forwards the whole click to the row action, including `detail` and the
-  pointer position. `detail` was always 0 before, so an App could mistake a click on the row for a
-  keyboard activation.
+- `ActivatableTableRow` now also forwards the `detail` and position of the click to the row
+  action. `detail` was always 0 before, so an App could mistake a click on the row for a keyboard
+  activation.
 
 ## unkillable-kit/v0.39.1 — 2026-12-23
 
