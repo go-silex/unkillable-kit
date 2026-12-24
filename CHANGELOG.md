@@ -18,7 +18,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   tw-animate-css 1.5.0, TanStack Query 5.108.9, TanStack Markdown 1.2.3, Vite 8.4.4,
   FastMCP 4.30.39, `@cloudflare/workers-oauth-provider` 1.5.0, TypeScript 7.1.2, Turbo 2.11.17,
   Knip 6.57.0, playwright-core 1.66.1 and Bun types 1.5.0
-  (replaces go-silex/unkillable-kit#946). The `@kit/mcp` peer range for `@cloudflare/workers-oauth-provider` stays `^1.4.2`.
+  (replaces go-silex/unkillable-kit#946). The `@kit/mcp` peer range for
+  `@cloudflare/workers-oauth-provider` stays `^1.4.2`.
 
 ### Tables
 
