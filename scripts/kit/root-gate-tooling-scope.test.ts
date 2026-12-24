@@ -1254,10 +1254,12 @@ const accountedOmittedEnumFiles = new Set([
   'scripts/kit/configure-product-dependabot.ts',
   'scripts/kit/dogfood-zero-edit.ts',
   'scripts/kit/lib/checkout-ls-files.ts',
+  'scripts/kit/lib/create-product-identity.ts',
   'scripts/kit/lib/deploy-gate-check.ts',
   'scripts/kit/lib/gate-launch.ts',
   'scripts/kit/lib/kit-apps.ts',
   'scripts/kit/lib/kit-upgrade-omissions.ts',
+  'scripts/kit/lib/lefthook-snapshot.ts',
   'scripts/kit/lib/omission-fixture.ts',
   'scripts/kit/lib/product-dependabot.ts',
   'scripts/kit/lib/tsconfig-records-selftest.ts',
@@ -1316,6 +1318,7 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/skin/skin-sync-guards.test.ts',
   'scripts/kit/skin/skin-tree.ts',
   'scripts/kit/test-coverage.ts',
+  'scripts/kit/test-create-product-identity.ts',
   'scripts/kit/test-create-product-templates.ts',
   'scripts/kit/test-dogfood-zero-edit.ts',
   'scripts/kit/test-hermetic-git.ts',
@@ -1332,8 +1335,10 @@ const accountedOmittedReaddirFiles = new Set([
 // Audited files reachable from omitted validate:tooling tasks that match `cwd: root|ROOT|repo...`
 // or `preflight(root)`. Every listed test passes an explicit `*_ROOT` fixture override, clones
 // `upstreamCommit` (not Product HEAD), uses a temp `root`/`repo` parameter, runs against stubs,
-// or checks solely Kit-owned files. Any new omitted test invoking a live
-// checkout subprocess (such as `preflight(root)`) fails this audit immediately.
+// formats generated text on stdin (`product-identity.ts`), runs only inside a disposable clone
+// (`lefthook-pre-commit.ts`, `lefthook-snapshot.ts`), or checks solely Kit-owned files. Any new
+// omitted test invoking a live checkout subprocess (such as `preflight(root)`) fails this audit
+// immediately.
 const accountedOmittedRootCwdFiles = new Set([
   'scripts/kit/check-debt.ts',
   'scripts/kit/check-lock-ranges.ts',
@@ -1341,14 +1346,18 @@ const accountedOmittedRootCwdFiles = new Set([
   'scripts/kit/check-zero-edit-zones.ts',
   'scripts/kit/configure-product-dependabot.ts',
   'scripts/kit/inheritance-preflight.ts',
+  'scripts/kit/lefthook-pre-commit.ts',
   'scripts/kit/lib/checkout-integrity.ts',
   'scripts/kit/lib/checkout-ls-files.ts',
+  'scripts/kit/lib/create-product-identity.ts',
   'scripts/kit/lib/deploy-verify-config-test.ts',
   'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/lefthook-snapshot.ts',
   'scripts/kit/lib/materialize-tree.ts',
   'scripts/kit/lib/product-dependabot.ts',
   'scripts/kit/lib/wrangler-d1.ts',
   'scripts/kit/merge-gate-wire.test-support.ts',
+  'scripts/kit/product-identity.ts',
   'scripts/kit/promote-deploy.ts',
   'scripts/kit/resolve-tree-identity.ts',
   'scripts/kit/root-gate-ci-context.test.ts',
