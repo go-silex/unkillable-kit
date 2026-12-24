@@ -15,6 +15,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   with `wrangler types --check`, run `bun run types` in that App after the upgrade and commit the
   result. Apps scaffolded by the Kit generate their declarations before each `typecheck`.
 
+### Tables
+
+- `ActivatableTableRow` now also forwards the `detail` and position of the click to the row
+  action. `detail` was always 0 before, so an App could mistake a click on the row for a keyboard
+  activation.
+
 ## unkillable-kit/v0.39.1 — 2026-12-23
 
 ### Tables

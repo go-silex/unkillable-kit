@@ -74,7 +74,7 @@ likewise become loose when the staged formatter runs; review those diffs.
 Kit route: a maintainer replaces the Dependabot PR with a branch from `main`; Dependabot's lock drops row metadata ([below](#bun-updates-that-drop-lock-metadata)). A Product inherits the Kit Apps' bump; its own Worker Apps follow the [Product-only route](#kit-and-product-ownership), with caps in `config/product/file_exemptions.txt`.
 
 Set `BRANCH` to a name no earlier pull request used, for example `chore/deps-wrangler-4.176.0`:
-with a reused name, the merge gate keeps the `ci` check skipped while the pull request was a draft.
+with a reused name, the merge gate can hold on the `ci` check skipped while the pull request was a draft.
 Then run:
 
 ```bash
