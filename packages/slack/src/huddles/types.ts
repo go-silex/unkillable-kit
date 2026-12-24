@@ -24,7 +24,10 @@ export type HuddleDocument = Readonly<{
   transcriptId: string
   channelId: string
   conversation: 'im' | 'mpim' | 'channel'
+  /** Start of the call, in Unix milliseconds. Transcription can start later. */
   startedAt: number
+  /** End of the call, in Unix milliseconds. Never derived from transcript lines. */
+  endedAt: number
   title: string
   participantIds: readonly string[]
   lines: readonly Readonly<{ userId: string | null; text: string }>[]

@@ -22,6 +22,7 @@ const approval = {
   transcriptId: input.transcriptId,
   channelId: 'D1',
   startedAt: start * 1000,
+  endedAt: (start + 300) * 1000,
   participantIds: ['U1', 'U2'],
 }
 
@@ -143,6 +144,7 @@ describe('huddle proof and read', () => {
         channelId: f.channel,
         conversation: kind,
         startedAt: start * 1000,
+        endedAt: (start + 300) * 1000,
         participantIds: ['U1', 'U2'],
       }
       expect(await inspectHuddle(f.call, subject, input)).toEqual({ status: 'ok', value: proof })
@@ -169,6 +171,8 @@ describe('huddle proof and read', () => {
     { transcriptId: 'F4' },
     { channelId: 'D2' },
     { startedAt: (start + 120) * 1000 },
+    { endedAt: (start + 299) * 1000 },
+    { endedAt: undefined as never },
     { participantIds: ['U2', 'U2'] },
   ])('does not request text without exact approval: %j', async (change) => {
     const f = fixture()
@@ -206,6 +210,85 @@ describe('huddle proof and read', () => {
     expect(f.call.mock.calls.filter(([method]) => method === 'conversations.history')).toHaveLength(
       0,
     )
+  })
+
+  describe.each(['file metadata', 'completed room'] as const)('call end from %s', (source) => {
+    const nine = Date.UTC(2026, 0, 5, 9) / 1000
+    const minutes = (count: number) => nine + count * 60
+
+    // The call runs from 09:00 to 10:00, is transcribed from 09:09 and goes quiet after 09:45.
+    function hourCall() {
+      const f = fixture()
+      const ts = `${nine}.123456`
+      f.canvas.shares = { private: { D1: [{ thread_ts: ts }] } }
+      f.message.ts = ts
+      Object.assign(f.room, {
+        date_start: nine,
+        date_end: minutes(60),
+        thread_root_ts: ts,
+        canvas_thread_ts: ts,
+      })
+      const bounds = source === 'completed room' ? f.room : f.canvas
+      if (source === 'file metadata') {
+        f.history.messages = []
+        Object.assign(f.canvas, {
+          huddle_date_start: nine,
+          huddle_date_end: minutes(60),
+          huddle_participant_ids: ['U1', 'U2'],
+        })
+      }
+      const recording = { channel_id: 'D1', date_start: minutes(9) }
+      f.metadata.huddle_transcription = recording
+      f.transcript.huddle_transcription = {
+        ...recording,
+        lines: [{ user_id: 'U1', contents: 'last words', date_start: minutes(45) }],
+      }
+      const endKey = source === 'completed room' ? 'date_end' : 'huddle_date_end'
+      return { f, bounds, endKey }
+    }
+
+    async function proofOf(f: ReturnType<typeof fixture>) {
+      const inspected = await inspectHuddle(f.call, subject, input)
+      if (inspected.status !== 'ok' || !inspected.value) throw new Error('missing proof')
+      return inspected.value
+    }
+
+    it('is the same in the proof and the document', async () => {
+      const { f } = hourCall()
+      const interval = { startedAt: nine * 1000, endedAt: Date.UTC(2026, 0, 5, 10) }
+      const proof = await proofOf(f)
+      expect(proof).toMatchObject(interval)
+      expect(await readHuddle(f.call, subject, input, proof)).toMatchObject({
+        status: 'ok',
+        value: interval,
+      })
+    })
+
+    it.each([
+      ['missing', undefined],
+      ['malformed', '1767607200'],
+      ['before the start', minutes(-1)],
+      ['before transcription started', minutes(8)],
+    ])('gives no proof when the end is %s', async (_label, end) => {
+      const { f, bounds, endKey } = hourCall()
+      bounds[endKey] = end
+      expect(await inspectHuddle(f.call, subject, input)).toEqual(none)
+    })
+
+    it('gives no proof when the transcript file records another end', async () => {
+      const { f } = hourCall()
+      f.metadata.huddle_date_end = minutes(59)
+      expect(await inspectHuddle(f.call, subject, input)).toEqual(none)
+    })
+
+    it('requests no text when the end changed since approval', async () => {
+      const { f, bounds, endKey } = hourCall()
+      const proof = await proofOf(f)
+      bounds[endKey] = minutes(61)
+      expect(await readHuddle(f.call, subject, input, proof)).toEqual(none)
+      expect(textCalls(f.call)).toHaveLength(0)
+      expect(await proofOf(f)).toMatchObject({ endedAt: minutes(61) * 1000 })
+    })
   })
 
   it('requires the linked room to prove the team when DM and files omit it', async () => {
