@@ -4,6 +4,18 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Slack
+
+- `@kit/slack/huddles` exposes the verified end of a completed huddle as `endedAt`, in Unix
+  milliseconds like `startedAt`, in the proof from `inspect` and the document from `read`. The
+  document reflects the last check before the text request. A later change may go undetected if
+  Slack omits it from the response. No new scope or request is needed
+  ([personal huddle access](packages/slack/README.md#personal-huddle-access)).
+- **Product action:** `read` now requires `endedAt` in the approval and refuses one that lacks it or
+  differs. For each stored approval without it, call `inspect` again and renew the approval; do not
+  fill in the end yourself. Code that builds a `HuddleApproval`, `HuddleProof` or `HuddleDocument`,
+  test fixtures included, must add the field.
+
 ### Dependencies
 
 - Update Wrangler to 4.176.0 with regenerated Worker declarations for every Kit Worker

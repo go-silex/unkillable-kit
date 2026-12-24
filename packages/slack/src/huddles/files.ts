@@ -177,6 +177,7 @@ function matchesApproval(proof: HuddleProof, approval: HuddleApproval) {
     approval.transcriptId !== proof.transcriptId ||
     approval.channelId !== proof.channelId ||
     approval.startedAt !== proof.startedAt ||
+    approval.endedAt !== proof.endedAt ||
     !Array.isArray(approval.participantIds) ||
     approval.participantIds.length !== proof.participantIds.length
   )

@@ -22,6 +22,7 @@ const approval = {
   transcriptId: 'F456',
   channelId: 'D1',
   startedAt: 1700000000000,
+  endedAt: 1700000300000,
   participantIds: [subject.slackUserId],
 }
 const granted = () => ({
