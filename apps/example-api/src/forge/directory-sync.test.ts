@@ -30,7 +30,11 @@ function syntheticForge() {
   })
   app.put('/members/:subject', async (c) => {
     const subject = c.req.param('subject')
-    const { name, affiliation, status } = await c.req.json()
+    const { name, affiliation, status } = await c.req.json<{
+      name: string
+      affiliation: 'internal' | 'external'
+      status: string
+    }>()
     const created = !members.has(subject)
     // The stand-in treats every member as the last active administrator.
     if (status === 'removed')
@@ -47,7 +51,7 @@ function syntheticForge() {
     return c.json({ ...result, created }, created ? 201 : 200)
   })
   app.put('/groups/:type/:id/members', async (c) => {
-    const { subjects } = await c.req.json()
+    const { subjects } = await c.req.json<{ subjects: string[] }>()
     const key = `${c.req.param('type')}/${c.req.param('id')}`
     const removed = (groups.get(key) ?? []).filter((s) => !subjects.includes(s)).length
     groups.set(key, subjects)

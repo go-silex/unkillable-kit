@@ -4,6 +4,32 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Dependencies
+
+- Move the Kit from Hono 4.13 to Hono 5.0.4 and `@hono/zod-openapi` to 1.6.5, which ships the
+  Zod locale fix itself, so the Kit patch of that package is gone. `@kit/auth` and `@kit/otel`
+  now require `hono` 5 as a peer. Better Auth sessions stay valid: Better Auth signs its own
+  cookies, so Hono's new signed-cookie format does not reach them. `fastmcp` and the MCP SDK
+  stay on Hono 4.13, so an MCP Worker bundles both versions.
+- **Product action:** Move every Product App that depends on `hono` to `^5.0.4` and a pinned
+  `@hono/zod-openapi` to 1.6.5, then run `bun install` and `bun run typecheck`. An App left on
+  Hono 4 next to the Kit packages gets type errors, and requests that use an API key,
+  Impersonation or hosted dispatch can answer 500.
+- **Product action:** In Product code, follow what Hono changed from
+  v4 to v5 ([migration guide](https://github.com/honojs/hono/blob/main/docs/MIGRATION.md)). Check
+  route and guard paths that contain `*`: a `*` inside a segment (`/x*y`) no longer matches as a
+  wildcard, a segment that is only `*` matches exactly one non-empty segment, and an optional
+  parameter right after a wildcard is refused.
+- **Product action:** Set again any cookie written with `hono/cookie` `setSignedCookie`: those
+  issued before the upgrade are rejected.
+- **Product action:** Type `c.req.json()`, which now returns `unknown`, and handle `undefined`
+  values from `c.req.query()` without a key. A non-`Error` throw now reaches `onError`, and
+  `c.json(undefined)` throws. Import runtime adapters such as `hono/bun` from `@hono/*`, and
+  replace the removed `app.mount()`, `c.req.routePath` and `c.req.matchedRoutes`.
+- **Product action:** In an `@kit/mcp/hosted` `register` callback, `server.getApp()` is still a
+  Hono 4 app. A middleware imported from `hono` or a Kit package no longer type-checks there:
+  write it inline, or mount it on the Product's own app.
+
 ## unkillable-kit/v0.39.1 — 2026-12-23
 
 ### Tables

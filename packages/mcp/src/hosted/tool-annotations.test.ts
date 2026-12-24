@@ -1,4 +1,3 @@
-import { prettyJSON } from 'hono/pretty-json'
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { createToolCatalogue, toolRefusal } from '../index'
@@ -42,7 +41,15 @@ const middlewareReply = {
 function annotatedFixture(middleware?: 'pretty' | 'short-circuit') {
   return fixture(undefined, {
     register(server) {
-      if (middleware === 'pretty') server.getApp().use('/mcp', prettyJSON({ force: true }))
+      if (middleware === 'pretty') {
+        // fastmcp's app is Hono 4: a built-in middleware of the Kit's Hono 5 does not type-check here.
+        server.getApp().use('/mcp', async (context, next) => {
+          await next()
+          if (!context.res.headers.get('content-type')?.startsWith('application/json')) return
+          const body = JSON.stringify(await context.res.json(), null, 2)
+          context.res = new Response(body, context.res)
+        })
+      }
       if (middleware === 'short-circuit') {
         server.getApp().use('/mcp', async (context, _next) => context.json(middlewareReply))
       }
