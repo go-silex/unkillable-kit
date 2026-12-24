@@ -22,6 +22,11 @@ export type PreviewRender = {
   bindings?: Record<'components' | 'templates', Record<string, string>>
   gaps?: readonly string[]
   /**
+   * With `identity`: stylesheets the surface loads after its projection, relative like `source`.
+   * Their tokens win over the typed values; the guidance links them and does not interpret CSS.
+   */
+  overrideStyles?: readonly string[]
+  /**
    * With `identity`: files explaining its choices, relative like `source`. The guidance links
    * them and never copies their text.
    */

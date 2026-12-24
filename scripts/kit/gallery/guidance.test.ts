@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -17,8 +18,9 @@ import { applySkinChange, planSkinChange, type SkinTarget } from '../skin/skin-s
 import { syntheticAdapter } from '../skin/synthetic-adapter.ts'
 import { collectGallery } from './collect.ts'
 import type { PreviewSurface } from './contract.ts'
-import { discardGuidance, guidanceDocument, writeGuidance } from './guidance.ts'
+import { guidanceDocument } from './guidance.ts'
 import { skinSpecimen } from './kit-surfaces.ts'
+import { discardGuidance, writeGuidance } from './output.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const temp = mkdtempSync(join(tmpdir(), 'kit-guidance-'))
@@ -77,6 +79,23 @@ try {
   assert.match(installed, /`Button`, `buttonVariants`/)
   assert.doesNotMatch(installed, /missing file/)
 
+  // C1: a component links to the catalog, or else to the Example App file that uses it.
+  const example = join(product, 'apps/example-web/src/components')
+  const kitImport = (name: string) => `import {\n  ${name},\n} from '@kit/ui'\n`
+  mkdirSync(join(example, 'design-system'), { recursive: true })
+  writeFileSync(join(example, 'design-system/demo.tsx'), kitImport('Button'))
+  writeFileSync(join(example, 'toolbar.tsx'), kitImport('Button'))
+  writeFileSync(join(example, 'wrapper.tsx'), kitImport('SortableTableHead as KitHead'))
+  writeFileSync(join(example, 'wrapper.test.tsx'), kitImport('SortableTableHead'))
+  const uses = (text: string, name: string) =>
+    text.split('\n').find((line) => line.startsWith('| [') && line.includes(`| \`${name}\``))!
+  const linked = await guide()
+  assert.match(uses(linked, 'Button'), /design-system\/demo\.tsx\) \|$/)
+  assert.doesNotMatch(uses(linked, 'Button'), /toolbar/)
+  assert.match(uses(linked, 'SortableTableHead'), /components\/wrapper\.tsx\) \|$/)
+  rmSync(join(product, 'apps'), { recursive: true })
+  assert.match(uses(await guide(), 'SortableTableHead'), /\| — \|$/)
+
   // C3: repeating the generation gives the same bytes, and no path of this machine.
   assert.equal(await guide(), installed)
   assert.ok(!(installed.includes(temp) || installed.includes(root)))
@@ -112,6 +131,38 @@ try {
   assert.match(removed, /\| layout \| `panel` \| `neutral-panel` \| no \|/)
   assert.match(await guide(override), /`"#5b2a86"` overrides \| `"[^"]+"` neutral/)
   assert.equal(readFileSync(join(product, 'AGENTS.md'), 'utf8'), 'Product instructions\n')
+
+  // C2: CSS loaded after the typed identity wins, so the guidance names it with that identity.
+  mkdirSync(join(product, 'apps/shell'), { recursive: true })
+  writeFileSync(join(product, 'apps/shell/tokens.css'), ':root { --primary: #123456; }\n')
+  const specimen = skinSpecimen(product, 'skin.json')
+  const styled: PreviewSurface = {
+    ...specimen,
+    render: async (selection) => ({
+      ...(await specimen.render(selection)),
+      overrideStyles: ['tokens.css'],
+    }),
+  }
+  const shell = guidanceDocument(await collectGallery([['apps/shell', [styled]]]), product)
+  assert.match(
+    identities(shell),
+    /win over these values: \[`apps\/shell\/tokens\.css`\]\(\.\.\/apps\/shell\/tokens\.css\)\./,
+  )
+  assert.doesNotMatch(identities(removed), /win over these values/)
+
+  // A build whose renderers cannot load, as before a reinstall, still drops the old guidance.
+  const broken = join(temp, 'broken')
+  const stale = join(broken, '.gallery/guidance.md')
+  cpSync(import.meta.dirname, join(broken, 'scripts/kit/gallery'), { recursive: true })
+  mkdirSync(join(broken, '.gallery'))
+  writeGuidance(stale, installed)
+  const build = Bun.spawnSync(
+    [process.execPath, '--no-install', 'run', join(broken, 'scripts/kit/gallery/cli.ts')],
+    { cwd: broken },
+  )
+  assert.equal(build.exitCode, 1)
+  assert.match(build.stderr.toString(), /Cannot find module/)
+  assert.ok(!existsSync(stale))
 
   // A failed rebuild leaves no earlier guidance, and a file it did not write stays.
   const file = join(temp, 'guidance.md')

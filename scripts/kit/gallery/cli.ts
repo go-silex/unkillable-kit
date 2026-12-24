@@ -1,10 +1,8 @@
 // Write the local, read-only surface gallery and its guidance to .gallery/. Usage: bun run gallery
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { collectCheckout } from './collect.ts'
 import { galleryDocument } from './document.ts'
-import { discardGuidance, guidanceDocument, writeGuidance } from './guidance.ts'
-import { writeGallery } from './output.ts'
+import { discardGuidance, writeGallery, writeGuidance } from './output.ts'
 
 if (process.argv.length > 2) {
   console.error('usage: bun run gallery')
@@ -15,6 +13,9 @@ const file = join(root, '.gallery', 'index.html')
 const guidance = join(root, '.gallery', 'guidance.md')
 try {
   discardGuidance(guidance)
+  // These load every renderer: a missing dependency must fail after the discard.
+  const { collectCheckout } = await import('./collect.ts')
+  const { guidanceDocument } = await import('./guidance.ts')
   const data = await collectCheckout(root)
   const text = guidanceDocument(data, root)
   writeGallery(file, galleryDocument(data))

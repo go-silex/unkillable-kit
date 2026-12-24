@@ -21,10 +21,13 @@ properties a surface takes from the Kit neutral defaults; open **Properties** fo
 The same command writes `.gallery/guidance.md` from the same collection. It lists the surfaces
 with their renderers, modes and contexts, each resolved identity with the layer that supplies
 each value, the neutral baseline, the layout and component slots with their Skin gaps, and the
-`@kit/ui` components with catalog examples. Each context links to its preview.
+`@kit/ui` components with their uses in the Example App. Each context links to its preview.
 
 - Computed values and authored text are in separate sections. Imported names and notes appear
   only as escaped JSON strings; rationale files are linked, never copied.
+- Values are the typed identity, not computed CSS. Stylesheets a preview declares in
+  `overrideStyles`, such as the web shell's `src/identity/tokens.css`, win over them; the
+  guidance links those files next to the identity.
 - The file is a snapshot. Rebuild it after changing an override or after adopting or removing a
   Skin. The command deletes the previous guidance first, so a failed build leaves none.
 - Generation reads local files only and calls no model. It does not edit `AGENTS.md` or any
@@ -67,8 +70,9 @@ it. Each entry renders the App's own sources:
   the App's default context.
 - `render({ locale, mode, context })` returns `html`, optionally `text`, a shared `stylesheet`
   and the resolved `identity` used for the neutral-fallback report and the guidance. With an
-  identity, it can also return the `bindings` and `gaps` of `resolveLocalSkin`, and `rationale`:
-  the files, relative to the App, that explain its choices.
+  identity, it can also return the `bindings` and `gaps` of `resolveLocalSkin`, and files
+  relative to the App: `overrideStyles`, the stylesheets loaded after the identity's projection,
+  and `rationale`, the explanations of its choices.
 
 An App with `vite.config.ts` is loaded through its own Vite, so CSS and asset imports resolve as
 in its build. An omitted App contributes nothing, so a Product without the Example App builds the

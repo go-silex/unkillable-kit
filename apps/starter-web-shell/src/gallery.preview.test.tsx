@@ -21,9 +21,14 @@ it('renders each page in the stored locale and mode, then restores the global sc
 
 it('renders every page without an API or session', async () => {
   for (const entry of galleryPreviews) {
-    const { html, identity: resolved } = await entry.render({ locale: 'en', mode: 'light' })
+    const {
+      html,
+      identity: resolved,
+      overrideStyles,
+    } = await entry.render({ locale: 'en', mode: 'light' })
     expect(html).toContain('<div id="root">')
     expect(resolved.displayName).toBe(identity.name)
+    expect(overrideStyles).toEqual(['src/identity/tokens.css'])
   }
 })
 

@@ -22,7 +22,10 @@ type GalleryVariant = {
 }
 
 /** What a renderer resolved, whichever Visual Context name selected it. */
-export type GalleryResolution = Pick<PreviewRender, 'bindings' | 'gaps' | 'rationale'> & {
+export type GalleryResolution = Pick<
+  PreviewRender,
+  'bindings' | 'gaps' | 'overrideStyles' | 'rationale'
+> & {
   identity: Omit<NonNullable<PreviewRender['identity']>, 'context'>
 }
 
@@ -141,7 +144,7 @@ async function renderEntry(
   }
   for (const selection of selections(PREVIEW_LOCALES, entry)) {
     const output = await render(selection)
-    const { identity: resolved, bindings, gaps, rationale } = output
+    const { identity: resolved, bindings, gaps, overrideStyles, rationale } = output
     const { context: _context, ...identity } = resolved ?? {}
     entry.variants[variantKey(selection)] = {
       html: store(output.html),
@@ -154,6 +157,7 @@ async function renderEntry(
               identity: identity as GalleryResolution['identity'],
               bindings,
               gaps,
+              overrideStyles: overrideStyles?.map(owned),
               rationale: rationale?.map(owned),
             }),
           }),
