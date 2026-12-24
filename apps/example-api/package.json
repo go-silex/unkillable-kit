@@ -19,7 +19,7 @@
     "build": "wrangler deploy --dry-run --outdir=dist"
   },
   "dependencies": {
-    "@hono/zod-openapi": "1.6.4",
+    "@hono/zod-openapi": "1.6.5",
     "@kit/api-client": "workspace:*",
     "@kit/auth": "workspace:*",
     "@kit/changelog": "workspace:*",
