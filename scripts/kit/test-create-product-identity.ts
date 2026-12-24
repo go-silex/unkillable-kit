@@ -161,6 +161,28 @@ await lifecycleFixtures(
       rmSync(join(tree, assets, 'logo.svg'))
       const settled = build('--check')
       assert.equal(settled.code, 0, settled.stdout)
+
+      // A retired destination is no longer in `outputs`, but its files are still public.
+      const source = join(directory, 'build.ts')
+      const configured = readUtf8(source)
+      const output = `{ file: '${file}', assets: 'apps/sample-web/public' }`
+      assert.ok(configured.includes(output))
+      const unexpected = `${assets}/icon.svg, ${assets}/mark.svg no longer generated`
+      for (const replacement of [`{ file: '${file}' }`, '']) {
+        writeFileSync(source, configured.replace(output, replacement))
+        for (const result of [build(), build('--check')]) {
+          assert.equal(result.code, 1, result.stdout)
+          assert.ok(result.stdout.includes(unexpected), result.stdout)
+        }
+      }
+      rmSync(join(tree, assets), { recursive: true })
+      const retired = build('--check')
+      assert.equal(retired.code, 0, retired.stdout)
+      writeFileSync(source, configured.replace('sample-web/public', 'sample-web/static'))
+      const misplaced = build()
+      assert.equal(misplaced.code, 1)
+      assert.ok(misplaced.stdout.includes('assets must be apps/<app>/public'), misplaced.stdout)
+      assert.ok(!existsSync(join(tree, 'apps/sample-web/static')))
     })
 
     suite.test('Git keeps the exact bytes of a Skin, whatever its line-ending settings', () => {

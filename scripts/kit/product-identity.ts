@@ -27,7 +27,7 @@ export type ProductIdentityInput = {
   overrides?: VisualIdentityLayer
   /**
    * Files to generate, relative to the repository root: `.ts` for typed data, `.css` for custom
-   * properties. `assets` is the App directory that receives a Skin's logo and icon.
+   * properties. `assets` is the `apps/<app>/public` that receives a Skin's logo and icon.
    */
   outputs: readonly { file: string; assets?: string }[]
 }
@@ -67,6 +67,12 @@ function explicitLayer(
     node[leaf] = value
   }
   return layer
+}
+
+/** One known location per App, so `obsoleteAssets` finds every published file. */
+function requireAssetLocation(file: string, assets: string | undefined) {
+  if (assets !== undefined && !/^apps\/[\w@-][\w@.-]*\/public$/.test(assets))
+    throw new Error(`${file}: assets must be apps/<app>/public, not ${assets}`)
 }
 
 function publicAsset(reference: string) {
@@ -128,6 +134,7 @@ export function projectProductIdentity({
 
   const files = new Map<string, string | Uint8Array>()
   for (const { file, assets } of outputs) {
+    requireAssetLocation(file, assets)
     if (file.endsWith('.css')) {
       files.set(file, format(file, `/* ${header} */\n${visualIdentityCss(identity)}`))
       continue
@@ -161,17 +168,15 @@ export const visualIdentity: VisualIdentityLayer & { displayName: string } = ${J
   return { files, notices }
 }
 
-/** Files in the generated asset directories that the current sources no longer produce. */
-function obsoleteAssets(
-  root: string,
-  { outputs }: ProductIdentityInput,
-  files: ReadonlyMap<string, unknown>,
-) {
-  const directories = new Set(
-    outputs.flatMap(({ assets }) => (assets === undefined ? [] : [join(assets, assetDirectory)])),
-  )
-  return [...directories]
-    .map((directory) => join(root, directory))
+/**
+ * Files that any App still publishes as identity assets and that the current sources do not
+ * produce. Every App is read: an output can drop its `assets`, or be dropped, after publishing.
+ */
+function obsoleteAssets(root: string, files: ReadonlyMap<string, unknown>) {
+  const apps = join(root, 'apps')
+  if (!existsSync(apps)) return []
+  return readdirSync(apps)
+    .map((app) => join(apps, app, 'public', assetDirectory))
     .filter((directory) => existsSync(directory))
     .flatMap((directory) =>
       readdirSync(directory, { recursive: true, withFileTypes: true })
@@ -180,6 +185,7 @@ function obsoleteAssets(
         .map((entry) => relative(root, join(entry.parentPath, entry.name))),
     )
     .filter((file) => !files.has(file))
+    .sort()
 }
 
 /**
@@ -209,7 +215,7 @@ export function runProductIdentity({
       mkdirSync(dirname(join(root, file)), { recursive: true })
       writeFileSync(join(root, file), content)
     }
-    const obsolete = obsoleteAssets(root, input, files)
+    const obsolete = obsoleteAssets(root, files)
     if (obsolete.length > 0)
       throw new Error(`${obsolete.join(', ')} no longer generated and still public; delete it`)
   } catch (error) {

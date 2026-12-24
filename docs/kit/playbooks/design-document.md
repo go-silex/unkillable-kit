@@ -78,8 +78,9 @@ outputs: [
 - A `.css` output declares every custom property for both modes and needs no dependency.
 - `assets: 'apps/<app>/public'` on a `.ts` output copies the Skin's logo and icon there, under
   `visual-identity/`. Without it, the output leaves them out. Skin fonts are never installed.
-  Keep your own files out of that directory: when a Skin update renames or drops an asset, both
-  commands fail and name the old file until you delete it. They never delete it themselves.
+  No other location is accepted. In every App, `public/visual-identity/` is reserved for generated
+  files: when a Skin or `outputs` change leaves an old asset there, both commands fail and name it
+  until you delete it. They never delete it themselves.
 
 ## Compose in a Product build
 
