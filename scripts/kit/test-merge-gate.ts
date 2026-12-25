@@ -5038,7 +5038,8 @@ candidateTest(
         assert.deepEqual(triggers.issue_comment, { types: ['created'] })
         assert.deepEqual(dependencyNames(config.jobs['merge-on-green']), ['preflight'])
       }
-      for (const job of Object.values(workflowJobs(file))) {
+      const { 'ci-duration': _report, ...gateJobs } = workflowJobs(file) // Runs no gate code.
+      for (const job of Object.values(gateJobs)) {
         assertRuntimeSetup(job)
         const inventory = jobBindingInventory(file, job)
         for (const [, pinnedAction] of inventory.actionPins)

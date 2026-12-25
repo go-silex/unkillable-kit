@@ -268,3 +268,34 @@ jobs:
             echo "- Held, unreadable: evaluate=\`${EVALUATE_UNREADABLE:-[]}\` merge=\`${MERGE_UNREADABLE:-[]}\`"
             echo "- Reviewed hints: candidates=\`${STALE_REVIEWED:-[]}\`, token=${HINTS_APP_OUTCOME:-not run}, reconciliation=${RECONCILE_OUTCOME:-not run}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Report only: how long the completed CI attempt took, from its start to its cleanup
+  # (go-silex/unkillable-kit#1007). This check lands on the default branch tip, which can also be a
+  # PR head. The gate holds a head with a pending check, so this job starts after the evaluation.
+  ci-duration:
+    name: CI duration
+    needs: merge-on-green
+    if: >-
+      always() && github.event_name == 'workflow_run' &&
+      github.event.workflow_run.name == 'CI' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions: {}
+    steps:
+      # The event carries the times of this attempt: no API call, no checkout. `run_started_at`
+      # restarts with each attempt, so the wait before a rerun is not counted.
+      - name: Warn on a CI run past five minutes
+        run: |
+          jq -r '
+            .workflow_run
+            | ((.updated_at | fromdate) - (.run_started_at | fromdate)) as $seconds
+            | if $seconds < 0 or .run_attempt == null or .conclusion == null then error("incomplete event") else . end
+            | "\(.html_url)/attempts/\(.run_attempt) took \($seconds) s from start to cleanup, conclusion \(.conclusion)." as $elapsed
+            | if $seconds > 300 then
+                "::warning title=CI run past five minutes::\($elapsed) The target is 300 s; see docs/kit/testing/ops-model.md, CI runtime budget."
+              elif .conclusion == "success" then "\($elapsed) Within the 300 s target."
+              else "\($elapsed) Not a successful run: it does not prove the 300 s target."
+              end
+          ' "$GITHUB_EVENT_PATH" || echo '::notice title=CI run duration unavailable::The completion event lacks the times of this run.'

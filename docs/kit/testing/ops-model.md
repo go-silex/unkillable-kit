@@ -104,6 +104,19 @@ The Kit plan refuses over 20 jobs, GitHub Free's organization-wide concurrency l
 
 Measurement includes queueing, checkout, install, controls, reports, artifacts, receipts, join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; only hosted job and workflow timestamps with complete success prove ≤300 seconds.
 
+After each completed `CI` attempt, the `CI duration` job of the Merge on Green workflow reports its
+whole duration, and warns once past 300 seconds even when every job is shorter. It uses the start and
+end times GitHub sends with the completion, so queueing, join and cleanup count; the wait before a
+rerun does not. Look for the warning in the Merge on Green run, not in the `CI` run. Failed and
+cancelled attempts are reported but never as within the target, and a missing time gives a notice.
+The job has no permission and cannot change `ci` or a merge. It costs one short `ubuntu-slim` job
+per completed attempt, draft PR skips excepted. To read a duration by hand:
+
+```bash
+gh api repos/<owner>/<repo>/actions/runs/<run-id>/attempts/<attempt> \
+  --jq '(.updated_at | fromdate) - (.run_started_at | fromdate)'
+```
+
 Record runner, cache and exit status. Distinguish cold task/transform caches from warm runs; a download hit is not a task hit. Kit and Product each need hosted proof.
 
 See the [shared Vitest worker policy](../testing.md) for CI defaults and Product adoption.
