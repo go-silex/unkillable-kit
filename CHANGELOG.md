@@ -32,6 +32,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   ([visual identity](docs/kit/playbooks/create-product-day0.md#visual-identity)). Existing Products
   are unchanged.
 
+- A `CI` run that takes more than 300 seconds, queueing and cleanup included, now gets one warning
+  even if each job is shorter. It appears in the Merge on Green run, in the new `ci-duration` job,
+  and never changes a verdict or a merge. Cost: one short `ubuntu-slim` job per completed `CI`
+  attempt ([CI runtime budget](docs/kit/testing/ops-model.md#ci-runtime-budget);
+  go-silex/unkillable-kit#1007).
+
 ## unkillable-kit/v0.40.0 — 2026-12-24
 
 ### Slack

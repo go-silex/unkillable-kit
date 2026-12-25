@@ -1327,6 +1327,138 @@ function slowJobWarnings() {
   }
 }
 
+// go-silex/unkillable-kit#1007: one warning for a completed `CI` attempt, outside the merge decision.
+function runDurationWarning() {
+  const { jobs: mergeJobs } = Bun.YAML.parse(
+    readFileSync(join(root, '.github/workflows/merge-on-green.yml'), 'utf8'),
+  ) as { jobs: Record<string, Job & { name?: string; permissions?: object }> }
+  const job = mergeJobs['ci-duration']
+  // The gate ignores this one check name. Under any other, a pending report could hold a merge.
+  assert.equal(job.name, 'merge-on-green')
+  assert.deepEqual(dependencies(job), [], 'a skipped or failed gate job must not hide the report')
+  assert.deepEqual(job.permissions, {})
+  assert.equal(job['continue-on-error'], true)
+  assert.equal(job.steps?.length, 1)
+  const run = job.steps?.[0]?.run ?? ''
+
+  const wakes = (name: string, conclusion: string, event_name = 'workflow_run', attempt = '1') =>
+    evaluate(
+      job.if ?? '',
+      {
+        github: { event_name, run_attempt: attempt, event: { workflow_run: { name, conclusion } } },
+      },
+      true,
+    )
+  for (const conclusion of ['success', 'failure', 'cancelled', 'timed_out'])
+    assert.equal(wakes('CI', conclusion), 'true', conclusion)
+  assert.equal(wakes('CI', 'skipped'), 'false', 'a draft PR runs nothing')
+  assert.equal(wakes('Product CI', 'success'), 'false')
+  assert.equal(wakes('CI', 'success', 'push'), 'false')
+  assert.equal(
+    wakes('CI', 'success', 'workflow_run', '2'),
+    'false',
+    'a replay warns no second time',
+  )
+
+  const start = Date.parse('2026-12-23T09:43:55Z')
+  const iso = (seconds: number) =>
+    new Date(start + seconds * 1000).toISOString().replace('.000Z', 'Z')
+  const report = (seconds: number, fields: Record<string, unknown> = {}) => {
+    const workflow_run = {
+      html_url: 'https://github.com/kit/fixture/actions/runs/88',
+      run_attempt: 1,
+      conclusion: 'success',
+      created_at: iso(0),
+      run_started_at: iso(0),
+      updated_at: iso(seconds),
+      ...fields,
+    }
+    const result = spawnSync('bash', ['-e', '-c', run], {
+      env: { ...invocationEnv(), GITHUB_EVENT_PATH: '/dev/stdin' },
+      input: JSON.stringify({ workflow_run }),
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const lines = result.stdout.trimEnd().split('\n')
+    assert.equal(lines.length, 1, 'one line per attempt')
+    return lines[0]
+  }
+  const warning = '::warning title=CI run past five minutes::'
+  const url = 'https://github.com/kit/fixture/actions/runs/88/attempts'
+
+  // The end of a run is the end of its last job, cleanup included. Skipped jobs take no time.
+  type Span = [start: number, end: number]
+  const spans: Array<[string, number, Span[]]> = [
+    ['one job at the target', 300, [[5, 300]]],
+    ['queueing alone crosses it', 301, [[99, 301]]],
+    [
+      'sequential short jobs',
+      341,
+      [
+        [99, 160],
+        [160, 330],
+        [330, 341],
+      ],
+    ],
+    [
+      'overlapping jobs, 560 s added up',
+      290,
+      [
+        [10, 290],
+        [10, 290],
+      ],
+    ],
+    [
+      'late cleanup after `ci` read 299 s',
+      301,
+      [
+        [10, 280],
+        [280, 301],
+      ],
+    ],
+    [
+      'skipped jobs',
+      300,
+      [
+        [10, 300],
+        [300, 300],
+      ],
+    ],
+  ]
+  for (const [name, seconds, jobs] of spans) {
+    const line = report(Math.max(...jobs.map(([, end]) => end)))
+    assert.equal(line.startsWith(warning), seconds > 300, name)
+    assert.ok(line.includes(`${url}/1 took ${seconds} s from start to cleanup`), name)
+  }
+
+  // A rerun starts its own clock; `created_at` stays that of the first attempt.
+  const rerun = { run_attempt: 3, run_started_at: iso(1637) }
+  assert.equal(
+    report(1811, rerun),
+    `${url}/3 took 174 s from start to cleanup, conclusion success. A rerun can reuse earlier jobs: it does not prove the 300 s target.`,
+  )
+  assert.ok(report(1938, rerun).startsWith(`${warning}${url}/3 took 301 s`))
+
+  // Another run on the same commit reports its own times under its own link.
+  const twin = { html_url: 'https://github.com/kit/fixture/actions/runs/89' }
+  assert.ok(report(301, twin).startsWith(`${warning}${twin.html_url}/attempts/1 took 301 s`))
+
+  assert.match(report(300), /Within the 300 s target\.$/)
+  // Cancelled and failed runs never read as within the target, and still warn past it.
+  for (const conclusion of ['cancelled', 'failure', 'timed_out']) {
+    assert.match(report(120, { conclusion }), /Not a successful run/)
+    assert.ok(report(301, { conclusion }).startsWith(warning))
+  }
+  for (const missing of [
+    { run_started_at: null },
+    { updated_at: null },
+    { conclusion: null },
+    { run_attempt: null },
+    { run_started_at: iso(400) },
+  ])
+    assert.match(report(120, missing), /^::notice title=CI run duration unavailable::/)
+}
+
 function coverageReceiptStaging() {
   const steps = jobs.ci.steps
   const download = steps?.find((step) => step.name === 'Download Coverage receipts')
@@ -1638,4 +1770,5 @@ outerProofParticipation()
 appIsolation()
 rawArtifactPattern()
 slowJobWarnings()
+runDurationWarning()
 console.log('CI preflight workflow fixtures passed')
