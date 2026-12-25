@@ -4,6 +4,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Dependencies
+
+- Refresh compatible Bun dependencies: TanStack Table 9.3.3, Vite 8.4.5 and
+  `@cloudflare/workers-types` 5.20261216.1 (replaces go-silex/unkillable-kit#998). TanStack Table
+  now resolves `use-sync-external-store` to 1.7.0, already at the root of the lockfile, instead of
+  its nested 1.6.0 copy. Bun types stay at 1.4.5, the pinned Bun version.
+
 ### Tooling
 
 - `kit-upgrade --ref <tag|commit>` upgrades a Product to a published release, or to any commit
