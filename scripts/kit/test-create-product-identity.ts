@@ -221,7 +221,8 @@ await lifecycleFixtures(
       assert.throws(() => parseArgs(['--design']), /missing --design value/)
     })
 
-    // A stand-in install links the checkout's dependencies; a failing gh is the first later boundary.
+    // The parent installs its own locked dependencies: a Product checkout lacks those of omitted Apps.
+    // Later copies reuse the fixture's Bun cache. A failing gh is the first boundary after them.
     const bin = join(tmp, 'bin')
     mkdirSync(bin)
     writeFileSync(
@@ -229,16 +230,10 @@ await lifecycleFixtures(
       `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$*" == 'install --frozen-lockfile --ignore-scripts' ]]; then
-  target=$PWD
-  cd "$KIT_ROOT"
-  for modules in node_modules apps/*/node_modules packages/*/node_modules; do
-    if [[ -d $modules && -d $target/\${modules%node_modules} ]]; then
-      ln -s "$KIT_ROOT/$modules" "$target/$modules"
-    fi
-  done
+  "$REAL_BUN" "$@"
   if [[ -d $KIT_ROOT/.cache/trufflehog ]]; then
-    mkdir -p "$target/.cache"
-    ln -s "$KIT_ROOT/.cache/trufflehog" "$target/.cache/trufflehog"
+    mkdir -p .cache
+    ln -s "$KIT_ROOT/.cache/trufflehog" .cache/trufflehog
   fi
   exit
 fi
