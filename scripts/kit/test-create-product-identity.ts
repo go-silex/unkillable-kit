@@ -231,8 +231,10 @@ await lifecycleFixtures(
 set -euo pipefail
 if [[ "$*" == 'install --frozen-lockfile --ignore-scripts' ]]; then
   "$REAL_BUN" "$@"
-  mkdir -p .cache "$SCANNER_CACHE"
-  ln -s "$SCANNER_CACHE" .cache/trufflehog
+  scanner=$KIT_ROOT/.cache/trufflehog
+  [[ -d $scanner ]] || scanner=$HOME/trufflehog
+  mkdir -p .cache "$HOME/trufflehog"
+  ln -s "$scanner" .cache/trufflehog
   exit
 fi
 exec "$REAL_BUN" "$@"
@@ -244,12 +246,10 @@ exec "$REAL_BUN" "$@"
     })
     const scratch = join(tmp, 'scratch')
     mkdirSync(scratch)
-    const warm = join(root, '.cache/trufflehog')
-    const scannerCache = existsSync(warm) ? warm : join(tmp, 'trufflehog')
     const env: NodeJS.ProcessEnv = {
       ...fixtureEnv,
+      KIT_ROOT: root,
       REAL_BUN: process.execPath,
-      SCANNER_CACHE: scannerCache,
       TMPDIR: scratch,
       PATH: `${bin}:${process.env.PATH}`,
     }
