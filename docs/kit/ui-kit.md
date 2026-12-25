@@ -118,7 +118,9 @@ The web App made by `create-product --web` starts without `@kit/ui` or Tailwind.
 Product repository, set up the Product App before applying the CSS below. The App made by
 `create-product --web-shell` already has this setup: its `src/index.css` loads
 `@kit/ui/base.css`, the typed projection from `src/identity/identity.ts`, then
-`src/identity/tokens.css` for local overrides. The same identity supplies the initial
+`src/identity/tokens.css` for local overrides. Both Apps read the Product's
+[common identity](playbooks/design-document.md#product-identity): prefer it for values that
+other surfaces share. The same identity supplies the initial
 title, optional logo and favicon, and browser storage keys. The build supplies the
 same-origin `/theme-boot.js` script; the key does not need to be copied into it.
 
@@ -137,7 +139,9 @@ same-origin `/theme-boot.js` script; the key does not need to be copied into it.
 3. In `src/main.tsx`, replace the `./style.css` import with `./index.css`. Copy any desired
    layout rules from `style.css` into Product component CSS, but remove its hard-coded body
    font, text color and background: they would override the theme tokens. Delete `src/style.css`
-   after moving any wanted rules so it is not left as an unused file.
+   after moving any wanted rules so it is not left as an unused file. Move the
+   `./identity/visual-identity.generated.css` import from `src/main.tsx` to `src/index.css`, after
+   the base and before Product tokens.
 4. For light/dark switching, import `ThemeProvider` from `@kit/ui` and wrap the App with it,
    using a Product-owned `storageKey`. Keep any pre-React boot script aligned with that key.
 

@@ -29,6 +29,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:root-gate', 97],
   ['test:release-prepare', 64],
   ['test:create-product-preflight', 26],
+  ['test:create-product-identity', 18],
   ['test:root-gate-better-auth:issuers', 38],
   ['test:root-gate-better-auth:inputs', 36],
   ['test:root-gate-better-auth:resolution', 19],

@@ -1,0 +1,3 @@
+# A Skin is pinned by the digest of its bytes: Git must not convert its line endings.
+config/product/identity/*.skin-*/** -text
+apps/*/public/visual-identity/** -text

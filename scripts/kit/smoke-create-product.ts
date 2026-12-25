@@ -12,6 +12,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { finished } from 'node:stream/promises'
+import { supplyIdentity } from './lib/create-product-identity-fixture'
 import { CommandFailure, gateFlags, productCommands, readUtf8 } from './lib/create-product-process'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { checkProductMigrations } from './lib/product-migrations'
@@ -209,6 +210,27 @@ async function smoke(realOrigin?: string) {
         assert.equal(shell, flags.includes('--web-shell'), `${label} web starter`)
       }
       checkApps()
+      // The generator already ran the identity check; prove the choice reached the Product and its App.
+      const name = flags.includes('--design') ? 'Northstar' : 'sample'
+      assert.match(
+        readUtf8(join(tree, 'config/product/identity/DESIGN.md')),
+        new RegExp(`^name: "?${name}"?$`, 'm'),
+        `${label} identity source`,
+      )
+      if (flags.includes('--web-shell')) {
+        const app = join(tree, 'apps/sample-web')
+        const module = readUtf8(join(app, 'src/identity/visual-identity.generated.ts'))
+        assert.ok(module.includes(`displayName: '${name}'`), `${label} identity output`)
+        assert.ok(
+          readUtf8(join(app, 'src/identity/identity.ts')).includes("theme: 'sample-web.theme'"),
+          `${label} storage keys`,
+        )
+        assert.equal(
+          existsSync(join(app, 'public/visual-identity/logo.svg')),
+          flags.includes('--skin'),
+          `${label} Skin assets`,
+        )
+      }
       async function checkPoison() {
         for (const kind of ['api', 'web']) {
           const app = join(tree, `apps/sample-${kind}`)
@@ -251,8 +273,17 @@ async function smoke(realOrigin?: string) {
       )
     }
     await runCase('api', 'example/sample-api', false)
-    await runCase('web', 'example/sample-web', false, ['--web'])
+    const supplied = supplyIdentity(join(tmp, 'supplied'))
+    const design = ['--design', supplied.design]
+    const skin = ['--skin', supplied.skin, '--skin-adapter', supplied.adapter]
+    await runCase('api-skin', 'example/sample-api-skin', false, skin)
+    await runCase('web', 'example/sample-web', false, ['--web', ...design])
     await runCase('web-shell', 'example/sample-web-shell', false, ['--web-shell'])
+    await runCase('web-shell-skin', 'example/sample-web-shell-skin', false, [
+      '--web-shell',
+      ...design,
+      ...skin,
+    ])
     await runCase('mcp', 'example/sample-mcp', false, ['--mcp'])
     const failure = await clone('gh-failure')
     const bin = join(tmp, 'bin')

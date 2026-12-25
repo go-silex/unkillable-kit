@@ -12,6 +12,7 @@
       "!**/.wrangler",
       "!**/node_modules",
       "!**/coverage",
+      "!config/product/identity/*.skin-*/copy",
       "!**/*.lock",
       "!**/worker-configuration.d.ts",
       "!docs/kit/openapi/*.json"

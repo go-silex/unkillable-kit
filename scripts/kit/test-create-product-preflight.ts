@@ -65,8 +65,11 @@ await lifecycleFixtures(
       pin(tree)
       // A Product can pin a historical tree that predates the port. Supply the current
       // launcher dependency without changing the inherited HEAD or index in the fixture.
-      const helper = 'scripts/kit/create-product-templates.ts'
-      if (!existsSync(join(tree, helper))) {
+      for (const helper of [
+        'scripts/kit/create-product-templates.ts',
+        'scripts/kit/product-identity.ts',
+      ]) {
+        if (existsSync(join(tree, helper))) continue
         copyFileSync(join(root, helper), join(tree, helper))
         appendFileSync(join(tree, '.git/info/exclude'), `\n/${helper}\n`)
       }
@@ -402,6 +405,7 @@ fi
         ['fixed', 'scripts/product/validate.sh'],
         ['fixed', '.github/workflows/product-ci.yml'],
         ['fixed', 'config/product/deploy-gate.json'],
+        ['fixed', 'config/product/identity'],
         ['fixed', 'docs/product/AGENTS.md'],
         ['fixed', 'config/product/coverage-order.txt'],
         ['fixed', '.dev/stack.yml'],
