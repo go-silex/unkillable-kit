@@ -52,7 +52,7 @@ bun run --filter <workspace> test   # changed files and their consumers
 bun run doc:check
 ```
 
-With Lefthook installed, a ref-updating push reaching the validator runs `validate:full` once, plus `validate:tooling` when selected: let the hook run them; a deletion-only push runs neither. Run gates outside the hook yourself, such as a Product's `scripts/product/validate.sh`. CI is the final guardrail → [testing operations](docs/kit/testing/ops-model.md).
+With Lefthook installed, a ref-updating push reaching the validator runs `validate:full` once, plus the tooling lane when selected: let the hook run them; a deletion-only push runs neither. Run gates outside the hook yourself, such as a Product's `scripts/product/validate.sh`. CI is the final guardrail → [testing operations](docs/kit/testing/ops-model.md).
 
 ## Where to look
 

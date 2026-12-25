@@ -31,7 +31,7 @@ import {
 } from './root-gate-join'
 import { type LocalCoverageSelection, localCoverageSelection } from './root-gate-local-selection'
 import { mergeParts, partitionProof, runPart } from './root-gate-parts'
-import { productContractToolingTasks } from './root-gate-product-probes'
+import { productContractToolingTasks, productPushToolingTasks } from './root-gate-product-probes'
 import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { type Outcome, type Result, runFull, runTogether, taskEnd } from './root-gate-tasks'
 import { joinTooling, localTogether, runToolingShard } from './root-gate-tooling'
@@ -459,6 +459,14 @@ try {
     console.log(JSON.stringify(coveragePlan(productApps)))
   } else if (options.length === 1 && options[0] === '--coverage-parts-plan') {
     console.log(JSON.stringify(partsPlan(productApps)))
+  } else if (current.name === 'validate:full' && options.join(' ') === '--product-tooling') {
+    // The pre-push tooling lane of a Product: it needs neither `validate:tooling` nor its selector.
+    if (resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product')
+      fail('--product-tooling requires a Product checkout')
+    const outcome = await together([...productPushToolingTasks], localTogether)
+    if (outcome.code === 0)
+      console.log(`root-gate: Product tooling passed (${productPushToolingTasks.length} tasks)`)
+    process.exitCode = outcome.code
   } else if (options.length === 0 || local) {
     bindCoverage(current.tasks)
     if (local) {

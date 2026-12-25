@@ -93,8 +93,9 @@ templates. A Product that uses one runs its suites from its own validation scrip
 | Production alerts                | `bun run test:production-alerts`                           |
 
 A failing command fails `product-validate` under `set -e`. The Kit runs the same commands in its own
-CI and, in an all-omitted Product checkout, in the outer proof. A local `validate:tooling` still
-runs them all.
+CI and, in an all-omitted Product checkout, in the outer proof. A Product push that selects the
+tooling lane also runs all five locally, whether or not the Product has a validation script, and so
+does a local `validate:tooling`.
 
 ### CI runtime budget
 

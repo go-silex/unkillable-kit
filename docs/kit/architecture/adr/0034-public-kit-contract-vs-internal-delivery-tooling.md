@@ -500,6 +500,12 @@ Therefore D4 separates the two concerns instead of dropping Product-checkout pro
   on Products as the dedicated Product-contract check, with the 21 live probes and, outside
   `product-compat`, the two Row 5 suites (`ADR-0024` D5). The counts above describe the state
   before this change. The local recipe, the script files and the packing of Kit shards stay.
+- **Amendment (`2026-12-25`, `go-silex/unkillable-kit#939`):** the Product pre-push hook no longer
+  calls `select-tooling.ts` or `validate:tooling`. The selection rules are unchanged; they moved to
+  modules that the hosted selector and the hook share. When they select the lane, the hook runs the
+  21 live probes, the two Row 5 suites and the five Row 6/7 suites. The Row 6/7 suites stay there
+  because a Product without its own validation script has no other run of them; retiring them
+  belongs to Step 5. The Kit hook still runs the whole `validate:tooling`.
 
 ### D5 — Opt-in templates for release preparation and deployment promotion
 

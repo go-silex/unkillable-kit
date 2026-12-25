@@ -21,6 +21,7 @@ import {
   productCompatToolConfigFiles,
   productCompatToolingTasks,
   productContractToolingTasks,
+  productPushToolingTasks,
 } from './root-gate-product-probes'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 import { resolveToolingScope } from './root-gate-tooling-scope'
@@ -1027,6 +1028,61 @@ function testRequiredProbes(fixture: ReturnType<typeof buildFixture>) {
   refuse(omitted, 'omitted App', '--plan')
 }
 
+/** The pre-push lane of a Product whose manifest no longer holds `validate:tooling`. */
+function testProductPushLane({ dir, base, env, git, put }: ReturnType<typeof buildFixture>) {
+  git('checkout', '-q', '--detach', base)
+  const local = Object.fromEntries(
+    Object.entries(env).filter(([name]) => !name.startsWith('GITHUB_')),
+  )
+  const ran = join(dir, '.git/ran')
+  const lane = (change: (scripts: Record<string, string>) => void = () => {}) => {
+    const scripts: Record<string, string> = {
+      'validate:full': `${rootGateLaunch} test:coverage`,
+      'test:coverage': 'exit 1',
+    }
+    for (const task of productPushToolingTasks) scripts[task] = `echo ${task} >> .git/ran`
+    change(scripts)
+    put(
+      'package.json',
+      JSON.stringify({ workspaces: ['apps/*'], trustedDependencies: [], scripts }),
+    )
+    writeFileSync(ran, '')
+    const result = spawnSync(
+      process.execPath,
+      [...gateFlags, 'run', 'validate:full', '--', '--product-tooling'],
+      { cwd: dir, env: local, encoding: 'utf8' },
+    )
+    return { ...result, ran: readFileSync(ran, 'utf8').split('\n').filter(Boolean) }
+  }
+  put('scripts/kit/test-coverage.ts', '')
+  const passed = lane()
+  assert.equal(passed.status, 0, passed.stdout + passed.stderr)
+  assert.deepEqual(passed.ran.sort(), [...productPushToolingTasks].sort(), 'every proof runs once')
+  assert.match(passed.stdout, /root-gate: Product tooling passed/)
+  assert.doesNotMatch(passed.stdout, /full Root passed/)
+
+  for (const task of ['test:lock-ranges', 'test:merge-gate', 'test:deploy-verify']) {
+    const failed = lane((scripts) => {
+      scripts[task] = 'exit 23'
+    })
+    assert.equal(failed.status, 23, `failing ${task}: ${failed.stdout}${failed.stderr}`)
+    const missing = lane((scripts) => {
+      delete scripts[task]
+    })
+    assert.equal(missing.status, 1, `missing ${task}: ${missing.stdout}${missing.stderr}`)
+  }
+
+  rmSync(join(dir, marker))
+  git('remote', 'add', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
+  const kit = lane()
+  assert.equal(kit.status, 1)
+  assert.match(kit.stderr, /--product-tooling requires a Product checkout/)
+  assert.deepEqual(kit.ran, [])
+  git('remote', 'remove', 'origin')
+  git('checkout', '-q', '--', '.')
+  git('clean', '-fdq')
+}
+
 function testToolingScopeCases() {
   assert.throws(() => toolingShardCount('kit', 'product-compat'), /Kit mode only supports full/)
   const fixture = buildFixture()
@@ -1064,6 +1120,7 @@ function testToolingScopeCases() {
     assert.match(stale.stderr, /tooling receipt mismatch: runnerHash/)
 
     testRequiredProbes(fixture)
+    testProductPushLane(fixture)
 
     assertPlanScope(
       runGate,
@@ -1266,10 +1323,10 @@ const accountedOmittedEnumFiles = new Set([
   'scripts/kit/product-root-gate.test.ts',
   'scripts/kit/root-gate-env.test.ts',
   'scripts/kit/root-gate-local-selection.ts',
+  'scripts/kit/root-gate-tooling-selection.ts',
   'scripts/kit/root-gate.test.ts',
   'scripts/kit/root-gate.ts',
   'scripts/kit/select-tooling.test.ts',
-  'scripts/kit/select-tooling.ts',
   'scripts/kit/test-coverage-order.ts',
   'scripts/kit/test-kit-upgrade.ts',
   'scripts/kit/test-product-dependabot.ts',
@@ -1309,11 +1366,11 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/root-gate-env.test.ts',
   'scripts/kit/root-gate-parts.ts',
   'scripts/kit/root-gate-recipe.ts',
+  'scripts/kit/root-gate-tooling-inputs.ts',
   'scripts/kit/root-gate-tooling.ts',
   'scripts/kit/root-gate.test.ts',
   'scripts/kit/root-gate.ts',
   'scripts/kit/select-tooling.test.ts',
-  'scripts/kit/select-tooling.ts',
   'scripts/kit/skin/skin-state.ts',
   'scripts/kit/skin/skin-sync-edges.test.ts',
   'scripts/kit/skin/skin-sync-guards.test.ts',
@@ -1369,11 +1426,13 @@ const accountedOmittedRootCwdFiles = new Set([
   'scripts/kit/root-gate-local-selection.ts',
   'scripts/kit/root-gate-local-tree.ts',
   'scripts/kit/root-gate-parts.ts',
+  'scripts/kit/root-gate-push-selection.ts',
   'scripts/kit/root-gate-tasks.ts',
+  'scripts/kit/root-gate-tooling-inputs.ts',
+  'scripts/kit/root-gate-tooling-selection.ts',
   'scripts/kit/root-gate.ts',
   'scripts/kit/run-kit-app-task.ts',
   'scripts/kit/select-tooling.test.ts',
-  'scripts/kit/select-tooling.ts',
   'scripts/kit/test-create-product-templates.ts',
   'scripts/kit/test-deps-guard.ts',
   'scripts/kit/test-e2e-ci.ts',
@@ -1463,8 +1522,12 @@ function testCompatStaticIndependence() {
     'pin-staging',
     'deploy-verify',
     'production-alerts',
-  ])
+  ]) {
     assert.ok(full.includes(`test:${suite}`), `the Kit must keep test:${suite}`)
+    assert.ok(productPushToolingTasks.includes(`test:${suite}`), `pre-push keeps test:${suite}`)
+  }
+  for (const task of productContractToolingTasks)
+    assert.ok(productPushToolingTasks.includes(task), `pre-push keeps ${task}`)
   for (const required of [
     'test:gallery',
     'test:stack-contract',

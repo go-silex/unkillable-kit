@@ -213,7 +213,7 @@ function populateFixtureTemplate(dir: string, coverageScript: string): FixtureTe
   // The synthetic recipes hold no live probe; root-gate-tooling-scope.test.ts runs the real contract.
   writeFileSync(
     join(fixtureScripts, 'root-gate-product-probes.ts'),
-    'export const productCompatToolConfigFiles = []\nexport const productCompatToolingTasks = []\nexport const productContractToolingTasks = []\n',
+    'export const productCompatToolConfigFiles = []\nexport const productCompatToolingTasks = []\nexport const productContractToolingTasks = []\nexport const productPushToolingTasks = []\n',
   )
   mkdirSync(join(fixtureScripts, 'lib'))
   for (const name of [
