@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   buildAddressProofEmailText,
   buildInviteEmailText,
@@ -12,6 +15,9 @@ import {
   type VisualIdentityInput,
   type VisualIdentityLayer,
 } from '../../../packages/ui/src/visual-identity/index.ts'
+import { buildSpecimen } from '../skin/build-specimen.ts'
+import { readManifest } from '../skin/local-skin.ts'
+import { installedSkinManifest } from '../skin/skin-state.ts'
 import type { PreviewRender, PreviewSelection, PreviewSurface } from './contract.ts'
 
 // The hosted MCP sources type-check in their workspace, with Worker binding types the root
@@ -232,10 +238,50 @@ function email([id, title, file, build]: (typeof emails)[number]): PreviewSurfac
   }
 }
 
+/** The `guidance.md` of the active local copy, if it carries one, relative to the checkout. */
+function skinRationale(root: string, manifest: string) {
+  const active = installedSkinManifest(join(root, manifest))
+  if (!active) return []
+  const file = join(dirname(active), String(readManifest(active).directory), 'guidance.md')
+  return existsSync(file) ? [relative(root, file)] : []
+}
+
+/** The Skin specimen, from the active local copy that `manifest` (relative to `root`) selects. */
+export function skinSpecimen(
+  root: string,
+  manifest: string,
+  overrides?: VisualIdentityLayer,
+): PreviewSurface {
+  return {
+    id: 'skin-specimen',
+    group: 'Skin',
+    title: 'Synthetic Skin specimen',
+    source: 'scripts/kit/skin/build-specimen.ts',
+    contexts: [
+      { id: 'neutral', label: 'Kit neutral' },
+      { id: 'workspace', label: 'Synthetic Skin · workspace' },
+      { id: 'handout', label: 'Synthetic Skin · handout' },
+    ],
+    note: 'English only. The Skin leaves some slots to their neutral implementation.',
+    render({ context }): PreviewRender {
+      if (context === 'neutral') return buildSpecimen(undefined, 'workspace')
+      const { html, identity, bindings, gaps } = buildSpecimen(
+        join(root, manifest),
+        context,
+        overrides,
+      )
+      return { html, identity, bindings, gaps, rationale: skinRationale(root, manifest) }
+    },
+  }
+}
+
+const checkout = fileURLToPath(new URL('../../..', import.meta.url))
+
 /** Kit Package surfaces: always present, whatever Apps the checkout carries. */
 export const kitSurfaces: readonly PreviewSurface[] = [
   consent('consent', 'Consent', 'https://client.example.test/callback'),
   consent('consent-loopback', 'Consent with a loopback redirect', 'http://127.0.0.1:8976/callback'),
   ...localErrors.map(localError),
   ...emails.map(email),
+  skinSpecimen(checkout, 'scripts/kit/skin/fixture/skin.json'),
 ]

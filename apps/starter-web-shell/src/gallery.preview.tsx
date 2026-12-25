@@ -115,5 +115,7 @@ export const galleryPreviews = pages.map(([id, title, source, Page]) => ({
     html: await renderPage(Page, locale, mode),
     stylesheet,
     identity: visualIdentity,
+    // index.css loads these tokens after the typed projection.
+    overrideStyles: ['src/identity/tokens.css'],
   }),
 }))

@@ -4,6 +4,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### UI
+
+- `bun run gallery` also writes `.gallery/guidance.md`: the resolved visual values and their
+  sources, layout and component slots, Skin gaps and links to previews, for coding agents
+  (go-silex/unkillable-kit#805).
+
 ### Dependencies
 
 - Refresh compatible Bun dependencies: TanStack Table 9.3.3, Vite 8.4.5 and
