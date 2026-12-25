@@ -10,11 +10,22 @@ export const isModule = (path: string) =>
   /\.[cm]?[jt]sx?$/.test(path) && !/\.(?:test|spec)\.|\/(?:test|__tests__)\//.test(path)
 
 export function attribute(tag: string, name: string) {
-  const match = new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i').exec(tag)
+  const match = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag)
   if (!match) return
-  const value = match[2] ?? match[3]!
-  return { value, start: match.index + match[0].length - value.length - 1 }
+  const quoted = match[3] === undefined
+  const value = match[1] ?? match[2] ?? match[3]!
+  return { value, quoted, start: match.index + match[0].length - value.length - Number(quoted) }
 }
+
+/** A value without quotes cannot be replaced by one with a space. */
+const replaceable = (item: Item, quoted: boolean): Item =>
+  quoted
+    ? item
+    : {
+        ...item,
+        choices: ['local'],
+        reason: 'put this value in quotes to adopt the identity here',
+      }
 
 const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 const decodeHtml = (value: string) =>
@@ -73,8 +84,10 @@ export function markupItems(app: LegacyApp, html: string, notices: string[]): It
     const [tag] = match
     const content = attribute(tag, 'content')
     const label = attribute(tag, 'name')?.value ?? attribute(tag, 'property')?.value ?? ''
-    if (/^(?:application-name|apple-mobile-web-app-title|og:site_name)$/.test(label) && content)
-      items.push(nameItem(path, label, html, match.index + content.start, content.value))
+    if (/^(?:application-name|apple-mobile-web-app-title|og:site_name)$/.test(label) && content) {
+      const item = nameItem(path, label, html, match.index + content.start, content.value)
+      items.push(replaceable(item, content.quoted))
+    }
     if (label === 'theme-color') notices.push(`${path}: theme-color stays as it is`)
     const href = attribute(tag, 'href')
     if (!(href && /\bicon\b/.test(attribute(tag, 'rel')?.value ?? ''))) continue
@@ -86,7 +99,7 @@ export function markupItems(app: LegacyApp, html: string, notices: string[]): It
       source: href.value,
       adopt: { start, end: start + href.value.length, with: 'asset' as const },
     }
-    items.push(assetItem(app, item, 'icon'))
+    items.push(replaceable(assetItem(app, item, 'icon'), href.quoted))
   }
   return items
 }

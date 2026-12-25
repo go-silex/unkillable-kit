@@ -28,9 +28,11 @@ remain. It writes nothing in the App.
 - `--preview` writes one offline page, in the [surface gallery](../gallery/README.md) viewer, with
   the App's compiled styles before and after on a fixed specimen, plus the App's own gallery previews
   if it has any. The page must be outside the App. Building it runs the App's Vite configuration on a
-  temporary copy of the App and of the checkout's shared files. Only installed dependencies are
-  shared with the checkout. Choose the viewport and mode in the page. An App that never sets `.dark`
-  shows only the light result to its users.
+  temporary copy of the App and of the checkout's shared files, `.env` files included, which is
+  deleted afterwards. The copy has no link back to the checkout, except to installed dependencies: a
+  link becomes the file or directory it leads to, and one that leaves the checkout is left out.
+  Choose the viewport and mode in the page. An App that never sets `.dark` shows only the light
+  result to its users.
 
 ## Decide
 
@@ -147,10 +149,12 @@ same file and the command refuses.
 - Links are refused in `src`, `public` and the root files that the command reads.
 - Only `index.html` and files in `src/` are edited. A stylesheet in `public/` that would need an edit
   is a conflict: move it to `src/` first.
+- Code in the App's Vite configuration that writes to an absolute path, or into an installed
+  dependency, is not contained by the preview's copy.
 - A file with an access control list, or an App directory with a default one, is refused before any
   write: a replaced file keeps its permission bits, not its list.
 - Writing needs Linux: only its kernel can tell whether a replaced file is still open for writing.
   On another platform, or a filesystem without this support, the command refuses and changes
-  nothing. Preview works everywhere.
+  nothing. Preview does not have this requirement.
 
 `bun run test:identity-migration` runs the whole path on synthetic Apps with and without a shell.

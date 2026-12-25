@@ -1,6 +1,7 @@
 import { dlopen, FFIType, ptr } from 'bun:ffi'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
@@ -259,7 +260,7 @@ suite.test('a mapping never claims a value that the cascade does not show', () =
   const print = planIdentityMigration({
     checkout: checkout(web, {
       'index.html':
-        '<title>Acme</title><link rel="stylesheet" href="/src/style.css"><link rel="stylesheet" media="print" href="/src/print.css">',
+        '<title>Acme</title><link rel="stylesheet" href="/src/style.css"><link rel=stylesheet media=print href=/src/print.css>',
       'src/print.css': ':root {\n  --ring: #136f63;\n}\n',
     }),
     app: web,
@@ -275,7 +276,7 @@ suite.test('a mapping never claims a value that the cascade does not show', () =
 })
 
 suite.test('names come only from page metadata and from a shell that shows them', () => {
-  const sample = `<script>window.example = '<meta name="application-name" content="Example">'</script>`
+  const sample = `<script>window.example = '</scripture><meta name="application-name" content="Example">'</script>`
   const page = planIdentityMigration({
     checkout: checkout(web, {
       'index.html': `<title>Acme</title>${sample}<meta name="application-name" content="Acme"><script src="/src/main.ts"></script>`,
@@ -287,6 +288,16 @@ suite.test('names come only from page metadata and from a shell that shows them'
   assert.equal(page.items.filter(({ id }) => id.includes('application-name')).length, 1)
   const html = page.edits.find(({ path }) => path === 'index.html')!.after
   assert.ok(html.includes(sample))
+
+  // Replacing a value without quotes by a name with a space would break the tag.
+  const bare = planIdentityMigration({
+    checkout: checkout(web, {
+      'index.html': '<title>Acme</title><meta name=application-name content=Acme>',
+    }),
+    app: web,
+    target: { document: target },
+  })
+  assert.match(bare.conflicts.join('\n'), /#application-name: decide local/)
   assert.match(html, /<title>Northstar<\/title>.*content="Northstar"><script src/)
 
   const shell = (name: string) => ({
@@ -621,23 +632,48 @@ suite.test('another platform previews but refuses to write before any change', (
 
 await suite.test('a preview keeps every write of the App build out of the checkout', async () => {
   const stamp = 'config/product/stamp.txt'
-  const config = `import { writeFileSync } from 'node:fs'
+  const marker = randomUUID()
+  const config = `import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 let root
 export default { plugins: [{ name: 'stamp', configResolved(config) { root = config.root }, buildStart() {
-  writeFileSync(join(root, '../../${stamp}'), 'built')
+  if (!root.startsWith(process.env.TMPDIR)) throw new Error('not in the copy')
+  if (readFileSync(join(root, '../../.env'), 'utf8') !== 'THEME=${marker}') throw new Error('no .env')
+  for (const path of ['${stamp}', 'absolute/stamp.txt', 'relative/stamp.txt'])
+    writeFileSync(join(root, '../..', path), 'built')
+  writeFileSync('../../${stamp}', 'built from the working directory')
   writeFileSync(join(root, 'node_modules/@acme/theme/stamp.txt'), 'built')
 } }] }
 `
   const root = checkout(web, { 'vite.config.ts': config })
   mkdirSync(join(root, 'config/product'), { recursive: true })
   writeFileSync(join(root, stamp), 'original')
+  writeFileSync(join(root, '.env'), `THEME=${marker}`)
+  symlinkSync(join(root, 'config/product'), join(root, 'absolute'))
+  symlinkSync('config/product', join(root, 'relative'))
+  // Links that a copy cannot hold: to nothing, out of the checkout, and back to a parent.
+  symlinkSync('missing', join(root, 'dangling'))
+  symlinkSync(temp, join(root, 'outside'))
+  symlinkSync('..', join(root, 'config/cycle'))
   mkdirSync(join(root, 'packages/theme'), { recursive: true })
   writeFileSync(join(root, 'packages/theme/stamp.txt'), 'original')
   mkdirSync(join(root, web, 'node_modules/@acme'))
   symlinkSync('../../../../packages/theme', join(root, web, 'node_modules/@acme/theme'))
   const before = tree(root)
-  await migrationPreview(inspectMigration(inputs(root)[web]))
+  const cwd = process.cwd()
+  const { TMPDIR } = process.env
+  const scratch = join(temp, 'preview-scratch')
+  mkdirSync(scratch)
+  process.env.TMPDIR = scratch
+  try {
+    const page = await migrationPreview(inspectMigration(inputs(root)[web]))
+    assert.ok(!page.includes(marker), 'the page never carries a local environment value')
+  } finally {
+    if (TMPDIR === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = TMPDIR
+  }
+  assert.deepEqual(readdirSync(scratch), [], 'the copy is deleted')
+  assert.equal(process.cwd(), cwd)
   assert.deepEqual(tree(root), before)
 })
 
@@ -682,6 +718,25 @@ suite.test('a preview page is refused inside the App, under any spelling', () =>
     assert.match(stderr, /must be outside the App/)
   }
   assert.deepEqual(tree(join(root, web)), before)
+
+  // The same link, made while the App builds.
+  const inApp = join(root, web, 'public/gallery.html')
+  rmSync(page)
+  cpSync(inApp, page)
+  writeFileSync(
+    join(root, web, 'vite.config.ts'),
+    `import { rmSync, symlinkSync } from 'node:fs'
+export default { plugins: [{ name: 'swap', buildStart() {
+  rmSync(${JSON.stringify(page)})
+  symlinkSync(${JSON.stringify(inApp)}, ${JSON.stringify(page)})
+} }] }
+`,
+  )
+  const building = tree(join(root, web))
+  const swapped = cli(page)
+  assert.equal(swapped.code, 1)
+  assert.match(swapped.stderr, /must be outside the App/)
+  assert.deepEqual(tree(join(root, web)), building)
 })
 
 suite.test('C2 refuses drift, conflicts and unknown decisions without writing', () => {
@@ -710,7 +765,7 @@ suite.test('C2 refuses drift, conflicts and unknown decisions without writing', 
   refuse({}, id, /preview again/)
   chmodSync(join(root, consoleApp, 'src/index.css'), 0o644)
   // Any configuration that shapes the compiled preview, under any name that its tool reads.
-  for (const name of ['vite.config.mts', 'postcss.config.cjs']) {
+  for (const name of ['vite.config.mts', 'postcss.config.cjs', '.postcssrc', '.postcssrc.json']) {
     const file = join(root, consoleApp, name)
     writeFileSync(file, 'export default {}\n')
     const current = planIdentityMigration(input).id
@@ -935,6 +990,64 @@ testWrite('a restored file saved again keeps the generated files that it imports
   assert.deepEqual(leftovers(join(root, web)), [])
 })
 
+testWrite('the generated files stay while any recorded file may still need them', () => {
+  const bundle = 'src/visual-identity'
+  const root = checkout(web)
+  const input = inputs(root)[web]
+  const original = tree(root)
+  const file = join(root, web, 'src/style.css')
+  const generated = join(root, web, bundle, 'identity.css')
+  const plan = planIdentityMigration(input)
+  applyIdentityMigration({ ...input, plan: plan.id })
+  const buffer = readFileSync(file)
+  const css = readFileSync(generated)
+  const restore = (atRetirement?: () => void) =>
+    restoreIdentity({
+      checkout: root,
+      app: web,
+      plan: planIdentityRestore(root, web).id,
+      beforeStep: (path, step) => {
+        if (path === bundle && step === 'replace') atRetirement?.()
+      },
+    })
+  const kept = () => {
+    assert.ok(existsSync(join(root, web, bundle, 'migration.json')))
+    assert.deepEqual(leftovers(join(root, web)), [])
+  }
+  // An interrupted restoration: the App's files are original again, the directory remains.
+  assert.throws(() => restore(() => writeFileSync(generated, 'mine')), /changed/)
+  writeFileSync(generated, css)
+  const restored = readFileSync(file)
+  assert.notDeepEqual(restored, buffer)
+  assert.throws(() => restore(() => writeFileSync(file, buffer)), /restored file changed/)
+  assert.deepEqual(readFileSync(file), buffer)
+  kept()
+  // The superuser can read every file.
+  if (process.getuid?.() !== 0) {
+    const { mode } = lstatSync(file)
+    assert.throws(() => restore(() => chmodSync(file, 0)), /restored file changed/)
+    kept()
+    chmodSync(file, mode)
+  }
+  restore()
+  assert.deepEqual(tree(root), original)
+
+  // Undoing a failed application: the file that stopped it is saved again with the import.
+  const last = plan.edits.at(-1)!.path
+  const imports = `@import "./visual-identity/identity.css";\n`
+  let stopped = false
+  const beforeStep = (path: string, step: string) => {
+    if (step !== 'replace') return
+    if (path === last && !stopped) {
+      stopped = true
+      writeFileSync(join(root, web, last), 'mine')
+    } else if (path === bundle) writeFileSync(join(root, web, last), imports)
+  }
+  assert.throws(() => applyIdentityMigration({ ...input, plan: plan.id, beforeStep }), /part-way/)
+  assert.equal(readFileSync(join(root, web, last), 'utf8'), imports)
+  kept()
+})
+
 testWrite('two saves around one replacement both remain, and later runs wait for review', () => {
   const root = checkout(web)
   const input = inputs(root)[web]
@@ -1008,13 +1121,14 @@ testWrite('a directory replaced by a link never redirects a write to another App
   assert.deepEqual(tree(sibling), original)
 })
 
-testWrite('a file with an access control list is refused before any write', () => {
+testWrite('a file with an access control list keeps it, whenever the list was added', () => {
   const root = checkout(web)
   const input = inputs(root)[web]
   const { i32, u64 } = FFIType
   const { symbols } = dlopen('libc.so.6', {
     setxattr: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, u64, i32], returns: i32 },
     removexattr: { args: [FFIType.ptr, FFIType.ptr], returns: i32 },
+    getxattr: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, u64], returns: i32 },
   })
   // Version 2, then tag, permissions and ID: owner, one named user, group, mask, others.
   const entries = [
@@ -1040,6 +1154,19 @@ testWrite('a file with an access control list is refused before any write', () =
     assert.equal(result, 0, `${kind} list on ${path}`)
   }
   const style = join(root, web, 'src/style.css')
+  // The mode that this list leaves unchanged.
+  chmodSync(style, 0o644)
+  const beforeStep = (path: string, step: string) => {
+    if (path === 'src/style.css' && step === 'replace') change(style, 'access', list)
+  }
+  const keeps = (write: () => void) => {
+    const before = tree(root)
+    assert.throws(write, /src\/style\.css changed; preview again/)
+    const name = Buffer.from('system.posix_acl_access\0')
+    assert.equal(symbols.getxattr(ptr(Buffer.from(`${style}\0`)), ptr(name), null, 0), list.length)
+    assert.equal(tree(root)[`${web}/src/style.css`], before[`${web}/src/style.css`])
+    change(style, 'access')
+  }
   const refused = (write: () => void) => {
     for (const [path, kind] of [
       [style, 'access'],
@@ -1052,12 +1179,22 @@ testWrite('a file with an access control list is refused before any write', () =
       change(path, kind)
     }
   }
+  const original = tree(root)
   refused(() => applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id }))
+  keeps(() =>
+    applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id, beforeStep }),
+  )
+  assert.deepEqual(tree(root), original)
   applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
   refused(() =>
     restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id }),
   )
+  keeps(() => {
+    const { id: plan } = planIdentityRestore(root, web)
+    restoreIdentity({ checkout: root, app: web, plan, beforeStep })
+  })
   restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id })
+  assert.deepEqual(tree(root), original)
 })
 
 testWrite('restoration refuses to discard later work or follow an altered record', () => {

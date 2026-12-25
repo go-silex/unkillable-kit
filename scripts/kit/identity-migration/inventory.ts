@@ -193,7 +193,7 @@ export function inventory(app: LegacyApp): Inventory {
   refuseProjection(app)
   // Keep offsets while hiding commented-out markup and the text of scripts.
   const html = text(app, 'index.html').replace(
-    /<!--.*?-->|(<script\b[^>]*>)(.*?)(?=<\/script)/gis,
+    /<!--.*?-->|(<script\b[^>]*>)(.*?)(?=<\/script[\s/>])/gis,
     (found, tag = '') => tag + ' '.repeat(found.length - tag.length),
   )
   const graph = stylesheets(app, html)

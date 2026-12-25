@@ -63,13 +63,20 @@ export function requireLosslessReplace(): LinuxCalls {
   return calls
 }
 
-/** A replacement is a new file, which carries permission bits but not an access control list. */
-export function refuseAccessLists(dir: string, paths: readonly string[]) {
+function hasAccessList(path: string, kind: 'access' | 'default'): boolean {
   const { getxattr } = requireLosslessReplace()
-  const has = (path: string, kind: 'access' | 'default') =>
-    getxattr(Buffer.from(`${path}\0`), Buffer.from(`system.posix_acl_${kind}\0`)) >= 0
+  return getxattr(Buffer.from(`${path}\0`), Buffer.from(`system.posix_acl_${kind}\0`)) >= 0
+}
+
+/**
+ * A replacement is a new file, which carries permission bits but not an access control list.
+ * Refuses early, with the reason; `isFinal` protects a list that is added later.
+ */
+export function refuseAccessLists(dir: string, paths: readonly string[]) {
   // A new file in the App would inherit its default list.
-  const listed = has(dir, 'default') ? '.' : paths.find((path) => has(join(dir, path), 'access'))
+  const listed = hasAccessList(dir, 'default')
+    ? '.'
+    : paths.find((path) => hasAccessList(join(dir, path), 'access'))
   if (listed)
     throw new Error(
       `Identity migration: ${listed} has an access control list, which a replacement would lose; nothing was changed`,
@@ -111,9 +118,9 @@ function exchange(a: string, b: string): boolean {
 }
 
 /**
- * Whether a file moved out of the App has its final, expected content. The kernel grants a read
- * lease only if nobody has the file open for writing. Its former path no longer leads to it, so
- * no new writer can appear, and the content read next cannot change. A file that cannot be
+ * Whether a file moved out of the App has its final, expected content and access. The kernel grants
+ * a read lease only if nobody has the file open for writing. Its former path no longer leads to it,
+ * so no new writer can appear, and the content read next cannot change. A file that cannot be
  * checked counts as unexpected.
  */
 function isFinal(path: string, hash: string, mode?: number): boolean {
@@ -126,6 +133,7 @@ function isFinal(path: string, hash: string, mode?: number): boolean {
     if (fcntl(handle, F_SETLEASE, F_RDLCK) !== 0) return false
     fcntl(handle, F_SETLEASE, F_UNLCK)
     if (mode !== undefined && (fstatSync(handle).mode & 0o7777) !== mode) return false
+    if (hasAccessList(`/proc/self/fd/${handle}`, 'access')) return false
     return sha256(readFileSync(handle)) === hash
   } catch {
     return false
@@ -195,12 +203,17 @@ export function retireDirectory(
   } finally {
     closeSync(parent)
   }
-  const names = readdirSync(retired)
-  if (
-    names.length === Object.keys(expected).length &&
-    names.every((name) => expected[name] && isFinal(join(retired, name), expected[name])) &&
-    unused()
-  ) {
+  const names = Object.keys(expected)
+  let removable = false
+  try {
+    removable =
+      readdirSync(retired).length === names.length &&
+      names.every((name) => isFinal(join(retired, name), expected[name]!)) &&
+      unused()
+  } catch {
+    // What cannot be checked may be in use: the directory goes back.
+  }
+  if (removable) {
     for (const name of names) rmSync(join(retired, name))
     rmdirSync(retired)
     return

@@ -7,12 +7,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { basename, dirname, extname, join, relative } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ResolvedVisualIdentity } from '../../../packages/ui/src/visual-identity/index.ts'
 import { appSurfaces, collectGallery, type SurfaceGroup } from '../gallery/collect.ts'
@@ -28,7 +29,13 @@ type BuildOutput = {
 }
 type ViteModule = { build(config: Record<string, unknown>): Promise<BuildOutput | BuildOutput[]> }
 
-/** Borrow installed dependencies. A workspace Package leads to its copy, not to the checkout. */
+/** Whether a real path is in a directory, on any platform. */
+function inside(dir: string, path: string): boolean {
+  const from = relative(dir, path)
+  return !isAbsolute(from) && from.split(/[\\/]/)[0] !== '..'
+}
+
+/** Borrow installed dependencies. A workspace Package leads to its copy, never to the checkout. */
 function linkModules(from: string, to: string, checkout: string, copy: string) {
   mkdirSync(to, { recursive: true })
   for (const name of readdirSync(from)) {
@@ -38,31 +45,52 @@ function linkModules(from: string, to: string, checkout: string, copy: string) {
       linkModules(source, join(to, name), checkout, copy)
       continue
     }
-    const path = relative(checkout, realpathSync(source))
-    const copied = join(copy, path)
-    const own = !(path.startsWith('..') || path.split('/').includes('node_modules'))
-    symlinkSync(own && existsSync(copied) ? copied : source, join(to, name))
+    const real = realpathSync(source)
+    const path = relative(checkout, real)
+    const own = inside(checkout, real) && !path.split(/[\\/]/).includes('node_modules')
+    const target = own ? join(copy, path) : source
+    if (existsSync(target)) symlinkSync(target, join(to, name))
   }
+}
+
+/** Tool state that no build reads and that can be large. */
+const toolState = /^\.(?:git|cache|turbo|wrangler)$/
+
+/**
+ * Whether the copy can hold this entry as plain content. A link that leaves the checkout, or that
+ * leads back to a directory it is in, cannot be.
+ */
+function copyable(source: string, checkout: string): boolean {
+  const entry = statSync(source, { throwIfNoEntry: false })
+  if (!(entry?.isFile() || entry?.isDirectory())) return false
+  const real = realpathSync(source)
+  if (!inside(checkout, real)) return false
+  for (let dir = source; entry.isDirectory() && dir !== checkout; ) {
+    dir = dirname(dir)
+    if (realpathSync(dir) === real) return false
+  }
+  return true
 }
 
 /**
  * A private copy of the App and of the shared files around it. The App's Vite configuration may
- * write beside them, so nothing but installed dependencies leads back to the checkout.
+ * write beside them, so links become the files they lead to, and nothing but installed
+ * dependencies leads back to the checkout.
  */
 function copyApp(app: LegacyApp, root: string): string {
   const modules: string[] = []
   cpSync(app.root, root, {
     recursive: true,
-    verbatimSymlinks: true,
+    dereference: true,
     filter(source) {
-      const path = relative(app.root, source)
-      const name = basename(path)
-      if (name === 'node_modules') modules.push(path)
+      const name = basename(source)
+      if (name === 'node_modules') modules.push(relative(app.root, source))
       return !(
         name === 'node_modules' ||
-        name.startsWith('.') ||
-        path === `${app.name}/dist` ||
-        (dirname(path) === 'apps' && path !== app.name)
+        toolState.test(name) ||
+        source === join(app.dir, 'dist') ||
+        (dirname(source) === dirname(app.dir) && source !== app.dir) ||
+        !copyable(source, app.root)
       )
     },
   })
@@ -165,6 +193,7 @@ export async function migrationPreview({ plan, app }: InspectedMigration): Promi
   if (plan.kind === 'unchanged' || !plan.identity)
     throw new Error('Identity migration: nothing to preview')
   const scratch = mkdtempSync(join(tmpdir(), 'kit-identity-preview-'))
+  const cwd = process.cwd()
   try {
     // A name in markup is escaped there; its value is the text that people read.
     const current = ({ properties, value, source }: PlannedItem) =>
@@ -186,12 +215,15 @@ export async function migrationPreview({ plan, app }: InspectedMigration): Promi
       const item = items.find(({ properties }) => properties[0] === path)
       return item && (item.choice === 'adopt' ? adopted : current(item))
     }
-    const groups = [
-      ...(await surfaces('Before', before, join(scratch, 'before'), {
-        title: original('displayName') ?? app.name,
-        logo: original('assets.logo'),
-        icon: original('assets.icon'),
-      })),
+    // An App builds from its own directory, so its relative paths have to start in the copy.
+    process.chdir(before)
+    const groups = await surfaces('Before', before, join(scratch, 'before'), {
+      title: original('displayName') ?? app.name,
+      logo: original('assets.logo'),
+      icon: original('assets.icon'),
+    })
+    process.chdir(after)
+    groups.push(
       ...(await surfaces(
         'After',
         after,
@@ -203,9 +235,10 @@ export async function migrationPreview({ plan, app }: InspectedMigration): Promi
         },
         identity,
       )),
-    ]
+    )
     return galleryDocument(await collectGallery(groups))
   } finally {
+    process.chdir(cwd)
     rmSync(scratch, { recursive: true, force: true })
   }
 }

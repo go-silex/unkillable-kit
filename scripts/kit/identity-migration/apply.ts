@@ -45,7 +45,10 @@ function recordFor({ plan, app, request, source }: InspectedMigration): Migratio
   })
 }
 
-/** Put the originals back, then retire the generated directory. A newer edit stops it, intact. */
+/**
+ * Put back each of `edits` that is not original yet, then retire the generated directory. A newer
+ * edit stops it, intact.
+ */
 function revert(
   dir: string,
   scratch: string,
@@ -53,13 +56,20 @@ function revert(
   edits: MigrationRecord['edits'],
   beforeStep?: BeforeStep,
 ) {
-  for (const { path, mode, after, original } of edits) {
+  for (const { path, mode, before, after, original } of edits) {
+    if (currentFile(dir, path)?.hash === before) continue
     const content = Buffer.from(original, 'base64')
     replaceFile(dir, scratch, { path, mode, from: after, content }, beforeStep)
   }
   const expected = { ...record.generated, [recordName]: sha256(recordText(record)) }
-  // A file saved again since may import the directory, which also holds its original.
-  const unused = () => edits.every(({ path, before }) => currentFile(dir, path)?.hash === before)
+  // A file saved again since may import the directory, which also holds its original. One that
+  // this run never replaced only has to be free of such an import.
+  const unused = () =>
+    record.edits.every((edit) => {
+      const file = currentFile(dir, edit.path)
+      if (file?.hash === edit.before) return true
+      return !(edits.includes(edit) || file?.bytes.includes(`${basename(generatedDir)}/`))
+    })
   retireDirectory(dir, scratch, { path: generatedDir, expected, unused }, beforeStep)
 }
 
@@ -179,6 +189,6 @@ export function restoreIdentity(input: {
     dir,
     migrated.map(({ path }) => path),
   )
-  withScratch(dir, (scratch) => revert(dir, scratch, record, migrated, input.beforeStep))
+  withScratch(dir, (scratch) => revert(dir, scratch, record, record.edits, input.beforeStep))
   return plan
 }
