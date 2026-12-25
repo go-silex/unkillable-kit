@@ -118,7 +118,8 @@ export class HostedEdgeFastMCP extends EdgeFastMCP {
     this.#instructions = instructions
   }
 
-  override getApp() {
+  // Named through fastmcp: its app is built on its own Hono, not on the Kit's.
+  override getApp(): ReturnType<EdgeFastMCP['getApp']> {
     const app = super.getApp()
     if (!this.#callerAppExposed) {
       this.#callerAppExposed = true
