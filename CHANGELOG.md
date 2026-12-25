@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.41.0 — 2026-12-25
+
 ### UI
 
 - `bun run gallery` also writes `.gallery/guidance.md`: the resolved visual values and their
