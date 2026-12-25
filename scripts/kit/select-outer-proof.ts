@@ -1,5 +1,5 @@
 import { committedPaths, pullRequestCheckout } from './root-gate-ci-context.ts'
-import { documentaryPath } from './select-tooling.ts'
+import { documentaryPath } from './root-gate-tooling-inputs.ts'
 
 const files = ['config/kit/zero-edit-zones.json', 'package.json', 'bun.lock']
 const prefixes = ['scripts/kit', '.github/workflows']

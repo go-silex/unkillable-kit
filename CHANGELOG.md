@@ -38,6 +38,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   attempt ([CI runtime budget](docs/kit/testing/ops-model.md#ci-runtime-budget);
   go-silex/unkillable-kit#1007).
 
+- A Product push no longer runs the Kit's own self-tests. When the tooling lane is selected, the
+  pre-push hook runs the 21 live probes, the two merge-gate suites and the five opt-in capability
+  suites. What selects or skips the lane, `validate:full`, the upstream guard and the secret scans
+  are unchanged, and so are Kit pushes
+  ([local lanes](docs/kit/testing.md); go-silex/unkillable-kit#939).
+
 ## unkillable-kit/v0.40.0 — 2026-12-24
 
 ### Slack

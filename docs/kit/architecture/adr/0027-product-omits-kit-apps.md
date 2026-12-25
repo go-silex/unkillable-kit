@@ -168,7 +168,7 @@ No self-test is skipped because of an omission.
 | `test:kit-schema-sync`                     | SQL from the source; refusal cases on fixture directories                                                 |
 | `test:root-gate`, `test:product-root-gate` | Modules from declared providers                                                                           |
 
-`scripts/kit/select-tooling.ts` adds the declaration to the Product files that run the Tooling lane.
+`scripts/kit/root-gate-tooling-inputs.ts` adds the declaration to the Product files that run the Tooling lane.
 
 ### D8 — `kit-upgrade`
 

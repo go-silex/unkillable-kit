@@ -54,3 +54,18 @@ export const productContractToolingTasks: readonly string[] = [
   'test:merge-gate',
   'test:dependabot-alert-slack',
 ]
+
+/**
+ * What a Product pre-push runs when the tooling lane is selected (ADR-0034 D4): the Product
+ * contract plus the suites of the optional release and deployment capabilities. Hosted Product CI
+ * leaves these to the Product's own validation script; the hook keeps them, because a Product
+ * without that script has no other run of them.
+ */
+export const productPushToolingTasks: readonly string[] = [
+  ...productContractToolingTasks,
+  'test:release-prepare',
+  'test:promote-deploy',
+  'test:pin-staging',
+  'test:deploy-verify',
+  'test:production-alerts',
+]

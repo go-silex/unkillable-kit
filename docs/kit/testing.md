@@ -83,9 +83,14 @@ without the shared Bun transpiler cache. Remaining tasks run in recipe order aft
 in particular, the orphan scan still follows the typecheck that can generate its inputs.
 Partial clones run the whole recipe serially to preserve Git's lazy object fetching. Core
 receipts keep recipe order. Pre-push runs the upstream guard, the secret scan, then one lane
-script. The script asks the tooling selector first because the selector reads the checkout
+script. The script selects the tooling lane first because the selection reads the checkout
 and a lane writes there.
-It then runs `validate:full` and, unless the selector skips it, the tooling lane. When the push
+It then runs `validate:full` and, unless the selection skips it, the tooling lane. The Kit runs
+`validate:tooling` there. A Product runs `productPushToolingTasks`
+(`scripts/kit/root-gate-product-probes.ts`) through `validate:full -- --product-tooling`: the live
+probes, the two merge-gate suites and the [opt-in capability
+suites](testing/ops-model.md#opt-in-capability-suites), without the Kit's own self-tests. An
+unreadable inheritance marker refuses the push. When the push
 can use at least eight logical processors and `taskset` can read that CPU set, the hook runs the
 lanes at once: four CPUs for tooling and the rest for `validate:full`, with no overlap.
 Descendants inherit their lane's CPU set, so Vitest sizes its default worker pool to the lane,

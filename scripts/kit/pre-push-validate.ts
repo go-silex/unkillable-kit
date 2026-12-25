@@ -12,9 +12,9 @@ import {
   resolveTool,
   validArgv,
 } from './lib/physical-path'
+import { hasProductMarker } from './resolve-tree-identity'
 
 const output = process.stdout.fd
-const gateCli = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
 const chomp = (text: string) => text.replace(/\n+$/, '')
 
 // Bun's synchronous result reports a signal separately; Bash converts it into an exit status.
@@ -31,6 +31,9 @@ function exitStatus({
 }
 
 type LaneAffinity = { prefix: string[]; processors: number }
+// A Product inherits the Kit's own self-tests but does not run them on a push: its tooling lane is
+// the Product recipe of the Root gate (ADR-0034 D4), the Kit's is the whole `validate:tooling`.
+type ToolingLane = 'validate:tooling' | 'Product tooling'
 let pushUpdates = ''
 
 function laneEnv(affinity: LaneAffinity | null) {
@@ -46,7 +49,7 @@ function laneEnv(affinity: LaneAffinity | null) {
 
 function runLane(
   bun: string,
-  lane: 'validate:full' | 'validate:tooling',
+  lane: 'validate:full' | ToolingLane,
   fd: number = output,
   affinity: LaneAffinity | null = null,
 ) {
@@ -63,7 +66,9 @@ function runLane(
     })
       ? ['--', '--local-pre-push', remote, Buffer.from(pushUpdates).toString('base64')]
       : []
-  const argv = [...(affinity?.prefix ?? []), bun, 'run', lane, ...local]
+  const run =
+    lane === 'Product tooling' ? ['validate:full', '--', '--product-tooling'] : [lane, ...local]
+  const argv = [...(affinity?.prefix ?? []), bun, 'run', ...run]
   // Share a descriptor so a lane's stdout and stderr retain their order under Lefthook.
   return Bun.spawn(argv, { stdin: 'ignore', stdout: fd, stderr: fd, env: laneEnv(affinity) }).exited
 }
@@ -115,29 +120,20 @@ function checkCheckout(git: string, updates: string): number {
   return 0
 }
 
-function selectTooling(bun: string, updates: string): number {
-  // Select before a lane starts writing to the checkout. Only the exact skip is a skip.
-  const remote = process.argv[2]
-  if (remote === undefined) {
-    console.log('pre-push: missing remote name')
-    console.log('pre-push: tooling selector exit 1 without a decision: the tooling lane runs')
+async function selectTooling(updates: string): Promise<0 | 2 | 3> {
+  // Select before a lane starts writing to the checkout. Only a decision to skip is a skip.
+  try {
+    const remote = process.argv[2]
+    if (remote === undefined) throw new Error('missing remote name')
+    // Loaded here: a selection that cannot load must run the lane, not end the hook.
+    const { decidePush } = await import('./root-gate-push-selection')
+    return decidePush(updates, remote, console.log)
+  } catch (error) {
+    console.log(
+      `pre-push: no tooling decision (${error instanceof Error ? error.message : String(error)}): the tooling lane runs`,
+    )
     return 0
   }
-  const selected = Bun.spawnSync(
-    [bun, ...gateCli, 'scripts/kit/select-tooling.ts', '--pre-push', remote],
-    { stdin: Buffer.from(`${updates}\n`), stderr: output },
-  )
-  const decision = chomp(selected.stdout.toString())
-  const status = exitStatus(selected)
-  if (decision) console.log(decision)
-  if (status === 2) return 2
-  if (status === 3 && decision === 'tooling lane: skip') return 3
-  if (status !== 0) {
-    console.log(
-      `pre-push: tooling selector exit ${status} without a decision: the tooling lane runs`,
-    )
-  }
-  return 0
 }
 
 function checkedTempRoot(): string | undefined {
@@ -193,7 +189,7 @@ function splitAffinity(processors: number) {
   }
 }
 
-async function runBothLanes(bun: string): Promise<number> {
+async function runBothLanes(bun: string, toolingLane: ToolingLane): Promise<number> {
   const count = Bun.spawnSync(
     [bun, '-e', 'console.log(require("node:os").availableParallelism())'],
     {
@@ -212,14 +208,14 @@ async function runBothLanes(bun: string): Promise<number> {
     if (!tempRoot) return 1
     console.log(`pre-push: processor count ${processors}: both lanes at once`)
     console.log(
-      `pre-push: CPU split: validate:full ${affinity.full.processors}, validate:tooling ${affinity.tooling.processors}`,
+      `pre-push: CPU split: validate:full ${affinity.full.processors}, ${toolingLane} ${affinity.tooling.processors}`,
     )
     const dir = mkdtempSync(join(tempRoot, 'pre-push-lanes-'))
     try {
       const held = join(dir, 'tooling')
       const fd = openSync(held, 'w', 0o600)
       try {
-        const tooling = runLane(bun, 'validate:tooling', fd, affinity.tooling)
+        const tooling = runLane(bun, toolingLane, fd, affinity.tooling)
         const full = runLane(bun, 'validate:full', output, affinity.full)
         fullStatus = await full
         toolingStatus = await tooling
@@ -234,9 +230,9 @@ async function runBothLanes(bun: string): Promise<number> {
     if (canOverlap) console.log('pre-push: cannot split CPU affinity with taskset')
     console.log(`pre-push: processor count ${processors}: one lane after the other`)
     fullStatus = await runLane(bun, 'validate:full')
-    toolingStatus = await runLane(bun, 'validate:tooling')
+    toolingStatus = await runLane(bun, toolingLane)
   }
-  console.log(`pre-push: validate:full exit ${fullStatus}, validate:tooling exit ${toolingStatus}`)
+  console.log(`pre-push: validate:full exit ${fullStatus}, ${toolingLane} exit ${toolingStatus}`)
   // Report the primary lane's failure when both fail.
   return fullStatus || toolingStatus
 }
@@ -279,10 +275,19 @@ async function main(): Promise<number> {
     console.log('pre-push: bun is required to run the lanes')
     return 1
   }
-  const selection = selectTooling(bun, updates)
+  let toolingLane: ToolingLane
+  try {
+    toolingLane = hasProductMarker('.') ? 'Product tooling' : 'validate:tooling'
+  } catch (error) {
+    console.log(
+      `pre-push: refusing push: ${error instanceof Error ? error.message : String(error)}`,
+    )
+    return 1
+  }
+  const selection = await selectTooling(updates)
   if (selection === 2) return 2
   if (selection === 3) return runLane(bun, 'validate:full')
-  return runBothLanes(bun)
+  return runBothLanes(bun, toolingLane)
 }
 
 process.exitCode = await main()

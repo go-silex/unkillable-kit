@@ -31,6 +31,19 @@ const env: NodeJS.ProcessEnv = {
   ),
   GITHUB_REPOSITORY: 'kit',
 }
+// What the pre-push selection loads; `select-tooling.ts` is only the hosted entry.
+const pushSelectorFiles = [
+  'root-gate-push-selection.ts',
+  'root-gate-tooling-inputs.ts',
+  'root-gate-tooling-selection.ts',
+  'resolve-tree-identity.ts',
+  'root-gate-ci-context.ts',
+  'root-gate-enrollment.ts',
+  'lib/kit-apps.ts',
+  'lib/checkout-ls-files.ts',
+  'lib/checkout-integrity.ts',
+  'lib/jsonc-strict.ts',
+]
 function git(...args: string[]): string {
   return execFileSync('git', args, {
     cwd: root,
@@ -115,7 +128,10 @@ function pushResult(
       ]
   const child = spawnSync(
     process.execPath,
-    [join(root, 'scripts/kit/select-tooling.ts'), '--pre-push', 'origin'],
+    [
+      '-e',
+      "import { decidePush } from './scripts/kit/root-gate-push-selection.ts'; process.exitCode = decidePush(await Bun.stdin.text(), 'origin', console.error)",
+    ],
     {
       cwd: root,
       env: {
@@ -133,6 +149,8 @@ function pushResult(
   assert.equal(child.signal, null, child.stderr)
   return child
 }
+// CI runs its entry; the hook loads its module and calls `decidePush`. One stand-in serves both.
+const selectorEntries = ['select-tooling.ts', 'root-gate-push-selection.ts']
 // Drive the selection lines of both callers as written, with a stand-in selector: only a
 // selector that decided may skip the lane, and the hook refuses a push the lanes cannot check.
 function callers() {
@@ -168,11 +186,13 @@ function callers() {
     'config/kit/bunfig.gates.toml',
     'scripts/kit/pre-push-validate.ts',
     'scripts/kit/lib/physical-path.ts',
+    'scripts/kit/resolve-tree-identity.ts',
   ]) {
     const target = join(callerRoot, path)
     mkdirSync(dirname(target), { recursive: true })
     cpSync(join(source, path), target)
   }
+  writeFileSync(join(callerRoot, 'config/kit/zero-edit-zones.json'), '{"version":1}')
   // The wrapper must remove the hook's repository context before any lane or fixture starts.
   const probeBin = join(callerRoot, 'probe-bin')
   const probeEnv = join(callerRoot, 'probe-env')
@@ -205,7 +225,7 @@ function callers() {
   const output = join(callerRoot, 'github-output')
   const both = ['validate:full', 'validate:tooling']
   const loadFailure = "throw new Error('cannot load')\n"
-  const run = "console.log('tooling lane: run')\n"
+  const run = "console.log('tooling lane: run')\nexport const decidePush = () => 0\n"
   const update = (object: string, source = 'refs/heads/topic') =>
     `${source} ${object} refs/heads/topic ${'0'.repeat(40)}\n`
   // Git names the source of a deletion `(delete)` and sends the null object for it.
@@ -279,20 +299,15 @@ function callers() {
     ['deliberate run', run, update(checkout), both, 'true'],
     [
       'deliberate skip',
-      `console.log('tooling lane: skip')\nprocess.exitCode = ${SKIP}\n`,
+      `console.log('tooling lane: skip')\nprocess.exitCode = ${SKIP}\nexport const decidePush = () => ${SKIP}\n`,
       update(checkout),
       ['validate:full'],
       'false',
     ],
-    [
-      'refused push',
-      "console.error('tooling lane: refusing push (fixture)')\nprocess.exitCode = 2\n",
-      update(checkout),
-      null,
-      null,
-    ],
+    ['refused push', 'export const decidePush = () => 2\n', update(checkout), null, null],
   ] as const) {
-    writeFileSync(join(callerRoot, 'scripts/kit/select-tooling.ts'), selector)
+    for (const entry of selectorEntries)
+      writeFileSync(join(callerRoot, 'scripts/kit', entry), selector)
     const pushed = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
       cwd: callerRoot,
       env: shell,
@@ -324,7 +339,7 @@ function callers() {
     assert.equal(selected.status, 0, `CI step, ${name}:\n${selected.stdout}${selected.stderr}`)
     assert.equal(readFileSync(output, 'utf8'), `run=${ci}\n`, `CI step, ${name}`)
   }
-  writeFileSync(join(callerRoot, 'scripts/kit/select-tooling.ts'), run)
+  writeFileSync(join(callerRoot, 'scripts/kit/root-gate-push-selection.ts'), run)
   const failedLanes = runFixture('bash', ['.lefthook/pre-push/validate.sh', 'origin'], {
     cwd: callerRoot,
     env: { ...shell, FIXTURE_FULL_STATUS: '7', FIXTURE_TOOLING_STATUS: '9' },
@@ -437,8 +452,182 @@ function callers() {
     rmSync(join(bin, 'git'), { force: true })
   }
 }
+/**
+ * The hook of a Product that omits every Kit App and holds neither `validate:tooling` nor
+ * `select-tooling.ts`: the real validator and the real selection, with stand-in lanes.
+ */
+function productHook() {
+  const product = join(callerRoot, 'product')
+  const productBin = join(callerRoot, 'product-bin')
+  mkdirSync(productBin)
+  const shell: NodeJS.ProcessEnv = { ...env, GITHUB_REPOSITORY: 'fixture/product' }
+  for (const name of ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS']) delete shell[name]
+  const write = (path: string, content: string) => {
+    mkdirSync(dirname(join(product, path)), { recursive: true })
+    writeFileSync(join(product, path), content)
+  }
+  const inProduct = (...args: string[]) =>
+    execFileSync('git', ['-C', product, ...args], { env: shell, encoding: 'utf8' }).trim()
+  const commitAll = (message: string) => {
+    inProduct('add', '-A')
+    const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
+    inProduct(...identity, 'commit', '-qm', message)
+    return inProduct('rev-parse', 'HEAD')
+  }
+  const lanes = ['validate:full', 'Product tooling']
+  const app = join('apps', 'widget-web')
+  const marker = join('config', 'product', 'inheritance.json')
+  for (const path of [
+    '.lefthook/pre-push/validate.sh',
+    'config/kit/bunfig.gates.toml',
+    'scripts/kit/pre-push-validate.ts',
+    'scripts/kit/lib/physical-path.ts',
+    ...pushSelectorFiles.map((name) => `scripts/kit/${name}`),
+  ])
+    write(path, readFileSync(join(source, path), 'utf8'))
+  write(
+    'config/kit/zero-edit-zones.json',
+    JSON.stringify({
+      version: 1,
+      kit_origin_allowlist: ['fixture/kit'],
+      protected_prefixes: ['packages/', 'apps/example-web/', 'scripts/kit/', 'config/kit/'],
+      omittable_apps: ['example-web'],
+    }),
+  )
+  write(
+    'package.json',
+    JSON.stringify({
+      scripts: {
+        'validate:full': `sh -c 'case " $* " in *" --product-tooling "*) echo ran Product tooling; exit \${FIXTURE_TOOLING_STATUS:-0};; esac; echo ran validate:full; exit \${FIXTURE_FULL_STATUS:-0}' --`,
+      },
+    }),
+  )
+  write('bun.lock', '{}\n')
+  write(join(app, 'package.json'), '{"name":"@product/widget-web"}\n')
+  write(join(app, 'src/page.ts'), 'initial\n')
+  inProduct('init', '-q')
+  inProduct('remote', 'add', 'origin', 'https://github.com/fixture/product.git')
+  const inherited = commitAll('inherited Kit')
+  write(marker, JSON.stringify({ upstreamCommit: inherited }))
+  write(OMISSION_FILE, JSON.stringify({ version: 1, apps: ['example-web'] }))
+  const base = commitAll('product')
+  const realGit = Bun.which('git')
+  writeFileSync(
+    join(productBin, 'git'),
+    `#!/bin/sh\nif [ "$1" = ls-remote ]; then printf '%s' "$TOOLING_TEST_HEADS"; else exec "${realGit}" "$@"; fi\n`,
+    { mode: 0o755 },
+  )
+  writeFileSync(join(productBin, 'gh'), `#!/bin/sh\nprintf '%s' "$TOOLING_TEST_PRS"\n`, {
+    mode: 0o755,
+  })
+  const topic = 'refs/heads/topic'
+  const zero = '0'.repeat(40)
+  const pull = {
+    head: { sha: base, ref: 'topic', repo: { full_name: 'fixture/product' } },
+    base: { ref: 'main', sha: base, repo: { full_name: 'fixture/product' } },
+  }
+  const pushed = (
+    stdin: string,
+    options: {
+      prs?: unknown[]
+      topicHead?: string
+      env?: NodeJS.ProcessEnv
+      prefix?: string[]
+    } = {},
+  ) => {
+    const [command, ...args] = [
+      ...(options.prefix ?? []),
+      'bash',
+      '.lefthook/pre-push/validate.sh',
+      'origin',
+    ]
+    return runFixture(command, args, {
+      cwd: product,
+      env: {
+        ...shell,
+        PATH: `${productBin}:${shell.PATH}`,
+        TOOLING_TEST_HEADS: `${base}\trefs/heads/main\n${options.topicHead ?? base}\t${topic}\n`,
+        TOOLING_TEST_PRS: JSON.stringify(options.prs ?? [pull]),
+        ...options.env,
+      },
+      stdin,
+    })
+  }
+  const expectLanes = (
+    name: string,
+    result: ReturnType<typeof pushed>,
+    expected: string[],
+    code = 0,
+  ) => {
+    const log = `Product hook, ${name}:\n${result.stdout}${result.stderr}`
+    assert.equal(result.code, code, log)
+    assert.deepEqual(
+      lanes.filter((lane) => new RegExp(`^ran ${lane}$`, 'm').test(result.stdout)),
+      expected,
+      log,
+    )
+  }
+  const update = (local: string, remote = base, ref = topic) =>
+    `refs/heads/topic ${local} ${ref} ${remote}\n`
+  const deletion = `(delete) ${zero} refs/heads/old ${base}\n`
+
+  write(join(app, 'src/page.ts'), 'changed\n')
+  const head = commitAll('app source')
+  expectLanes('incremental App change', pushed(update(head)), ['validate:full'])
+  expectLanes('new branch', pushed(update(head, zero)), lanes)
+  expectLanes('deletion only', pushed(deletion), [])
+  expectLanes('deletion beside an update', pushed(deletion + update(head)), lanes)
+  expectLanes(
+    'two updates, one of a new branch',
+    pushed(update(head) + update(head, zero, 'refs/heads/other')),
+    lanes,
+  )
+  expectLanes('no pull request', pushed(update(head), { prs: [] }), lanes)
+  expectLanes('two pull requests', pushed(update(head), { prs: [pull, pull] }), lanes)
+  expectLanes('destination that moved', pushed(update(head), { topicHead: inherited }), lanes)
+  expectLanes(
+    'unreadable remote',
+    pushed(update(head), { env: { TOOLING_TEST_HEADS: 'x\n' } }),
+    lanes,
+  )
+  expectLanes('another commit than the checkout', pushed(update(base)), [], 2)
+
+  const failing = (full: string, tooling: string) => ({
+    env: { FIXTURE_FULL_STATUS: full, FIXTURE_TOOLING_STATUS: tooling },
+  })
+  expectLanes('failing Product tooling', pushed(update(head, zero), failing('0', '9')), lanes, 9)
+  expectLanes('failing full lane', pushed(update(head, zero), failing('7', '0')), lanes, 7)
+  const bothFail = pushed(update(head, zero), failing('7', '9'))
+  expectLanes('two failing lanes', bothFail, lanes, 7)
+  assert.match(bothFail.stdout, /pre-push: validate:full exit 7, Product tooling exit 9/)
+  if (Bun.which('taskset')) {
+    const serial = pushed(update(head, zero), {
+      ...failing('0', '9'),
+      prefix: ['taskset', '-c', '0'],
+    })
+    expectLanes('one processor', serial, lanes, 9)
+    assert.match(serial.stdout, /one lane after the other/)
+  }
+
+  write('bun.lock', '{"changed":true}\n')
+  const lockHead = commitAll('lock change')
+  expectLanes('lock change', pushed(update(lockHead)), lanes)
+  write('bun.lock', '{}\n')
+  write(OMISSION_FILE, JSON.stringify({ version: 1, apps: [] }))
+  const omissionHead = commitAll('omission change')
+  expectLanes('Product configuration change', pushed(update(omissionHead)), lanes)
+
+  const entry = join(product, 'scripts/kit/root-gate-push-selection.ts')
+  const selector = readFileSync(entry, 'utf8')
+  writeFileSync(entry, "import './not-there'\n")
+  expectLanes('selection that cannot load', pushed(update(omissionHead)), lanes)
+  writeFileSync(entry, selector)
+  write(marker, '{')
+  expectLanes('unreadable inheritance marker', pushed(update(omissionHead)), [], 1)
+}
 try {
   callers()
+  productHook()
   const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
   writeFileSync(
     join(bin, 'git'),
@@ -451,16 +640,7 @@ try {
   chmodSync(join(bin, 'git'), 0o755)
   chmodSync(join(bin, 'gh'), 0o755)
   mkdirSync(join(root, 'scripts/kit'), { recursive: true })
-  for (const name of [
-    'select-tooling.ts',
-    'resolve-tree-identity.ts',
-    'root-gate-ci-context.ts',
-    'root-gate-enrollment.ts',
-    'lib/kit-apps.ts',
-    'lib/checkout-ls-files.ts',
-    'lib/checkout-integrity.ts',
-    'lib/jsonc-strict.ts',
-  ]) {
+  for (const name of ['select-tooling.ts', ...pushSelectorFiles]) {
     mkdirSync(dirname(join(root, 'scripts/kit', name)), { recursive: true })
     cpSync(join(source, 'scripts/kit', name), join(root, 'scripts/kit', name))
   }
@@ -735,7 +915,7 @@ try {
     'feature push compares against default, not destination',
   )
   git('symbolic-ref', '--delete', 'refs/remotes/origin/HEAD')
-  const selectorPath = join(root, 'scripts/kit/select-tooling.ts')
+  const selectorPath = join(root, 'scripts/kit/root-gate-tooling-inputs.ts')
   const selector = readFileSync(selectorPath, 'utf8')
   writeFileSync(selectorPath, `${selector}\n// selector mutation\n`)
   let previous = head
