@@ -222,7 +222,7 @@ await lifecycleFixtures(
     })
 
     // The parent installs its own locked dependencies: a Product checkout lacks those of omitted Apps.
-    // Later copies reuse the fixture's Bun cache. A failing gh is the first boundary after them.
+    // Later copies reuse its Bun cache and pinned scanner. A failing gh is the next boundary.
     const bin = join(tmp, 'bin')
     mkdirSync(bin)
     writeFileSync(
@@ -231,10 +231,8 @@ await lifecycleFixtures(
 set -euo pipefail
 if [[ "$*" == 'install --frozen-lockfile --ignore-scripts' ]]; then
   "$REAL_BUN" "$@"
-  if [[ -d $KIT_ROOT/.cache/trufflehog ]]; then
-    mkdir -p .cache
-    ln -s "$KIT_ROOT/.cache/trufflehog" .cache/trufflehog
-  fi
+  mkdir -p .cache "$SCANNER_CACHE"
+  ln -s "$SCANNER_CACHE" .cache/trufflehog
   exit
 fi
 exec "$REAL_BUN" "$@"
@@ -246,10 +244,12 @@ exec "$REAL_BUN" "$@"
     })
     const scratch = join(tmp, 'scratch')
     mkdirSync(scratch)
+    const warm = join(root, '.cache/trufflehog')
+    const scannerCache = existsSync(warm) ? warm : join(tmp, 'trufflehog')
     const env: NodeJS.ProcessEnv = {
       ...fixtureEnv,
-      KIT_ROOT: root,
       REAL_BUN: process.execPath,
+      SCANNER_CACHE: scannerCache,
       TMPDIR: scratch,
       PATH: `${bin}:${process.env.PATH}`,
     }
