@@ -33,7 +33,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   are unchanged.
 
 - A `CI` run that takes more than 300 seconds, queueing and cleanup included, now gets one warning
-  even if each job is shorter. It appears in the Merge on Green run, in the new `CI duration` job,
+  even if each job is shorter. It appears in the Merge on Green run, in the new `ci-duration` job,
   and never changes a verdict or a merge. Cost: one short `ubuntu-slim` job per completed `CI`
   attempt ([CI runtime budget](docs/kit/testing/ops-model.md#ci-runtime-budget);
   go-silex/unkillable-kit#1007).

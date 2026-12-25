@@ -104,13 +104,15 @@ The Kit plan refuses over 20 jobs, GitHub Free's organization-wide concurrency l
 
 Measurement includes queueing, checkout, install, controls, reports, artifacts, receipts, join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; only hosted job and workflow timestamps with complete success prove ≤300 seconds.
 
-After each completed `CI` attempt, the `CI duration` job of the Merge on Green workflow reports its
+After each completed `CI` attempt, the `ci-duration` job of the Merge on Green workflow reports its
 whole duration, and warns once past 300 seconds even when every job is shorter. It uses the start and
 end times GitHub sends with the completion, so queueing, join and cleanup count; the wait before a
 rerun does not. Look for the warning in the Merge on Green run, not in the `CI` run. Failed and
-cancelled attempts are reported but never as within the target, and a missing time gives a notice.
-The job has no permission and cannot change `ci` or a merge. It costs one short `ubuntu-slim` job
-per completed attempt, draft PR skips excepted. To read a duration by hand:
+cancelled attempts are reported but never as within the target. Neither are reruns, which can reuse
+earlier jobs. A missing time gives a notice.
+The job has no permission and appears as a second `merge-on-green` check, the one name the gate
+ignores, so it cannot hold a merge. Replaying Merge on Green does not report again. It costs one
+short `ubuntu-slim` job per completed attempt, draft PR skips excepted. To read a duration by hand:
 
 ```bash
 gh api repos/<owner>/<repo>/actions/runs/<run-id>/attempts/<attempt> \

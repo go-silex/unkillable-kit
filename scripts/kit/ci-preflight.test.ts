@@ -1331,27 +1331,34 @@ function slowJobWarnings() {
 function runDurationWarning() {
   const { jobs: mergeJobs } = Bun.YAML.parse(
     readFileSync(join(root, '.github/workflows/merge-on-green.yml'), 'utf8'),
-  ) as { jobs: Record<string, Job & { permissions?: object }> }
+  ) as { jobs: Record<string, Job & { name?: string; permissions?: object }> }
   const job = mergeJobs['ci-duration']
-  // A check pending on the default branch tip would hold a PR with that head: start after the gate.
-  assert.deepEqual(dependencies(job), ['merge-on-green'])
+  // The gate ignores this one check name. Under any other, a pending report could hold a merge.
+  assert.equal(job.name, 'merge-on-green')
+  assert.deepEqual(dependencies(job), [], 'a skipped or failed gate job must not hide the report')
   assert.deepEqual(job.permissions, {})
   assert.equal(job['continue-on-error'], true)
   assert.equal(job.steps?.length, 1)
   const run = job.steps?.[0]?.run ?? ''
 
-  // `successful: false`: the gate job may be skipped, failed or replaced while pending.
-  const wakes = (name: string, conclusion: string, event_name = 'workflow_run') =>
+  const wakes = (name: string, conclusion: string, event_name = 'workflow_run', attempt = '1') =>
     evaluate(
       job.if ?? '',
-      { github: { event_name, event: { workflow_run: { name, conclusion } } } },
-      false,
+      {
+        github: { event_name, run_attempt: attempt, event: { workflow_run: { name, conclusion } } },
+      },
+      true,
     )
   for (const conclusion of ['success', 'failure', 'cancelled', 'timed_out'])
     assert.equal(wakes('CI', conclusion), 'true', conclusion)
   assert.equal(wakes('CI', 'skipped'), 'false', 'a draft PR runs nothing')
   assert.equal(wakes('Product CI', 'success'), 'false')
   assert.equal(wakes('CI', 'success', 'push'), 'false')
+  assert.equal(
+    wakes('CI', 'success', 'workflow_run', '2'),
+    'false',
+    'a replay warns no second time',
+  )
 
   const start = Date.parse('2026-12-23T09:43:55Z')
   const iso = (seconds: number) =>
@@ -1428,7 +1435,7 @@ function runDurationWarning() {
   const rerun = { run_attempt: 3, run_started_at: iso(1637) }
   assert.equal(
     report(1811, rerun),
-    `${url}/3 took 174 s from start to cleanup, conclusion success. Within the 300 s target.`,
+    `${url}/3 took 174 s from start to cleanup, conclusion success. A rerun can reuse earlier jobs: it does not prove the 300 s target.`,
   )
   assert.ok(report(1938, rerun).startsWith(`${warning}${url}/3 took 301 s`))
 
@@ -1436,6 +1443,7 @@ function runDurationWarning() {
   const twin = { html_url: 'https://github.com/kit/fixture/actions/runs/89' }
   assert.ok(report(301, twin).startsWith(`${warning}${twin.html_url}/attempts/1 took 301 s`))
 
+  assert.match(report(300), /Within the 300 s target\.$/)
   // Cancelled and failed runs never read as within the target, and still warn past it.
   for (const conclusion of ['cancelled', 'failure', 'timed_out']) {
     assert.match(report(120, { conclusion }), /Not a successful run/)
