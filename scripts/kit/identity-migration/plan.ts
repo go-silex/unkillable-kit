@@ -20,8 +20,7 @@ import {
 import { inventory } from './inventory.ts'
 import { nameMentions } from './markup-items.ts'
 import type { Choice, Inventory, Item } from './model.ts'
-import { readRecord, recordState } from './record.ts'
-import { refuseLeftovers } from './replace.ts'
+import { readRecord, recordState, refuseLeftovers } from './record.ts'
 import { readValue, sameValue, setValue } from './values.ts'
 
 type TargetLayers = Pick<VisualIdentityInput, 'skin' | 'document'>

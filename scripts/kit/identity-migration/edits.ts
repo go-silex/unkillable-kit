@@ -52,6 +52,10 @@ function refuseUncoveredDark(
   }
 }
 
+/** The variable that supplies an adopted place. */
+const suppliedBy = ({ token, adopt }: PlannedItem) =>
+  token ?? (adopt?.with.startsWith('--') ? adopt.with : undefined)
+
 /** The declarations that must exist for the identity to take effect, and no other. */
 export function projectedTokens(
   items: readonly PlannedItem[],
@@ -63,19 +67,21 @@ export function projectedTokens(
       .filter(([, paths]) => paths.some((path) => isSet(identity, path)))
       .map(([name]) => name),
   )
-  for (const { choice, adopt, token } of items) {
-    if (choice === 'adopt' && token) names.add(token)
-    else if (choice === 'adopt' && adopt?.with.startsWith('--')) names.add(adopt.with)
-  }
+  const adopted = new Set(
+    items.flatMap((item) => (item.choice === 'adopt' ? (suppliedBy(item) ?? []) : [])),
+  )
+  for (const name of adopted) names.add(name)
+  if (names.has('--font-sans')) names.add('--identity-font-sans')
   for (const item of items) {
     if (item.choice !== 'local' || !item.token) continue
     // The App keeps sole control of a token it leaves outside the identity.
     names.delete(item.token)
-    if (items.some(({ choice, token }) => choice === 'adopt' && token === item.token))
+    // It only repeats the other variable.
+    if (item.token === '--identity-font-sans') names.delete('--font-sans')
+    if (adopted.has(item.token))
       conflicts.push(`${item.token}: adopt or leave every declaration of the token, not a mix`)
   }
   refuseUncoveredDark(items, identity, conflicts)
-  if (names.has('--font-sans')) names.add('--identity-font-sans')
   return names
 }
 

@@ -55,6 +55,10 @@ function visitSheet(
   graph.sheets.push({ path, root, ...inherited })
 }
 
+/** As Vite reads it: from the App's root after a slash, else from the importing file. */
+const localTarget = (from: string, name: string) =>
+  name.startsWith('/') ? posix.normalize(name).slice(1) : posix.join(posix.dirname(from), name)
+
 function loadStylesheet(
   app: LegacyApp,
   parser: CssParser,
@@ -68,7 +72,7 @@ function loadStylesheet(
     graph.beforeKit = new Set(graph.sheets.map(({ path }) => path))
     return
   }
-  const local = posix.join(posix.dirname(from), name)
+  const local = localTarget(from, name)
   if (!/^(?:[a-z]+:)?\/\//i.test(name) && app.files.has(local))
     visitSheet(app, parser, graph, local, loading)
   else graph.notices.push(`${from}: ${name} is loaded as is and was not inventoried`)
@@ -99,8 +103,8 @@ function visitModules(
       onStylesheet(path, name)
       continue
     }
-    if (!name.startsWith('.')) continue
-    const base = posix.join(posix.dirname(path), name)
+    if (!/^[./]/.test(name)) continue
+    const base = localTarget(path, name)
     const next = suffixes.map((suffix) => base + suffix).find((file) => app.files.has(file))
     if (next && isModule(next)) visitModules(app, next, seen, onStylesheet)
   }
@@ -200,7 +204,10 @@ export function inventory(app: LegacyApp): Inventory {
   const items = [
     ...markupItems(app, html, tags, notices),
     ...shell,
-    ...(shell.some(({ properties }) => properties[0] === 'assets.logo') ? [] : logoCandidates(app)),
+    ...logoCandidates(
+      app,
+      shell.some(({ properties }) => properties[0] === 'assets.logo'),
+    ),
     ...styleItems(sheets, beforeKit),
     ...codeItems(app),
   ]

@@ -46,8 +46,10 @@ A place that nothing competes with is kept. The owner decides when:
 - the value has no exact typed form, for example `rgb()`, an alpha color or a `px` radius;
 - the mapping is inferred, for example a color written on `body` or a file named `logo`;
 - a token is scoped, conditional, in a cascade layer, or loads before `@kit/ui`;
-- the styles or components contain other hard-coded colors or fonts, or set an `--identity-*`
-  variable;
+- the styles or components contain other hard-coded colors or fonts;
+- the styles set an `--identity-*` variable. In a cascade layer or before `@kit/ui`, it would lose to
+  the identity, so `local` also keeps the identity from setting that variable;
+- a file in `src/` is named `logo`. It stays as it is: the identity only takes files of `public/`;
 - the shell's `src/identity/identity.ts` has no literal name that the command can read.
 
 Put the choices in a JSON file outside the App's `src/` and `public/`, then print the plan again with
@@ -62,7 +64,8 @@ Put the choices in a JSON file outside the App's `src/` and `public/`, then prin
 ```
 
 Keep custom CSS that the identity cannot express: it still loads after the identity. For one token,
-adopt every declaration or leave every declaration local. If you adopt its `.dark` value, adopt its
+adopt every declaration or leave every declaration local. A page color or font that you adopt also
+reads its token, so it counts as one of them. If you adopt its `.dark` value, adopt its
 `:root` value too: a kept `:root` loads after the identity and would also decide dark mode, so a
 different value is a conflict. Adopting a name is refused while a component still spells the old one.
 
@@ -88,7 +91,7 @@ App's own declarations:
   combines the target with the values that this App keeps, under `overrides`;
 - `identity.css` declares only the tokens that the identity supplies;
 - `migration.json` names the document and holds the original files for restoration. Keep it as long
-  as you want that option.
+  as you want that option. Only your user can read it.
 
 These files are generated together. Do not edit them.
 
@@ -142,8 +145,12 @@ same file and the command refuses.
 - If a newer edit prevents a failed application from being undone, the command stops there and
   keeps the originals. `restore` then lists the edited files.
 - If the process is killed, a `.identity-migration-*` directory remains in the App. It may hold an
-  edit, so both commands refuse until you have reviewed it and moved it out. `restore` then finishes
-  the return.
+  edit, so both commands refuse until you have reviewed it and moved it out. If their message says
+  so, first move the `bundle` directory in it back to `src/visual-identity`: the App may use it, and
+  it holds the originals. `restore` then finishes the return.
+- `restore` removes `src/visual-identity/` only after it has read the App twice without it and found
+  it restored. A file saved after that, for example from an editor that still shows the migrated
+  version, comes after the restoration: undo it in the editor.
 
 ## Limits
 
@@ -160,7 +167,9 @@ same file and the command refuses.
 - A tag of `index.html` that a browser could read in another way, for example with a stray quote, is
   listed for you to acknowledge and is never edited.
 - A file with an access control list, or an App directory with a default one, is refused before any
-  write: a replaced file keeps its permission bits, not its list.
+  write: a replaced file keeps its permission bits, not its list. So is a file whose user or group is
+  not the one that a new file in the App directory gets.
+- A logo is recognized by its file name only.
 - Writing needs Linux: only its kernel can tell whether a replaced file is still open for writing.
   On another platform, or a filesystem without this support, the command refuses and changes
   nothing. The plans of a migration and of a restoration work everywhere.

@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { sha256 } from '../skin/skin-tree.ts'
 import { type AppFile, type LegacyApp, readAppFile } from './app-files.ts'
@@ -6,6 +6,8 @@ import { type AppFile, type LegacyApp, readAppFile } from './app-files.ts'
 /** App-relative directory that holds the typed identity, its CSS and the migration record. */
 export const generatedDir = 'src/visual-identity'
 export const recordName = 'migration.json'
+/** Private working directory of one run, in the App. */
+export const scratchPrefix = '.identity-migration-'
 
 type RecordedEdit = {
   path: string
@@ -41,7 +43,7 @@ export function otherFiles({ files }: LegacyApp, edits: readonly { path: string 
   return sha256(
     JSON.stringify(
       [...files]
-        .filter(([path]) => !edited.has(path) && !path.startsWith(`${generatedDir}/`))
+        .filter(([path]) => !(edited.has(path) || path.startsWith(`${generatedDir}/`)))
         .map(([path, { hash }]) => [path, hash]),
     ),
   )
@@ -156,4 +158,19 @@ export function editedSince(dir: string, record: MigrationRecord): string[] {
     if (!expected.has(name) || (hash && currentFile(dir, path)?.hash !== hash)) edited.push(path)
   }
   return edited
+}
+
+/** A killed run may leave the only copy of an edit there, so the owner looks before going on. */
+export function refuseLeftovers(dir: string, own?: string) {
+  const found = readdirSync(dir).filter(
+    (name) => name.startsWith(scratchPrefix) && join(dir, name) !== own,
+  )
+  if (!found.length) return
+  // The App may need the directory back, and the record in it is what `restore` works from.
+  const bundle = lstatSync(join(dir, generatedDir), { throwIfNoEntry: false })
+    ? undefined
+    : found.find((name) => existsSync(join(dir, name, 'bundle', recordName)))
+  throw new Error(
+    `Identity migration: ${found.join(', ')} remains from an interrupted run and may hold an edit; ${bundle ? `move ${bundle}/bundle back to ${generatedDir}, then ` : ''}review it and move it out of the App first`,
+  )
 }

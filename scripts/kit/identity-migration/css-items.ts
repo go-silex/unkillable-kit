@@ -139,7 +139,9 @@ const inherited = /^(?:inherit|initial|unset|revert|revert-layer|transparent|cur
 function isLiteral({ prop, value }: Declaration): boolean {
   // A variable that the identity itself declares: this value competes with it.
   if (prop.startsWith('--identity-')) return true
-  if (/^font-family$/.test(prop)) return !(value.includes('var(') || inherited.test(value))
+  if (prop === 'font-family') return !(value.includes('var(') || inherited.test(value))
+  // The family is the last part of the shorthand.
+  if (prop === 'font') return !(/var\([^()]*\)$/.test(value) || inherited.test(value))
   if (/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\(/i.test(value)) return true
   if (!/color|background|border|outline|shadow|fill|stroke|^--/.test(prop)) return false
   return value.split(/[\s,()]+/).some((word) => !inherited.test(word) && isCssColor(word))
@@ -172,6 +174,18 @@ function scopedItem(at: Place & { layered: boolean }): Item {
   }
 }
 
+/** A variable of the identity itself, set where the identity would win: only the App can keep it. */
+function variableItem(at: Place): Item {
+  const { span: _, ...item } = base(at)
+  return {
+    ...item,
+    properties: [],
+    token: at.node.prop,
+    choices: ['local'],
+    reason: 'sets a variable of the identity, which leaves it to the App',
+  }
+}
+
 /** The modes a plain page-level token supplies; radius and font have no dark variant. */
 function tokenModes(at: Place & { layered: boolean }): readonly Mode[] | undefined {
   const applies = at.layered || at.node.important ? undefined : appliedModes(at.selectors)
@@ -179,7 +193,7 @@ function tokenModes(at: Place & { layered: boolean }): readonly Mode[] | undefin
   return shared && !applies?.includes('light') ? undefined : applies
 }
 
-function sheetItems(sheet: Stylesheet, tokens: Token[]): Item[] {
+function sheetItems(sheet: Stylesheet, tokens: Token[], beforeKit: ReadonlySet<string>): Item[] {
   const items: Item[] = []
   const custom: Declaration[] = []
   sheet.root.walkDecls((node) => {
@@ -189,6 +203,10 @@ function sheetItems(sheet: Stylesheet, tokens: Token[]): Item[] {
       const applies = tokenModes(at)
       if (applies) tokens.push({ ...at, applies, order: tokens.length })
       else items.push(scopedItem(at))
+      return
+    }
+    if (node.prop.startsWith('--identity-') && (at.layered || beforeKit.has(sheet.path))) {
+      items.push(variableItem(at))
       return
     }
     if (!isLiteral(node)) return
@@ -202,6 +220,6 @@ function sheetItems(sheet: Stylesheet, tokens: Token[]): Item[] {
 /** Classify every declaration of the loaded stylesheets, in load order. */
 export function styleItems(sheets: readonly Stylesheet[], beforeKit: ReadonlySet<string>): Item[] {
   const tokens: Token[] = []
-  const items = sheets.flatMap((sheet) => sheetItems(sheet, tokens))
+  const items = sheets.flatMap((sheet) => sheetItems(sheet, tokens, beforeKit))
   return [...tokens.map((token) => tokenItem(token, tokens, beforeKit)), ...items]
 }

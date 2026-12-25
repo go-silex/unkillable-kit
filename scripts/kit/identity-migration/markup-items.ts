@@ -188,14 +188,33 @@ export function shellItems(app: LegacyApp): Item[] {
   return items
 }
 
-export function logoCandidates(app: LegacyApp): Item[] {
+/** Files whose name suggests a logo. `named`: the shell already says which public file it is. */
+export function logoCandidates(app: LegacyApp, named: boolean): Item[] {
   return [...app.files.keys()]
-    .filter((path) => /^public\/(?:.*\/)?[^/]*logo[^/]*\.(?:svg|png|webp|jpe?g)$/i.test(path))
-    .map((path) => ({
-      ...assetItem(app, { id: `${path}#logo`, path, line: 1, source: path.slice(7) }, 'logo'),
-      choices: ['keep', 'local'] as const,
-      reason: 'the file name suggests a logo; confirm its role',
-    }))
+    .filter((path) =>
+      /^(?:public|src)\/(?:.*\/)?[^/]*logo[^/]*\.(?:svg|png|webp|jpe?g)$/i.test(path),
+    )
+    .flatMap((path): Item[] => {
+      const item = { id: `${path}#logo`, path, line: 1 }
+      if (path.startsWith('src/'))
+        return [
+          {
+            ...item,
+            source: path,
+            properties: [],
+            choices: ['local'],
+            reason: 'may be a logo; the identity only takes files of public/, so it stays as it is',
+          },
+        ]
+      if (named) return []
+      return [
+        {
+          ...assetItem(app, { ...item, source: path.slice(7) }, 'logo'),
+          choices: ['keep', 'local'],
+          reason: 'the file name suggests a logo; confirm its role',
+        },
+      ]
+    })
 }
 
 /** Values written in components, which no identity token governs. */

@@ -18,13 +18,12 @@ import {
   readRecord,
   recordName,
   recordText,
+  refuseLeftovers,
   sealRecord,
 } from './record.ts'
 import {
   type BeforeStep,
   RetainedEdit,
-  refuseAccessLists,
-  refuseLeftovers,
   replaceFile,
   requireLosslessReplace,
   retireDirectory,
@@ -108,16 +107,19 @@ export function applyIdentityMigration(
   if (plan.conflicts.length)
     throw new Error(`Identity migration: unresolved conflicts:\n${plan.conflicts.join('\n')}`)
   requireLosslessReplace()
-  refuseAccessLists(
-    app.dir,
-    plan.edits.map(({ path }) => path),
-  )
   const record = recordFor(reviewed)
-  withScratch(app.dir, (scratch) => {
+  const edited = plan.edits.map(({ path }) => path)
+  // The generated files repeat values of these files, and the record holds whole originals.
+  const readable = [...edited, ...plan.items.map(({ path }) => path)].reduce(
+    (mode, path) => mode & (app.files.get(path)?.mode ?? mode),
+    0o666,
+  )
+  withScratch(app.dir, edited, (scratch) => {
     const bundle = join(scratch, 'bundle')
     mkdirSync(bundle)
-    const files = { ...plan.generated, [recordName]: recordText(record) }
-    for (const [name, content] of Object.entries(files)) writeFileSync(join(bundle, name), content)
+    for (const [name, content] of Object.entries(plan.generated))
+      writeFileSync(join(bundle, name), content, { mode: readable })
+    writeFileSync(join(bundle, recordName), recordText(record), { mode: 0o600 })
     try {
       publishSkinBundle(
         scratch,
@@ -188,19 +190,19 @@ export function restoreIdentity(input: {
   if (plan.conflicts.length)
     throw new Error(`Identity migration: cannot restore:\n${plan.conflicts.join('\n')}`)
   requireLosslessReplace()
-  const migrated = record.edits.filter(
-    ({ path, before }) => currentFile(dir, path)?.hash !== before,
-  )
-  refuseAccessLists(
-    dir,
-    migrated.map(({ path }) => path),
-  )
+  const migrated = record.edits
+    .filter(({ path, before }) => currentFile(dir, path)?.hash !== before)
+    .map(({ path }) => path)
   const expected = { ...record.generated, [recordName]: sha256(recordText(record)) }
   // A file saved since may use the directory, which also holds the originals.
-  const unused = () =>
-    record.edits.every(({ path, before }) => currentFile(dir, path)?.hash === before) &&
-    otherFiles(openApp(input.checkout, input.app), record.edits) === record.others
-  withScratch(dir, (scratch) => {
+  const unused = () => {
+    const app = openApp(input.checkout, input.app)
+    return (
+      record.edits.every(({ path, before }) => app.files.get(path)?.hash === before) &&
+      otherFiles(app, record.edits) === record.others
+    )
+  }
+  withScratch(dir, migrated, (scratch) => {
     putBack(dir, scratch, record.edits, input.beforeStep)
     if (!plan.keepsGenerated)
       retireDirectory(dir, scratch, { path: generatedDir, expected, unused }, input.beforeStep)
