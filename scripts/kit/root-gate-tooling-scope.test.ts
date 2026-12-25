@@ -1040,7 +1040,7 @@ function testProductPushLane({ dir, base, env, git, put }: ReturnType<typeof bui
       'validate:full': `${rootGateLaunch} test:coverage`,
       'test:coverage': 'exit 1',
     }
-    for (const task of productPushToolingTasks) scripts[task] = `echo ${task} >> ${ran}`
+    for (const task of productPushToolingTasks) scripts[task] = `echo ${task} >> .git/ran`
     change(scripts)
     put(
       'package.json',

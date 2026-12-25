@@ -582,6 +582,11 @@ function productHook() {
     pushed(update(head) + update(head, zero, 'refs/heads/other')),
     lanes,
   )
+  expectLanes(
+    'two existing branches, one without its pull request',
+    pushed(update(head) + update(head, base, 'refs/heads/main')),
+    lanes,
+  )
   expectLanes('no pull request', pushed(update(head), { prs: [] }), lanes)
   expectLanes('two pull requests', pushed(update(head), { prs: [pull, pull] }), lanes)
   expectLanes('destination that moved', pushed(update(head), { topicHead: inherited }), lanes)
@@ -600,10 +605,15 @@ function productHook() {
   const bothFail = pushed(update(head, zero), failing('7', '9'))
   expectLanes('two failing lanes', bothFail, lanes, 7)
   assert.match(bothFail.stdout, /pre-push: validate:full exit 7, Product tooling exit 9/)
-  if (Bun.which('taskset')) {
+  const affinity = Bun.which('taskset')
+    ? execFileSync('taskset', ['-pc', String(process.pid)], { encoding: 'utf8' })
+    : ''
+  // The first CPU this process may use: a container may not hold CPU 0.
+  const cpu = /:\s*(\d+)[\d,-]*\s*$/.exec(affinity)?.[1]
+  if (cpu) {
     const serial = pushed(update(head, zero), {
       ...failing('0', '9'),
-      prefix: ['taskset', '-c', '0'],
+      prefix: ['taskset', '-c', cpu],
     })
     expectLanes('one processor', serial, lanes, 9)
     assert.match(serial.stdout, /one lane after the other/)
