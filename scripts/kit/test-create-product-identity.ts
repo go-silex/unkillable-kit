@@ -222,7 +222,7 @@ await lifecycleFixtures(
     })
 
     // The parent installs its own locked dependencies: a Product checkout lacks those of omitted Apps.
-    // Later copies reuse the fixture's Bun cache. A failing gh is the first boundary after them.
+    // Later copies reuse its Bun cache and pinned scanner. A failing gh is the next boundary.
     const bin = join(tmp, 'bin')
     mkdirSync(bin)
     writeFileSync(
@@ -231,10 +231,10 @@ await lifecycleFixtures(
 set -euo pipefail
 if [[ "$*" == 'install --frozen-lockfile --ignore-scripts' ]]; then
   "$REAL_BUN" "$@"
-  if [[ -d $KIT_ROOT/.cache/trufflehog ]]; then
-    mkdir -p .cache
-    ln -s "$KIT_ROOT/.cache/trufflehog" .cache/trufflehog
-  fi
+  scanner=$KIT_ROOT/.cache/trufflehog
+  [[ -d $scanner ]] || scanner=$HOME/trufflehog
+  mkdir -p .cache "$HOME/trufflehog"
+  ln -s "$scanner" .cache/trufflehog
   exit
 fi
 exec "$REAL_BUN" "$@"
