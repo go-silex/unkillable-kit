@@ -1347,6 +1347,11 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/extract-compose-proof.ts',
   'scripts/kit/extract-dry-run.ts',
   'scripts/kit/extract-residency.ts',
+  // Walks one named App; the test names only the synthetic Apps that it builds.
+  'scripts/kit/identity-migration/app-files.ts',
+  'scripts/kit/identity-migration/migration.test.ts',
+  'scripts/kit/identity-migration/record.ts',
+  'scripts/kit/identity-migration/replace.ts',
   'scripts/kit/kit-schema-sync.ts',
   'scripts/kit/lib/create-product-preflight-snapshot.ts',
   'scripts/kit/lib/fixture-modules.ts',
