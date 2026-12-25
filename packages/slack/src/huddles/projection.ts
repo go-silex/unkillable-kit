@@ -187,6 +187,7 @@ export function proofFrom(
     channelId: context.channel,
     conversation: kind,
     startedAt: attendance.huddleStart * 1000,
+    endedAt: attendance.huddleEnd * 1000,
     participantIds: attendance.participants,
   }
 }

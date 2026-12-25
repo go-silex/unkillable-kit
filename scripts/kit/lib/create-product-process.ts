@@ -61,6 +61,8 @@ function exitCode(
   return status ?? 1
 }
 
+export type ProductCommands = ReturnType<typeof productCommands>
+
 export function productCommands(fixtureGroup = false) {
   const children = new Set<ChildProcess>()
   let interruption: NodeJS.Signals | undefined

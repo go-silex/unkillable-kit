@@ -8,23 +8,28 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { materializeProductTemplates, validProductName } from './create-product-templates'
+import { materializeProductTemplates } from './create-product-templates'
+import {
+  die,
+  parseArgs,
+  Refusal,
+  requireInvocation,
+  type WebStarter,
+} from './lib/create-product-args'
 import {
   findProtectedOverlap,
+  identityDestinations,
+  identityDirectory,
   type ProtectedOverlap,
   productDestinations,
   type Zones,
 } from './lib/create-product-destinations'
+import { adoptIdentity, releaseIdentity, stageIdentity } from './lib/create-product-identity'
 import { CommandFailure, gateFlags, productCommands, readUtf8 } from './lib/create-product-process'
 
-class Refusal extends Error {}
 const skipDisclosure = 'gh default repository: not configured (--skip-gh-default)'
 const stopped =
   'create-product: stopped; existing remotes, files and commits were preserved. Fix the cause and continue manually or use a new dedicated clone.'
-
-function die(message: string): never {
-  throw new Refusal(message)
-}
 
 function configureStack(name: string, web: boolean) {
   const file = '.dev/stack.yml'
@@ -85,105 +90,50 @@ function configureStarters(name: string, webStarter: WebStarter | undefined) {
   const title: [string, string] = shell
     ? ['Starter Web Shell', name]
     : ['Starter Web', `${name} Web`]
+  // The App reads its generated projection of config/product/identity.
+  const identityImport = "import type { VisualIdentityLayer } from '@kit/ui/visual-identity'\n"
   const files: Record<string, [string, string][]> = {
     'package.json': [id],
     'vitest.config.ts': [id],
     'README.md': [id, ['starter-api', `${name}-api`], title],
     ...(shell
-      ? { 'src/identity/identity.ts': [id, title] }
-      : { 'index.html': [title], 'src/app.tsx': [title] }),
+      ? {
+          'src/identity/identity.ts': [
+            id,
+            [
+              identityImport,
+              `${identityImport}import { visualIdentity } from './visual-identity.generated'\n`,
+            ],
+            [
+              "  name: 'Starter Web Shell',\n",
+              `  name: visualIdentity.displayName,
+  assets: visualIdentity.assets,
+  tokens: visualIdentity.tokens,
+  modes: visualIdentity.modes,
+`,
+            ],
+          ],
+        }
+      : {
+          'index.html': [title],
+          'src/app.tsx': [title],
+          'src/main.tsx': [
+            [
+              "import './style.css'\n",
+              "import './identity/visual-identity.generated.css'\nimport './style.css'\n",
+            ],
+          ],
+        }),
   }
   for (const [file, replacements] of Object.entries(files))
     patch(`apps/${name}-web/${file}`, replacements)
-}
-
-type WebStarter = 'web' | 'web-shell'
-function chooseWebStarter(current: WebStarter | undefined, option: string): WebStarter {
-  if (current) die('choose one of --web and --web-shell')
-  return option === '--web' ? 'web' : 'web-shell'
-}
-
-type LaunchArgs = {
-  name: string
-  productOrigin: string
-  accept: boolean
-  commit: boolean
-  webStarter?: WebStarter
-  mcp: boolean
-  skipGh: boolean
-}
-
-function parseArgs(args: string[]): LaunchArgs | undefined {
-  let name = ''
-  let productOrigin = ''
-  let accept = false
-  let commit = false
-  let webStarter: WebStarter | undefined
-  let mcp = false
-  let skipGh = false
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    switch (arg) {
-      case '--origin': {
-        const value = args[++i]
-        if (value === undefined) die('missing --origin value')
-        if (productOrigin) die('duplicate --origin')
-        productOrigin = value
-        break
-      }
-      case '--accept-parent-origin':
-        accept = true
-        break
-      case '--commit':
-        commit = true
-        break
-      case '--web':
-      case '--web-shell':
-        webStarter = chooseWebStarter(webStarter, arg)
-        break
-      case '--mcp':
-        mcp = true
-        break
-      case '--skip-gh-default':
-        skipGh = true
-        break
-      case '-h':
-      case '--help':
-        console.log(
-          `usage: bun ${gateFlags.join(' ')} scripts/kit/create-product.ts <name> --origin <owner>/<repo> --accept-parent-origin --commit [--web | --web-shell] [--mcp] [--skip-gh-default]`,
-        )
-        return
-      default:
-        if (arg.startsWith('-')) die(`unknown option: ${arg}`)
-        if (name) die('only one name is allowed')
-        name = arg
-    }
-  }
-  return { name, productOrigin, accept, commit, webStarter, mcp, skipGh }
-}
-
-function requireInvocation({ name, productOrigin, accept, commit, skipGh }: LaunchArgs) {
-  if (!validProductName(name))
-    die('name must be a lowercase slug without edge hyphens (maximum 39 characters)')
-  if (
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(productOrigin) ||
-    productOrigin.endsWith('/.') ||
-    productOrigin.endsWith('/..') ||
-    productOrigin.startsWith('.')
-  )
-    die('--origin must be owner/repo')
-  if (!accept) die('--accept-parent-origin is required for a dedicated clone')
-  if (!commit) die('--commit is required for the two local commits')
-  for (const command of ['git', 'node', 'bun', 'tar', 'realpath'])
-    if (!Bun.which(command)) die(`${command} is required`)
-  if (!(skipGh || Bun.which('gh'))) die('gh is required unless --skip-gh-default is specified')
 }
 
 async function main(args: string[]) {
   const options = parseArgs(args)
   if (!options) return
   requireInvocation(options)
-  const { name, productOrigin, webStarter, mcp, skipGh } = options
+  const { name, productOrigin, webStarter, mcp, skipGh, identity } = options
   const web = webStarter !== undefined
 
   const commands = productCommands()
@@ -283,6 +233,8 @@ async function main(args: string[]) {
       die(`${webStarter.replace('-', ' ')} starter missing`)
     if (!statSync('scripts/kit/create-product-templates.ts', { throwIfNoEntry: false })?.isFile())
       die('product templates helper missing')
+    if (!statSync('scripts/kit/product-identity.ts', { throwIfNoEntry: false })?.isFile())
+      die('product identity helper missing')
   }
 
   async function readParent() {
@@ -344,6 +296,7 @@ async function main(args: string[]) {
   }
 
   let rewiring = false
+  let staged: string | undefined
   try {
     await checkClone()
     const { parentUrl, newUrl, zones } = await checkOrigins()
@@ -351,6 +304,8 @@ async function main(args: string[]) {
     // Dependabot has its own bounded canonical-generation exception in zero-edit.
     checkDestinations(zones, newPaths, protectedPaths)
     const parentSha = await readParent()
+    const target = { name, webStarter }
+    staged = await stageIdentity(commands, target, identity, parentSha)
 
     // From here on failure is intentionally fix-forward: never reset or clean the clone.
     rewiring = true
@@ -392,12 +347,19 @@ async function main(args: string[]) {
       'core,audit',
     ])
     materializeProductTemplates(name, web, mcp)
+    adoptIdentity(staged, target)
     await commands.checked('bun', ['install'])
     for (const app of appPaths) await gitInherit('add', '--', `${app}/package.json`)
     await commands.checked('bun', [...gateFlags, 'scripts/kit/configure-product-dependabot.ts'])
+    await commands.checked('bun', [...gateFlags, identityDestinations(name).build])
     // The commit hook checks formatting without rewriting files: format generated files first.
     const format = ['x', '--no-install', 'biome', 'check', '--write', '--files-ignore-unknown=true']
-    const generated = [...appPaths, 'config/product/deploy-gate.json', 'docs/product/AGENTS.md']
+    const generated = [
+      ...appPaths,
+      identityDirectory,
+      'config/product/deploy-gate.json',
+      'docs/product/AGENTS.md',
+    ]
     await commands.checked('bun', [...format, '--no-errors-on-unmatched', '--', ...generated])
     await commands.checked('bun', ['run', 'zero-edit'])
     await gitInherit(
@@ -408,6 +370,7 @@ async function main(args: string[]) {
       '.github/workflows/product-ci.yml',
       '.github/dependabot.yml',
       'config/product/deploy-gate.json',
+      identityDirectory,
       'docs/product/AGENTS.md',
       'config/product/coverage-order.txt',
       'bun.lock',
@@ -428,6 +391,7 @@ async function main(args: string[]) {
     if (rewiring && !(error instanceof Refusal)) console.error(stopped)
     throw error
   } finally {
+    releaseIdentity(staged)
     commands.close()
   }
 }

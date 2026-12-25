@@ -7,7 +7,7 @@ import { PATCHES, reachable, resolutionMismatch, rowIdents } from './omitted-loc
 
 type GitResult = { code: number; out: string }
 type GitCommand = (...args: string[]) => Promise<GitResult>
-type Git = {
+export type Git = {
   read: GitCommand
   quiet: GitCommand
   write: GitCommand

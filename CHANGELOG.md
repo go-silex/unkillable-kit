@@ -4,6 +4,48 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### UI
+
+- `bun run gallery` also writes `.gallery/guidance.md`: the resolved visual values and their
+  sources, layout and component slots, Skin gaps and links to previews, for coding agents
+  (go-silex/unkillable-kit#805).
+
+### Dependencies
+
+- Refresh compatible Bun dependencies: TanStack Table 9.3.3, Vite 8.4.5 and
+  `@cloudflare/workers-types` 5.20261216.1 (replaces go-silex/unkillable-kit#998). TanStack Table
+  now resolves `use-sync-external-store` to 1.7.0, already at the root of the lockfile, instead of
+  its nested 1.6.0 copy. Bun types stay at 1.4.5, the pinned Bun version.
+
+### Tooling
+
+- `kit-upgrade --ref <tag|commit>` upgrades a Product to a published release, or to any commit
+  reachable from `upstream/main`, instead of the latest `upstream/main`. It reads local refs only:
+  run `git fetch upstream` first. It also works with `--check`. Without `--ref`, the script still
+  fetches and targets the latest `upstream/main`
+  ([Pulling kit upgrades](docs/kit/product-consumer-contract.md#pulling-kit-upgrades)).
+
+- `create-product` gives every new Product an editable visual identity in
+  `config/product/identity/`, optionally from a DESIGN.md (`--design`) or a local Skin (`--skin`,
+  `--skin-adapter`). It checks them before changing the clone. Web Apps read the generated
+  projection, and a surface added later can use the same source
+  ([visual identity](docs/kit/playbooks/create-product-day0.md#visual-identity)). Existing Products
+  are unchanged.
+
+## unkillable-kit/v0.40.0 — 2026-12-24
+
+### Slack
+
+- `@kit/slack/huddles` exposes the verified end of a completed huddle as `endedAt`, in Unix
+  milliseconds like `startedAt`, in the proof from `inspect` and the document from `read`. The
+  document reflects the last check before the text request. A later change may go undetected if
+  Slack omits it from the response. No new scope or request is needed
+  ([personal huddle access](packages/slack/README.md#personal-huddle-access)).
+- **Product action:** `read` now requires `endedAt` in the approval and refuses one that lacks it or
+  differs. For each stored approval without it, call `inspect` again and renew the approval; do not
+  fill in the end yourself. Code that builds a `HuddleApproval`, `HuddleProof` or `HuddleDocument`,
+  test fixtures included, must add the field.
+
 ### Dependencies
 
 - Update Wrangler to 4.176.0 with regenerated Worker declarations for every Kit Worker

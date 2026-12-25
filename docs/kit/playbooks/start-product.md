@@ -78,7 +78,7 @@ A product has one parent and does not add a remote to its grandparent. Kit HEAD 
 ## Web starters
 
 `--web` copies `apps/starter-web`, one signed-in page. `--web-shell` copies `apps/starter-web-shell`, a responsive `@kit/ui` shell with sign-in, Organization switcher, App-defined navigation, theme and language choices, and state pages.
-Its identity lives in `src/identity/`. Shell limits: no sign-up, password recovery, invitations, Organization creation, delegated sessions or Platform Role screens; locale stays in the browser. See its [README](../../../apps/starter-web-shell/README.md).
+Both take their [visual identity](./create-product-day0.md#visual-identity) from `config/product/identity/`; the shell's storage keys and local CSS live in its `src/identity/`. Shell limits: no sign-up, password recovery, invitations, Organization creation, delegated sessions or Platform Role screens; locale stays in the browser. See its [README](../../../apps/starter-web-shell/README.md).
 Locales: `createReactI18n` from `@kit/i18n/react`; its catalog keys set them and one hides `LocaleSwitcher`.
 
 ## Project foundations and first issue

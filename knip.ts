@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { KnipConfig } from 'knip'
@@ -36,6 +37,10 @@ const config: KnipConfig = {
         ...(['example-web', 'starter-web-shell'].every((app) => omitted.includes(app))
           ? ['packages/config/vite-web-identity.mts']
           : []),
+        // Every generated Product runs its own copy; the Kit has none.
+        ...(existsSync('config/product/identity/build.ts')
+          ? ['config/product/identity/build.ts']
+          : []),
         'commitlint.config.ts',
         'scripts/kit/actionlint-check.ts',
         'scripts/kit/cf-builds/require-bun-version.ts',
@@ -47,6 +52,7 @@ const config: KnipConfig = {
         'scripts/kit/create-product-templates.ts',
         'scripts/kit/deny-upstream-push.ts',
         'scripts/kit/kit-schema-sync.ts',
+        'scripts/kit/product-identity.ts',
         'scripts/kit/lib/product-dependabot.ts',
         'scripts/kit/extract-compose-proof.ts',
         'scripts/kit/extract-residency.ts',

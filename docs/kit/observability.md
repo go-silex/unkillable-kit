@@ -246,8 +246,9 @@ database IDs, secrets, SQL, request URLs, log messages and raw provider response
 If you still rely on the scheduled GitHub workflow, do not upgrade directly to the release
 that removes it. If your inherited version predates the dedicated Worker, first take the
 `unkillable-kit/v0.27.3` pin, which has both the Worker Package and the old sender.
-`kit-upgrade` follows `upstream/main` and cannot select a tag. On a clean Product upgrade
-branch that already shares the Kit history, fetch and verify the exact intermediate commit:
+At such a version, `kit-upgrade` follows `upstream/main` and has no `--ref` option. On a clean
+Product upgrade branch that already shares the Kit history, fetch and verify the exact
+intermediate commit:
 
 ```sh
 git fetch upstream refs/tags/unkillable-kit/v0.27.3 &&
