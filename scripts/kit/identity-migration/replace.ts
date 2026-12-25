@@ -14,7 +14,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { publishSkinBundle } from '../skin/skin-publish.ts'
 import { sha256 } from '../skin/skin-tree.ts'
 import { currentFile } from './record.ts'
@@ -31,11 +31,12 @@ export class RetainedEdit extends Error {
 }
 
 const scratchPrefix = '.identity-migration-'
-const { i32, u32, i64 } = FFIType
+const { i32, u32, i64, u64 } = FFIType
 
 interface LinuxCalls {
   renameat2(from: number, a: Uint8Array, to: number, b: Uint8Array, flags: number): number
   fcntl(handle: number, command: number, argument: number): number
+  getxattr(path: Uint8Array, name: Uint8Array): number
 }
 
 function linuxCalls(): LinuxCalls {
@@ -46,10 +47,12 @@ function linuxCalls(): LinuxCalls {
   const { symbols } = dlopen('libc.so.6', {
     renameat2: { args: [i32, FFIType.ptr, i32, FFIType.ptr, u32], returns: i32 },
     fcntl: { args: [i32, i32, i64], returns: i32 },
+    getxattr: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, u64], returns: i32 },
   })
   return {
     renameat2: (from, a, to, b, flags) => symbols.renameat2(from, ptr(a), to, ptr(b), flags),
     fcntl: (handle, command, argument) => symbols.fcntl(handle, command, argument),
+    getxattr: (path, name) => symbols.getxattr(ptr(path), ptr(name), null, 0),
   }
 }
 let calls: LinuxCalls | undefined
@@ -60,12 +63,41 @@ export function requireLosslessReplace(): LinuxCalls {
   return calls
 }
 
+/** A replacement is a new file, which carries permission bits but not an access control list. */
+export function refuseAccessLists(dir: string, paths: readonly string[]) {
+  const { getxattr } = requireLosslessReplace()
+  const has = (path: string, kind: 'access' | 'default') =>
+    getxattr(Buffer.from(`${path}\0`), Buffer.from(`system.posix_acl_${kind}\0`)) >= 0
+  // A new file in the App would inherit its default list.
+  const listed = has(dir, 'default') ? '.' : paths.find((path) => has(join(dir, path), 'access'))
+  if (listed)
+    throw new Error(
+      `Identity migration: ${listed} has an access control list, which a replacement would lose; nothing was changed`,
+    )
+}
+
+/** Open a directory without following a link at any level, so a write cannot leave the App. */
+function openDirectory(path: string): number {
+  // Needs only the right to traverse, as the path itself does.
+  const O_PATH = 0o10000000
+  const flags = O_PATH | constants.O_DIRECTORY | constants.O_NOFOLLOW
+  let handle = openSync('/', flags)
+  for (const part of resolve(path).split('/').filter(Boolean)) {
+    const parent = handle
+    try {
+      handle = openSync(`/proc/self/fd/${parent}/${part}`, flags)
+    } finally {
+      closeSync(parent)
+    }
+  }
+  return handle
+}
+
 /** Swap two files in one step. Neither is ever absent, and neither is destroyed. */
 function exchange(a: string, b: string): boolean {
-  const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
   const handles: number[] = []
   try {
-    for (const path of [a, b]) handles.push(openSync(dirname(path), flags))
+    for (const path of [a, b]) handles.push(openDirectory(dirname(path)))
     const [from, to] = [Buffer.from(`${basename(a)}\0`), Buffer.from(`${basename(b)}\0`)]
     const RENAME_EXCHANGE = 2
     return (
@@ -133,7 +165,7 @@ export function replaceFile(
   }
   beforeStep?.(path, 'put back')
   if (exchange(staged, target)) {
-    if (isFinal(staged, sha256(file.content))) {
+    if (isFinal(staged, sha256(file.content), mode)) {
       rmSync(staged)
       throw new Error(changed)
     }
@@ -143,22 +175,31 @@ export function replaceFile(
   throw new RetainedEdit(`Identity migration: ${path} changed twice; earlier version: ${staged}`)
 }
 
-/** Remove the generated directory only if everything in it is still what the migration wrote. */
+/**
+ * Remove the generated directory only if everything in it is still what the migration wrote, and
+ * nothing took it back into use.
+ */
 export function retireDirectory(
   dir: string,
   scratch: string,
-  path: string,
-  expected: Readonly<Record<string, string>>,
+  directory: { path: string; expected: Readonly<Record<string, string>>; unused: () => boolean },
   beforeStep?: BeforeStep,
 ) {
+  const { path, expected, unused } = directory
   // The name that publication expects, so an unexpected directory can go back exclusively.
   const retired = join(scratch, 'bundle')
   beforeStep?.(path, 'replace')
-  renameSync(join(dir, path), retired)
+  const parent = openDirectory(dirname(join(dir, path)))
+  try {
+    renameSync(`/proc/self/fd/${parent}/${basename(path)}`, retired)
+  } finally {
+    closeSync(parent)
+  }
   const names = readdirSync(retired)
   if (
     names.length === Object.keys(expected).length &&
-    names.every((name) => expected[name] && isFinal(join(retired, name), expected[name]))
+    names.every((name) => expected[name] && isFinal(join(retired, name), expected[name])) &&
+    unused()
   ) {
     for (const name of names) rmSync(join(retired, name))
     rmdirSync(retired)
@@ -170,7 +211,9 @@ export function retireDirectory(
   } catch (cause) {
     throw new RetainedEdit(`Identity migration: ${path} changed; its files: ${retired}`, { cause })
   }
-  throw new Error(`Identity migration: ${path} changed; preview the restoration again`)
+  throw new Error(
+    `Identity migration: ${path} or a restored file changed; preview the restoration again`,
+  )
 }
 
 /** Try both kernel operations on this filesystem, with files of our own, before the first write. */

@@ -9,8 +9,8 @@ import { convert, isIdentityToken, isNeutral, type Mode, modes, tokenPaths } fro
 type Position = { start?: { offset: number; line: number }; end?: { offset: number } }
 type Node = { type: string; parent?: Node; nodes?: Node[]; source?: Position; remove(): void }
 export type AtRule = Node & { name: string; params: string }
-type Rule = Node & { selector: string }
-type Declaration = Node & { prop: string; value: string; important?: boolean }
+export type Rule = Node & { selector: string }
+export type Declaration = Node & { prop: string; value: string; important?: boolean }
 type Root = Node & {
   nodes: Node[]
   walkDecls(visit: (node: Declaration) => void): void
@@ -137,6 +137,8 @@ function pageItem(at: Place & { layered: boolean }): Item | undefined {
 const inherited = /^(?:inherit|initial|unset|revert|revert-layer|transparent|currentcolor|none)$/i
 
 function isLiteral({ prop, value }: Declaration): boolean {
+  // A variable that the identity itself declares: this value competes with it.
+  if (prop.startsWith('--identity-')) return true
   if (/^font-family$/.test(prop)) return !(value.includes('var(') || inherited.test(value))
   if (/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\(/i.test(value)) return true
   if (!/color|background|border|outline|shadow|fill|stroke|^--/.test(prop)) return false

@@ -112,15 +112,23 @@ function visitModules(
   }
 }
 
+/** A link with a medium, or an alternate one, supplies its values only some of the time. */
+function loadLinks(app: LegacyApp, parser: CssParser, graph: Graph, html: string) {
+  for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
+    const href = attribute(tag, 'href')?.value.replace(/^\//, '')
+    const rel = attribute(tag, 'rel')?.value ?? ''
+    if (!(href && /\bstylesheet\b/i.test(rel))) continue
+    const media = attribute(tag, 'media')?.value.trim() ?? ''
+    const conditional = !/^(?:all)?$/i.test(media) || /\balternate\b/i.test(rel)
+    loadStylesheet(app, parser, graph, 'index.html', href, { layered: false, conditional })
+  }
+}
+
 /** Stylesheets in load order: the document, then its entry module and what that imports. */
 function stylesheets(app: LegacyApp, html: string): Graph {
   const parser = cssParser(app)
   const graph: Graph = { sheets: [], beforeKit: new Set(), notices: [] }
-  for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
-    const href = attribute(tag, 'href')?.value.replace(/^\//, '')
-    if (href && /\bstylesheet\b/.test(attribute(tag, 'rel')?.value ?? ''))
-      loadStylesheet(app, parser, graph, 'index.html', href, plain)
-  }
+  loadLinks(app, parser, graph, html)
   const seen = new Set<string>()
   for (const [tag] of html.matchAll(/<script\b[^>]*>/gi)) {
     const entry = attribute(tag, 'src')?.value.replace(/^\//, '')
@@ -173,7 +181,7 @@ function refuseProjection(app: LegacyApp) {
   for (const [path, { bytes }] of app.files)
     if (
       owned.includes(`${app.name}/${path}`) ||
-      (/^src\/.+\.(?:css|ts)$/.test(path) && bytes.includes(generatedHeader))
+      (/\.(?:css|ts)$/.test(path) && bytes.includes(generatedHeader))
     )
       throw new Error(
         `Identity migration: ${app.name}/${path} already projects config/product/identity; edit that source and run its build.ts`,
@@ -183,9 +191,10 @@ function refuseProjection(app: LegacyApp) {
 /** Read where the App carries identity today. Reads only the snapshot; writes nothing. */
 export function inventory(app: LegacyApp): Inventory {
   refuseProjection(app)
-  // Keep offsets while hiding commented-out markup.
-  const html = text(app, 'index.html').replace(/<!--.*?-->/gs, (comment) =>
-    ' '.repeat(comment.length),
+  // Keep offsets while hiding commented-out markup and the text of scripts.
+  const html = text(app, 'index.html').replace(
+    /<!--.*?-->|(<script\b[^>]*>)(.*?)(?=<\/script)/gis,
+    (found, tag = '') => tag + ' '.repeat(found.length - tag.length),
   )
   const graph = stylesheets(app, html)
   const { notices, sheets, beforeKit } = graph

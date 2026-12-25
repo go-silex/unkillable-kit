@@ -16,10 +16,13 @@ import {
   type MigrationRecord,
   readRecord,
   recordName,
+  recordText,
+  sealRecord,
 } from './record.ts'
 import {
   type BeforeStep,
   RetainedEdit,
+  refuseAccessLists,
   refuseLeftovers,
   replaceFile,
   requireLosslessReplace,
@@ -28,7 +31,7 @@ import {
 } from './replace.ts'
 
 function recordFor({ plan, app, request, source }: InspectedMigration): MigrationRecord {
-  return {
+  return sealRecord({
     schemaVersion: 1,
     request,
     ...(source === undefined ? {} : { source }),
@@ -39,10 +42,8 @@ function recordFor({ plan, app, request, source }: InspectedMigration): Migratio
       const { bytes, hash, mode } = app.files.get(path)!
       return { path, mode, before: hash, after: sha256(after), original: bytes.toString('base64') }
     }),
-  }
+  })
 }
-
-const recordText = (record: MigrationRecord) => `${JSON.stringify(record, null, 2)}\n`
 
 /** Put the originals back, then retire the generated directory. A newer edit stops it, intact. */
 function revert(
@@ -57,7 +58,9 @@ function revert(
     replaceFile(dir, scratch, { path, mode, from: after, content }, beforeStep)
   }
   const expected = { ...record.generated, [recordName]: sha256(recordText(record)) }
-  retireDirectory(dir, scratch, generatedDir, expected, beforeStep)
+  // A file saved again since may import the directory, which also holds its original.
+  const unused = () => edits.every(({ path, before }) => currentFile(dir, path)?.hash === before)
+  retireDirectory(dir, scratch, { path: generatedDir, expected, unused }, beforeStep)
 }
 
 /** Undo what this run replaced, then report why it stopped. Never touches the file that stopped it. */
@@ -101,6 +104,10 @@ export function applyIdentityMigration(
   if (plan.conflicts.length)
     throw new Error(`Identity migration: unresolved conflicts:\n${plan.conflicts.join('\n')}`)
   requireLosslessReplace()
+  refuseAccessLists(
+    app.dir,
+    plan.edits.map(({ path }) => path),
+  )
   const record = recordFor(reviewed)
   withScratch(app.dir, (scratch) => {
     const bundle = join(scratch, 'bundle')
@@ -167,6 +174,10 @@ export function restoreIdentity(input: {
   requireLosslessReplace()
   const migrated = record.edits.filter(
     ({ path, before }) => currentFile(dir, path)?.hash !== before,
+  )
+  refuseAccessLists(
+    dir,
+    migrated.map(({ path }) => path),
   )
   withScratch(dir, (scratch) => revert(dir, scratch, record, migrated, input.beforeStep))
   return plan

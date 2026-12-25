@@ -14,7 +14,9 @@ export type LegacyApp = {
   files: Map<string, AppFile>
 }
 
-const sourceRoots = ['index.html', 'package.json', 'vite.config.ts', 'src', 'public']
+const sourceRoots = ['index.html', 'package.json', 'src', 'public']
+/** Files that shape the compiled styles in the preview, under every name their tools accept. */
+const buildConfig = /^(?:vite|postcss|tailwind)\.config\.[cm]?[jt]s$/
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export function readAppFile(dir: string, path: string): AppFile {
@@ -61,7 +63,8 @@ export function openApp(checkout: string, name: string): LegacyApp {
       throw new Error(`Identity migration: ${path} must be a local directory`)
   }
   const files = new Map<string, AppFile>()
-  for (const path of sourceRoots) collect(dir, path, files)
+  const configs = readdirSync(dir).filter((name) => buildConfig.test(name))
+  for (const path of [...sourceRoots, ...configs.sort()]) collect(dir, path, files)
   if (!files.has('index.html')) throw new Error(`Identity migration: ${name} has no index.html`)
   return { root, name, dir, files }
 }

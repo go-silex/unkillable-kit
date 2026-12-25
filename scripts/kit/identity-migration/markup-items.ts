@@ -1,4 +1,4 @@
-import { type ObjectPropertyKind, parseSync, Visitor } from 'oxc-parser'
+import { type Expression, type ObjectPropertyKind, parseSync, Visitor } from 'oxc-parser'
 import { type LegacyApp, text } from './app-files.ts'
 import type { Item } from './model.ts'
 import { accepted } from './values.ts'
@@ -113,6 +113,15 @@ function shellItem(
   return assetItem(app, { id: `${path}#${name}`, path, line, source: value.value, adopt }, name)
 }
 
+/** The value below `as const`, `satisfies` and parentheses, which do not change it. */
+function bare(value: Expression | null): Expression | null {
+  return value?.type === 'TSAsExpression' ||
+    value?.type === 'TSSatisfiesExpression' ||
+    value?.type === 'ParenthesizedExpression'
+    ? bare(value.expression)
+    : value
+}
+
 /** Names and assets in the literal `identity` object that earlier shells declare. */
 export function shellItems(app: LegacyApp): Item[] {
   const path = 'src/identity/identity.ts'
@@ -123,14 +132,25 @@ export function shellItems(app: LegacyApp): Item[] {
   const items: Item[] = []
   new Visitor({
     VariableDeclarator({ id, init }) {
-      if (id.type !== 'Identifier' || id.name !== 'identity' || init?.type !== 'ObjectExpression')
+      const value = bare(init)
+      if (id.type !== 'Identifier' || id.name !== 'identity' || value?.type !== 'ObjectExpression')
         return
-      for (const property of init.properties) {
+      for (const property of value.properties) {
         const item = shellItem(app, path, source, property)
         if (item) items.push(item)
       }
     },
   }).visit(program)
+  if (!items.some(({ properties }) => properties[0] === 'displayName'))
+    items.push({
+      id: `${path}#identity`,
+      path,
+      line: 1,
+      source: path,
+      properties: [],
+      choices: ['local'],
+      reason: 'no literal name was found here; the shell keeps showing its own',
+    })
   return items
 }
 

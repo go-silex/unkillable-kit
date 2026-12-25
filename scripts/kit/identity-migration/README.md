@@ -28,8 +28,9 @@ remain. It writes nothing in the App.
 - `--preview` writes one offline page, in the [surface gallery](../gallery/README.md) viewer, with
   the App's compiled styles before and after on a fixed specimen, plus the App's own gallery previews
   if it has any. The page must be outside the App. Building it runs the App's Vite configuration on a
-  temporary copy. Choose the viewport and mode in the page. An App that never sets `.dark` shows only
-  the light result to its users.
+  temporary copy of the App and of the checkout's shared files. Only installed dependencies are
+  shared with the checkout. Choose the viewport and mode in the page. An App that never sets `.dark`
+  shows only the light result to its users.
 
 ## Decide
 
@@ -47,7 +48,9 @@ A place that nothing competes with is kept. The owner decides when:
 - the value has no exact typed form, for example `rgb()`, an alpha color or a `px` radius;
 - the mapping is inferred, for example a color written on `body` or a file named `logo`;
 - a token is scoped, conditional, in a cascade layer, or loads before `@kit/ui`;
-- the styles or components contain other hard-coded colors or fonts.
+- the styles or components contain other hard-coded colors or fonts, or set an `--identity-*`
+  variable;
+- the shell's `src/identity/identity.ts` has no literal name that the command can read.
 
 Put the choices in a JSON file, outside the App or in it, and preview again:
 
@@ -91,9 +94,10 @@ These files are generated together. Do not edit them.
 
 ## Repeat or change the identity
 
-Repeating the same command changes nothing. It reports `unchanged` only if the document's values, its
-path, the decisions and the generated files are the ones that were applied. It also lists the files
-it had edited that you have changed since. It does not check the App's other files.
+Repeating the command without `--plan` changes nothing. It reports `unchanged` only if the
+document's values, its path, the decisions and the generated files are the ones that were applied. It
+also lists the files it had edited that you have changed since. It does not check the App's other
+files.
 
 If a generated file changed, the command names it, leaves it as it is and stops. Put it back, for
 example with Git, and make the change in the document.
@@ -111,8 +115,8 @@ bun run identity:migrate restore apps/acme-web --plan <id>
 ```
 
 The first command previews; the second puts back the exact original bytes and removes
-`src/visual-identity/`. It refuses as a whole if a migrated file has changed since, so later work is
-not lost; use Git in that case.
+`src/visual-identity/`. It refuses as a whole if a migrated file or `migration.json` has changed
+since, even in its formatting, so later work is not lost; use Git in that case.
 
 A failed application undoes itself.
 
@@ -141,6 +145,10 @@ same file and the command refuses.
   App's own and can propose to edit it, so run `build.ts` first to put the line back. Naming the same
   `DESIGN.md` does not by itself cause a refusal.
 - Links are refused in `src`, `public` and the root files that the command reads.
+- Only `index.html` and files in `src/` are edited. A stylesheet in `public/` that would need an edit
+  is a conflict: move it to `src/` first.
+- A file with an access control list, or an App directory with a default one, is refused before any
+  write: a replaced file keeps its permission bits, not its list.
 - Writing needs Linux: only its kernel can tell whether a replaced file is still open for writing.
   On another platform, or a filesystem without this support, the command refuses and changes
   nothing. Preview works everywhere.

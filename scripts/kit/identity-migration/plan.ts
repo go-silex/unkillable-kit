@@ -221,7 +221,7 @@ export function inspectMigration(
     edits = plannedEdits(app, items, identity, found.anchor, conflicts)
     generated = {
       'identity.json': `${JSON.stringify(layers, null, 2)}\n`,
-      'identity.css': stylesheet(app, identity, names),
+      'identity.css': stylesheet(app, items, identity, names),
     }
   }
   const { dev, ino } = lstatSync(app.dir, { bigint: true })

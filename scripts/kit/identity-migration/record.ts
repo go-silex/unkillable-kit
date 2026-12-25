@@ -23,10 +23,19 @@ export type MigrationRecord = {
   source?: string
   generated: Record<string, string>
   edits: RecordedEdit[]
+  /** Digest of everything above, so that a missing entry is noticed before anything is restored. */
+  digest: string
 }
 
+export const sealRecord = (content: Omit<MigrationRecord, 'digest'>): MigrationRecord => ({
+  ...content,
+  digest: sha256(JSON.stringify(content)),
+})
+export const recordText = (record: MigrationRecord) => `${JSON.stringify(record, null, 2)}\n`
+
 const digest = /^[a-f0-9]{64}$/
-const safePath = (path: unknown) =>
+/** The only files that a migration edits and restores. */
+export const isEditable = (path: unknown) =>
   typeof path === 'string' &&
   (path === 'index.html' || path.startsWith('src/')) &&
   !path.startsWith(`${generatedDir}/`) &&
@@ -35,7 +44,7 @@ const safePath = (path: unknown) =>
 
 function isRecordedEdit(value: RecordedEdit | null): boolean {
   return (
-    safePath(value?.path) &&
+    isEditable(value?.path) &&
     Number.isInteger(value?.mode) &&
     digest.test(value!.before) &&
     digest.test(value!.after) &&
@@ -49,13 +58,16 @@ export function readRecord(dir: string): MigrationRecord | undefined {
   if (!lstatSync(join(dir, generatedDir), { throwIfNoEntry: false })) return undefined
   const label = `${generatedDir}/${recordName}`
   let value: MigrationRecord
+  let source: string
   try {
-    value = JSON.parse(readAppFile(dir, label).bytes.toString('utf8'))
+    source = readAppFile(dir, label).bytes.toString('utf8')
+    value = JSON.parse(source)
   } catch (cause) {
     throw new Error(`Identity migration: ${generatedDir} exists without a readable record`, {
       cause,
     })
   }
+  const { digest: _, ...content } = value ?? {}
   const generated = Object.entries(value?.generated ?? {})
   if (
     value?.schemaVersion !== 1 ||
@@ -66,9 +78,12 @@ export function readRecord(dir: string): MigrationRecord | undefined {
       ([name, hash]) => /^identity\.(?:json|css)$/.test(name) && digest.test(hash),
     ) ||
     !Array.isArray(value.edits) ||
-    !value.edits.every(isRecordedEdit)
+    !value.edits.every(isRecordedEdit) ||
+    source !== recordText(sealRecord(content))
   )
-    throw new Error(`Identity migration: invalid ${label}`)
+    throw new Error(
+      `Identity migration: invalid ${label}; it changed since the migration, put it back first`,
+    )
   return value
 }
 

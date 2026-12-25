@@ -5,13 +5,14 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ResolvedVisualIdentity } from '../../../packages/ui/src/visual-identity/index.ts'
 import { appSurfaces, collectGallery, type SurfaceGroup } from '../gallery/collect.ts'
@@ -27,26 +28,46 @@ type BuildOutput = {
 }
 type ViteModule = { build(config: Record<string, unknown>): Promise<BuildOutput | BuildOutput[]> }
 
-function linkEntries(from: string, to: string, skip: (name: string) => boolean) {
+/** Borrow installed dependencies. A workspace Package leads to its copy, not to the checkout. */
+function linkModules(from: string, to: string, checkout: string, copy: string) {
   mkdirSync(to, { recursive: true })
-  if (!existsSync(from)) return
-  for (const name of readdirSync(from))
-    if (!skip(name)) symlinkSync(join(from, name), join(to, name))
+  for (const name of readdirSync(from)) {
+    const source = join(from, name)
+    if (/^\.(?:vite|cache)/.test(name) || !existsSync(source)) continue
+    if (name.startsWith('@')) {
+      linkModules(source, join(to, name), checkout, copy)
+      continue
+    }
+    const path = relative(checkout, realpathSync(source))
+    const copied = join(copy, path)
+    const own = !(path.startsWith('..') || path.split('/').includes('node_modules'))
+    symlinkSync(own && existsSync(copied) ? copied : source, join(to, name))
+  }
 }
 
-/** A private copy to compile, so neither Vite's caches nor its output reach the Product. */
+/**
+ * A private copy of the App and of the shared files around it. The App's Vite configuration may
+ * write beside them, so nothing but installed dependencies leads back to the checkout.
+ */
 function copyApp(app: LegacyApp, root: string): string {
-  const dir = join(root, app.name)
-  linkEntries(app.root, root, (name) => name === 'apps' || name === '.git')
-  mkdirSync(dirname(dir), { recursive: true })
-  cpSync(app.dir, dir, {
+  const modules: string[] = []
+  cpSync(app.root, root, {
     recursive: true,
-    filter: (path) => !/\/(?:node_modules|dist|\.[^/]+)$/.test(path),
+    verbatimSymlinks: true,
+    filter(source) {
+      const path = relative(app.root, source)
+      const name = basename(path)
+      if (name === 'node_modules') modules.push(path)
+      return !(
+        name === 'node_modules' ||
+        name.startsWith('.') ||
+        path === `${app.name}/dist` ||
+        (dirname(path) === 'apps' && path !== app.name)
+      )
+    },
   })
-  linkEntries(join(app.dir, 'node_modules'), join(dir, 'node_modules'), (name) =>
-    /^\.vite/.test(name),
-  )
-  return dir
+  for (const path of modules) linkModules(join(app.root, path), join(root, path), app.root, root)
+  return join(root, app.name)
 }
 
 /** The CSS the App itself ships, through its own Vite configuration, with files inlined. */
@@ -159,10 +180,11 @@ export async function migrationPreview({ plan, app }: InspectedMigration): Promi
     for (const [name, content] of Object.entries(plan.generated))
       writeFileSync(join(after, generatedDir, name), content)
     const { identity, items } = plan
-    // A place left outside the identity still shows its own value after the migration.
+    // A place left outside the identity still shows its own value after the migration, and a
+    // value that no place shows does not appear.
     const shown = (path: string, adopted: string | undefined) => {
       const item = items.find(({ properties }) => properties[0] === path)
-      return item && item.choice !== 'adopt' ? current(item) : adopted
+      return item && (item.choice === 'adopt' ? adopted : current(item))
     }
     const groups = [
       ...(await surfaces('Before', before, join(scratch, 'before'), {

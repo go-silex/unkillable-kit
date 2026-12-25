@@ -1,6 +1,6 @@
 // Preview or apply a voluntary identity migration. See README.md beside this file.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { writeGallery } from '../gallery/output.ts'
@@ -66,14 +66,16 @@ function readDecisions(path: string): Record<string, Choice> {
 
 /** Resolve through links: a preview written into the App would change what was reviewed. */
 function previewFile(path: string, appDir: string): string {
-  let parent = dirname(resolve(path))
-  const missing = [basename(path)]
+  let parent = resolve(path)
+  const missing: string[] = []
   while (!existsSync(parent)) {
     missing.unshift(basename(parent))
     parent = dirname(parent)
   }
   const file = join(realpathSync(parent), ...missing)
-  if (!relative(appDir, file).startsWith('..')) throw new Error('--preview must be outside the App')
+  const from = relative(appDir, file)
+  if (!isAbsolute(from) && from.split(sep)[0] !== '..')
+    throw new Error('--preview must be outside the App')
   return file
 }
 
