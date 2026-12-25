@@ -15,8 +15,9 @@ export type LegacyApp = {
 }
 
 const sourceRoots = ['index.html', 'package.json', 'src', 'public']
-/** Files that shape the compiled styles in the preview, under every name their tools accept. */
-const buildConfig = /^(?:(?:vite|postcss|tailwind)\.config\.[cm]?[jt]s|\.postcssrc(?:\.\w+)?)$/
+/** Files that shape the App's own styles, under every name their tools accept. */
+export const buildConfig =
+  /^(?:(?:vite|postcss|tailwind)\.config\.[cm]?[jt]s|\.postcssrc(?:\.\w+)?)$/
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export function readAppFile(dir: string, path: string): AppFile {

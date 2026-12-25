@@ -86,8 +86,9 @@ async function migrate(checkout: string, app: string, options: Record<string, st
   const inspected = inspectMigration(input)
   process.stdout.write(report(inspected.plan))
   if (options.preview && inspected.plan.kind === 'migrate') {
-    const page = await migrationPreview(inspected)
-    // Resolved after the build, which takes time: the page is written where this check looked.
+    const { page, notices } = await migrationPreview(inspected)
+    for (const notice of notices) console.log(`notice preview: ${notice}`)
+    // Resolved after the compilation, which takes time: the page is written where this looked.
     const file = previewFile(options.preview, inspected.app.dir)
     writeGallery(file, page)
     console.log(`preview ${pathToFileURL(file).href}`)

@@ -19,7 +19,7 @@ import {
 } from './edits.ts'
 import { inventory } from './inventory.ts'
 import { nameMentions } from './markup-items.ts'
-import type { Choice, Inventory, Item } from './model.ts'
+import type { Choice, Inventory, Item, StyleEntry } from './model.ts'
 import { readRecord, recordState } from './record.ts'
 import { refuseLeftovers } from './replace.ts'
 import { readValue, sameValue, setValue } from './values.ts'
@@ -57,6 +57,8 @@ export type InspectedMigration = {
   plan: MigrationPlan
   app: LegacyApp
   request: string
+  /** What the preview compiles, in load order. */
+  styles: StyleEntry[]
   /** Checkout-relative path of the Product source, when the target names one. */
   source?: string
 }
@@ -201,12 +203,15 @@ export function inspectMigration(
       conflicts: [],
       notices: [
         ...notices,
-        ...edited.map((path) => `${path}: edited in the App since the migration; left as it is`),
+        ...edited.map(
+          (path) =>
+            `${path}: edited in the App since the migration, or before an application that was undone; left as it is`,
+        ),
       ],
       edits: [],
       generated: {},
     }
-    return { plan, app, request, ...origin }
+    return { plan, app, request, styles: [], ...origin }
   }
   const targetIdentity = resolveVisualIdentity(targetLayers)
   const found = inventory(app)
@@ -252,6 +257,7 @@ export function inspectMigration(
     },
     app,
     request,
+    styles: found.styles,
     ...origin,
   }
 }

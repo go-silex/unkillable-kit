@@ -45,14 +45,10 @@ function recordFor({ plan, app, request, source }: InspectedMigration): Migratio
   })
 }
 
-/**
- * Put back each of `edits` that is not original yet, then retire the generated directory. A newer
- * edit stops it, intact.
- */
-function revert(
+/** Put back each file that is not original yet. A newer edit stops it, intact. */
+function putBack(
   dir: string,
   scratch: string,
-  record: MigrationRecord,
   edits: MigrationRecord['edits'],
   beforeStep?: BeforeStep,
 ) {
@@ -61,34 +57,30 @@ function revert(
     const content = Buffer.from(original, 'base64')
     replaceFile(dir, scratch, { path, mode, from: after, content }, beforeStep)
   }
-  const expected = { ...record.generated, [recordName]: sha256(recordText(record)) }
-  // A file saved again since may import the directory, which also holds its original. One that
-  // this run never replaced only has to be free of such an import.
-  const unused = () =>
-    record.edits.every((edit) => {
-      const file = currentFile(dir, edit.path)
-      if (file?.hash === edit.before) return true
-      return !(edits.includes(edit) || file?.bytes.includes(`${basename(generatedDir)}/`))
-    })
-  retireDirectory(dir, scratch, { path: generatedDir, expected, unused }, beforeStep)
 }
 
-/** Undo what this run replaced, then report why it stopped. Never touches the file that stopped it. */
+/**
+ * Put back what this run replaced, then report why it stopped. Never touches the file that stopped
+ * it, nor the generated directory: that file may have come to use it, in a way only the App knows.
+ */
 function undo(
   dir: string,
   scratch: string,
-  record: MigrationRecord,
   done: MigrationRecord['edits'],
   cause: Error,
   beforeStep?: BeforeStep,
 ): never {
   let blocked = cause instanceof RetainedEdit ? cause : undefined
   try {
-    if (!blocked) revert(dir, scratch, record, done, beforeStep)
+    if (!blocked) putBack(dir, scratch, done, beforeStep)
   } catch (error) {
     blocked = error as Error
   }
-  if (!blocked) throw cause
+  if (!blocked)
+    throw new Error(
+      `${cause.message}\nThis run put back every file it had replaced. ${generatedDir} remains: run restore to remove it. If restore refuses because of an edit that you keep, delete the directory yourself once no file uses it.`,
+      { cause },
+    )
   throw new Error(
     `Identity migration: stopped part-way without discarding any edit. ${blocked.message}\nThe originals are in ${generatedDir}/${recordName}; run restore to see what remains.`,
     { cause },
@@ -145,7 +137,7 @@ export function applyIdentityMigration(
         done.push(edit)
       }
     } catch (cause) {
-      undo(app.dir, scratch, record, done, cause as Error, input.beforeStep)
+      undo(app.dir, scratch, done, cause as Error, input.beforeStep)
     }
   })
   return plan
@@ -189,6 +181,13 @@ export function restoreIdentity(input: {
     dir,
     migrated.map(({ path }) => path),
   )
-  withScratch(dir, (scratch) => revert(dir, scratch, record, record.edits, input.beforeStep))
+  const expected = { ...record.generated, [recordName]: sha256(recordText(record)) }
+  // A file saved again since may use the directory, which also holds its original.
+  const unused = () =>
+    record.edits.every(({ path, before }) => currentFile(dir, path)?.hash === before)
+  withScratch(dir, (scratch) => {
+    putBack(dir, scratch, record.edits, input.beforeStep)
+    retireDirectory(dir, scratch, { path: generatedDir, expected, unused }, input.beforeStep)
+  })
   return plan
 }

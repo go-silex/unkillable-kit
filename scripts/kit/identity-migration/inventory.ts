@@ -1,19 +1,13 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { identityDestinations } from '../lib/create-product-destinations.ts'
 import { generatedHeader } from '../product-identity.ts'
-import { type LegacyApp, text } from './app-files.ts'
+import { buildConfig, type LegacyApp, text } from './app-files.ts'
 import { type AtRule, type CssParser, cssParser, type Stylesheet, styleItems } from './css-items.ts'
-import {
-  attribute,
-  codeItems,
-  isModule,
-  logoCandidates,
-  markupItems,
-  shellItems,
-} from './markup-items.ts'
-import type { Inventory, Item } from './model.ts'
+import { readTags, type Tag } from './html.ts'
+import { codeItems, isModule, logoCandidates, markupItems, shellItems } from './markup-items.ts'
+import type { Inventory, Item, StyleEntry } from './model.ts'
 
 type Graph = {
   sheets: Stylesheet[]
@@ -22,6 +16,7 @@ type Graph = {
   /** After the Kit import, when a stylesheet of the App makes it. */
   anchor?: Inventory['anchor']
   notices: string[]
+  entries: StyleEntry[]
 }
 
 function importName(params: string) {
@@ -112,41 +107,67 @@ function visitModules(
   }
 }
 
+const localPath = (tag: Tag, name: string) => tag.attributes.get(name)?.value.replace(/^\//, '')
+
 /** A link with a medium, or an alternate one, supplies its values only some of the time. */
-function loadLinks(app: LegacyApp, parser: CssParser, graph: Graph, html: string) {
-  for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
-    const href = attribute(tag, 'href')?.value.replace(/^\//, '')
-    const rel = attribute(tag, 'rel')?.value ?? ''
-    if (!(href && /\bstylesheet\b/i.test(rel))) continue
-    const media = attribute(tag, 'media')?.value.trim() ?? ''
+function loadLinks(app: LegacyApp, parser: CssParser, graph: Graph, tags: readonly Tag[]) {
+  for (const tag of tags) {
+    const href = localPath(tag, 'href')
+    const rel = tag.attributes.get('rel')?.value ?? ''
+    if (!(tag.name === 'link' && href && /\bstylesheet\b/i.test(rel))) continue
+    const media = tag.attributes.get('media')?.value.trim() ?? ''
     const conditional = !/^(?:all)?$/i.test(media) || /\balternate\b/i.test(rel)
+    if (conditional)
+      graph.notices.push(`preview: ${href} loads only in some cases and is not shown`)
+    else graph.entries.push({ from: 'index.html', name: href })
     loadStylesheet(app, parser, graph, 'index.html', href, { layered: false, conditional })
   }
 }
 
 /** Stylesheets in load order: the document, then its entry module and what that imports. */
-function stylesheets(app: LegacyApp, html: string): Graph {
+function stylesheets(app: LegacyApp, tags: readonly Tag[]): Graph {
   const parser = cssParser(app)
-  const graph: Graph = { sheets: [], beforeKit: new Set(), notices: [] }
-  loadLinks(app, parser, graph, html)
+  const graph: Graph = { sheets: [], beforeKit: new Set(), notices: [], entries: [] }
+  loadLinks(app, parser, graph, tags)
   const seen = new Set<string>()
-  for (const [tag] of html.matchAll(/<script\b[^>]*>/gi)) {
-    const entry = attribute(tag, 'src')?.value.replace(/^\//, '')
+  for (const tag of tags) {
+    const entry = tag.name === 'script' ? localPath(tag, 'src') : undefined
     if (entry && app.files.has(entry) && isModule(entry))
-      visitModules(app, entry, seen, (from, name) =>
-        loadStylesheet(app, parser, graph, from, name, plain),
-      )
+      visitModules(app, entry, seen, (from, name) => {
+        graph.entries.push({ from, name })
+        loadStylesheet(app, parser, graph, from, name, plain)
+      })
   }
   // Reached only through an alias or not at all: they may load before the identity and lose to it.
   for (const path of [...app.files.keys()].filter(isModule))
-    visitModules(app, path, seen, (from, name) =>
-      loadStylesheet(app, parser, graph, from, name, { layered: true, conditional: true }),
-    )
+    visitModules(app, path, seen, (from, name) => {
+      graph.entries.push({ from, name })
+      graph.notices.push(`preview: ${from} may not load ${name}, which is shown last`)
+      loadStylesheet(app, parser, graph, from, name, { layered: true, conditional: true })
+    })
   const loaded = new Set(graph.sheets.map(({ path }) => path))
   for (const path of app.files.keys())
     if (path.endsWith('.css') && !loaded.has(path))
       graph.notices.push(`${path}: not loaded by the App, ignored`)
   return graph
+}
+
+/** What shapes the App's own styles or views and has no part in the preview. */
+function previewLimits(app: LegacyApp): string[] {
+  const configs = [
+    ...[...app.files.keys()].filter((path) => buildConfig.test(path)),
+    ...readdirSync(app.root)
+      .filter((name) => buildConfig.test(name))
+      .map((name) => `the checkout's ${name}`),
+  ]
+  const others = [...app.files.keys()].filter(
+    (path) =>
+      /^src\/gallery\.preview\.tsx?$/.test(path) || /\.(?:s[ac]ss|less|styl|pcss)$/.test(path),
+  )
+  return [
+    ...configs.map((name) => `preview: ${name} is not run; what it changes in the CSS is missing`),
+    ...others.map((path) => `preview: ${path} is not shown`),
+  ]
 }
 
 function importAnchor({ anchor, sheets, beforeKit }: Graph): Inventory['anchor'] {
@@ -191,20 +212,25 @@ function refuseProjection(app: LegacyApp) {
 /** Read where the App carries identity today. Reads only the snapshot; writes nothing. */
 export function inventory(app: LegacyApp): Inventory {
   refuseProjection(app)
-  // Keep offsets while hiding commented-out markup and the text of scripts.
-  const html = text(app, 'index.html').replace(
-    /<!--.*?-->|(<script\b[^>]*>)(.*?)(?=<\/script[\s/>])/gis,
-    (found, tag = '') => tag + ' '.repeat(found.length - tag.length),
+  const html = text(app, 'index.html')
+  const tags = readTags(html)
+  const graph = stylesheets(
+    app,
+    tags.filter(({ clear }) => clear),
   )
-  const graph = stylesheets(app, html)
   const { notices, sheets, beforeKit } = graph
   const shell = shellItems(app)
   const items = [
-    ...markupItems(app, html, notices),
+    ...markupItems(app, html, tags, notices),
     ...shell,
     ...(shell.some(({ properties }) => properties[0] === 'assets.logo') ? [] : logoCandidates(app)),
     ...styleItems(sheets, beforeKit),
     ...codeItems(app),
   ]
-  return { items: unique(items), notices, anchor: importAnchor(graph) }
+  return {
+    items: unique(items),
+    notices: [...notices, ...previewLimits(app)],
+    styles: graph.entries,
+    anchor: importAnchor(graph),
+  }
 }

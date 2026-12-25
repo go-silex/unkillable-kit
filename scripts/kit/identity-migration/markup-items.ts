@@ -1,5 +1,6 @@
 import { type Expression, type ObjectPropertyKind, parseSync, Visitor } from 'oxc-parser'
 import { type LegacyApp, text } from './app-files.ts'
+import type { Tag } from './html.ts'
 import type { Item } from './model.ts'
 import { accepted } from './values.ts'
 
@@ -8,14 +9,6 @@ const lineAt = (source: string, offset: number) => source.slice(0, offset).split
 /** Product modules, without its tests. */
 export const isModule = (path: string) =>
   /\.[cm]?[jt]sx?$/.test(path) && !/\.(?:test|spec)\.|\/(?:test|__tests__)\//.test(path)
-
-export function attribute(tag: string, name: string) {
-  const match = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag)
-  if (!match) return
-  const quoted = match[3] === undefined
-  const value = match[1] ?? match[2] ?? match[3]!
-  return { value, quoted, start: match.index + match[0].length - value.length - Number(quoted) }
-}
 
 /** A value without quotes cannot be replaced by one with a space. */
 const replaceable = (item: Item, quoted: boolean): Item =>
@@ -63,45 +56,73 @@ function assetItem(
   }
 }
 
-export function markupItems(app: LegacyApp, html: string, notices: string[]): Item[] {
+const page = 'index.html'
+
+/** A tag that a browser may read in another way: the owner decides, and it is never edited. */
+const unclearTag = (html: string, { start, end }: Tag): Item => ({
+  id: `${page}#tag`,
+  path: page,
+  line: lineAt(html, start),
+  source: html.slice(start, Math.min(end, start + 80)),
+  properties: [],
+  choices: ['local'],
+  reason: 'this tag cannot be read with certainty and stays as it is',
+})
+
+function metaItem(html: string, { attributes }: Tag, notices: string[]): Item | undefined {
+  const content = attributes.get('content')
+  const label = (attributes.get('name') ?? attributes.get('property'))?.value ?? ''
+  if (label === 'theme-color') notices.push(`${page}: theme-color stays as it is`)
+  if (!(content && /^(?:application-name|apple-mobile-web-app-title|og:site_name)$/.test(label)))
+    return undefined
+  return replaceable(nameItem(page, label, html, content.start, content.value), content.quoted)
+}
+
+function iconItem(app: LegacyApp, html: string, { attributes }: Tag): Item | undefined {
+  const href = attributes.get('href')
+  if (!(href?.value && /\bicon\b/.test(attributes.get('rel')?.value ?? ''))) return undefined
+  const { start, value } = href
+  const item = {
+    id: `${page}#icon`,
+    path: page,
+    line: lineAt(html, start),
+    source: value,
+    adopt: { start, end: start + value.length, with: 'asset' as const },
+  }
+  return replaceable(assetItem(app, item, 'icon'), href.quoted)
+}
+
+export function markupItems(
+  app: LegacyApp,
+  html: string,
+  tags: readonly Tag[],
+  notices: string[],
+): Item[] {
+  const clear = tags.filter((tag) => tag.clear)
   const items: Item[] = []
-  const path = 'index.html'
-  const title = /<title>([^<]*)<\/title>/i.exec(html)
-  if (title?.[1]?.trim())
-    items.push(nameItem(path, 'title', html, title.index + '<title>'.length, title[1]))
-  const style = /<style\b[^>]*>[^<]*/i.exec(html)
+  const title = clear.find(({ name }) => name === 'title')
+  if (title?.text?.trim()) items.push(nameItem(page, 'title', html, title.end, title.text))
+  const style = clear.find(({ name }) => name === 'style')
   if (style)
     items.push({
-      id: `${path}#style`,
-      path,
-      line: lineAt(html, style.index),
+      id: `${page}#style`,
+      path: page,
+      line: lineAt(html, style.start),
       source: '<style>',
       properties: [],
       choices: ['local'],
       reason: 'inline styles were not inventoried and do not follow the identity',
     })
-  for (const match of html.matchAll(/<(?:meta|link)\b[^>]*>/gi)) {
-    const [tag] = match
-    const content = attribute(tag, 'content')
-    const label = attribute(tag, 'name')?.value ?? attribute(tag, 'property')?.value ?? ''
-    if (/^(?:application-name|apple-mobile-web-app-title|og:site_name)$/.test(label) && content) {
-      const item = nameItem(path, label, html, match.index + content.start, content.value)
-      items.push(replaceable(item, content.quoted))
-    }
-    if (label === 'theme-color') notices.push(`${path}: theme-color stays as it is`)
-    const href = attribute(tag, 'href')
-    if (!(href && /\bicon\b/.test(attribute(tag, 'rel')?.value ?? ''))) continue
-    const start = match.index + href.start
-    const item = {
-      id: `${path}#icon`,
-      path,
-      line: lineAt(html, start),
-      source: href.value,
-      adopt: { start, end: start + href.value.length, with: 'asset' as const },
-    }
-    items.push(replaceable(assetItem(app, item, 'icon'), href.quoted))
+  for (const tag of clear) {
+    const item =
+      tag.name === 'meta'
+        ? metaItem(html, tag, notices)
+        : tag.name === 'link'
+          ? iconItem(app, html, tag)
+          : undefined
+    if (item) items.push(item)
   }
-  return items
+  return [...items, ...tags.filter((tag) => !tag.clear).map((tag) => unclearTag(html, tag))]
 }
 
 function shellItem(

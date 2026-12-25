@@ -28,9 +28,14 @@ export type Item = {
   }
 }
 
+/** A stylesheet that the page or one of its modules loads directly. */
+export type StyleEntry = { from: string; name: string }
+
 export type Inventory = {
   items: Item[]
   notices: string[]
+  /** What the page loads, in order, for the preview. */
+  styles: StyleEntry[]
   /** Where the identity import goes: after `@kit/ui`, before every App declaration. */
   anchor?: { path: string; offset: number }
 }

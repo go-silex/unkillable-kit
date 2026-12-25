@@ -9,8 +9,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - `bun run identity:migrate` previews and applies an opt-in migration of an existing Product App to
   a typed Visual Identity, from its own values or the Product's `DESIGN.md`. It inventories the App's
   tokens, names, icons and custom styles, asks for a decision wherever a value competes or cannot be
-  mapped exactly, and can restore the original files. Writing needs Linux; the preview works
-  everywhere. It never touches Kit-owned Apps (go-silex/unkillable-kit#802).
+  mapped exactly, and can restore the original files. The preview compiles the App's styles with the
+  Kit's own settings and does not run the App. Writing needs Linux. It never touches Kit-owned Apps
+  (go-silex/unkillable-kit#802).
 
 ### UI
 

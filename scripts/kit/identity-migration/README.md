@@ -26,13 +26,15 @@ remain. It writes nothing in the App.
   command never runs `build.ts`: a notice says that a Skin or `overrides` added there are not in the
   target.
 - `--preview` writes one offline page, in the [surface gallery](../gallery/README.md) viewer, with
-  the App's compiled styles before and after on a fixed specimen, plus the App's own gallery previews
-  if it has any. The page must be outside the App. Building it runs the App's Vite configuration on a
-  temporary copy of the App and of the checkout's shared files, `.env` files included, which is
-  deleted afterwards. The copy has no link back to the checkout, except to installed dependencies: a
-  link becomes the file or directory it leads to, and one that leaves the checkout is left out.
-  Choose the viewport and mode in the page. An App that never sets `.dark` shows only the light
-  result to its users.
+  the App's styles before and after on a fixed specimen. The page must be outside the App. Choose the
+  viewport and mode in the page. An App that never sets `.dark` shows only the light result to its
+  users.
+
+The preview is not the App. The Kit compiles the App's stylesheets in memory with its own Tailwind
+and fixed settings. It neither copies the App nor runs its code: not its Vite, PostCSS or Tailwind
+configuration, not a plugin that its styles name, not its gallery previews. If one of them changes
+the CSS, the real result differs. The command and the page list what they left out. Check the App
+itself after the migration.
 
 ## Decide
 
@@ -120,7 +122,9 @@ The first command previews; the second puts back the exact original bytes and re
 `src/visual-identity/`. It refuses as a whole if a migrated file or `migration.json` has changed
 since, even in its formatting, so later work is not lost; use Git in that case.
 
-A failed application undoes itself.
+A failed application puts back every file it had replaced and leaves `src/visual-identity/` there,
+because a file saved meanwhile may use it. Run `restore` to remove it. If you keep an edit that makes
+`restore` refuse, delete the directory yourself once no file uses it.
 
 ## Concurrent edits
 
@@ -149,8 +153,8 @@ same file and the command refuses.
 - Links are refused in `src`, `public` and the root files that the command reads.
 - Only `index.html` and files in `src/` are edited. A stylesheet in `public/` that would need an edit
   is a conflict: move it to `src/` first.
-- Code in the App's Vite configuration that writes to an absolute path, or into an installed
-  dependency, is not contained by the preview's copy.
+- A tag of `index.html` that a browser could read in another way, for example with a stray quote, is
+  listed for you to acknowledge and is never edited.
 - A file with an access control list, or an App directory with a default one, is refused before any
   write: a replaced file keeps its permission bits, not its list.
 - Writing needs Linux: only its kernel can tell whether a replaced file is still open for writing.
