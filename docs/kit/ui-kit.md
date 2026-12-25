@@ -102,6 +102,16 @@ context, and which identity properties fall back to neutral. It also writes
 `.gallery/guidance.md`, the same resolved values, slots and components for coding agents. See the
 [surface gallery](../../scripts/kit/gallery/README.md).
 
+### Migrate an existing App
+
+`bun run identity:migrate` inventories an existing Product App and proposes a typed Visual Identity
+as a text plan, without rerunning the starter generator. It writes nothing until you apply a
+reviewed plan, and it can restore the original files. It renders no page: check the App itself.
+Several Apps can take the same Product `DESIGN.md` as their target; each App keeps its own overrides
+and receives generated files that you do not edit. An App that already reads the Product's
+[common identity](playbooks/design-document.md#product-identity) needs no migration, and the command
+refuses it. See [migrate an existing identity](../../scripts/kit/identity-migration/README.md).
+
 ## Zero-edit / product brand
 
 ### Product theme recipe
