@@ -29,9 +29,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:root-gate', 97],
   ['test:release-prepare', 64],
   ['test:create-product-preflight', 26],
-  // Added later: 130 and 133 s on 2026-12-25 (51767026804, 51780385011), less about 12 s since its
-  // copies share one scanner download (go-silex/unkillable-kit#940).
-  ['test:create-product-identity', 118],
+  ['test:create-product-identity', 18],
   ['test:root-gate-better-auth:issuers', 38],
   ['test:root-gate-better-auth:inputs', 36],
   ['test:root-gate-better-auth:resolution', 19],
