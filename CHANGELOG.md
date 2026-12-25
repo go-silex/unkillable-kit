@@ -11,6 +11,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   now resolves `use-sync-external-store` to 1.7.0, already at the root of the lockfile, instead of
   its nested 1.6.0 copy. Bun types stay at 1.4.5, the pinned Bun version.
 
+### Tooling
+
+- `kit-upgrade --ref <tag|commit>` upgrades a Product to a published release, or to any commit
+  reachable from `upstream/main`, instead of the latest `upstream/main`. It reads local refs only:
+  run `git fetch upstream` first. It also works with `--check`. Without `--ref`, the script still
+  fetches and targets the latest `upstream/main`
+  ([Pulling kit upgrades](docs/kit/product-consumer-contract.md#pulling-kit-upgrades)).
+
 ## unkillable-kit/v0.40.0 — 2026-12-24
 
 ### Slack

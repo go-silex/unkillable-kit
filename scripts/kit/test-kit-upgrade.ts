@@ -11,20 +11,23 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { readKitRoster } from './lib/kit-apps'
 import { refuseCrossingRenames } from './lib/kit-upgrade-omissions'
+import { registerRefTests } from './lib/kit-upgrade-ref-tests'
 import {
   createUpgradeHoistFixtures,
+  passed,
+  refused,
   reusableOmissionFixture,
+  write,
   writeUpgradeTestBun,
 } from './lib/kit-upgrade-test-fixture'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import { copyLoader } from './lib/omission-fixture'
-import { chomp, run } from './lib/self-test'
+import { run } from './lib/self-test'
 
 const root = resolve(import.meta.dirname, '../..')
 const upgradeScript = 'scripts/kit/kit-upgrade.ts'
@@ -41,8 +44,6 @@ const rewriteLock = ['--no-env-file', 'install', '--lockfile-only', '--offline',
 const gateConfig = 'config/kit/bunfig.gates.toml'
 const gitExe = Bun.which('git')
 assert.ok(gitExe)
-
-type CommandResult = { code: number; stdout: string; stderr: string }
 
 await lifecycleFixtures(
   import.meta.path,
@@ -74,21 +75,12 @@ await lifecycleFixtures(
     const mergeHead = () => existsSync(join(product, '.git/MERGE_HEAD'))
     const parents = () => pg('rev-list', '--parents', '-n', '1', 'HEAD').split(/\s+/).length
 
-    function write(base: string, path: string, bytes: string, mode?: number) {
-      const dest = join(base, path)
-      mkdirSync(dirname(dest), { recursive: true })
-      writeFileSync(dest, bytes, { mode })
-    }
     function git(
       cwd: string,
       args: string[],
       options: { env?: NodeJS.ProcessEnv; stdin?: string } = {},
     ) {
       return run('git', args, { cwd, env: { ...env, ...options.env }, stdin: options.stdin })
-    }
-    function passed(result: CommandResult) {
-      assert.equal(result.code, 0, result.stdout + result.stderr)
-      return chomp(result.stdout)
     }
     const sg = (...args: string[]) => passed(git(seed, args))
     const pg = (...args: string[]) => passed(git(product, args))
@@ -131,7 +123,7 @@ await lifecycleFixtures(
         write(seed, 'LICENSE', 'upstream-license\n')
       }
       copyFixture(upgradeScript)
-      for (const lib of ['kit-upgrade-omissions', 'omitted-lock-rows'])
+      for (const lib of ['kit-upgrade-omissions', 'kit-upgrade-target', 'omitted-lock-rows'])
         copyFixture(`scripts/kit/lib/${lib}.ts`)
       copyLoader(root, seed)
       // The hoist fixture's apps/c is its one Kit App, for the lock-ranges loader.
@@ -169,12 +161,6 @@ await lifecycleFixtures(
         env: { ...env, KIT_UPGRADE_TEST_LOG: join(dir, 'bun.log'), ...extra },
         mergeOutput: true,
       })
-    }
-    function refused(result: CommandResult, notice?: RegExp, expected?: number) {
-      if (expected !== undefined) assert.equal(result.code, expected, result.stdout)
-      else assert.notEqual(result.code, 0, result.stdout)
-      if (notice) assert.match(result.stdout, notice)
-      return result.stdout
     }
     function snapshot() {
       const fetchHead = join(product, '.git/FETCH_HEAD')
@@ -1414,10 +1400,19 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       },
     )
 
-    suite.test('invalid argument reports the supported upgrade command', () => {
-      fixture('usage')
-      const output = refused(upgrade(['--unknown']), undefined, 2)
-      assert.equal(output, 'usage: bun run kit-upgrade [--check]\n')
+    registerRefTests(suite, {
+      paths: () => ({ dir, seed, product, remote }),
+      advance,
+      fetch,
+      fixture,
+      git,
+      initProduct,
+      pg,
+      push,
+      sg,
+      snapshot,
+      upgrade,
+      wrappedGit,
     })
     suite.test('kit mode refused', () => {
       fixture('kit')
