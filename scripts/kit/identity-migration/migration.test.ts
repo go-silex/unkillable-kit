@@ -700,6 +700,7 @@ p { background: url("../../../.env"); }
     symlinkSync('config/product', join(root, 'shared-config'))
     writeFileSync(join(root, '.env'), `LOCAL=${marker}`)
     symlinkSync('loop', join(root, 'loop'))
+    writeFileSync(join(root, 'postcss.config.mjs'), code)
     symlinkSync('missing', join(root, 'dangling'))
     symlinkSync(temp, join(root, 'outside'))
     symlinkSync('..', join(root, 'config/cycle'))
@@ -722,7 +723,12 @@ p { background: url("../../../.env"); }
       assert.match(left, /the Tailwind config \.\/plugin\.js is not run/)
       assert.match(left, /@theme\/extra\.css was not found and is left out/)
       assert.match(left, /broken\.css cannot be compiled/)
-      for (const text of ['postcss.config.mjs is not run', 'is not run; ', 'cannot be compiled'])
+      for (const text of [
+        "the checkout's postcss.config.mjs is not run",
+        'postcss.config.mjs is not run',
+        'is not run; ',
+        'cannot be compiled',
+      ])
         assert.ok(page.includes(text), `the page says: ${text}`)
     } finally {
       if (TMPDIR === undefined) delete process.env.TMPDIR

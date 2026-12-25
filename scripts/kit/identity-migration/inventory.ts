@@ -1,9 +1,9 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { identityDestinations } from '../lib/create-product-destinations.ts'
 import { generatedHeader } from '../product-identity.ts'
-import { buildConfig, type LegacyApp, text } from './app-files.ts'
+import { type LegacyApp, text } from './app-files.ts'
 import { type AtRule, type CssParser, cssParser, type Stylesheet, styleItems } from './css-items.ts'
 import { readTags, type Tag } from './html.ts'
 import { codeItems, isModule, logoCandidates, markupItems, shellItems } from './markup-items.ts'
@@ -154,18 +154,14 @@ function stylesheets(app: LegacyApp, tags: readonly Tag[]): Graph {
 
 /** What shapes the App's own styles or views and has no part in the preview. */
 function previewLimits(app: LegacyApp): string[] {
-  const configs = [
-    ...[...app.files.keys()].filter((path) => buildConfig.test(path)),
-    ...readdirSync(app.root)
-      .filter((name) => buildConfig.test(name))
-      .map((name) => `the checkout's ${name}`),
-  ]
   const others = [...app.files.keys()].filter(
     (path) =>
       /^src\/gallery\.preview\.tsx?$/.test(path) || /\.(?:s[ac]ss|less|styl|pcss)$/.test(path),
   )
   return [
-    ...configs.map((name) => `preview: ${name} is not run; what it changes in the CSS is missing`),
+    ...app.configs.map(
+      (name) => `preview: ${name} is not run; what it changes in the CSS is missing`,
+    ),
     ...others.map((path) => `preview: ${path} is not shown`),
   ]
 }

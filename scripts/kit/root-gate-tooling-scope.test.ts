@@ -1294,7 +1294,6 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/gallery/collect.ts',
   'scripts/kit/identity-migration/app-files.ts',
   'scripts/kit/identity-migration/migration.test.ts',
-  'scripts/kit/identity-migration/preview.ts',
   'scripts/kit/identity-migration/record.ts',
   'scripts/kit/identity-migration/replace.ts',
   'scripts/kit/kit-schema-sync.ts',

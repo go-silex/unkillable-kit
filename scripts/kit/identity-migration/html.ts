@@ -1,4 +1,4 @@
-export type Attribute = { value: string; quoted: boolean; start: number }
+type Attribute = { value: string; quoted: boolean; start: number }
 export type Tag = {
   name: string
   start: number
