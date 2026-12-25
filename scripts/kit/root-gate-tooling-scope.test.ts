@@ -1290,6 +1290,13 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/extract-compose-proof.ts',
   'scripts/kit/extract-dry-run.ts',
   'scripts/kit/extract-residency.ts',
+  // Walks only the scratch copies that the identity migration builds.
+  'scripts/kit/gallery/collect.ts',
+  'scripts/kit/identity-migration/app-files.ts',
+  'scripts/kit/identity-migration/migration.test.ts',
+  'scripts/kit/identity-migration/preview.ts',
+  'scripts/kit/identity-migration/record.ts',
+  'scripts/kit/identity-migration/replace.ts',
   'scripts/kit/kit-schema-sync.ts',
   'scripts/kit/lib/create-product-preflight-snapshot.ts',
   'scripts/kit/lib/fixture-modules.ts',
