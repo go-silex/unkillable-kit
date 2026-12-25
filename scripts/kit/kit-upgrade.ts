@@ -14,6 +14,7 @@ import {
   resolveOmittedLockConflict,
   updateRetiredOmissions,
 } from './lib/kit-upgrade-omissions.ts'
+import { resolveLocally, resolveTip } from './lib/kit-upgrade-target.ts'
 
 const bunFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
@@ -106,17 +107,7 @@ function gitPath(bytes: string) {
   }
 }
 
-async function resolveTip() {
-  // rev-parse alone also tries refs/heads/<name>; require the exact tracking ref.
-  const ref = await quietGit('show-ref', '--verify', '--hash', 'refs/remotes/upstream/main')
-  if (ref.code !== 0)
-    stop('stop: refs/remotes/upstream/main is missing; add the upstream remote and fetch it')
-  const tip = await readGit('rev-parse', '--verify', '--quiet', `${ref.out}^{commit}`)
-  if (tip.code !== 0) stop('stop: refs/remotes/upstream/main does not point to a commit')
-  return tip.out
-}
-
-async function preflightDiff(tip: string, path: string) {
+async function preflightDiff(tip: string, name: string, path: string) {
   const diff = await readGit(
     'diff',
     '--no-textconv',
@@ -129,7 +120,7 @@ async function preflightDiff(tip: string, path: string) {
   )
   if (diff.code !== 0)
     stop(
-      `stop: cannot compare ${path} with the cached upstream/main (git diff failed; see the error above)`,
+      `stop: cannot compare ${path} with the cached ${name} (git diff failed; see the error above)`,
     )
   return diff.out
 }
@@ -221,7 +212,7 @@ async function reportReleaseTags(tip: string) {
   )
 }
 
-async function reportPending(tip: string) {
+async function reportPending(tip: string, name: string) {
   if ((await readGit('rev-parse', '--is-shallow-repository')).out === 'true') {
     console.log('shallow clone: pending range not reported; fetch full history to see it')
   } else {
@@ -232,9 +223,7 @@ async function reportPending(tip: string) {
   if (/^100(?:644|755) blob [0-9a-f]+\tCHANGELOG\.md$/.test(changelog.out)) {
     console.log(`Kit CHANGELOG at the cached tip: git show ${tip}:CHANGELOG.md`)
   }
-  console.log(
-    'upgrade pending against the locally cached upstream/main (fetch separately to refresh)',
-  )
+  console.log(`upgrade pending against the locally cached ${name} (fetch separately to refresh)`)
 }
 
 const resume =
@@ -242,6 +231,20 @@ const resume =
 
 function required(result: { code: number }) {
   if (result.code !== 0) stop(resume, result.code)
+}
+
+function parseArgs(args: string[]) {
+  let check = false
+  let ref: string | undefined
+  for (let i = 0; i < args.length; i++) {
+    const value = args[i + 1]
+    if (args[i] === '--check' && !check) check = true
+    else if (args[i] === '--ref' && ref === undefined && value && !value.startsWith('-')) {
+      ref = value
+      i++
+    } else stop('usage: bun run kit-upgrade [--check] [--ref <tag|commit>]', 2)
+  }
+  return { check, ref }
 }
 
 async function initialize(args: string[]) {
@@ -253,8 +256,7 @@ async function initialize(args: string[]) {
   }
   delete env.LOCK_RANGES_ROOT
   delete env.LOCK_PROVENANCE_ROOT
-  const check = args.length === 1 && args[0] === '--check'
-  if (!check && args.length !== 0) stop('usage: bun run kit-upgrade [--check]', 2)
+  const { check, ref } = parseArgs(args)
   const bun = env.KIT_UPGRADE_BUN || 'bun'
   if (
     env.KIT_UPGRADE_BUN &&
@@ -270,7 +272,7 @@ async function initialize(args: string[]) {
   const identity = await run('bun', [...bunFlags, 'scripts/kit/resolve-tree-identity.ts'], 'pipe')
   if (!identity.out.startsWith('mode=product ')) stop('stop: kit-upgrade requires a product clone')
   if (!cwd || root.code !== 0) stop(resume)
-  return { root: cwd, check, bun }
+  return { root: cwd, check, ref, bun }
 }
 
 async function ensureClean(root: string) {
@@ -287,14 +289,14 @@ async function ensureClean(root: string) {
   }
 }
 
-async function checkNotices(tip: string) {
-  if (/(?:^|\n)\+[^\n]*"packageManager"/.test(await preflightDiff(tip, 'package.json'))) {
+async function checkNotices(tip: string, name: string) {
+  if (/(?:^|\n)\+[^\n]*"packageManager"/.test(await preflightDiff(tip, name, 'package.json'))) {
     console.error(
       "packageManager moves: Workers Builds reads the pin; for Pages only, set BUN_VERSION just before the bump reaches each project's deploy/<branch> source branch (row 'Kit bumps packageManager')",
     )
   }
   const current = await tokenPins('HEAD', 'HEAD')
-  const incoming = await tokenPins(tip, 'the cached upstream/main')
+  const incoming = await tokenPins(tip, `the cached ${name}`)
   const added = [...incoming].filter((pin) => !current.has(pin))
   if (added.length) {
     stop(
@@ -427,26 +429,24 @@ async function refreshDependabot(tip: string) {
 }
 
 async function main(args: string[]) {
-  const { root, check, bun } = await initialize(args)
+  const { root, check, ref, bun } = await initialize(args)
+  const name = ref ?? 'upstream/main'
   let tip: string | undefined
-  if (check) {
-    env.GIT_NO_LAZY_FETCH = '1'
-    tip = await resolveTip()
-  }
+  if (check || ref !== undefined) tip = await resolveLocally(check, ref, env, gitCommands)
   await ensureClean(root)
   if (!tip) {
     required(await git('fetch', 'upstream'))
-    tip = await resolveTip()
+    tip = await resolveTip(gitCommands)
   }
-  await checkNotices(tip)
+  await checkNotices(tip, name)
   if ((await git('merge-base', '--is-ancestor', tip, 'HEAD')).code === 0) {
-    console.log('already up to date with upstream/main')
+    console.log(`already up to date with ${name}`)
     return 0
   }
   const omissions = await planUpgradeOmissions(root, tip, env, gitCommands)
   if (omissions) await checkOmissionRenames(omissions, tip, gitCommands)
   if (check) {
-    await reportPending(tip)
+    await reportPending(tip, name)
     if (omissions) await reportOmissionChanges(omissions, tip, gitCommands)
     return 0
   }

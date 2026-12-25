@@ -1,10 +1,30 @@
 import assert from 'node:assert/strict'
 import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { run } from './self-test'
+import { chomp, run } from './self-test'
 
 const lockScript = 'scripts/kit/check-lock-ranges.ts'
 const gateConfig = 'config/kit/bunfig.gates.toml'
+
+export type CommandResult = { code: number; stdout: string; stderr: string }
+
+export function write(base: string, path: string, bytes: string, mode?: number) {
+  const dest = join(base, path)
+  mkdirSync(dirname(dest), { recursive: true })
+  writeFileSync(dest, bytes, { mode })
+}
+
+export function passed(result: CommandResult) {
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  return chomp(result.stdout)
+}
+
+export function refused(result: CommandResult, notice?: RegExp, expected?: number) {
+  if (expected !== undefined) assert.equal(result.code, expected, result.stdout)
+  else assert.notEqual(result.code, 0, result.stdout)
+  if (notice) assert.match(result.stdout, notice)
+  return result.stdout
+}
 
 export function reusableOmissionFixture(
   apps: string[],

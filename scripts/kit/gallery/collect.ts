@@ -17,9 +17,16 @@ type GalleryVariant = {
   html: number
   text?: number
   stylesheet?: number
-  /** Identity properties the renderer still takes from the Kit neutral layer, of `total`. */
-  neutral?: readonly string[]
-  total?: number
+  /** Index into `GalleryData.resolutions`; absent when the renderer reports no identity. */
+  resolution?: number
+}
+
+/** What a renderer resolved, whichever Visual Context name selected it. */
+export type GalleryResolution = Pick<
+  PreviewRender,
+  'bindings' | 'gaps' | 'overrideStyles' | 'rationale'
+> & {
+  identity: Omit<NonNullable<PreviewRender['identity']>, 'context'>
 }
 
 type GalleryEntry = Omit<PreviewSurface, 'render' | 'modes' | 'contexts'> & {
@@ -30,7 +37,11 @@ type GalleryEntry = Omit<PreviewSurface, 'render' | 'modes' | 'contexts'> & {
   variants: Record<string, GalleryVariant>
 }
 
-export type GalleryData = { documents: string[]; entries: GalleryEntry[] }
+export type GalleryData = {
+  documents: string[]
+  resolutions: GalleryResolution[]
+  entries: GalleryEntry[]
+}
 
 export type SurfaceGroup = readonly [owner: string, surfaces: readonly PreviewSurface[]]
 
@@ -95,13 +106,16 @@ export async function appSurfaces(root: string): Promise<SurfaceGroup[]> {
   return result
 }
 
-function neutralProperties({ identity }: PreviewRender) {
-  if (!identity) return {}
-  const properties = Object.entries(identity.provenance)
-  const neutral = properties
-    .filter(([, source]) => source === 'neutral')
-    .map(([property]) => property)
-  return { neutral, total: properties.length }
+/** Store equal values once and return their index. */
+function interner<T>(values: T[]) {
+  const index = new Map<string, number>()
+  return (value: T) => {
+    const key = typeof value === 'string' ? value : JSON.stringify(value)
+    const known = index.get(key)
+    if (known !== undefined) return known
+    index.set(key, values.length)
+    return values.push(value) - 1
+  }
 }
 
 function selections(locales: readonly PreviewSelection['locale'][], entry: GalleryEntry) {
@@ -116,11 +130,13 @@ async function renderEntry(
   owner: string,
   { render, modes = PREVIEW_MODES, contexts, ...surface }: PreviewSurface,
   store: (value: string) => number,
+  storeResolution: (value: GalleryResolution) => number,
 ): Promise<GalleryEntry> {
+  const owned = (path: string) => (owner === 'Kit' ? path : `${owner}/${path}`)
   const entry: GalleryEntry = {
     ...surface,
     id: owner === 'Kit' ? surface.id : `${owner}:${surface.id}`,
-    source: owner === 'Kit' ? surface.source : `${owner}/${surface.source}`,
+    source: owned(surface.source),
     owner,
     modes,
     contexts: contexts?.length ? contexts : [{ id: 'default', label: 'Default' }],
@@ -128,11 +144,23 @@ async function renderEntry(
   }
   for (const selection of selections(PREVIEW_LOCALES, entry)) {
     const output = await render(selection)
+    const { identity: resolved, bindings, gaps, overrideStyles, rationale } = output
+    const { context: _context, ...identity } = resolved ?? {}
     entry.variants[variantKey(selection)] = {
       html: store(output.html),
       ...(output.text === undefined ? {} : { text: store(output.text) }),
       ...(output.stylesheet === undefined ? {} : { stylesheet: store(output.stylesheet) }),
-      ...neutralProperties(output),
+      ...(resolved === undefined
+        ? {}
+        : {
+            resolution: storeResolution({
+              identity: identity as GalleryResolution['identity'],
+              bindings,
+              gaps,
+              overrideStyles: overrideStyles?.map(owned),
+              rationale: rationale?.map(owned),
+            }),
+          }),
     }
   }
   return entry
@@ -141,23 +169,19 @@ async function renderEntry(
 /** Render every locale, mode and Visual Context of each surface with its own renderer. */
 export async function collectGallery(groups: readonly SurfaceGroup[]): Promise<GalleryData> {
   const documents: string[] = []
-  const index = new Map<string, number>()
-  const store = (value: string) => {
-    const known = index.get(value)
-    if (known !== undefined) return known
-    index.set(value, documents.length)
-    return documents.push(value) - 1
-  }
+  const resolutions: GalleryResolution[] = []
+  const store = interner(documents)
+  const storeResolution = interner(resolutions)
   const entries: GalleryEntry[] = []
   for (const [owner, surfaces] of groups) {
     for (const surface of surfaces) {
-      const entry = await renderEntry(owner, surface, store)
+      const entry = await renderEntry(owner, surface, store, storeResolution)
       if (entries.some(({ id }) => id === entry.id))
         throw new Error(`Duplicate preview ${entry.id}`)
       entries.push(entry)
     }
   }
-  return { documents, entries }
+  return { documents, resolutions, entries }
 }
 
 /** Kit Package surfaces, plus App previews unless the caller must not load other Apps. */

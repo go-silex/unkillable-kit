@@ -4,6 +4,27 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### UI
+
+- `bun run gallery` also writes `.gallery/guidance.md`: the resolved visual values and their
+  sources, layout and component slots, Skin gaps and links to previews, for coding agents
+  (go-silex/unkillable-kit#805).
+
+### Dependencies
+
+- Refresh compatible Bun dependencies: TanStack Table 9.3.3, Vite 8.4.5 and
+  `@cloudflare/workers-types` 5.20261216.1 (replaces go-silex/unkillable-kit#998). TanStack Table
+  now resolves `use-sync-external-store` to 1.7.0, already at the root of the lockfile, instead of
+  its nested 1.6.0 copy. Bun types stay at 1.4.5, the pinned Bun version.
+
+### Tooling
+
+- `kit-upgrade --ref <tag|commit>` upgrades a Product to a published release, or to any commit
+  reachable from `upstream/main`, instead of the latest `upstream/main`. It reads local refs only:
+  run `git fetch upstream` first. It also works with `--check`. Without `--ref`, the script still
+  fetches and targets the latest `upstream/main`
+  ([Pulling kit upgrades](docs/kit/product-consumer-contract.md#pulling-kit-upgrades)).
+
 - `create-product` gives every new Product an editable visual identity in
   `config/product/identity/`, optionally from a DESIGN.md (`--design`) or a local Skin (`--skin`,
   `--skin-adapter`). It checks them before changing the clone. Web Apps read the generated

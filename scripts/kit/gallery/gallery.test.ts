@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import { appSurfaces, collectCheckout, collectGallery, variantKey } from './collect.ts'
 import type { PreviewSelection } from './contract.ts'
 import { galleryDocument } from './document.ts'
+import './guidance.test.ts'
 import { kitSurfaces } from './kit-surfaces.ts'
 import { writeGallery } from './output.ts'
 
@@ -60,8 +61,9 @@ try {
           assert.ok(variant, `${entry.id} ${locale}/${mode}/${context}`)
           assert.match(data.documents[variant.html]!, /^<!doctype html>/i)
           assert.equal(variant.text !== undefined, entry.group === 'Transactional email')
-          if (context === 'neutral') assert.equal(variant.neutral?.length, variant.total)
-          if (context === 'product') assert.ok(variant.neutral!.length < variant.total!)
+          const sources = Object.values(data.resolutions[variant.resolution!]!.identity.provenance)
+          if (context === 'neutral') assert.ok(sources.every((source) => source === 'neutral'))
+          if (context === 'product') assert.ok(sources.includes('document'))
         }
   }
   const magic = data.entries.find(({ id }) => id === 'email-magic-link')!
@@ -126,7 +128,7 @@ if (existsSync(join(root, 'apps/starter-api'))) {
 const output = mkdtempSync(join(tmpdir(), 'kit-gallery-out-'))
 try {
   const page = join(output, '.gallery', 'index.html')
-  writeGallery(page, galleryDocument({ documents: [], entries: [] }))
+  writeGallery(page, galleryDocument({ documents: [], resolutions: [], entries: [] }))
   writeGallery(page, '<!doctype html><title>Rebuilt</title><!-- gallery -->')
   assert.throws(() => writeGallery(page, 'again'), /not a surface gallery/)
   writeFileSync(page, '<!doctype html><title>Site</title>')
