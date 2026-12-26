@@ -768,6 +768,39 @@ being skipped. A refused or ambiguous delivery fails the Cron invocation with a 
 read `application_alert_deliveries` and decide by hand. Delivery is at most once per receipt, not
 exactly once.
 
+**Structured decisions.** `decideApplicationAlerts(db, configText, { now, checkpoint })` returns the
+same decisions as data, for a Worker that applies its own incident and delivery policy. It shares
+the evaluation above and takes the same configuration (`evaluator` and `deliveryRetentionDays` are
+validated but have no effect). It only runs the telemetry reads: no Slack setting, request, write or
+`application_alerts` table is needed, even on first use. Nothing in the Kit calls it.
+
+- `checkpoint` is the state to persist: the incident book, the evaluated cursor, the last `now` and
+  the state of each scope. It is plain JSON; pass it back on the next call, or `null` to start empty.
+  To take over from a scheduled evaluator, build it from its `application_alert_state` row: `now_ms`
+  → `nowMs`, `evaluated_until` → `evaluatedUntil`, `book_json` → `book`, `scopes_json` → `scopes`.
+  A malformed checkpoint or clock is refused before any read; never replace a refused checkpoint
+  with `null`, which would announce open incidents again.
+- `transitions` holds every incident transition with its evidence, including `continued` ones
+  (`notify: false`). The matching incident, with its exception evidence, is in `checkpoint.book`.
+- `decisions` holds what the scheduled evaluator would post, with the same `id` per message:
+  `incidents` (its `transitionIds`), `monitoring-degraded`, `monitoring-restored` and `regression`
+  (its `comparison`). Deliver each `id` once per checkpoint history: a regression `id` comes back
+  when the same release change happens again, and the scheduled evaluator then skips it while its
+  receipt is retained.
+- `windows` lists the evaluated windows and `coverage` what each target proved in each of them: at
+  most 10 targets × `maxCatchUpWindows`. `skippedWindows` counts the ones left out, between the
+  previous `evaluatedUntil` and the first evaluated window. `degraded` lists the scopes whose
+  monitoring is degraded.
+
+One result covers every configured Organization: filter by `scope` before showing it to one of them.
+The caller owns persistence and must be the **single writer** of its checkpoint. In one transaction,
+store the new checkpoint only if the previous one is still current (a version compare-and-set) and
+record the deliveries to make, keyed by decision `id`; deliver only after that commit. A caller that
+loses the comparison discards its result. Delivering before the commit can repeat a message;
+committing without recording the deliveries can lose one. The checkpoint can live in another
+database than the telemetry; its book stays within the 1.4 MB budget below. An evaluator that still
+posts to Slack on the same telemetry reports the same incidents a second time.
+
 **Costs and limits.** At most 10 targets. Per evaluating tick: two state statements, one batch of
 six bounded reads per target (720 points and 720 loss markers for the evaluated windows, newest
 first, and as many for the history; the Organization's latest untracked write;
@@ -804,7 +837,9 @@ digests within the receipt limit, release regressions and receiver loss markers 
 Organization-wide marker, read limit). An `example-api` test captures a synthetic server error
 through `@kit/observability` and the `@kit/otel` ingest while `/health` answers `200`, then
 alerts and recovers; another drops a second release's window at the ingest cap and compares
-nothing, while the same sequence without it reports the regression. No live account, Cron or
+nothing, while the same sequence without it reports the regression. The structured decisions and
+checkpoint are compared with the scheduled and dry-run evaluations step by step, on a binding that
+refuses writes and any read of the evaluator's own tables. No live account, Cron or
 Slack channel is qualified.
 
 ## Product options (env-guarded — not shipped by the kit)

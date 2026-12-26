@@ -10,6 +10,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   sources, layout and component slots, Skin gaps and links to previews, for coding agents
   (go-silex/unkillable-kit#805).
 
+### Observability
+
+- `decideApplicationAlerts` in `@kit/production-alerts/application` returns the decisions of the
+  scheduled application alerts as typed data, with the next checkpoint to persist, so a Worker can
+  apply its own delivery policy. It needs no Slack setting and never writes or sends. The scheduled
+  evaluator, its stored state and its messages are unchanged
+  ([structured decisions](docs/kit/observability.md#scheduled-application-alerts-opt-in),
+  go-silex/unkillable-kit#1016).
+
 ### Dependencies
 
 - Refresh compatible Bun dependencies: TanStack Table 9.3.3, Vite 8.4.5 and
