@@ -8,6 +8,11 @@ export {
   readApplicationAlertsConfig,
 } from './config'
 export {
+  type ApplicationAlertsDecideOptions,
+  type ApplicationAlertsDecisions,
+  decideApplicationAlerts,
+} from './decide'
+export {
   type ApplicationAlertsOptions,
   type ApplicationAlertsResult,
   type DeliveryKind,
@@ -15,6 +20,8 @@ export {
   runApplicationAlerts,
 } from './evaluate'
 export { renderDegraded, renderRestored } from './messages'
+export type { ApplicationAlertDecision, ApplicationAlertsCoverage } from './plan'
+export type { ApplicationAlertsCheckpoint, ScopeState } from './store'
 export { type AlertsD1Database, METRICS } from './telemetry'
 
 export type ApplicationAlertsEnv = {

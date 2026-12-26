@@ -1,11 +1,12 @@
-import { ConfigError, requiredEnv } from '../config'
-import { type IncidentScope, iso, scopeKey } from '../incident-groups'
-import type { Incident, IncidentBook } from '../incident-types'
+import { requiredEnv } from '../config'
+import { type IncidentScope, scopeKey } from '../incident-groups'
 import type { SlackDestination } from '../slack'
-import { type ApplicationAlertsConfig, readApplicationAlertsConfig, WINDOW_MS } from './config'
-import { evaluateWindows, planTargets, scopeOf } from './plan'
-import { commit, type DeliveryResult, deliver, loadState, type StoredState } from './store'
-import { type AlertsD1Database, readTargetTelemetry } from './telemetry'
+import { type ApplicationAlertsConfig, readApplicationAlertsConfig } from './config'
+import { type ApplicationAlertsDecisions, decide } from './decide'
+import { renderDegraded, renderIncidents, renderRegression, renderRestored } from './messages'
+import { type ApplicationAlertDecision, scopeOf } from './plan'
+import { commit, type DeliveryResult, deliver, loadState, type Planned } from './store'
+import type { AlertsD1Database } from './telemetry'
 
 export type { DeliveryKind, DeliveryResult } from './store'
 
@@ -53,47 +54,22 @@ export async function runApplicationAlerts(
       }
   const clock = options.now.getTime()
   const state = await loadState(db, config.evaluator, clock, !options.dryRun)
-  const { nowMs, now, closedEnd, from, skipped } = tickRange(config, state, clock)
+  const evaluated = await decide(db, config, state, clock)
   const result: ApplicationAlertsResult = {
     status: 'idle',
-    windows: [],
-    skippedWindows: skipped,
+    windows: evaluated.windows,
+    skippedWindows: evaluated.skippedWindows,
     deliveries: [],
     strandedDeliveries: 0,
     degraded: [],
     errors: [],
   }
-  if (closedEnd <= from) return result
-
-  const metricsFrom = config.regression
-    ? Math.min(from, closedEnd - 2 * config.regressionWindowMs)
-    : from
-  const windowCount = (closedEnd - from) / WINDOW_MS
-  const telemetry = await Promise.all(
-    config.targets.map((target) =>
-      readTargetTelemetry(
-        db,
-        target,
-        { metricsFrom, from, to: closedEnd },
-        config.maxOccurrencesPerWindow * windowCount,
-      ),
-    ),
-  )
-  const book = admitBook(config, state.book)
-  const evaluation = evaluateWindows(config, telemetry, book, { from, to: closedEnd, now })
-  result.windows = evaluation.windows
-  result.skippedWindows += evaluation.stale
-  if (skipped) for (const target of config.targets) evaluation.incomplete.add(scopeKey(target))
-
-  const { scopes, planned } = planTargets(config, state, telemetry, evaluation, {
-    from: metricsFrom,
-    to: closedEnd,
-    now,
-  })
+  if (evaluated.status === 'idle') return result
   result.degraded = config.targets
-    .filter((target) => scopes[scopeKey(target)]!.degraded)
+    .filter((target) => evaluated.checkpoint.scopes[scopeKey(target)]!.degraded)
     .map(scopeOf)
 
+  const planned = renderDecisions(config, evaluated)
   if (!destination) {
     result.status = 'dry-run'
     result.deliveries = planned.map((item) => ({
@@ -110,7 +86,7 @@ export async function runApplicationAlerts(
     evaluator: config.evaluator,
     version: state.version,
     clock,
-    next: { nowMs, evaluatedUntil: closedEnd, book: evaluation.book, scopes },
+    next: evaluated.checkpoint,
     retentionMs: config.deliveryRetentionMs,
     planned,
   })
@@ -139,48 +115,36 @@ export async function runApplicationAlerts(
   return result
 }
 
-/**
- * The stored book under the current configuration. A removed target is no longer measured: its
- * incidents could never recover and would keep their slots, so they leave the book with it. The
- * rest must fit the current limits, per scope and in total; otherwise lowered limits would let one
- * scope keep another's capacity and the book outgrow its row. Nothing is truncated: the tick fails.
- */
-function admitBook(config: ApplicationAlertsConfig, stored: IncidentBook): IncidentBook {
-  const configured = new Set(config.targets.map(scopeKey))
-  const incidents = stored.incidents.filter((incident) => configured.has(scopeKey(incident.scope)))
-  const { policy } = config
-  const open = incidents.filter((incident) => incident.status === 'open')
-  const perScope = (list: readonly Incident[], key: string) =>
-    list.filter((incident) => scopeKey(incident.scope) === key).length
-  const fits =
-    open.length <= policy.maxIncidents &&
-    incidents.length <= policy.maxRetainedIncidents &&
-    [...configured].every(
-      (key) =>
-        perScope(open, key) <= policy.maxIncidentsPerScope &&
-        perScope(incidents, key) <= policy.maxRetainedPerScope,
-    )
-  if (!fits)
-    throw new ConfigError(
-      'The stored incident book exceeds the configured incident limits: restore the previous limits or use a new evaluator name',
-    )
-  return { ...stored, incidents }
-}
-
-/**
- * Closed windows to evaluate: after the last evaluated one, at most `maxCatchUpWindows`, none
- * past the lateness horizon. `now` never decreases between ticks, even for a delayed one.
- */
-function tickRange(config: ApplicationAlertsConfig, state: StoredState, clock: number) {
-  const nowMs = Math.max(clock, state.nowMs)
-  const closedEnd = Math.floor((nowMs - config.ingestionDelayMs) / WINDOW_MS) * WINDOW_MS
-  const horizon = Math.ceil((nowMs - config.policy.maxLatenessMs) / WINDOW_MS) * WINDOW_MS
-  const from = Math.max(
-    state.evaluatedUntil,
-    closedEnd - config.maxCatchUpWindows * WINDOW_MS,
-    horizon,
-  )
-  const skipped =
-    state.evaluatedUntil > 0 ? Math.max(0, (from - state.evaluatedUntil) / WINDOW_MS) : 0
-  return { nowMs, now: iso(nowMs), closedEnd, from, skipped }
+/** One Slack message per decision, in decision order. */
+function renderDecisions(
+  config: ApplicationAlertsConfig,
+  { decisions, transitions, checkpoint }: ApplicationAlertsDecisions,
+): Planned[] {
+  const targets = new Map(config.targets.map((target) => [scopeKey(target), target]))
+  const byId = new Map(transitions.map((transition) => [transition.id, transition]))
+  const incidents = new Map(checkpoint.book.incidents.map((item) => [item.id, item]))
+  const render = (decision: ApplicationAlertDecision): string => {
+    const target = targets.get(scopeKey(decision.scope))!
+    switch (decision.kind) {
+      case 'incidents':
+        return renderIncidents(
+          target,
+          decision.transitionIds.map((id) => byId.get(id)!),
+          incidents,
+        )
+      case 'regression':
+        return renderRegression(target, decision.comparison)
+      case 'monitoring-degraded':
+        return renderDegraded(target)
+      case 'monitoring-restored':
+        return renderRestored(target)
+    }
+  }
+  return decisions.map((decision) => ({
+    id: decision.id,
+    kind: decision.kind,
+    scope: decision.scope,
+    transitionIds: decision.transitionIds,
+    text: render(decision),
+  }))
 }

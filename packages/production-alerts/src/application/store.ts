@@ -17,12 +17,21 @@ export type ScopeState = {
   regression: { from: string; to: string; settled: boolean } | null
 }
 
-export type StoredState = {
-  version: number
+/** Everything one evaluation needs from the previous ones: plain, JSON-serializable data. */
+export type ApplicationAlertsCheckpoint = {
+  /** Latest clock used, in epoch milliseconds; it never decreases. */
   nowMs: number
+  /** End of the last evaluated window, in epoch milliseconds; `0` before the first one. */
   evaluatedUntil: number
   book: IncidentBook
+  /** By `orgId|service|environment`. */
   scopes: Record<string, ScopeState>
+}
+
+export type StoredState = ApplicationAlertsCheckpoint & { version: number }
+
+export function emptyCheckpoint(): ApplicationAlertsCheckpoint {
+  return { nowMs: 0, evaluatedUntil: 0, book: EMPTY_INCIDENT_BOOK, scopes: {} }
 }
 
 /** One message to send, keyed by its transitions or its monitoring or regression episode. */
@@ -102,8 +111,7 @@ export async function loadState(
   if (create)
     await db.prepare(INIT_SQL).bind(evaluator, JSON.stringify(EMPTY_INCIDENT_BOOK), clock).run()
   const row = await db.prepare(STATE_SQL).bind(evaluator).first<StateRow>()
-  if (!row)
-    return { version: 0, nowMs: 0, evaluatedUntil: 0, book: EMPTY_INCIDENT_BOOK, scopes: {} }
+  if (!row) return { version: 0, ...emptyCheckpoint() }
   return {
     version: row.version,
     nowMs: row.now_ms,
@@ -118,7 +126,7 @@ export type Commit = {
   /** Version read before evaluating: the compare-and-set fails if another tick committed. */
   version: number
   clock: number
-  next: Omit<StoredState, 'version'>
+  next: ApplicationAlertsCheckpoint
   retentionMs: number
   planned: readonly Planned[]
 }
