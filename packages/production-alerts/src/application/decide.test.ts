@@ -10,6 +10,7 @@ import {
   ORG_A,
   ORG_B,
   points,
+  receipts,
   slack,
   target,
   tick,
@@ -290,6 +291,70 @@ describe('application decisions: reads only, with a checkpoint owned by the call
       checkpoint = result.checkpoint
     }
     expect(seen.sort()).toEqual(['incidents', 'monitoring-restored', 'recovered'])
+  })
+
+  it('never repeats a delivery committed late, once the evaluator is drained before the copy', async () => {
+    const settings = config({ regression: {} })
+    const db = createDb()
+    const s = slack()
+    const serve = (index: number, release: string) =>
+      points(db, ORG_A, at(index), {
+        invocations: 1000,
+        wallMs: release === '1.0.0' ? 40 : 400,
+        release,
+      })
+    const copy = async () => ({
+      checkpoint: await stored(db),
+      handled: new Set((await receipts(db)).map((row) => row.id)),
+    })
+    for (let index = 1; index <= 12; index++) {
+      await serve(index, '1.0.0')
+      await tick(db, at(index), s.fetch, { config: settings })
+    }
+    await serve(13, '1.1.0')
+
+    // The last evaluation started before the cut-off and is held just before its commit.
+    let reach = () => {}
+    let resume = () => {}
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve
+    })
+    const resumed = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    let committing = false
+    const held: AlertsD1Database = {
+      prepare: (sql) => {
+        if (sql.startsWith('UPDATE application_alert_state')) committing = true
+        return db.prepare(sql)
+      },
+      batch: async (statements) => {
+        if (committing) {
+          reach()
+          await resumed
+        }
+        return db.batch!(statements)
+      },
+    }
+    const last = tick(held, at(13), s.fetch, { config: settings })
+    await reached
+    const early = await copy()
+    resume()
+    expect((await last).deliveries.map((item) => item.kind)).toEqual(['regression'])
+    const drained = await copy()
+
+    // The new caller sees the release rolled back, then deployed again: the same regression id.
+    let { checkpoint } = drained
+    const returned: string[] = []
+    for (let index = 14; index <= 26; index++) {
+      await serve(index, index <= 25 ? '1.0.0' : '1.1.0')
+      const result = await decideAt(db, at(index), checkpoint, settings)
+      returned.push(...result.decisions.map((item) => item.id))
+      checkpoint = result.checkpoint
+    }
+    expect(returned).toEqual([`regression:${ORG_A}|atelier-api|staging:1.0.0:1.1.0`])
+    expect(returned.filter((id) => !early.handled.has(id))).toHaveLength(1)
+    expect(returned.filter((id) => !drained.handled.has(id))).toEqual([])
   })
 
   it('drops the incidents and state of an Organization removed from the configuration', async () => {

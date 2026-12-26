@@ -792,11 +792,19 @@ validated but have no effect). It only runs the telemetry reads: no Slack settin
   most 10 targets × `maxCatchUpWindows`. `skippedWindows` counts the ones left out, between the
   previous `evaluatedUntil` and the first evaluated window.
 
-To take over from a scheduled evaluator, first stop it (unset `APPLICATION_ALERTS_CONFIG`). Build
-the checkpoint from its `application_alert_state` row: `now_ms` → `nowMs`, `evaluated_until` →
-`evaluatedUntil`, `book_json` → `book`, `scopes_json` → `scopes`. Then record every `id` of its
-`application_alert_deliveries` rows, whatever their status, as already handled in the new delivery
-records: the checkpoint alone does not remember them, and a returning regression would be sent again.
+To take over from a scheduled evaluator, copy its records only once it can no longer write or send:
+
+1. Unset `APPLICATION_ALERTS_CONFIG` and check that the change is live, so that no new evaluation
+   can start. Asking for the change is not enough.
+2. Wait 20 minutes from the last moment an evaluation could still start. An invocation already
+   running can commit and send until then; it is the bound after which the evaluator itself holds
+   that a `sending` receipt has no live sender.
+3. Then copy together its `application_alert_state` row (`now_ms` → `nowMs`, `evaluated_until` →
+   `evaluatedUntil`, `book_json` → `book`, `scopes_json` → `scopes`) and every `id` of its
+   `application_alert_deliveries` rows, whatever their status. Record those ids as already handled:
+   the checkpoint does not remember them, and a returning regression would be sent again.
+4. Only then start the new caller. No alert is sent meanwhile; its first call catches up at most
+   `maxCatchUpWindows` (12 by default, one hour) and counts older windows in `skippedWindows`.
 
 One result covers every configured Organization: filter by `scope` before showing it to one of them.
 The caller owns persistence and must be the **single writer** of its checkpoint. In one transaction,
