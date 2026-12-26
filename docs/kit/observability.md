@@ -745,7 +745,7 @@ and exceptions alike, with no refusal and with every open and retained limit (sc
 below its maximum. Silence, gaps, partial data and skipped or stale windows never recover it, so a
 target that declares `exceptions: "partial"` stays degraded until it is reconfigured. A later
 refusal starts a new episode. Removing a target from the configuration drops its incidents and
-monitoring state; adding it back starts a new episode.
+monitoring state at the next evaluated window; adding it back after that starts a new episode.
 
 **Single writer and delivery.** One state row per `evaluator` holds the incident book, the last
 `now` (which never decreases, even for a delayed tick) and the end of the last evaluated window.
@@ -775,11 +775,12 @@ validated but have no effect). It only runs the telemetry reads: no Slack settin
 `application_alerts` table is needed, even on first use. Nothing in the Kit calls it.
 
 - `checkpoint` is the state to persist: the incident book, the evaluated cursor, the last `now` and
-  the state of each scope. It is plain JSON; pass it back on the next call, or `null` to start empty.
-  To take over from a scheduled evaluator, build it from its `application_alert_state` row: `now_ms`
-  → `nowMs`, `evaluated_until` → `evaluatedUntil`, `book_json` → `book`, `scopes_json` → `scopes`.
-  A malformed checkpoint or clock is refused before any read; never replace a refused checkpoint
-  with `null`, which would announce open incidents again.
+  the state of each scope, where `degraded` marks degraded monitoring. It is plain JSON; pass it
+  back unmodified on the next call, or `null` to start empty. An `idle` result (no new window)
+  returns it unchanged, so a target removed meanwhile leaves it with the next evaluated window. A
+  malformed checkpoint or clock is refused before any read; never replace a refused checkpoint
+  with `null`, which would announce open incidents again. When lowered limits refuse it, restore
+  them: another `evaluator` name changes nothing here.
 - `transitions` holds every incident transition with its evidence, including `continued` ones
   (`notify: false`). The matching incident, with its exception evidence, is in `checkpoint.book`.
 - `decisions` holds what the scheduled evaluator would post, with the same `id` per message:
@@ -789,8 +790,13 @@ validated but have no effect). It only runs the telemetry reads: no Slack settin
   receipt is retained.
 - `windows` lists the evaluated windows and `coverage` what each target proved in each of them: at
   most 10 targets × `maxCatchUpWindows`. `skippedWindows` counts the ones left out, between the
-  previous `evaluatedUntil` and the first evaluated window. `degraded` lists the scopes whose
-  monitoring is degraded.
+  previous `evaluatedUntil` and the first evaluated window.
+
+To take over from a scheduled evaluator, first stop it (unset `APPLICATION_ALERTS_CONFIG`). Build
+the checkpoint from its `application_alert_state` row: `now_ms` → `nowMs`, `evaluated_until` →
+`evaluatedUntil`, `book_json` → `book`, `scopes_json` → `scopes`. Then record every `id` of its
+`application_alert_deliveries` rows, whatever their status, as already handled in the new delivery
+records: the checkpoint alone does not remember them, and a returning regression would be sent again.
 
 One result covers every configured Organization: filter by `scope` before showing it to one of them.
 The caller owns persistence and must be the **single writer** of its checkpoint. In one transaction,

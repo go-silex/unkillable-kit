@@ -4,7 +4,7 @@ import type { SlackDestination } from '../slack'
 import { type ApplicationAlertsConfig, readApplicationAlertsConfig } from './config'
 import { type ApplicationAlertsDecisions, decide } from './decide'
 import { renderDegraded, renderIncidents, renderRegression, renderRestored } from './messages'
-import type { ApplicationAlertDecision } from './plan'
+import { type ApplicationAlertDecision, scopeOf } from './plan'
 import { commit, type DeliveryResult, deliver, loadState, type Planned } from './store'
 import type { AlertsD1Database } from './telemetry'
 
@@ -61,10 +61,13 @@ export async function runApplicationAlerts(
     skippedWindows: evaluated.skippedWindows,
     deliveries: [],
     strandedDeliveries: 0,
-    degraded: evaluated.degraded,
+    degraded: [],
     errors: [],
   }
   if (evaluated.status === 'idle') return result
+  result.degraded = config.targets
+    .filter((target) => evaluated.checkpoint.scopes[scopeKey(target)]!.degraded)
+    .map(scopeOf)
 
   const planned = renderDecisions(config, evaluated)
   if (!destination) {

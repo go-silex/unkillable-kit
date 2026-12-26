@@ -88,9 +88,9 @@ function parity(settings: string) {
       expect(identities(decided.decisions)).toEqual(identities(other.deliveries))
       expect(decided.windows).toEqual(other.windows)
       expect(decided.skippedWindows).toBe(other.skippedWindows)
-      expect(decided.degraded).toEqual(other.degraded)
     }
     expect(decided.checkpoint).toEqual(await stored(db))
+    if (!idle) expect(degraded(decided)).toEqual(run.degraded.map((scope) => scope.orgId))
     saved = JSON.stringify(decided.checkpoint)
     return decided
   }
@@ -101,6 +101,12 @@ async function recurring(db: AlertsD1Database, orgId: string, end: number, finge
   await exception(db, orgId, end - 4 * MINUTE, fingerprint)
   await exception(db, orgId, end - 3 * MINUTE, fingerprint)
 }
+
+/** Organizations whose monitoring the checkpoint marks as degraded. */
+const degraded = (result: ApplicationAlertsDecisions) =>
+  Object.entries(result.checkpoint.scopes)
+    .filter(([, state]) => state.degraded)
+    .map(([key]) => key.split('|')[0])
 
 const kinds = (result: ApplicationAlertsDecisions) => result.decisions.map((item) => item.kind)
 
@@ -234,7 +240,11 @@ describe('application decisions: parity with the scheduled evaluator', () => {
       [ORG_A, 'monitoring-degraded'],
       [ORG_B, 'incidents'],
     ])
-    expect(saturated.degraded).toEqual([SCOPE_A])
+    expect(degraded(saturated)).toEqual([ORG_A])
+    // A duplicate tick decides nothing and still shows the scope as degraded.
+    const duplicate = await step(at(1))
+    expect(duplicate.status).toBe('idle')
+    expect(degraded(duplicate)).toEqual([ORG_A])
     const own = new Map(saturated.transitions.map((item) => [item.id, item.scope.orgId]))
     for (const item of saturated.decisions)
       for (const id of item.transitionIds) expect(own.get(id)).toBe(item.scope.orgId)
@@ -288,7 +298,10 @@ describe('application decisions: reads only, with a checkpoint owned by the call
     await points(db, ORG_B, at(1), { http5xx: 10 })
     const both = await decideAt(db, at(1), null)
     const onlyB = config({ targets: [target(ORG_B, 'Comptoir Test', 'recette')] })
-    const next = await decideAt(db, at(2), both.checkpoint, onlyB)
+    // As for the scheduled evaluator, a removal takes effect with the next evaluated window.
+    const idle = await decideAt(db, at(1), both.checkpoint, onlyB)
+    expect(idle).toMatchObject({ status: 'idle', checkpoint: both.checkpoint, decisions: [] })
+    const next = await decideAt(db, at(2), idle.checkpoint, onlyB)
     expect(JSON.stringify(next)).toContain(ORG_B)
     expect(JSON.stringify(next)).not.toContain(ORG_A)
   })
@@ -328,5 +341,47 @@ describe('application decisions: reads only, with a checkpoint owned by the call
           checkpoint: { ...valid, ...change } as ApplicationAlertsCheckpoint,
         }),
       ).rejects.toThrow('checkpoint is not valid')
+  })
+
+  it('refuses a checkpoint missing any stored field, at any depth', async () => {
+    const settings = config({
+      regression: {},
+      incidents: { maxIncidentsPerScope: 1, maxRetainedPerScope: 2 },
+    })
+    const db = createDb()
+    for (let index = 1; index <= 24; index++) {
+      const [release, wallMs] = index <= 12 ? ['1.0.0', 40] : ['1.1.0', 400]
+      await points(db, ORG_A, at(index), { invocations: 1000, wallMs, release })
+    }
+    for (const fingerprint of FP) await recurring(db, ORG_A, at(24), fingerprint)
+    const first = await decideAt(db, at(12), null, settings)
+    const { checkpoint } = await decideAt(db, at(24), first.checkpoint, settings)
+    expect(checkpoint.book.incidents[0]?.exceptions).not.toBeNull()
+    expect(checkpoint.scopes[`${ORG_A}|atelier-api|staging`]).toMatchObject({
+      degraded: true,
+      regression: { from: '1.0.0', to: '1.1.0' },
+    })
+
+    const paths: string[][] = []
+    const walk = (value: unknown, path: string[]) => {
+      if (value === null || typeof value !== 'object') return
+      for (const [key, child] of Object.entries(value)) {
+        // An array may have fewer items, and a scope without state starts afresh.
+        if (!(Array.isArray(value) || path.at(-1) === 'scopes')) paths.push([...path, key])
+        walk(child, [...path, key])
+      }
+    }
+    walk(checkpoint, [])
+    expect(paths.length).toBeGreaterThan(40)
+    await decideAt(db, at(24), checkpoint, settings)
+    for (const path of paths) {
+      const broken = structuredClone(checkpoint)
+      let parent = broken as unknown as Record<string, unknown>
+      for (const key of path.slice(0, -1)) parent = parent[key] as Record<string, unknown>
+      delete parent[path.at(-1)!]
+      await expect(decideAt(db, at(24), broken, settings), path.join('.')).rejects.toThrow(
+        'checkpoint is not valid',
+      )
+    }
   })
 })

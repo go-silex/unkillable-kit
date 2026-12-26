@@ -1,7 +1,7 @@
 import { ConfigError } from '../config'
-import { type IncidentScope, iso, scopeKey } from '../incident-groups'
+import { iso, scopeKey } from '../incident-groups'
 import type { Incident, IncidentBook, IncidentTransition } from '../incident-types'
-import { record } from '../types'
+import { readCheckpoint } from './checkpoint'
 import { type ApplicationAlertsConfig, readApplicationAlertsConfig, WINDOW_MS } from './config'
 import {
   type ApplicationAlertDecision,
@@ -18,7 +18,8 @@ export type ApplicationAlertsDecisions = {
   status: 'idle' | 'evaluated'
   /**
    * State to persist and pass to the next call: plain JSON, unchanged when `idle`. Its book holds
-   * every retained incident, with the exception evidence of a transition's `incidentId`.
+   * every retained incident, with the exception evidence of a transition's `incidentId`; its
+   * `scopes` tell whether the monitoring of each scope is degraded.
    */
   checkpoint: ApplicationAlertsCheckpoint
   /** Evaluated windows, oldest first. */
@@ -37,8 +38,6 @@ export type ApplicationAlertsDecisions = {
   decisions: ApplicationAlertDecision[]
   /** One entry per configured target, in configuration order, with each evaluated window. */
   coverage: ApplicationAlertsCoverage[]
-  /** Scopes whose monitoring is degraded after this evaluation. */
-  degraded: IncidentScope[]
 }
 
 export type ApplicationAlertsDecideOptions = {
@@ -79,7 +78,6 @@ export async function decide(
       transitions: [],
       decisions: [],
       coverage: config.targets.map((target) => ({ scope: scopeOf(target), windows: [] })),
-      degraded: [],
     }
 
   const metricsFrom = config.regression
@@ -113,27 +111,7 @@ export async function decide(
     transitions: evaluation.transitions,
     decisions,
     coverage: evaluation.coverage,
-    degraded: config.targets.filter((target) => scopes[scopeKey(target)]!.degraded).map(scopeOf),
   }
-}
-
-/**
- * Refuses a checkpoint this version cannot resume. A malformed cursor would otherwise evaluate no
- * window, or shifted ones, without an error.
- */
-function readCheckpoint(checkpoint: ApplicationAlertsCheckpoint): ApplicationAlertsCheckpoint {
-  const { nowMs, evaluatedUntil, book, scopes } = checkpoint
-  const valid =
-    Number.isSafeInteger(nowMs) &&
-    Number.isSafeInteger(evaluatedUntil) &&
-    evaluatedUntil >= 0 &&
-    evaluatedUntil <= nowMs &&
-    evaluatedUntil % WINDOW_MS === 0 &&
-    book?.version === 1 &&
-    Array.isArray(book.incidents) &&
-    record(scopes) !== undefined
-  if (!valid) throw new TypeError('The application alerts checkpoint is not valid')
-  return checkpoint
 }
 
 /**
