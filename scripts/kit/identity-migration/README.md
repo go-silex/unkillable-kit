@@ -65,8 +65,9 @@ Put the choices in a JSON file outside the App's `src/` and `public/`, then prin
 
 Keep custom CSS that the identity cannot express: it still loads after the identity. For one token,
 adopt every declaration or leave every declaration local. A page color or font that you adopt also
-reads its token, so it counts as one of them. `--font-sans` only repeats `--identity-font-sans`: if
-that variable stays local, adopting `--font-sans` is a conflict, because nothing would supply it. If
+reads its token, so it counts as one of them, and so does a declaration in a scope of its own. The
+identity supplies its font through `--identity-font-sans`: while the App sets that variable, in any
+scope, adopting a font is a conflict. Leave the App's fonts local, or remove the variable first. If
 you adopt a token's `.dark` value, adopt its `:root` value too: a kept `:root` loads after the
 identity and would also decide dark mode, so a different value is a conflict. Adopting a name is
 refused while a component still spells the old one.
@@ -88,10 +89,12 @@ The ID covers the App's sources, the target and its path, the decisions and the 
 reads the document again just before it writes. Any change since that plan, or any remaining
 conflict, stops it before it writes.
 
-The generated files get the access of any new file in the App. The command refuses to write if fewer
-accounts could read a source whose values they repeat: the document, or a file with a value that you
-`keep`. Align the access of that file and its directory first. A file whose places are all adopted
-or local, such as a private logo, gives them nothing and restricts nothing.
+The generated files get the access of any new file in the App. Each source whose values they repeat,
+the document or a file with a value that you `keep`, must have the same owner and group, and be
+readable by at least the same accounts. So must a directory that leads only to it. The command
+refuses to write otherwise, even if everyone can read a file of another user or group: align its
+access first. A file whose places are all adopted or local, such as a private logo, gives them
+nothing and restricts nothing.
 
 It then creates `src/visual-identity/` and imports it before the App's own declarations:
 

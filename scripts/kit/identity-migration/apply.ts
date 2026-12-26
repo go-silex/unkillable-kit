@@ -24,6 +24,7 @@ import {
 import {
   type BeforeStep,
   RetainedEdit,
+  type ReusedSource,
   refusePrivateSources,
   replaceFile,
   requireLosslessReplace,
@@ -34,7 +35,7 @@ function recordFor({ plan, app, request, source }: InspectedMigration): Migratio
   return sealRecord({
     schemaVersion: 1,
     request,
-    ...(source === undefined ? {} : { source }),
+    ...(source === undefined ? {} : { source: source.path }),
     generated: Object.fromEntries(
       Object.entries(plan.generated).map(([name, content]) => [name, sha256(content)]),
     ),
@@ -87,6 +88,18 @@ function undo(
   )
 }
 
+/** The files that give values to the generated ones. An adopted or local place gives none. */
+function reusedSources({ plan, app, source }: InspectedMigration): ReusedSource[] {
+  const kept = plan.items.filter(({ choice, value }) => choice === 'keep' && value !== undefined)
+  return [
+    ...[...new Set(kept.map(({ path }) => path))].map((path) => ({
+      path: `${app.name}/${path}`,
+      hash: app.files.get(path)!.hash,
+    })),
+    ...(source ? [source] : []),
+  ]
+}
+
 /**
  * Apply the reviewed plan. The generated directory, which holds the originals, is published
  * first and is inert until a file imports it, so every later state can be restored.
@@ -108,11 +121,6 @@ export function applyIdentityMigration(
   requireLosslessReplace()
   const record = recordFor(reviewed)
   const edited = plan.edits.map(({ path }) => path)
-  // Only these give values to the generated files. An adopted or local place gives none.
-  const sources = plan.items
-    .filter(({ choice, value }) => choice === 'keep' && value !== undefined)
-    .map(({ path }) => `${app.name}/${path}`)
-  if (reviewed.source !== undefined) sources.push(reviewed.source)
   withScratch(app.dir, edited, (scratch) => {
     const bundle = join(scratch, 'bundle')
     mkdirSync(bundle)
@@ -126,7 +134,8 @@ export function applyIdentityMigration(
         join(app.dir, dirname(generatedDir)),
         basename(generatedDir),
         () => {
-          approved(scratch)
+          const sources = reusedSources(approved(scratch))
+          input.beforeStep?.(generatedDir, 'publish')
           const made = join(bundle, 'identity.json')
           refusePrivateSources(app.root, sources, made, `${app.name}/${generatedDir}`)
         },

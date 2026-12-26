@@ -52,24 +52,15 @@ function refuseUncoveredDark(
   }
 }
 
-/** The variable that supplies an adopted place. */
-const suppliedBy = ({ token, adopt }: PlannedItem) =>
-  token ?? (adopt?.with.startsWith('--') ? adopt.with : undefined)
+const propertyOf = ({ source }: PlannedItem) => source.slice(0, source.indexOf(':'))
 
-const mixed = 'adopt or leave every declaration of the token, not a mix'
-
-/** The variables that the App keeps for itself, with what adopting one of them would break. */
-function localVariables(items: readonly PlannedItem[]): Map<string, string> {
-  const tokens = items.flatMap(({ choice, token }) => (choice === 'local' && token ? [token] : []))
-  const variables = new Map(tokens.map((token) => [token, mixed]))
-  // It only repeats the other variable, so it has no value of its own to supply.
-  if (variables.has('--identity-font-sans') && !variables.has('--font-sans'))
-    variables.set(
-      '--font-sans',
-      'nothing would supply the adopted font, because --identity-font-sans stays local; leave every declaration of --font-sans as it is',
-    )
-  return variables
+/** The variable that supplies an adopted place; a removed declaration leaves it to its own. */
+function suppliedBy(item: PlannedItem): string | undefined {
+  if (item.token || item.adopt?.with === 'nothing') return item.token ?? propertyOf(item)
+  return item.adopt?.with.startsWith('--') ? item.adopt.with : undefined
 }
+
+const fontVariable = '--identity-font-sans'
 
 /** The declarations that must exist for the identity to take effect, and no other. */
 export function projectedTokens(
@@ -86,27 +77,36 @@ export function projectedTokens(
     items.flatMap((item) => (item.choice === 'adopt' ? (suppliedBy(item) ?? []) : [])),
   )
   for (const name of adopted) names.add(name)
-  if (names.has('--font-sans')) names.add('--identity-font-sans')
-  // Removing a scoped font also needs a font from elsewhere, unless the App still declares one.
-  if (
-    items.some(({ choice, source }) => choice === 'adopt' && source.startsWith('--font-sans:')) &&
-    !items.some(({ choice, token }) => choice !== 'adopt' && token === '--font-sans')
+  if (names.has('--font-sans')) names.add(fontVariable)
+  const local = new Set(
+    items.flatMap(({ choice, token }) => (choice === 'local' && token ? [token] : [])),
   )
-    adopted.add('--font-sans')
-  for (const [name, reason] of localVariables(items)) {
+  for (const name of local) {
     names.delete(name)
-    if (adopted.has(name)) conflicts.push(`${name}: ${reason}`)
+    if (adopted.has(name) && name !== fontVariable)
+      conflicts.push(`${name}: adopt or leave every declaration of the token, not a mix`)
   }
+  // It only repeats the other variable, so it has no value of its own to supply.
+  if (local.has(fontVariable)) names.delete('--font-sans')
+  // Whatever the scope, where it is set, it wins over the identity or replaces its font.
+  const setsFont = items.some(
+    ({ choice, source }) =>
+      choice === 'local' && /(?:^|; )(?:\d+ )?--identity-font-sans:/.test(source),
+  )
+  if (setsFont && (adopted.has('--font-sans') || adopted.has(fontVariable)))
+    conflicts.push(
+      `${fontVariable}: it stays local, so the App may not get the adopted font; leave every font declaration as it is, or remove this variable from the App first`,
+    )
   refuseUncoveredDark(items, identity, conflicts)
   return names
 }
 
 /** Color tokens whose light value nobody set or gave up, so the App must keep its own absence. */
 function darkOnlyTokens(items: readonly PlannedItem[], identity: ResolvedVisualIdentity) {
-  const givesUpLight = ({ choice, token, adopt, properties }: PlannedItem, role: string) =>
-    choice === 'adopt' &&
-    (token === `--${role}` || adopt?.with === `--${role}`) &&
-    !(properties.length === 1 && properties[0] === colorPath('dark', role))
+  const givesUpLight = (item: PlannedItem, role: string) =>
+    item.choice === 'adopt' &&
+    suppliedBy(item) === `--${role}` &&
+    !(item.properties.length === 1 && item.properties[0] === colorPath('dark', role))
   return new Set(
     [...colorRoles]
       .filter(
@@ -153,9 +153,8 @@ function replacement(item: PlannedItem, identity: ResolvedVisualIdentity): strin
   const { adopt, properties } = item
   if (!adopt || adopt.with === 'nothing') return ''
   if (adopt.with.startsWith('--')) {
-    const property = item.source.slice(0, item.source.indexOf(':'))
     const priority = item.source.endsWith('!important') ? ' !important' : ''
-    return `${property}: var(${adopt.with})${priority};`
+    return `${propertyOf(item)}: var(${adopt.with})${priority};`
   }
   if (!isSet(identity, properties[0]!)) return undefined
   const value = String(readValue(identity, properties[0]!))

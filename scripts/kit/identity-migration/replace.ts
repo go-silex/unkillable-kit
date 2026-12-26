@@ -18,10 +18,10 @@ import { sha256 } from '../skin/skin-tree.ts'
 import { currentFile, scratchPrefix } from './record.ts'
 
 /**
- * Called at the last instant before a file is moved, after every check of it.
- * Tests save a concurrent edit here.
+ * Called at the last instant before a file is moved, after every check of it, and before the
+ * access check of the sources, after they were read. Tests save a concurrent edit here.
  */
-export type BeforeStep = (path: string, step: 'replace' | 'put back') => void
+export type BeforeStep = (path: string, step: 'publish' | 'replace' | 'put back') => void
 
 /** An earlier version had to stay in the scratch directory, so the run stops there. */
 export class RetainedEdit extends Error {
@@ -94,40 +94,57 @@ function refuseOwners(dir: string, made: Access, paths: readonly string[]) {
     )
 }
 
-/** Whether everyone who can read `made` also has `right` on `entry`: 4 to read, 1 to traverse. */
-function admitsReaders(entry: Access, made: Access, right: 4 | 1): boolean {
-  const everyone = right * 0o111
-  if ((entry.mode & everyone) === everyone) return true
-  if (made.mode & 0o004) return false
-  // Its owner is the current user, who has just read the source.
-  return !(made.mode & 0o040) || (entry.gid === made.gid && (entry.mode & (right << 3)) !== 0)
+/**
+ * Whether `entry` has the owner and group of `made`, and lets in everyone who can read `made`: to
+ * read a file, or to traverse a directory.
+ */
+export function admitsReaders(entry: Access, made: Access, kind: 'file' | 'directory'): boolean {
+  const readers = made.mode & 0o444
+  const needed = kind === 'file' ? readers : readers >> 2
+  return sameOwner(entry, made) && (entry.mode & needed) === needed
 }
+
+/** Checkout-relative path of a file whose values are reused, with the digest of what was read. */
+export type ReusedSource = { path: string; hash: string }
 
 /**
  * Refuse to repeat a value for anyone who cannot read its source. `made` is a generated file that
  * is not in the App yet, and `home` the directory it goes to. All other paths are relative to
  * `root`. A directory that also leads to `home` limits both alike, so it is not compared.
+ * The access and the bytes come from the same open file, after its directories: a file that takes
+ * its place meanwhile cannot vouch for values that it does not hold.
  */
 export function refusePrivateSources(
   root: string,
-  sources: readonly string[],
+  sources: readonly ReusedSource[],
   made: string,
   home: string,
 ) {
   const access = lstatSync(made)
-  const admits = (path: string, right: 4 | 1) =>
-    admitsReaders(lstatSync(join(root, path)), access, right) &&
-    !hasAccessList(join(root, path), 'access')
-  for (const source of sources) {
+  const admits = (entry: Access, path: string, kind: 'file' | 'directory') =>
+    admitsReaders(entry, access, kind) && !hasAccessList(path, 'access')
+  for (const { path: source, hash } of sources) {
     const parts = source.split('/')
     const parents = parts
       .slice(1)
       .map((_, index) => parts.slice(0, index + 1).join('/'))
       .filter((path) => !home.startsWith(`${path}/`))
-    if (!(admits(source, 4) && parents.every((path) => admits(path, 1))))
-      throw new Error(
-        `Identity migration: ${source} may be readable by fewer accounts than the generated files, which would repeat its values; align its access, or that of its directory, with a new file in the App. Nothing was changed`,
-      )
+      .map((path) => join(root, path))
+    const traversable = parents.every((path) => admits(lstatSync(path), path, 'directory'))
+    const handle = openSync(
+      join(root, source),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    )
+    try {
+      if (!(traversable && admits(fstatSync(handle), `/proc/self/fd/${handle}`, 'file')))
+        throw new Error(
+          `Identity migration: ${source} may be readable by fewer accounts than the generated files, which would repeat its values; give it, and its directory, the owner, group and access of a new file in the App. Nothing was changed`,
+        )
+      if (sha256(readFileSync(handle)) !== hash)
+        throw new Error(`Identity migration: ${source} changed; plan again`)
+    } finally {
+      closeSync(handle)
+    }
   }
 }
 

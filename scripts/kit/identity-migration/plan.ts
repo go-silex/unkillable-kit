@@ -21,6 +21,7 @@ import { inventory } from './inventory.ts'
 import { nameMentions } from './markup-items.ts'
 import type { Choice, Inventory, Item } from './model.ts'
 import { readRecord, recordState, refuseLeftovers } from './record.ts'
+import type { ReusedSource } from './replace.ts'
 import { readValue, sameValue, setValue } from './values.ts'
 
 type TargetLayers = Pick<VisualIdentityInput, 'skin' | 'document'>
@@ -56,8 +57,8 @@ export type InspectedMigration = {
   plan: MigrationPlan
   app: LegacyApp
   request: string
-  /** Checkout-relative path of the Product source, when the target names one. */
-  source?: string
+  /** The Product source, when the target names one. */
+  source?: ReusedSource
 }
 
 function readTarget(root: string, { document, ...others }: NonNullable<MigrationInput['target']>) {
@@ -67,14 +68,19 @@ function readTarget(root: string, { document, ...others }: NonNullable<Migration
   const source = relative(root, file)
   if (isAbsolute(source) || /^\.\.(?:[\\/]|$)/.test(source))
     throw new Error(`Identity migration: ${document} must be in this checkout, with the App`)
-  const { layer, diagnostics } = importDesignDocument(readFileSync(file, 'utf8'))
+  const bytes = readFileSync(file)
+  const { layer, diagnostics } = importDesignDocument(bytes.toString('utf8'))
   const notices = diagnostics.map((diagnostic) => `${source}: ${JSON.stringify(diagnostic)}`)
   // The Product's own build can add a Skin and overrides. That is code, so it is never run here.
   if (existsSync(join(dirname(file), 'build.ts')))
     notices.push(
       `${join(dirname(source), 'build.ts')}: not read; a Skin or overrides that it adds are not in this target`,
     )
-  return { layers: { ...others, document: layer }, source, notices }
+  return {
+    layers: { ...others, document: layer },
+    source: { path: source, hash: sha256(bytes) },
+    notices,
+  }
 }
 
 function decisionReason(
@@ -188,7 +194,9 @@ export function inspectMigration(
   const app = openApp(checkout, name)
   refuseLeftovers(app.dir, ownScratch)
   const { layers: targetLayers, source, notices } = readTarget(app.root, target)
-  const request = sha256(JSON.stringify([targetLayers, source, Object.entries(decisions).sort()]))
+  const request = sha256(
+    JSON.stringify([targetLayers, source?.path, Object.entries(decisions).sort()]),
+  )
   const origin = source === undefined ? {} : { source }
   const record = readRecord(app.dir)
   if (record) {

@@ -46,6 +46,7 @@ import { applyIdentityMigration, planIdentityRestore, restoreIdentity } from './
 import { type LegacyName, writeLegacyApp } from './fixture.ts'
 import type { Choice } from './model.ts'
 import { type MigrationInput, planIdentityMigration } from './plan.ts'
+import { admitsReaders } from './replace.ts'
 
 const suite = createSuite('identity migration')
 const canWrite = process.platform === 'linux'
@@ -1350,7 +1351,7 @@ suite.test(
       const adopting = { ...input, decisions: { ...names, [id]: 'adopt' as const } }
       const { id: plan, conflicts } = planIdentityMigration(adopting)
       assert.equal(conflicts.length, 1, conflicts.join('\n'))
-      assert.match(conflicts[0]!, /^--font-sans: nothing would supply the adopted font/)
+      assert.match(conflicts[0]!, /^--identity-font-sans: it stays local/)
       assert.throws(() => applyIdentityMigration({ ...adopting, plan }), /unresolved conflicts/)
       assert.deepEqual(tree(root), before)
       // The way out that the message gives.
@@ -1359,6 +1360,81 @@ suite.test(
     }
   },
 )
+
+suite.test('a removed declaration always leaves the identity value or a conflict', () => {
+  const plan = (style: string, choices: Record<string, Choice>, sans?: string[]) => {
+    const root = checkout(web, { 'src/style.css': style })
+    const input: MigrationInput = {
+      checkout: root,
+      app: web,
+      target: {
+        document: { ...webTarget, ...(sans ? { tokens: { typography: { sans } } } : {}) },
+      },
+      decisions: {
+        'index.html#title': 'keep',
+        'index.html#application-name': 'local',
+        ...Object.fromEntries(
+          Object.entries(choices).map(([id, choice]) => [`src/style.css#${id}`, choice]),
+        ),
+      },
+    }
+    const before = tree(root)
+    const result = planIdentityMigration(input)
+    if (result.conflicts.length)
+      assert.throws(
+        () => applyIdentityMigration({ ...input, plan: result.id }),
+        /unresolved conflicts/,
+      )
+    assert.deepEqual(tree(root), before)
+    return result
+  }
+  const arial = ['Arial', 'sans-serif']
+  const variable = '--identity-font-sans: Georgia, serif;'
+  const panel = '.panel { --font-sans: Verdana, sans-serif; font-family: var(--font-sans); }\n'
+  const sidebar = '.sidebar { --font-sans: Georgia, serif; }'
+  const mix = '--font-sans: adopt or leave every declaration of the token, not a mix'
+  const own = /^--identity-font-sans: it stays local/
+
+  // A local declaration in one scope supplies nothing to another one.
+  const both = plan(
+    `@layer branding { :root { ${variable} } ${sidebar} }\n${panel}`,
+    {
+      '@layer branding :root --identity-font-sans': 'local',
+      '@layer branding .sidebar --font-sans': 'local',
+      '.panel --font-sans': 'adopt',
+    },
+    arial,
+  )
+  assert.equal(both.conflicts[0], mix)
+  assert.match(both.conflicts[1]!, own)
+  // The same without the variable of the identity.
+  const scopes = { '@layer branding .sidebar --font-sans': 'local', '.panel --font-sans': 'adopt' }
+  assert.deepEqual(
+    plan(`@layer branding { ${sidebar} }\n${panel}`, scopes as Record<string, Choice>, arial)
+      .conflicts,
+    [mix],
+  )
+  // The App sets the variable after the identity, so its own font would win.
+  for (const selector of [':root', 'body']) {
+    const { conflicts } = plan(
+      `${selector} { ${variable} }\nbody { font-family: Verdana, sans-serif; }\n`,
+      { custom: 'local', 'body font-family': 'adopt' },
+      arial,
+    )
+    assert.equal(conflicts.length, 1, conflicts.join('\n'))
+    assert.match(conflicts[0]!, own)
+  }
+  // Nothing stays local: the identity supplies the font, its default included.
+  for (const sans of [arial, undefined]) {
+    const { conflicts, generated } = plan(panel, { '.panel --font-sans': 'adopt' }, sans)
+    assert.deepEqual(conflicts, [])
+    assert.match(generated['identity.css']!, /--font-sans: var\(--identity-font-sans\)/)
+    assert.match(
+      generated['identity.css']!,
+      sans ? /--identity-font-sans:\s+['"]?Arial/ : /--identity-font-sans:\s+\S/,
+    )
+  }
+})
 
 suite.test('an identity variable left local where the identity would win is not projected', () => {
   const variable = ':root { --identity-font-sans: Georgia, serif; }'
@@ -1442,6 +1518,56 @@ function withUmask(mask: number, run: () => void) {
   }
 }
 
+suite.test('a source admits readers only with the owner and group of a new file', () => {
+  const made = { uid: 1000, gid: 100, mode: 0o100640 }
+  const file = (change: Partial<typeof made>) => admitsReaders({ ...made, ...change }, made, 'file')
+  const directory = (change: Partial<typeof made>) =>
+    admitsReaders({ ...made, ...change }, made, 'directory')
+  assert.equal(file({}), true)
+  assert.equal(file({ mode: 0o100644 }), true)
+  assert.equal(file({ mode: 0o100600 }), false)
+  // The owner bits, not the group bits, decide for the owner.
+  assert.equal(file({ mode: 0o100040 }), false)
+  assert.equal(file({ uid: 1001, mode: 0o100040 }), false)
+  assert.equal(file({ uid: 1001, mode: 0o100644 }), false)
+  assert.equal(file({ gid: 101, mode: 0o100644 }), false)
+  assert.equal(directory({ mode: 0o40750 }), true)
+  assert.equal(directory({ mode: 0o40700 }), false)
+  assert.equal(directory({ gid: 101, mode: 0o40755 }), false)
+})
+
+testWrite('a private source replaced by a public one is not published', () => {
+  withUmask(0o022, () => {
+    const title = (root: string) => join(root, web, 'index.html')
+    for (const [of, from, to] of [
+      [({ source }: SharedProduct) => source, '#0f172a', '#135955'],
+      [({ root }: SharedProduct) => title(root), '<title>', '<title>New '],
+    ] as const) {
+      const product = sharedProduct()
+      const path = of(product)
+      const secret = readFileSync(path, 'utf8')
+      assert.ok(secret.includes(from))
+      chmodSync(path, 0o600)
+      const input = product.both[web]
+      const { id: plan } = planIdentityMigration(input)
+      const steps: string[] = []
+      const beforeStep = (_: string, step: string) => {
+        steps.push(step)
+        const next = join(dirname(path), '.next')
+        writeFileSync(next, secret.replace(from, to), { mode: 0o644 })
+        renameSync(next, path)
+      }
+      assert.throws(
+        () => applyIdentityMigration({ ...input, plan, beforeStep }),
+        /(?:DESIGN\.md|index\.html) changed; plan again/,
+      )
+      assert.deepEqual(steps, ['publish'])
+      assert.equal(existsSync(join(product.root, web, generatedPath)), false)
+      assert.equal(readFileSync(path, 'utf8'), secret.replace(from, to))
+    }
+  })
+})
+
 testWrite('a reused source that fewer accounts can read is refused before any write', () => {
   const refused = ({ root, both }: SharedProduct, path: string, app: LegacyName = web) => {
     const before = tree(root)
@@ -1489,10 +1615,10 @@ testWrite('a reused source that fewer accounts can read is refused before any wr
     refused(product, designPath)
     if (otherGroup === undefined) return
     chownSync(product.source, process.getuid!(), otherGroup)
-    chmodSync(product.source, 0o640)
-    refused(product, designPath)
-    chmodSync(product.source, 0o644)
-    accepted(product)
+    for (const mode of [0o640, 0o644]) {
+      chmodSync(product.source, mode)
+      refused(product, designPath)
+    }
   })
   withUmask(0o077, () => accepted(sharedProduct()))
 })
