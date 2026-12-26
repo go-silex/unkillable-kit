@@ -56,6 +56,21 @@ function refuseUncoveredDark(
 const suppliedBy = ({ token, adopt }: PlannedItem) =>
   token ?? (adopt?.with.startsWith('--') ? adopt.with : undefined)
 
+const mixed = 'adopt or leave every declaration of the token, not a mix'
+
+/** The variables that the App keeps for itself, with what adopting one of them would break. */
+function localVariables(items: readonly PlannedItem[]): Map<string, string> {
+  const tokens = items.flatMap(({ choice, token }) => (choice === 'local' && token ? [token] : []))
+  const variables = new Map(tokens.map((token) => [token, mixed]))
+  // It only repeats the other variable, so it has no value of its own to supply.
+  if (variables.has('--identity-font-sans') && !variables.has('--font-sans'))
+    variables.set(
+      '--font-sans',
+      'nothing would supply the adopted font, because --identity-font-sans stays local; leave every declaration of --font-sans as it is',
+    )
+  return variables
+}
+
 /** The declarations that must exist for the identity to take effect, and no other. */
 export function projectedTokens(
   items: readonly PlannedItem[],
@@ -72,14 +87,15 @@ export function projectedTokens(
   )
   for (const name of adopted) names.add(name)
   if (names.has('--font-sans')) names.add('--identity-font-sans')
-  for (const item of items) {
-    if (item.choice !== 'local' || !item.token) continue
-    // The App keeps sole control of a token it leaves outside the identity.
-    names.delete(item.token)
-    // It only repeats the other variable.
-    if (item.token === '--identity-font-sans') names.delete('--font-sans')
-    if (adopted.has(item.token))
-      conflicts.push(`${item.token}: adopt or leave every declaration of the token, not a mix`)
+  // Removing a scoped font also needs a font from elsewhere, unless the App still declares one.
+  if (
+    items.some(({ choice, source }) => choice === 'adopt' && source.startsWith('--font-sans:')) &&
+    !items.some(({ choice, token }) => choice !== 'adopt' && token === '--font-sans')
+  )
+    adopted.add('--font-sans')
+  for (const [name, reason] of localVariables(items)) {
+    names.delete(name)
+    if (adopted.has(name)) conflicts.push(`${name}: ${reason}`)
   }
   refuseUncoveredDark(items, identity, conflicts)
   return names

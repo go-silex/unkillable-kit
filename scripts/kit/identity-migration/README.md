@@ -65,9 +65,11 @@ Put the choices in a JSON file outside the App's `src/` and `public/`, then prin
 
 Keep custom CSS that the identity cannot express: it still loads after the identity. For one token,
 adopt every declaration or leave every declaration local. A page color or font that you adopt also
-reads its token, so it counts as one of them. If you adopt its `.dark` value, adopt its
-`:root` value too: a kept `:root` loads after the identity and would also decide dark mode, so a
-different value is a conflict. Adopting a name is refused while a component still spells the old one.
+reads its token, so it counts as one of them. `--font-sans` only repeats `--identity-font-sans`: if
+that variable stays local, adopting `--font-sans` is a conflict, because nothing would supply it. If
+you adopt a token's `.dark` value, adopt its `:root` value too: a kept `:root` loads after the
+identity and would also decide dark mode, so a different value is a conflict. Adopting a name is
+refused while a component still spells the old one.
 
 Read the notices too: remote and package stylesheets, stylesheets that nothing loads or that are not
 plain CSS, such as Sass, and `theme-color` are reported but not mapped. Storage keys are never
@@ -84,8 +86,14 @@ bun run identity:migrate migrate apps/acme-web \
 
 The ID covers the App's sources, the target and its path, the decisions and the result. The command
 reads the document again just before it writes. Any change since that plan, or any remaining
-conflict, stops it before it writes. It then creates `src/visual-identity/` and imports it before the
-App's own declarations:
+conflict, stops it before it writes.
+
+The generated files get the access of any new file in the App. The command refuses to write if fewer
+accounts could read a source whose values they repeat: the document, or a file with a value that you
+`keep`. Align the access of that file and its directory first. A file whose places are all adopted
+or local, such as a private logo, gives them nothing and restricts nothing.
+
+It then creates `src/visual-identity/` and imports it before the App's own declarations:
 
 - `identity.json` is the input for `resolveVisualIdentity`, for renderers that do not use CSS. It
   combines the target with the values that this App keeps, under `overrides`;
@@ -108,8 +116,8 @@ example with Git, and make the change in the document.
 After a change to the document, nothing updates the migrated Apps automatically: `build.ts` writes
 only its own `outputs`, and its `--check` does not compare these Apps. Repeating the migration command
 reports the difference. For each App, restore it, then plan and apply again with the same decisions.
-Do the same to change a decision. If `restore` kept `src/visual-identity/`, delete it before you plan
-again; applying creates it again under the same path.
+Do the same to change a decision. Between the two, [delete `src/visual-identity/`](#restore)
+yourself; applying creates it again under the same path.
 
 ## Restore
 
@@ -118,20 +126,21 @@ bun run identity:migrate restore apps/acme-web
 bun run identity:migrate restore apps/acme-web --plan <id>
 ```
 
-The first command prints a plan and writes nothing; the second puts back the exact original bytes and
-removes `src/visual-identity/`. It refuses as a whole if a migrated file or `migration.json` has changed
-since, even in its formatting, so later work is not lost; use Git in that case.
+The first command prints a plan and writes nothing; the second puts back the exact original bytes. It
+refuses as a whole if a migrated or generated file has changed since, even in its formatting, so
+later work is not lost; use Git in that case.
 
-If any other file in `src/` or `public/`, or `package.json`, was added, changed or deleted since the
-migration, it may use the generated files, and only the App's build knows under which name. `restore`
-then puts back the original files but keeps `src/visual-identity/`, and its plan says so. Delete the
-directory yourself once no file uses it. `restore` does not look at files elsewhere, such as
-`vite.config.ts`, tests outside `src/` or another App: if one of them reads the generated files,
-change it before you accept a plan that says `remove`.
+**No command ever deletes `src/visual-identity/`**, even in an App that is otherwise unchanged. A file
+can import it under a name that only the App's build knows, or be saved while the command runs. After
+a restoration, or after a failed application, which also puts back every file it had replaced:
 
-A failed application puts back every file it had replaced and leaves `src/visual-identity/` there,
-because a file saved meanwhile may use it. Run `restore` to remove it. If you keep an edit that makes
-`restore` refuse, delete the directory yourself once no file uses it.
+1. Search the whole App for uses of the directory, not only `src/`: `vite.config.ts`, aliases, tests
+   and other Apps can read it too.
+2. Delete the directory once nothing uses it. It holds the only copy of the originals that this
+   command keeps, so check the restored files first.
+3. Build the App.
+
+A new migration refuses to start until the directory is gone.
 
 ## Concurrent edits
 
@@ -145,12 +154,11 @@ same file and the command refuses.
 - If a newer edit prevents a failed application from being undone, the command stops there and
   keeps the originals. `restore` then lists the edited files.
 - If the process is killed, a `.identity-migration-*` directory remains in the App. It may hold an
-  edit, so both commands refuse until you have reviewed it and moved it out. If their message says
-  so, first move the `bundle` directory in it back to `src/visual-identity`: the App may use it, and
-  it holds the originals. `restore` then finishes the return.
-- `restore` removes `src/visual-identity/` only after it has read the App twice without it and found
-  it restored. A file saved after that, for example from an editor that still shows the migrated
-  version, comes after the restoration: undo it in the editor.
+  edit, so both commands refuse until you have reviewed it and moved it out. `restore` then finishes
+  the return.
+- A file saved after `restore` has put it back, for example from an editor that still shows the
+  migrated version, stays as saved. The generated files that it imports remain: undo the save in the
+  editor before you delete them.
 
 ## Limits
 
@@ -169,6 +177,8 @@ same file and the command refuses.
 - A file with an access control list, or an App directory with a default one, is refused before any
   write: a replaced file keeps its permission bits, not its list. So is a file whose user or group is
   not the one that a new file in the App directory gets.
+- A source whose values are reused is also refused if it, or a directory that leads only to it, has an
+  access control list.
 - A logo is recognized by its file name only.
 - Writing needs Linux: only its kernel can tell whether a replaced file is still open for writing.
   On another platform, or a filesystem without this support, the command refuses and changes

@@ -14,7 +14,7 @@ import {
   editedSince,
   generatedDir,
   type MigrationRecord,
-  otherFiles,
+  manualCleanup,
   readRecord,
   recordName,
   recordText,
@@ -24,9 +24,9 @@ import {
 import {
   type BeforeStep,
   RetainedEdit,
+  refusePrivateSources,
   replaceFile,
   requireLosslessReplace,
-  retireDirectory,
   withScratch,
 } from './replace.ts'
 
@@ -38,7 +38,6 @@ function recordFor({ plan, app, request, source }: InspectedMigration): Migratio
     generated: Object.fromEntries(
       Object.entries(plan.generated).map(([name, content]) => [name, sha256(content)]),
     ),
-    others: otherFiles(app, plan.edits),
     edits: plan.edits.map(({ path, after }) => {
       const { bytes, hash, mode } = app.files.get(path)!
       return { path, mode, before: hash, after: sha256(after), original: bytes.toString('base64') }
@@ -62,7 +61,7 @@ function putBack(
 
 /**
  * Put back what this run replaced, then report why it stopped. Never touches the file that stopped
- * it, nor the generated directory: that file may have come to use it, in a way only the App knows.
+ * it, nor the generated directory: any file may have come to use it, in a way only the App knows.
  */
 function undo(
   dir: string,
@@ -79,7 +78,7 @@ function undo(
   }
   if (!blocked)
     throw new Error(
-      `${cause.message}\nThis run put back every file it had replaced. ${generatedDir} remains: run restore to remove it. If restore refuses because of an edit that you keep, delete the directory yourself once no file uses it.`,
+      `${cause.message}\nThis run put back every file it had replaced. ${generatedDir} remains; ${manualCleanup}.`,
       { cause },
     )
   throw new Error(
@@ -109,23 +108,28 @@ export function applyIdentityMigration(
   requireLosslessReplace()
   const record = recordFor(reviewed)
   const edited = plan.edits.map(({ path }) => path)
-  // The generated files repeat values of these files, and the record holds whole originals.
-  const readable = [...edited, ...plan.items.map(({ path }) => path)].reduce(
-    (mode, path) => mode & (app.files.get(path)?.mode ?? mode),
-    0o666,
-  )
+  // Only these give values to the generated files. An adopted or local place gives none.
+  const sources = plan.items
+    .filter(({ choice, value }) => choice === 'keep' && value !== undefined)
+    .map(({ path }) => `${app.name}/${path}`)
+  if (reviewed.source !== undefined) sources.push(reviewed.source)
   withScratch(app.dir, edited, (scratch) => {
     const bundle = join(scratch, 'bundle')
     mkdirSync(bundle)
     for (const [name, content] of Object.entries(plan.generated))
-      writeFileSync(join(bundle, name), content, { mode: readable })
+      writeFileSync(join(bundle, name), content)
+    // It holds whole originals, whatever their access.
     writeFileSync(join(bundle, recordName), recordText(record), { mode: 0o600 })
     try {
       publishSkinBundle(
         scratch,
         join(app.dir, dirname(generatedDir)),
         basename(generatedDir),
-        () => void approved(scratch),
+        () => {
+          approved(scratch)
+          const made = join(bundle, 'identity.json')
+          refusePrivateSources(app.root, sources, made, `${app.name}/${generatedDir}`)
+        },
       )
     } catch (cause) {
       rmSync(bundle, { recursive: true, force: true })
@@ -151,22 +155,18 @@ export type RestorePlan = {
   id: string
   files: string[]
   conflicts: string[]
-  /** Other files of the App changed since, so nothing shows that the generated files are unused. */
-  keepsGenerated: boolean
 }
 
 function inspectRestore(checkout: string, name: string) {
-  const app = openApp(checkout, name)
-  const { dir } = app
+  const { dir } = openApp(checkout, name)
   refuseLeftovers(dir)
   const record = readRecord(dir)
   if (!record) throw new Error(`Identity migration: ${name} has no migration to restore`)
   const files = record.edits.map(({ path }) => path)
   const conflicts = editedSince(dir, record).map((path) => `${path}: edited since the migration`)
-  const keepsGenerated = otherFiles(app, record.edits) !== record.others
   const state = files.map((path) => currentFile(dir, path)?.hash)
-  const id = sha256(JSON.stringify([dir, record, state, conflicts, keepsGenerated]))
-  return { dir, record, plan: { id, files, conflicts, keepsGenerated } }
+  const id = sha256(JSON.stringify([dir, record, state, conflicts]))
+  return { dir, record, plan: { id, files, conflicts } }
 }
 
 /** Plan the return to the exact pre-migration files. Never writes. */
@@ -175,8 +175,8 @@ export const planIdentityRestore = (checkout: string, app: string): RestorePlan 
 
 /**
  * Refuse as a whole when any later edit would be lost. A partial run can be repeated. The generated
- * directory goes only when the App is otherwise as the migration found it: an import may reach it
- * under a name that only the App's build knows.
+ * directory always stays: no reading of a live App proves that nothing uses it, because a file can
+ * be saved or moved meanwhile and import it under a name that only the App's build knows.
  */
 export function restoreIdentity(input: {
   checkout: string
@@ -193,19 +193,6 @@ export function restoreIdentity(input: {
   const migrated = record.edits
     .filter(({ path, before }) => currentFile(dir, path)?.hash !== before)
     .map(({ path }) => path)
-  const expected = { ...record.generated, [recordName]: sha256(recordText(record)) }
-  // A file saved since may use the directory, which also holds the originals.
-  const unused = () => {
-    const app = openApp(input.checkout, input.app)
-    return (
-      record.edits.every(({ path, before }) => app.files.get(path)?.hash === before) &&
-      otherFiles(app, record.edits) === record.others
-    )
-  }
-  withScratch(dir, migrated, (scratch) => {
-    putBack(dir, scratch, record.edits, input.beforeStep)
-    if (!plan.keepsGenerated)
-      retireDirectory(dir, scratch, { path: generatedDir, expected, unused }, input.beforeStep)
-  })
+  withScratch(dir, migrated, (scratch) => putBack(dir, scratch, record.edits, input.beforeStep))
   return plan
 }

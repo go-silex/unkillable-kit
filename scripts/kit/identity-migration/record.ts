@@ -1,11 +1,13 @@
-import { existsSync, lstatSync, readdirSync } from 'node:fs'
+import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { sha256 } from '../skin/skin-tree.ts'
-import { type AppFile, type LegacyApp, readAppFile } from './app-files.ts'
+import { type AppFile, readAppFile } from './app-files.ts'
 
 /** App-relative directory that holds the typed identity, its CSS and the migration record. */
 export const generatedDir = 'src/visual-identity'
 export const recordName = 'migration.json'
+/** No command deletes the generated directory; every message says who does, and when. */
+export const manualCleanup = 'delete it yourself once no file uses it, and before you migrate again'
 /** Private working directory of one run, in the App. */
 export const scratchPrefix = '.identity-migration-'
 
@@ -24,8 +26,6 @@ export type MigrationRecord = {
   /** Checkout-relative Product source of the generated files, when the target named one. */
   source?: string
   generated: Record<string, string>
-  /** Digest of the files that the command read and did not edit, as the migration found them. */
-  others: string
   edits: RecordedEdit[]
   /** Digest of everything above, so that a missing entry is noticed before anything is restored. */
   digest: string
@@ -36,18 +36,6 @@ export const sealRecord = (content: Omit<MigrationRecord, 'digest'>): MigrationR
   digest: sha256(JSON.stringify(content)),
 })
 export const recordText = (record: MigrationRecord) => `${JSON.stringify(record, null, 2)}\n`
-
-/** What the App holds beside the edited and generated files; new, changed and deleted files show. */
-export function otherFiles({ files }: LegacyApp, edits: readonly { path: string }[]): string {
-  const edited = new Set(edits.map(({ path }) => path))
-  return sha256(
-    JSON.stringify(
-      [...files]
-        .filter(([path]) => !(edited.has(path) || path.startsWith(`${generatedDir}/`)))
-        .map(([path, { hash }]) => [path, hash]),
-    ),
-  )
-}
 
 const digest = /^[a-f0-9]{64}$/
 /** The only files that a migration edits and restores. */
@@ -89,7 +77,6 @@ export function readRecord(dir: string): MigrationRecord | undefined {
     value?.schemaVersion !== 1 ||
     typeof value.request !== 'string' ||
     !['string', 'undefined'].includes(typeof value.source) ||
-    !digest.test(value.others) ||
     generated.length === 0 ||
     !generated.every(
       ([name, hash]) => /^identity\.(?:json|css)$/.test(name) && digest.test(hash),
@@ -124,7 +111,7 @@ export function recordState(dir: string, record: MigrationRecord, request: strin
   const pending = record.edits.filter(({ path, before }) => currentFile(dir, path)?.hash === before)
   if (pending.length === record.edits.length)
     throw new Error(
-      `Identity migration: the App has its original files, but ${generatedDir} remains; run restore to remove it, or delete it yourself once no file uses it, then plan again`,
+      `Identity migration: the App has its original files, but ${generatedDir} remains; ${manualCleanup}`,
     )
   if (pending.length)
     throw new Error(
@@ -165,12 +152,8 @@ export function refuseLeftovers(dir: string, own?: string) {
   const found = readdirSync(dir).filter(
     (name) => name.startsWith(scratchPrefix) && join(dir, name) !== own,
   )
-  if (!found.length) return
-  // The App may need the directory back, and the record in it is what `restore` works from.
-  const bundle = lstatSync(join(dir, generatedDir), { throwIfNoEntry: false })
-    ? undefined
-    : found.find((name) => existsSync(join(dir, name, 'bundle', recordName)))
-  throw new Error(
-    `Identity migration: ${found.join(', ')} remains from an interrupted run and may hold an edit; ${bundle ? `move ${bundle}/bundle back to ${generatedDir}, then ` : ''}review it and move it out of the App first`,
-  )
+  if (found.length)
+    throw new Error(
+      `Identity migration: ${found.join(', ')} remains from an interrupted run and may hold an edit; review it and move it out of the App first`,
+    )
 }

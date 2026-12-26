@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { applyIdentityMigration, planIdentityRestore, restoreIdentity } from './apply.ts'
 import type { Choice } from './model.ts'
 import { type MigrationInput, type MigrationPlan, planIdentityMigration } from './plan.ts'
-import { generatedDir } from './record.ts'
+import { generatedDir, manualCleanup } from './record.ts'
 
 const usage = `Usage:
   identity:migrate migrate <app> [--document <DESIGN.md>] [--decisions <json>] [--plan <id>]
@@ -48,6 +48,7 @@ function report(plan: MigrationPlan): string {
     ...notices,
     ...plan.edits.flatMap(changedLines),
     ...Object.keys(plan.generated).map((name) => `create ${generatedDir}/${name}`),
+    `notice restore will keep ${generatedDir}; ${manualCleanup}`,
     ...plan.conflicts.map((conflict) => `CONFLICT ${conflict}`),
     `plan ${plan.id}`,
   )
@@ -74,11 +75,7 @@ function migrate(checkout: string, app: string, options: Record<string, string |
 function restore(checkout: string, app: string, plan: string | undefined) {
   const proposal = planIdentityRestore(checkout, app)
   for (const path of proposal.files) console.log(`restore ${path}`)
-  console.log(
-    proposal.keepsGenerated
-      ? `keep ${generatedDir}: other files of the App changed since the migration and may use it; delete it yourself once no file does`
-      : `remove ${generatedDir}`,
-  )
+  console.log(`keep ${generatedDir}; ${manualCleanup}`)
   for (const conflict of proposal.conflicts) console.log(`CONFLICT ${conflict}`)
   console.log(`plan ${proposal.id}`)
   if (!plan) return

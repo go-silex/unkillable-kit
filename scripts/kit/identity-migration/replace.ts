@@ -15,15 +15,15 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { sha256 } from '../skin/skin-tree.ts'
-import { currentFile, recordName, scratchPrefix } from './record.ts'
+import { currentFile, scratchPrefix } from './record.ts'
 
 /**
- * Called at the last instant before a file or directory is moved, after every check of it.
+ * Called at the last instant before a file is moved, after every check of it.
  * Tests save a concurrent edit here.
  */
 export type BeforeStep = (path: string, step: 'replace' | 'put back') => void
 
-/** An earlier version had to stay in the scratch directory, so nothing may be retired. */
+/** An earlier version had to stay in the scratch directory, so the run stops there. */
 export class RetainedEdit extends Error {
   override name = 'RetainedEdit'
 }
@@ -94,6 +94,43 @@ function refuseOwners(dir: string, made: Access, paths: readonly string[]) {
     )
 }
 
+/** Whether everyone who can read `made` also has `right` on `entry`: 4 to read, 1 to traverse. */
+function admitsReaders(entry: Access, made: Access, right: 4 | 1): boolean {
+  const everyone = right * 0o111
+  if ((entry.mode & everyone) === everyone) return true
+  if (made.mode & 0o004) return false
+  // Its owner is the current user, who has just read the source.
+  return !(made.mode & 0o040) || (entry.gid === made.gid && (entry.mode & (right << 3)) !== 0)
+}
+
+/**
+ * Refuse to repeat a value for anyone who cannot read its source. `made` is a generated file that
+ * is not in the App yet, and `home` the directory it goes to. All other paths are relative to
+ * `root`. A directory that also leads to `home` limits both alike, so it is not compared.
+ */
+export function refusePrivateSources(
+  root: string,
+  sources: readonly string[],
+  made: string,
+  home: string,
+) {
+  const access = lstatSync(made)
+  const admits = (path: string, right: 4 | 1) =>
+    admitsReaders(lstatSync(join(root, path)), access, right) &&
+    !hasAccessList(join(root, path), 'access')
+  for (const source of sources) {
+    const parts = source.split('/')
+    const parents = parts
+      .slice(1)
+      .map((_, index) => parts.slice(0, index + 1).join('/'))
+      .filter((path) => !home.startsWith(`${path}/`))
+    if (!(admits(source, 4) && parents.every((path) => admits(path, 1))))
+      throw new Error(
+        `Identity migration: ${source} may be readable by fewer accounts than the generated files, which would repeat its values; align its access, or that of its directory, with a new file in the App. Nothing was changed`,
+      )
+  }
+}
+
 /** Open a directory without following a link at any level, so a write cannot leave the App. */
 function openDirectory(path: string): number {
   // Needs only the right to traverse, as the path itself does.
@@ -111,25 +148,22 @@ function openDirectory(path: string): number {
   return handle
 }
 
-const RENAME_NOREPLACE = 1
 const RENAME_EXCHANGE = 2
 
-/** Rename in one step without following a link on the way or destroying what is at either path. */
-function rename(a: string, b: string, flags: number): boolean {
+/** Swap two files in one step, without following a link on the way. Neither is ever absent. */
+function exchange(a: string, b: string): boolean {
   const handles: number[] = []
   try {
     for (const path of [a, b]) handles.push(openDirectory(dirname(path)))
     const [from, to] = [Buffer.from(`${basename(a)}\0`), Buffer.from(`${basename(b)}\0`)]
-    return requireLosslessReplace().renameat2(handles[0]!, from, handles[1]!, to, flags) === 0
+    const { renameat2 } = requireLosslessReplace()
+    return renameat2(handles[0]!, from, handles[1]!, to, RENAME_EXCHANGE) === 0
   } catch {
     return false
   } finally {
     for (const handle of handles) closeSync(handle)
   }
 }
-
-/** Swap two files. Neither is ever absent. */
-const exchange = (a: string, b: string) => rename(a, b, RENAME_EXCHANGE)
 
 /**
  * Whether a file moved out of the App has its final, expected content and access. The kernel grants
@@ -197,59 +231,6 @@ export function replaceFile(
     exchange(staged, target)
   }
   throw new RetainedEdit(`Identity migration: ${path} changed twice; earlier version: ${staged}`)
-}
-
-/**
- * Remove the generated directory only if everything in it is still what the migration wrote, and
- * nothing took it back into use. `unused` reads the App once the directory is out of it. A save
- * during one reading can escape it, but not the next one: two in a row prove a moment when the
- * whole App was restored without the directory. A later save comes after the restoration.
- *
- * The record goes first, so a directory that a killed run left with its record can go back.
- */
-export function retireDirectory(
-  dir: string,
-  scratch: string,
-  directory: { path: string; expected: Readonly<Record<string, string>>; unused: () => boolean },
-  beforeStep?: BeforeStep,
-) {
-  const { path, expected, unused } = directory
-  const retired = join(scratch, 'bundle')
-  const target = join(dir, path)
-  beforeStep?.(path, 'replace')
-  if (!rename(target, retired, RENAME_NOREPLACE))
-    throw new Error(`Identity migration: ${path} could not be removed`)
-  const names = Object.keys(expected).sort(
-    (a, b) => Number(b === recordName) - Number(a === recordName),
-  )
-  let handle: number | undefined
-  let removable = false
-  try {
-    // Refuses a link that took the place of the directory: its files are somewhere else.
-    handle = openDirectory(retired)
-    const inside = `/proc/self/fd/${handle}`
-    removable =
-      readdirSync(inside).length === names.length &&
-      names.every((name) => isFinal(join(inside, name), expected[name]!)) &&
-      unused() &&
-      unused()
-    if (removable) for (const name of names) rmSync(join(inside, name))
-  } catch (cause) {
-    // What cannot be checked may be in use: the directory goes back.
-    if (removable) throw cause
-  } finally {
-    if (handle !== undefined) closeSync(handle)
-  }
-  if (removable) {
-    rmdirSync(retired)
-    return
-  }
-  beforeStep?.(path, 'put back')
-  if (!rename(retired, target, RENAME_NOREPLACE))
-    throw new RetainedEdit(`Identity migration: ${path} changed; its files: ${retired}`)
-  throw new Error(
-    `Identity migration: ${path} or a restored file changed; plan the restoration again`,
-  )
 }
 
 /**

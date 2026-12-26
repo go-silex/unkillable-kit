@@ -1,6 +1,6 @@
 import { dlopen, FFIType, ptr } from 'bun:ffi'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -126,6 +126,17 @@ const inputs = (checkoutDir: string): Record<LegacyName, MigrationInput> => ({
   },
 })
 const apps = [web, consoleApp] as const
+
+const generatedPath = 'src/visual-identity'
+
+/** Restore, prove that the generated files are untouched, then delete them as their owner would. */
+function restoreAndClean(root: string, app: string) {
+  const generated = join(root, app, generatedPath)
+  const before = tree(generated)
+  restoreIdentity({ checkout: root, app, plan: planIdentityRestore(root, app).id })
+  assert.deepEqual(tree(generated), before)
+  rmSync(generated, { recursive: true })
+}
 
 /** Build with the App's own Vite and return its scripts and styles. */
 async function build(root: string, app: string) {
@@ -406,9 +417,9 @@ await testWrite('C2 and C3 apply, repeat and restore exactly, with zero-edit gre
     assert.deepEqual(tree(root), migrated)
     assert.throws(() => planIdentityMigration({ ...input, decisions: {} }), /already migrated/)
 
-    const restore = planIdentityRestore(root, app)
+    planIdentityRestore(root, app)
     assert.deepEqual(tree(root), migrated)
-    restoreIdentity({ checkout: root, app, plan: restore.id })
+    restoreAndClean(root, app)
     assert.deepEqual(tree(root), original)
     assert.deepEqual(await build(root, app), built)
   }
@@ -426,8 +437,7 @@ await testWrite('C2 and C3 apply, repeat and restore exactly, with zero-edit gre
     applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
   }
   await zeroEdit()
-  for (const app of apps)
-    restoreIdentity({ checkout: root, app, plan: planIdentityRestore(root, app).id })
+  for (const app of apps) restoreAndClean(root, app)
   assert.deepEqual(tree(root), omitted)
   await zeroEdit()
 })
@@ -451,8 +461,9 @@ rounded:
 ---
 ${note}`
 
+type SharedProduct = { root: string; source: string; both: Record<LegacyName, MigrationInput> }
 /** Both Apps in one Product, each with its own choices about the DESIGN.md that `create-product` writes. */
-function sharedProduct() {
+function sharedProduct(): SharedProduct {
   const root = checkout(web)
   writeLegacyApp(root, consoleApp)
   const supplied = join(temp, 'supplied.md')
@@ -500,8 +511,7 @@ testWrite('two Apps project one Product source, keep their own overrides and res
   for (const app of apps)
     assert.throws(() => planIdentityMigration(both[app]), /another target.*restore the App/)
   assert.deepEqual(tree(root), migrated)
-  for (const app of apps)
-    restoreIdentity({ checkout: root, app, plan: planIdentityRestore(root, app).id })
+  for (const app of apps) restoreAndClean(root, app)
   assert.equal(readFileSync(source, 'utf8'), design('#7c3aed'))
   writeFileSync(source, design('#1d4ed8'))
   assert.deepEqual(tree(root), original)
@@ -836,7 +846,7 @@ testWrite('a failed or interrupted application loses nothing', () => {
     chmodSync(join(extra, web, 'src/theme'), 0o555)
     const before = tree(extra)
     assert.throws(() => applyIdentityMigration({ ...partial, plan: id }), /could not be replaced/)
-    restoreIdentity({ checkout: extra, app: web, plan: planIdentityRestore(extra, web).id })
+    restoreAndClean(extra, web)
     assert.deepEqual(tree(extra), before)
     chmodSync(join(extra, web, 'src/theme'), 0o755)
   }
@@ -847,11 +857,7 @@ testWrite('a failed or interrupted application loses nothing', () => {
   const [, bytes] = original[`${consoleApp}/src/index.css`]!.split(' ')
   writeFileSync(index, Buffer.from(bytes!, 'base64'))
   assert.throws(() => planIdentityMigration(input), /not migrated; restore/)
-  restoreIdentity({
-    checkout: root,
-    app: consoleApp,
-    plan: planIdentityRestore(root, consoleApp).id,
-  })
+  restoreAndClean(root, consoleApp)
   assert.deepEqual(tree(root), original)
   assert.ok(existsSync(locked))
 })
@@ -919,7 +925,7 @@ for (const save of Object.keys(saves)) {
       `${path}: edited since the migration`,
     ])
     writeFileSync(file, Buffer.from(original[`${web}/${path}`]!.split(' ')[1]!, 'base64'))
-    restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id })
+    restoreAndClean(root, web)
     assert.deepEqual(tree(root), original, 'nothing else changed')
   })
 
@@ -927,25 +933,30 @@ for (const save of Object.keys(saves)) {
     const root = checkout(web)
     const input = inputs(root)[web]
     applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
-    for (const path of ['src/style.css', 'src/visual-identity/identity.css']) {
-      const file = join(root, web, path)
-      const migrated = readFileSync(file)
-      const { id } = planIdentityRestore(root, web)
-      const at = path.startsWith('src/visual') ? 'src/visual-identity' : path
-      const { beforeStep, finish } = race(save, file, '/* mine */\n', at)
-      const restore = { checkout: root, app: web, plan: id, beforeStep }
-      assert.throws(() => restoreIdentity(restore), /changed/)
-      finish()
-      assert.equal(readFileSync(file, 'utf8'), '/* mine */\n')
-      assert.ok(existsSync(join(root, web, 'src/visual-identity/migration.json')))
-      // Resuming still refuses while the newer edit is there, and completes without it.
-      const { id: again, conflicts } = planIdentityRestore(root, web)
-      assert.deepEqual(conflicts, [`${path}: edited since the migration`])
-      assert.throws(() => restoreIdentity({ ...restore, plan: again }), /cannot restore/)
-      assert.equal(readFileSync(file, 'utf8'), '/* mine */\n')
-      writeFileSync(file, migrated)
-    }
-    restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id })
+    const path = 'src/style.css'
+    const file = join(root, web, path)
+    const migrated = readFileSync(file)
+    const { id } = planIdentityRestore(root, web)
+    const { beforeStep, finish } = race(save, file, '/* mine */\n', path)
+    const restore = { checkout: root, app: web, plan: id, beforeStep }
+    assert.throws(() => restoreIdentity(restore), /changed/)
+    finish()
+    assert.equal(readFileSync(file, 'utf8'), '/* mine */\n')
+    assert.ok(existsSync(join(root, web, 'src/visual-identity/migration.json')))
+    // Resuming still refuses while the newer edit is there, and completes without it.
+    const { id: again, conflicts } = planIdentityRestore(root, web)
+    assert.deepEqual(conflicts, [`${path}: edited since the migration`])
+    assert.throws(() => restoreIdentity({ ...restore, plan: again }), /cannot restore/)
+    assert.equal(readFileSync(file, 'utf8'), '/* mine */\n')
+    writeFileSync(file, migrated)
+
+    // The generated files have no replacement to race with: a save there simply stays.
+    const css = join(root, web, generatedPath, 'identity.css')
+    const late = race(save, css, '/* mine */\n', path)
+    const { id: plan } = planIdentityRestore(root, web)
+    restoreIdentity({ checkout: root, app: web, plan, beforeStep: late.beforeStep })
+    late.finish()
+    assert.equal(readFileSync(css, 'utf8'), '/* mine */\n')
     assert.deepEqual(leftovers(join(root, web)), [])
   })
 
@@ -972,144 +983,164 @@ for (const save of Object.keys(saves)) {
   })
 }
 
-testWrite('a restored file saved again keeps the generated files that it imports', () => {
+testWrite('the file that stops an application keeps the generated files it uses', () => {
   const root = checkout(web)
   const input = inputs(root)[web]
-  applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
-  const file = join(root, web, 'src/style.css')
-  const migrated = tree(root)
-  const buffer = readFileSync(file)
-  const { id } = planIdentityRestore(root, web)
-  const beforeStep = (path: string, step: string) => {
-    if (path === 'src/visual-identity' && step === 'replace')
-      writeFileSync(file, `${buffer}/* mine */\n`)
-  }
-  const restore = { checkout: root, app: web, plan: id, beforeStep }
-  assert.throws(() => restoreIdentity(restore), /restored file changed/)
-  assert.equal(readFileSync(file, 'utf8'), `${buffer}/* mine */\n`)
-  assert.deepEqual(planIdentityRestore(root, web).conflicts, [
-    'src/style.css: edited since the migration',
-  ])
-  for (const name of ['identity.css', 'identity.json', 'migration.json']) {
-    const path = `${web}/src/visual-identity/${name}`
-    assert.equal(tree(root)[path], migrated[path])
-  }
-  assert.deepEqual(leftovers(join(root, web)), [])
-})
-
-testWrite('the generated files stay while any recorded file may still need them', () => {
-  const bundle = 'src/visual-identity'
-  const root = checkout(web)
-  const input = inputs(root)[web]
-  const original = tree(root)
-  const file = join(root, web, 'src/style.css')
-  const generated = join(root, web, bundle, 'identity.css')
   const plan = planIdentityMigration(input)
-  applyIdentityMigration({ ...input, plan: plan.id })
-  const buffer = readFileSync(file)
-  const css = readFileSync(generated)
-  const restore = (atRetirement?: () => void) =>
-    restoreIdentity({
-      checkout: root,
-      app: web,
-      plan: planIdentityRestore(root, web).id,
-      beforeStep: (path, step) => {
-        if (path === bundle && step === 'replace') atRetirement?.()
-      },
-    })
-  const kept = () => {
-    assert.ok(existsSync(join(root, web, bundle, 'migration.json')))
-    assert.deepEqual(leftovers(join(root, web)), [])
-  }
-  // An interrupted restoration: the App's files are original again, the directory remains.
-  assert.throws(() => restore(() => writeFileSync(generated, 'mine')), /changed/)
-  writeFileSync(generated, css)
-  const restored = readFileSync(file)
-  assert.notDeepEqual(restored, buffer)
-  assert.throws(() => restore(() => writeFileSync(file, buffer)), /restored file changed/)
-  assert.deepEqual(readFileSync(file), buffer)
-  kept()
-  // The superuser can read every file.
-  if (process.getuid?.() !== 0) {
-    const { mode } = lstatSync(file)
-    assert.throws(() => restore(() => chmodSync(file, 0)), /restored file changed/)
-    kept()
-    chmodSync(file, mode)
-  }
-  restore()
-  assert.deepEqual(tree(root), original)
-
   // The file that stops an application may use the directory under a name only its build knows.
   const last = plan.edits.at(-1)!.path
   const imports = '@import "@visual/identity.css";\n'
   let stopped = false
   const beforeStep = (path: string, step: string) => {
-    if (step !== 'replace') return
-    if (path === last && !stopped) {
-      stopped = true
-      writeFileSync(join(root, web, last), imports)
-    }
+    if (path !== last || step !== 'replace' || stopped) return
+    stopped = true
+    writeFileSync(join(root, web, last), imports)
   }
   assert.throws(
     () => applyIdentityMigration({ ...input, plan: plan.id, beforeStep }),
-    /put back every file it had replaced/,
+    /put back every file it had replaced.*delete it yourself once no file uses it/,
   )
-  assert.equal(readFileSync(join(root, web, last), 'utf8'), imports)
-  assert.deepEqual(readFileSync(generated), css)
+  const kept = () => {
+    assert.equal(readFileSync(join(root, web, last), 'utf8'), imports)
+    assert.equal(
+      readFileSync(projection(root, web, 'identity.css'), 'utf8'),
+      plan.generated['identity.css'],
+    )
+    assert.ok(existsSync(projection(root, web, 'migration.json')))
+    assert.deepEqual(leftovers(join(root, web)), [])
+  }
+  kept()
   for (const { path, before } of plan.edits.slice(0, -1))
     assert.equal(readFileSync(join(root, web, path), 'utf8'), before)
-  kept()
-  assert.throws(() => restore(), /cannot restore/)
+  const { id } = planIdentityRestore(root, web)
+  assert.throws(() => restoreIdentity({ checkout: root, app: web, plan: id }), /cannot restore/)
   kept()
 })
 
-await testWrite(
-  'later work that uses a generated file still builds after a restoration',
-  async () => {
-    const root = checkout(web, {
-      'vite.config.ts': `import { join } from 'node:path'
+/** An App whose own build gives the generated directory a name that no inventory can know. */
+function aliasedApp(extra: Record<string, string> = {}) {
+  return checkout(web, {
+    'vite.config.ts': `import { join } from 'node:path'
 
 export default { resolve: { alias: { '@visual': join(import.meta.dirname, 'src/visual-identity') } } }
 `,
-      'src/panel.ts': 'export {}\n',
-      'src/main.ts': "import './style.css'\nimport './panel'\n",
-    })
+    'src/panel.ts': 'export {}\n',
+    'src/main.ts': "import './style.css'\nimport './panel'\n",
+    ...extra,
+  })
+}
+const aliasImport = "import '@visual/identity.css'\n"
+
+await testWrite(
+  'a restoration returns the original bytes and leaves the generated files to their owner',
+  async () => {
+    const root = aliasedApp()
     const input = inputs(root)[web]
     // Vite leaves an empty directory in node_modules, so it runs before the state to compare with.
     await build(root, web)
     const original = tree(root)
     applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
-    const panel = join(root, web, 'src/panel.ts')
-    const later = "import '@visual/identity.css'\n"
-    const restore = (beforeStep?: (path: string, step: string) => void) =>
-      restoreIdentity({
-        checkout: root,
-        app: web,
-        plan: planIdentityRestore(root, web).id,
-        ...(beforeStep ? { beforeStep } : {}),
-      })
-    // Saved after the last check, just before the directory goes.
-    const late = (path: string, step: string) => {
-      if (path === 'src/visual-identity' && step === 'replace') writeFileSync(panel, later)
-    }
-    assert.throws(() => restore(late), /restored file changed/)
-    assert.match((await build(root, web)).css, /--foreground:#0f172a/)
-
-    // Saved before the restoration: the original files return and the later import still resolves.
+    const generated = tree(join(root, web, generatedPath))
+    const restore = () =>
+      restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id })
     restore()
+    assert.deepEqual(tree(join(root, web, generatedPath)), generated)
+    const others = Object.entries(tree(root)).filter(
+      ([path]) => !path.startsWith(`${web}/${generatedPath}`),
+    )
+    assert.deepEqual(Object.fromEntries(others), original)
+    // Repeating it changes nothing, and a new migration waits for the owner's cleanup.
     const restored = tree(root)
-    for (const path of ['index.html', 'src/style.css'])
-      assert.equal(restored[`${web}/${path}`], original[`${web}/${path}`])
-    assert.equal(readFileSync(panel, 'utf8'), later)
-    assert.match((await build(root, web)).css, /--foreground:#0f172a/)
-    assert.throws(() => planIdentityMigration(input), /delete it yourself once no file uses it/)
-
-    // Without that work, the App is exactly the original one again.
-    writeFileSync(panel, 'export {}\n')
     restore()
+    assert.deepEqual(tree(root), restored)
+    assert.throws(() => planIdentityMigration(input), /delete it yourself once no file uses it/)
+    rmSync(join(root, web, generatedPath), { recursive: true })
     assert.deepEqual(tree(root), original)
+    assert.equal(
+      applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id }).kind,
+      'migrate',
+    )
+    assert.match((await build(root, web)).css, /--foreground:#0f172a/)
   },
 )
+
+await testWrite('work saved or moved during a restoration stays and still builds', async () => {
+  const main = "import './style.css'\nimport './theme/base.css'\nimport './panel'\n"
+  const files = {
+    'src/main.ts': main,
+    'src/style.css': 'body { color: #17212b; }\n',
+    'src/theme/base.css': ':root {\n  --ring: #136f63;\n}\n',
+  }
+  const decisions: Record<string, Choice> = {
+    'index.html#title': 'keep',
+    'index.html#application-name': 'local',
+    'src/style.css#body color': 'adopt',
+    'src/theme/base.css#:root --ring': 'adopt',
+  }
+  const src = (root: string, path: string) => join(root, web, 'src', path)
+  // Each case runs after the last check, when `src/style.css` is already the original one.
+  const late: Record<string, (root: string, migrated: Buffer) => string[]> = {
+    'an editor saves the migrated stylesheet again': (root, migrated) => {
+      writeFileSync(src(root, 'style.css'), migrated)
+      return ['style.css']
+    },
+    'a module imports the generated styles through an alias': (root) => {
+      writeFileSync(src(root, 'panel.ts'), aliasImport)
+      return ['panel.ts']
+    },
+    'a module that imports them moves': (root) => {
+      mkdirSync(src(root, 'views'))
+      writeFileSync(src(root, 'panel.ts'), aliasImport)
+      renameSync(src(root, 'panel.ts'), src(root, 'views/panel.ts'))
+      writeFileSync(src(root, 'main.ts'), main.replace('./panel', './views/panel'))
+      return ['views/panel.ts', 'main.ts']
+    },
+  }
+  for (const [name, change] of Object.entries(late)) {
+    const root = aliasedApp(files)
+    const input = { ...inputs(root)[web], decisions }
+    const plan = planIdentityMigration(input)
+    assert.deepEqual(plan.conflicts, [])
+    assert.deepEqual(
+      plan.edits.map(({ path }) => path),
+      ['src/style.css', 'src/theme/base.css'],
+    )
+    applyIdentityMigration({ ...input, plan: plan.id })
+    const migrated = readFileSync(src(root, 'style.css'))
+    let saved: Record<string, string> | undefined
+    const beforeStep = (path: string) => {
+      if (path !== 'src/theme/base.css') return
+      assert.equal(readFileSync(src(root, 'style.css'), 'utf8'), plan.edits[0]!.before)
+      const paths = change(root, migrated)
+      saved = Object.fromEntries(paths.map((file) => [file, readFileSync(src(root, file), 'utf8')]))
+    }
+    const { id } = planIdentityRestore(root, web)
+    restoreIdentity({ checkout: root, app: web, plan: id, beforeStep })
+    assert.ok(saved, name)
+    for (const [path, content] of Object.entries(saved))
+      assert.equal(readFileSync(src(root, path), 'utf8'), content, name)
+    assert.equal(readFileSync(src(root, 'theme/base.css'), 'utf8'), files['src/theme/base.css'])
+    assert.match((await build(root, web)).css, /--foreground:#0f172a/, name)
+  }
+
+  // A migrated file moved before its turn stops the restoration, in its new place.
+  const root = aliasedApp(files)
+  const input = { ...inputs(root)[web], decisions }
+  applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
+  const migrated = readFileSync(src(root, 'style.css'))
+  const beforeStep = (path: string) => {
+    if (path !== 'src/style.css') return
+    renameSync(src(root, 'style.css'), src(root, 'page.css'))
+    writeFileSync(src(root, 'main.ts'), main.replace('style.css', 'page.css'))
+  }
+  const { id } = planIdentityRestore(root, web)
+  assert.throws(
+    () => restoreIdentity({ checkout: root, app: web, plan: id, beforeStep }),
+    /could not be replaced/,
+  )
+  assert.deepEqual(readFileSync(src(root, 'page.css')), migrated)
+  assert.match((await build(root, web)).css, /--foreground:#0f172a/)
+})
 
 testWrite('two saves around one replacement both remain, and later runs wait for review', () => {
   const root = checkout(web)
@@ -1152,7 +1183,7 @@ testWrite('a run killed while it holds a concurrent edit leaves the edit and blo
   assert.equal(readFileSync(join(root, web, scratch!, 'src__style.css'), 'utf8'), 'mine')
   assert.throws(() => planIdentityRestore(root, web), /interrupted run/)
   renameSync(join(root, web, scratch!), join(root, 'reviewed'))
-  restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id })
+  restoreAndClean(root, web)
   assert.equal(readFileSync(join(root, 'reviewed/src__style.css'), 'utf8'), 'mine')
   rmSync(join(root, 'reviewed'), { recursive: true })
   assert.deepEqual(tree(root), original)
@@ -1247,7 +1278,7 @@ testWrite('a file with an access control list keeps it, whenever the list was ad
   keeps(() =>
     applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id, beforeStep }),
   )
-  restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id })
+  restoreAndClean(root, web)
   assert.deepEqual(tree(root), original)
   applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
   refused(() =>
@@ -1257,8 +1288,18 @@ testWrite('a file with an access control list keeps it, whenever the list was ad
     const { id: plan } = planIdentityRestore(root, web)
     restoreIdentity({ checkout: root, app: web, plan, beforeStep })
   })
-  restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id })
+  restoreAndClean(root, web)
   assert.deepEqual(tree(root), original)
+
+  // A list can also hide the document from someone that its mode lets in.
+  const product = sharedProduct()
+  change(product.source, 'access', list)
+  const before = tree(product.root)
+  assert.throws(() => {
+    const { id: plan } = planIdentityMigration(product.both[web])
+    applyIdentityMigration({ ...product.both[web], plan })
+  }, /DESIGN\.md may be readable by fewer accounts/)
+  assert.deepEqual(tree(product.root), before)
 })
 
 suite.test('adopting a page color through a variable that stays local is a conflict', () => {
@@ -1280,6 +1321,44 @@ suite.test('adopting a page color through a variable that stays local is a confl
     '--foreground: adopt or leave every declaration of the token, not a mix',
   ])
 })
+
+suite.test(
+  'an adopted font that a local identity variable leaves without a value conflicts',
+  () => {
+    const variable = '@layer branding { :root { --identity-font-sans: Georgia, serif; } }\n'
+    const local = 'src/style.css#@layer branding :root --identity-font-sans'
+    for (const [selector, id] of [
+      [':root', 'src/style.css#:root --font-sans'],
+      ['.panel', 'src/style.css#.panel --font-sans'],
+    ] as const) {
+      const root = checkout(web, {
+        'src/style.css': `${variable}${selector} { --font-sans: Verdana, sans-serif; }\n`,
+      })
+      const input: MigrationInput = {
+        checkout: root,
+        app: web,
+        target: {
+          document: { ...webTarget, tokens: { typography: { sans: ['Arial', 'sans-serif'] } } },
+        },
+      }
+      const names: Record<string, Choice> = {
+        'index.html#title': 'keep',
+        'index.html#application-name': 'local',
+        [local]: 'local',
+      }
+      const before = tree(root)
+      const adopting = { ...input, decisions: { ...names, [id]: 'adopt' as const } }
+      const { id: plan, conflicts } = planIdentityMigration(adopting)
+      assert.equal(conflicts.length, 1, conflicts.join('\n'))
+      assert.match(conflicts[0]!, /^--font-sans: nothing would supply the adopted font/)
+      assert.throws(() => applyIdentityMigration({ ...adopting, plan }), /unresolved conflicts/)
+      assert.deepEqual(tree(root), before)
+      // The way out that the message gives.
+      const leaving = { ...input, decisions: { ...names, [id]: 'local' as const } }
+      assert.deepEqual(planIdentityMigration(leaving).conflicts, [])
+    }
+  },
+)
 
 suite.test('an identity variable left local where the identity would win is not projected', () => {
   const variable = ':root { --identity-font-sans: Georgia, serif; }'
@@ -1352,26 +1431,98 @@ suite.test('a logo in src/ and a font shorthand wait for the owner', () => {
   )
 })
 
-testWrite('the generated files are no more readable than the files they come from', () => {
-  const root = checkout(web)
-  const input = inputs(root)[web]
-  const style = join(root, web, 'src/style.css')
-  const mode = (name: string) => lstatSync(projection(root, web, name)).mode & 0o777
-  chmodSync(style, 0o600)
-  const original = tree(root)
-  applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
-  for (const name of ['migration.json', 'identity.json', 'identity.css'])
-    assert.equal(mode(name), 0o600, name)
-  restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id })
-  assert.deepEqual(tree(root), original)
-  // The originals stay private in any App; what the App serves stays as readable as its source.
-  chmodSync(style, 0o644)
-  applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
-  assert.equal(mode('migration.json'), 0o600)
-  assert.equal(mode('identity.css'), 0o644 & ~process.umask())
+const otherGroup = process.getgroups?.().find((group) => group !== process.getgid?.())
+/** Run with a known access for new files, whatever the account that runs the tests has. */
+function withUmask(mask: number, run: () => void) {
+  const previous = process.umask(mask)
+  try {
+    run()
+  } finally {
+    process.umask(previous)
+  }
+}
+
+testWrite('a reused source that fewer accounts can read is refused before any write', () => {
+  const refused = ({ root, both }: SharedProduct, path: string, app: LegacyName = web) => {
+    const before = tree(root)
+    const { id: plan, conflicts } = planIdentityMigration(both[app])
+    assert.deepEqual(conflicts, [])
+    assert.throws(
+      () => applyIdentityMigration({ ...both[app], plan }),
+      (error: Error) => error.message.includes(`${path} may be readable by fewer accounts`),
+    )
+    assert.deepEqual(tree(root), before)
+  }
+  const accepted = ({ root, both }: SharedProduct) => {
+    const before = tree(root)
+    applyIdentityMigration({ ...both[web], plan: planIdentityMigration(both[web]).id })
+    restoreAndClean(root, web)
+    assert.deepEqual(tree(root), before)
+  }
+  withUmask(0o022, () => {
+    const product = sharedProduct()
+    for (const [path, open] of [
+      [designPath, 0o644],
+      [dirname(designPath), 0o755],
+      // The title that this App keeps comes from here.
+      [`${web}/index.html`, 0o644],
+    ] as const) {
+      const file = join(product.root, path)
+      for (const mode of [open & 0o700, open & 0o750]) {
+        chmodSync(file, mode)
+        refused(product, path === dirname(designPath) ? designPath : path)
+      }
+      chmodSync(file, open)
+    }
+    // So does the radius that this one keeps, in a stylesheet.
+    const tokens = `${consoleApp}/src/identity/tokens.css`
+    chmodSync(join(product.root, tokens), 0o600)
+    refused(product, tokens, consoleApp)
+    // A private App hides the generated files as well.
+    chmodSync(join(product.root, web), 0o700)
+    accepted(product)
+  })
+  withUmask(0o027, () => {
+    const product = sharedProduct()
+    accepted(product)
+    chmodSync(product.source, 0o600)
+    refused(product, designPath)
+    if (otherGroup === undefined) return
+    chownSync(product.source, process.getuid!(), otherGroup)
+    chmodSync(product.source, 0o640)
+    refused(product, designPath)
+    chmodSync(product.source, 0o644)
+    accepted(product)
+  })
+  withUmask(0o077, () => accepted(sharedProduct()))
 })
 
-const otherGroup = process.getgroups?.().find((group) => group !== process.getgid?.())
+await testWrite(
+  'a private file that gives no value does not restrict the generated styles',
+  async () => {
+    const root = checkout(web, { 'public/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>\n' })
+    const base = inputs(root)[web]
+    const input = {
+      ...base,
+      decisions: { ...webChoices, 'public/logo.svg#logo': 'local' as const },
+    }
+    const mode = (path: string) => lstatSync(join(root, web, path)).mode & 0o777
+    chmodSync(join(root, web, 'public/logo.svg'), 0o600)
+    // Every value of this one is adopted or stays local; it keeps its own access.
+    chmodSync(join(root, web, 'src/style.css'), 0o600)
+    withUmask(0o022, () => {
+      applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
+    })
+    assert.equal(mode(generatedPath), 0o755)
+    for (const name of ['identity.css', 'identity.json'])
+      assert.equal(mode(`${generatedPath}/${name}`), 0o644, name)
+    assert.equal(mode(`${generatedPath}/migration.json`), 0o600)
+    assert.equal(mode('src/style.css'), 0o600)
+    assert.equal(mode('public/logo.svg'), 0o600)
+    const { css } = await build(root, web)
+    assert.match(css, /--foreground:#0f172a/)
+  },
+)
 ;(otherGroup === undefined ? skip : testWrite)(
   'a file of another group is refused, or keeps its group when that changes meanwhile',
   () => {
@@ -1409,151 +1560,38 @@ const otherGroup = process.getgroups?.().find((group) => group !== process.getgi
       assert.equal(tree(root)[`${web}/src/style.css`], before[`${web}/src/style.css`])
       group(own)
       if (write === apply) {
-        restore()
+        restoreAndClean(root, web)
         apply()
       }
     }
-    restore()
+    restoreAndClean(root, web)
     assert.deepEqual(tree(root), original)
   },
 )
 
-testWrite('a generated directory replaced by a link is never emptied through it', () => {
-  const root = checkout(web)
+await testWrite('a restoration killed part-way still builds and can be resumed', async () => {
+  const root = aliasedApp()
   const input = inputs(root)[web]
+  await build(root, web)
+  const original = tree(root)
   applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
-  const generated = join(root, web, 'src/visual-identity')
-  const moved = join(root, 'moved')
-  const before = tree(generated)
-  const beforeStep = (path: string, step: string) => {
-    if (path !== 'src/visual-identity' || step !== 'replace') return
-    renameSync(generated, moved)
-    symlinkSync(moved, generated)
-  }
   const { id: plan } = planIdentityRestore(root, web)
-  assert.throws(
-    () => restoreIdentity({ checkout: root, app: web, plan, beforeStep }),
-    /visual-identity or a restored file changed/,
-  )
-  assert.deepEqual(tree(moved), before)
-  assert.ok(lstatSync(generated).isSymbolicLink())
-  assert.deepEqual(leftovers(join(root, web)), [])
+  const child = `
+    import { restoreIdentity } from ${JSON.stringify(join(import.meta.dir, 'apply.ts'))}
+    restoreIdentity({ ...JSON.parse(process.env.INPUT), beforeStep(path) {
+      if (path === 'src/style.css') process.kill(process.pid, 'SIGKILL')
+    } })`
+  const env = { ...process.env, INPUT: JSON.stringify({ checkout: root, app: web, plan }) }
+  const killed = spawnSync(process.execPath, ['--no-env-file', '-e', child], { env })
+  assert.equal(killed.signal, 'SIGKILL', String(killed.stderr))
+  assert.match((await build(root, web)).css, /--foreground:#0f172a/)
+  const [scratch] = leftovers(join(root, web))
+  assert.throws(() => planIdentityRestore(root, web), /interrupted run/)
+  assert.throws(() => planIdentityMigration(input), /interrupted run/)
+  rmSync(join(root, web, scratch!), { recursive: true })
+  restoreAndClean(root, web)
+  assert.deepEqual(tree(root), original)
 })
-
-for (const reading of [1, 2])
-  await testWrite(
-    `a restored file saved during final reading ${reading} of the App still builds`,
-    async () => {
-      const root = checkout(web)
-      const input = inputs(root)[web]
-      applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
-      const style = join(root, web, 'src/style.css')
-      const buffer = readFileSync(style)
-      // Each reading of the App starts with this file. As a pipe, it holds the reading until the
-      // editor has saved its own, still migrated, version.
-      const zones = join(root, 'config/kit/zero-edit-zones.json')
-      cpSync(zones, `${zones}.copy`)
-      const saved = join(root, 'buffer')
-      writeFileSync(saved, buffer)
-      const editor = `
-        reading=1
-        while [ "$reading" -le "$READING" ]; do
-          exec 3> "$ZONES"
-          if [ "$reading" -lt "$READING" ]; then mkfifo "$ZONES.next"
-          else cp "$BUFFER" "$STYLE"; cp "$ZONES.copy" "$ZONES.next"; fi
-          mv "$ZONES.next" "$ZONES"
-          cat "$ZONES.copy" >&3
-          exec 3>&-
-          reading=$((reading + 1))
-        done`
-      let saving: ReturnType<typeof spawn> | undefined
-      const beforeStep = (path: string, step: string) => {
-        if (path !== 'src/visual-identity' || step !== 'replace') return
-        rmSync(zones)
-        assert.equal(spawnSync('mkfifo', [zones]).status, 0)
-        const paths = { ZONES: zones, STYLE: style, BUFFER: saved }
-        const env = { ...process.env, ...paths, READING: String(reading) }
-        saving = spawn('sh', ['-c', editor], { env, stdio: 'ignore' })
-      }
-      const { id: plan } = planIdentityRestore(root, web)
-      try {
-        assert.throws(
-          () => restoreIdentity({ checkout: root, app: web, plan, beforeStep }),
-          /restored file changed/,
-        )
-      } finally {
-        saving?.kill()
-      }
-      assert.deepEqual(readFileSync(style), buffer)
-      assert.match((await build(root, web)).css, /--foreground:#0f172a/)
-      assert.deepEqual(leftovers(join(root, web)), [])
-    },
-  )
-
-await testWrite(
-  'a restoration killed after it moved the generated files can be recovered',
-  async () => {
-    const root = checkout(web, {
-      'vite.config.ts': `import { join } from 'node:path'
-
-export default { resolve: { alias: { '@visual': join(import.meta.dirname, 'src/visual-identity') } } }
-`,
-      'src/panel.ts': 'export {}\n',
-      'src/main.ts': "import './style.css'\nimport './panel'\n",
-    })
-    const input = inputs(root)[web]
-    await build(root, web)
-    const original = tree(root)
-    applyIdentityMigration({ ...input, plan: planIdentityMigration(input).id })
-    const panel = join(root, web, 'src/panel.ts')
-    const later = "import '@visual/identity.css'\n"
-    const { id: plan } = planIdentityRestore(root, web)
-    const child = `
-      import { writeFileSync } from 'node:fs'
-      import { restoreIdentity } from ${JSON.stringify(join(import.meta.dir, 'apply.ts'))}
-      restoreIdentity({ ...JSON.parse(process.env.INPUT), beforeStep(path, step) {
-        if (path !== 'src/visual-identity') return
-        if (step === 'replace') writeFileSync(${JSON.stringify(panel)}, ${JSON.stringify(later)})
-        else process.kill(process.pid, 'SIGKILL')
-      } })`
-    const env = { ...process.env, INPUT: JSON.stringify({ checkout: root, app: web, plan }) }
-    const killed = spawnSync(process.execPath, ['--no-env-file', '-e', child], { env })
-    assert.equal(killed.signal, 'SIGKILL', String(killed.stderr))
-    await assert.rejects(build(root, web))
-
-    // Follow the message, for each command.
-    const [scratch] = leftovers(join(root, web))
-    const message = `move ${scratch}/bundle back to src/visual-identity`
-    for (const command of [
-      () => planIdentityRestore(root, web),
-      () => planIdentityMigration(input),
-    ])
-      assert.throws(command, (error: Error) => error.message.includes(message))
-    const generated = join(root, web, 'src/visual-identity')
-    // A newer entry at that path is the owner's: the message does not send the old one over it.
-    mkdirSync(generated)
-    assert.throws(
-      () => planIdentityRestore(root, web),
-      (error: Error) => /interrupted run/.test(error.message) && !error.message.includes(message),
-    )
-    rmSync(generated, { recursive: true })
-    renameSync(join(root, web, scratch!, 'bundle'), generated)
-    renameSync(join(root, web, scratch!), join(root, 'reviewed'))
-    assert.deepEqual(readdirSync(join(root, 'reviewed')), [])
-    assert.match((await build(root, web)).css, /--foreground:#0f172a/)
-
-    // The restoration then ends as usual: kept while it may be used, removed otherwise.
-    const restore = () =>
-      restoreIdentity({ checkout: root, app: web, plan: planIdentityRestore(root, web).id })
-    restore()
-    assert.equal(readFileSync(panel, 'utf8'), later)
-    assert.match((await build(root, web)).css, /--foreground:#0f172a/)
-    writeFileSync(panel, 'export {}\n')
-    restore()
-    rmSync(join(root, 'reviewed'), { recursive: true })
-    assert.deepEqual(tree(root), original)
-  },
-)
 
 testWrite('restoration refuses to discard later work or follow an altered record', () => {
   const root = checkout(web)
@@ -1640,9 +1678,16 @@ testWrite('the command prints a plan by default and writes only with its ID', ()
   assert.match(repeat.stderr, /identity\.css changed/)
   assert.equal(readFileSync(css, 'utf8'), `${generated}/* mine */\n`)
   writeFileSync(css, generated)
-  const restore = /^plan (\w+)$/m.exec(cli('restore', consoleApp).stdout)![1]!
+  const cleanup = /src\/visual-identity; delete it yourself once no file uses it/
+  assert.match(planned.stdout, cleanup)
+  const proposal = cli('restore', consoleApp).stdout
+  assert.match(proposal, cleanup)
+  const restore = /^plan (\w+)$/m.exec(proposal)![1]!
   assert.match(cli('restore', consoleApp, '--plan', restore).stdout, /restored\n$/)
+  assert.match(cli(...migrate).stderr, /delete it yourself once no file uses it/)
+  rmSync(join(root, consoleApp, generatedPath), { recursive: true })
   assert.deepEqual(tree(join(root, consoleApp)), before)
+  assert.equal(cli(...migrate).code, 0)
 })
 
 rmSync(temp, { recursive: true, force: true })

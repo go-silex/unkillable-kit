@@ -10,7 +10,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   a typed Visual Identity, from its own values or the Product's `DESIGN.md`. By default it prints a
   text plan and writes nothing: the App's tokens, names, icons, fonts and custom styles, with a
   decision to take wherever a value competes or cannot be mapped exactly. It can restore the
-  original files. It shows no rendered comparison. Writing needs Linux. It never touches Kit-owned
+  original files, but never deletes the generated `src/visual-identity/`: the App owner does, once
+  nothing uses it. It shows no rendered comparison. Writing needs Linux. It never touches Kit-owned
   Apps (go-silex/unkillable-kit#1012).
 
 ### UI

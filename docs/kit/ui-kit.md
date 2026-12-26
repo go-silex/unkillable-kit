@@ -106,7 +106,8 @@ context, and which identity properties fall back to neutral. It also writes
 
 `bun run identity:migrate` inventories an existing Product App and proposes a typed Visual Identity
 as a text plan, without rerunning the starter generator. It writes nothing until you apply a
-reviewed plan, and it can restore the original files. It renders no page: check the App itself.
+reviewed plan, and it can restore the original files; you then delete the generated directory
+yourself, once nothing uses it. It renders no page: check the App itself.
 Several Apps can take the same Product `DESIGN.md` as their target; each App keeps its own overrides
 and receives generated files that you do not edit. An App that already reads the Product's
 [common identity](playbooks/design-document.md#product-identity) needs no migration, and the command
