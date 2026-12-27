@@ -337,7 +337,8 @@ async function rename(next: string) {
 
 - An offer lasts eight active seconds. The clock pauses while the card is hovered, contains
   keyboard focus or is hidden by the toast stack, and while the document is hidden. It resumes
-  with the remaining time once no reason to pause is left.
+  with the remaining time once no reason to pause is left. An offer hidden by the stack ignores
+  activation, even if its button still has focus, until it shows again.
 - `onUndo` runs at most once. Expiry, the close button, a swipe, `toast.dismiss` and the function
   returned by `offerUndo` close the offer without running it. Offers are independent.
 - Changing `accountId` or `organizationId`, or removing the `Toaster`, retires every open offer for

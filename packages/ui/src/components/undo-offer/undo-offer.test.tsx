@@ -1,5 +1,5 @@
 import { type OfferUndo, Toaster, toast, UndoOfferProvider, useUndoOffer } from '@kit/ui'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { type ComponentProps, StrictMode } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
@@ -152,6 +152,31 @@ it.each([
   await expectClosed('Saved')
 })
 
+it.each([
+  ['past the visible limit', { visibleToasts: 1, expand: true }],
+  ['behind a collapsed stack', { expand: false }],
+])('ignores activation while hidden %s, then works again', async (_, toaster) => {
+  const onUndo = vi.fn()
+  render(<App toaster={toaster} />)
+  await offer('Saved', onUndo)
+  act(() => button('Saved').focus())
+  let cover: string | number = ''
+  await act(async () => {
+    cover = toast('Newer', { duration: Number.POSITIVE_INFINITY })
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  await pass(100)
+  fireEvent.click(button('Saved'))
+  await pass(300)
+  expect(onUndo).not.toHaveBeenCalled()
+  expect(card('Saved')).toHaveAttribute('data-removed', 'false')
+
+  toast.dismiss(cover)
+  await pass(500)
+  fireEvent.click(button('Saved'))
+  expect(onUndo).toHaveBeenCalledTimes(1)
+})
+
 it('undoes once however often it is activated while pending', async () => {
   const onUndo = vi.fn(() => new Promise<void>(() => {}))
   render(<App />)
@@ -238,6 +263,51 @@ it('retires an offer that Sonner has not rendered yet', async () => {
   })
   expect(screen.queryByRole('button', { name: 'Undo Saved' })).toBeNull()
   await expectClosed('Saved')
+})
+
+it('never shows an offer in the host of another Organization', async () => {
+  const north = vi.fn()
+  const south = <App organization="south" />
+  const view = render(<App />)
+  await offer('Saved', north)
+  // A second host mounted beside the first receives Sonner's active toasts.
+  const other = render(south)
+  await pass(100)
+  expect(other.container.querySelectorAll('[data-sonner-toast]')).toHaveLength(1)
+  expect(within(other.container).queryByRole('button', { name: 'Undo Saved' })).toBeNull()
+
+  fireEvent.click(within(view.container).getByRole('button', { name: 'Undo Saved' }))
+  expect(north).toHaveBeenCalledTimes(1)
+})
+
+it('retires offers when the whole provider is keyed by scope', async () => {
+  const onUndo = vi.fn()
+  const view = render(<App key="north" />)
+  await offer('Saved', onUndo)
+  const beforeSave = offerUndo
+  view.rerender(<App key="south" organization="south" />)
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(screen.queryByRole('button', { name: 'Undo Saved' })).toBeNull()
+  act(() => void beforeSave('Late', { label: 'Undo Late', onUndo }))
+  await pass(500)
+  expect(screen.queryByText('Saved')).toBeNull()
+  expect(screen.queryByText('Late')).toBeNull()
+})
+
+it('never takes over a toast that uses a numeric id', async () => {
+  render(<App />)
+  // Sonner numbers its own toasts from a counter that ignores ids given by the App.
+  const next = Number(toast('Counter')) + 1
+  await act(async () => {
+    toast('Upload', { id: next, duration: Number.POSITIVE_INFINITY })
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  const dismiss = await offer('Saved')
+  act(dismiss)
+  await expectClosed('Saved')
+  expect(screen.getByText('Upload')).toBeVisible()
 })
 
 it('leaves other notifications alone when the scope changes', async () => {

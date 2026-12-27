@@ -9,8 +9,7 @@ import {
   useState,
 } from 'react'
 import { type ExternalToast, toast } from 'sonner'
-
-const ACTIVE_MS = 8_000
+import { ACTIVE_MS, isStackedAway, type Offer, runClock } from './undo-offer-clock'
 
 /** Styling only: the offer owns its duration, action, id and closing. */
 type UndoOfferStyle = Pick<
@@ -40,15 +39,6 @@ export type UndoOfferOptions = UndoOfferStyle & {
 /** Shows the offer and returns a function that dismisses it without undoing. */
 export type OfferUndo = (message: ReactNode, options: UndoOfferOptions) => () => void
 
-type Offer = {
-  /** Undone, expired, dismissed or retired: the inverse can no longer run. */
-  spent: boolean
-  remaining: number
-  dismiss: () => void
-  /** Set while the card is mounted: takes it off screen without waiting for Sonner. */
-  hide?: () => void
-}
-
 type Scope = {
   accountId: string | null
   organizationId: string | null
@@ -57,9 +47,13 @@ type Scope = {
 }
 
 type UndoOfferContextValue = {
+  scope: Scope
   offerUndo: OfferUndo
   attachHost: (host: object) => () => void
 }
+
+// Text, so an offer never takes over a toast to which the App gave a numeric id.
+let published = 0
 
 const UndoOfferContext = createContext<UndoOfferContextValue | null>(null)
 
@@ -85,6 +79,8 @@ function publish(
     offer.spent = true
     scope.offers.delete(offer)
   }
+  published += 1
+  const id = `kit-undo-offer-${published}`
   const offer: Offer = {
     spent: false,
     remaining: ACTIVE_MS,
@@ -94,14 +90,26 @@ function publish(
     },
   }
   scope.offers.add(offer)
-  const id = toast(<UndoOfferClock offer={offer}>{message}</UndoOfferClock>, {
+  const content = (
+    <UndoOfferClock offer={offer} scope={scope}>
+      {message}
+    </UndoOfferClock>
+  )
+  toast(content, {
     ...style,
+    id,
     // The offer keeps its own clock: Sonner's does not pause on focus.
     duration: Number.POSITIVE_INFINITY,
     action: {
       label,
-      onClick() {
+      onClick(event) {
         if (offer.spent) return
+        const card = event.currentTarget.closest<HTMLElement>('[data-sonner-toast]')
+        if (card && isStackedAway(card)) {
+          // Sonner hides the card by opacity: its button can still hold keyboard focus. Keep it.
+          event.preventDefault()
+          return
+        }
         offer.dismiss()
         void onUndo()
       },
@@ -111,15 +119,25 @@ function publish(
   return offer.dismiss
 }
 
-function UndoOfferClock({ offer, children }: { offer: Offer; children: ReactNode }) {
+function UndoOfferClock({
+  offer,
+  scope,
+  children,
+}: {
+  offer: Offer
+  scope: Scope
+  children: ReactNode
+}) {
   const content = useRef<HTMLDivElement>(null)
+  // Sonner shows a toast in every mounted Toaster: only the one in its own scope may offer it.
+  const hosted = useContext(UndoOfferContext)?.scope === scope
 
   useLayoutEffect(() => {
     const card = content.current?.closest<HTMLElement>('[data-sonner-toast]')
     if (!card) return
     const hide = () => card.style.setProperty('display', 'none', 'important')
-    // Spent before Sonner rendered it: never paint it.
-    if (offer.spent) {
+    // Also spent before Sonner rendered it: never paint it.
+    if (offer.spent || !hosted) {
       hide()
       return
     }
@@ -129,79 +147,13 @@ function UndoOfferClock({ offer, children }: { offer: Offer; children: ReactNode
       stop()
       offer.hide = undefined
     }
-  }, [offer])
+  }, [offer, hosted])
 
   return (
     <div ref={content} style={{ display: 'contents' }}>
       {children}
     </div>
   )
-}
-
-/** Counts the active time of a mounted offer; returns its cleanup, which keeps the remainder. */
-function runClock(offer: Offer, card: HTMLElement): () => void {
-  let hovered = false
-  let focused = card.contains(document.activeElement)
-  let startedAt = 0
-  let timer: number | undefined
-
-  function pause() {
-    if (timer === undefined) return
-    window.clearTimeout(timer)
-    timer = undefined
-    offer.remaining -= performance.now() - startedAt
-  }
-  function update() {
-    const { visible, front, expanded } = card.dataset
-    // Past the visible limit, or behind the front card of a collapsed stack: Sonner hides both.
-    const stackedAway = visible === 'false' || (front === 'false' && expanded === 'false')
-    if (offer.spent || hovered || focused || document.hidden || stackedAway) {
-      pause()
-      // The deadline passed before a delayed timer could run: pausing must not revive the offer.
-      if (!offer.spent && offer.remaining <= 0) offer.dismiss()
-      return
-    }
-    if (timer !== undefined) return
-    startedAt = performance.now()
-    timer = window.setTimeout(offer.dismiss, offer.remaining)
-  }
-  function onPointerEnter() {
-    hovered = true
-    update()
-  }
-  function onPointerLeave() {
-    hovered = false
-    update()
-  }
-  function onFocusIn() {
-    focused = true
-    update()
-  }
-  function onFocusOut(event: FocusEvent) {
-    // Focus may move inside the card. When the window loses focus, the control stays active.
-    const next = event.relatedTarget
-    focused = (next instanceof Node && card.contains(next)) || card.contains(document.activeElement)
-    update()
-  }
-
-  const stack = new MutationObserver(update)
-  stack.observe(card, { attributeFilter: ['data-visible', 'data-front', 'data-expanded'] })
-  card.addEventListener('pointerenter', onPointerEnter)
-  card.addEventListener('pointerleave', onPointerLeave)
-  card.addEventListener('focusin', onFocusIn)
-  card.addEventListener('focusout', onFocusOut)
-  document.addEventListener('visibilitychange', update)
-  update()
-
-  return () => {
-    pause()
-    stack.disconnect()
-    card.removeEventListener('pointerenter', onPointerEnter)
-    card.removeEventListener('pointerleave', onPointerLeave)
-    card.removeEventListener('focusin', onFocusIn)
-    card.removeEventListener('focusout', onFocusOut)
-    document.removeEventListener('visibilitychange', update)
-  }
 }
 
 /**
@@ -256,6 +208,7 @@ export function UndoOfferProvider({
 
   const value = useMemo<UndoOfferContextValue>(
     () => ({
+      scope,
       attachHost,
       offerUndo(message, options) {
         if (scope.retired || !attached.current) return () => {}
