@@ -2,7 +2,17 @@ import { executeD1Batch, type KitD1Database } from '@kit/db'
 import type { SQL } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 
-const dialect = new SQLiteSyncDialect()
+/**
+ * Quotes names with backticks. D1 reads an unknown double-quoted name as a string, so a missing
+ * column would silently become a constant; an unknown name in backticks is an error.
+ */
+class StrictNameDialect extends SQLiteSyncDialect {
+  override escapeName(name: string): string {
+    return `\`${name.replaceAll('`', '``')}\``
+  }
+}
+
+export const dialect = new StrictNameDialect()
 
 /**
  * Run raw SQL statements in one D1 batch (one transaction) and return their results. Drizzle's

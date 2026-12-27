@@ -12,31 +12,19 @@ import {
   type OtelMetricRow,
   otelDrizzleSchema,
   otelEvents,
-  otelIngestKeys,
-  otelMetricLosses,
   otelMetrics,
-  otelOrgSettings,
-  type otelSpans,
 } from '../drizzle-schema'
 import { traceIdOrNull } from '../trace-ids'
-import {
-  DEFAULT_PURGE_LIMIT,
-  DEFAULT_RETENTION_DAYS,
-  type ListOtelEventsQuery,
-  type ListOtelMetricsQuery,
-  MAX_PURGE_LIMIT,
-  type OtelEventRecord,
-  type OtelEventsPage,
-  type OtelMetricLossesPurgeResult,
-  type OtelMetricRecord,
-  type OtelMetricsPage,
-  type OtelPurgeQuery,
-  type OtelPurgeResult,
+import type {
+  ListOtelEventsQuery,
+  ListOtelMetricsQuery,
+  OtelEventRecord,
+  OtelEventsPage,
+  OtelMetricRecord,
+  OtelMetricsPage,
 } from '../types'
-import { runChangesBatch } from './d1-batch'
 import { assertOrgId } from './keys'
 
-const DAY_MS = 86_400_000
 const EVENT_ID_RE = /^ev_[0-9a-f-]{36}$/
 const METRIC_ID_RE = /^mt_[0-9a-f-]{36}$/
 
@@ -171,70 +159,4 @@ export async function listOtelMetrics(
     ts: row.recordedAt,
     id: row.id,
   }))
-}
-
-/** Delete at most `limit` rows received before each in-scope Organization's retention cutoff. */
-export function purgeStatement(
-  table: typeof otelEvents | typeof otelMetrics | typeof otelSpans | typeof otelMetricLosses,
-  orgScope: SQL,
-  nowMs: number,
-  limit: number,
-): SQL {
-  return sql`DELETE FROM ${table} WHERE rowid IN (
-    SELECT t.rowid FROM ${orgScope} AS o
-    JOIN ${table} AS t ON t.org_id = o.org_id
-    WHERE t.received_at < ${nowMs} - COALESCE(
-      (SELECT s.retention_days FROM ${otelOrgSettings} AS s WHERE s.org_id = o.org_id),
-      ${DEFAULT_RETENTION_DAYS}
-    ) * ${DAY_MS}
-    LIMIT ${limit})`
-}
-
-/** Organization scope, clock and bounded row limit shared by the retention purges. */
-export function purgeScope(input: OtelPurgeQuery): { orgScope: SQL; nowMs: number; limit: number } {
-  const orgScope =
-    input.orgId === undefined
-      ? sql`(SELECT DISTINCT org_id FROM ${otelIngestKeys})`
-      : sql`(SELECT ${assertOrgId(input.orgId)} AS org_id)`
-  return {
-    orgScope,
-    nowMs: Math.trunc(input.nowMs ?? Date.now()),
-    limit: Math.min(MAX_PURGE_LIMIT, Math.max(1, Math.trunc(input.limit ?? DEFAULT_PURGE_LIMIT))),
-  }
-}
-
-/**
- * Purge expired events and metrics in one bounded transaction, using each Organization's
- * retention window. With `orgId`, only that Organization; otherwise every Organization that has
- * issued an ingest key (keys are revoked, never deleted, so telemetry always has one).
- */
-export async function purgeExpiredTelemetry(
-  d1: KitD1Database,
-  input: OtelPurgeQuery = {},
-): Promise<OtelPurgeResult> {
-  const { orgScope, nowMs, limit } = purgeScope(input)
-  const [deletedEvents = 0, deletedMetrics = 0] = await runChangesBatch(d1, [
-    purgeStatement(otelEvents, orgScope, nowMs, limit),
-    purgeStatement(otelMetrics, orgScope, nowMs, limit),
-  ])
-  return {
-    deletedEvents,
-    deletedMetrics,
-    hasMore: deletedEvents >= limit || deletedMetrics >= limit,
-  }
-}
-
-/**
- * Purge metric loss markers last updated before each Organization's retention cutoff, at most
- * `limit` per call. Requires the `otel_metric_losses` set; scope as `purgeExpiredTelemetry`.
- */
-export async function purgeExpiredMetricLosses(
-  d1: KitD1Database,
-  input: OtelPurgeQuery = {},
-): Promise<OtelMetricLossesPurgeResult> {
-  const { orgScope, nowMs, limit } = purgeScope(input)
-  const [deletedLosses = 0] = await runChangesBatch(d1, [
-    purgeStatement(otelMetricLosses, orgScope, nowMs, limit),
-  ])
-  return { deletedLosses, hasMore: deletedLosses >= limit }
 }

@@ -31,6 +31,7 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
 6. Optional traces: see [Traces (opt-in)](#traces-opt-in).
 7. Optional loss markers: see [Metric loss markers (opt-in)](#metric-loss-markers-opt-in).
 8. Optional record selection: see [Record selection (opt-in)](#record-selection-opt-in).
+9. Optional earlier expiry of some events: see [Early event expiry (opt-in)](#early-event-expiry-opt-in).
 
 ## Traces (opt-in)
 
@@ -124,6 +125,49 @@ createOtelIngestApp({
   (`Failed to select OTLP <signal>`) and stores nothing; exporters do not retry it.
 - Opt out: remove `select` (or the signal's predicate). Nothing else changes; no schema or data
   depends on it.
+
+## Early event expiry (opt-in)
+
+`purgeExpiredTelemetry` keeps every event for its Organization's retention. With `earlyEvents`,
+your App names events it no longer needs, and the same bounded purge deletes them sooner
+([ADR-0030 D4](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md#d4--privacy-by-default-and-bounded-retention)):
+
+```ts
+import { sql } from 'drizzle-orm'
+
+await purgeExpiredTelemetry(db, {
+  nowMs,
+  earlyEvents: sql`
+    SELECT d.org_id, d.event_id, ${7} AS retention_days
+    FROM digested_events AS d
+    WHERE d.digested_at <= ${nowMs}`,
+})
+```
+
+- The relation is one `SELECT` projecting `org_id`, `event_id` (the event's `id`) and
+  `retention_days`. An event expires early when a row matches both its Organization and its id
+  exactly, as text, and `received_at < nowMs - retention_days` days. The cutoff is strict and
+  ignores the observation time.
+- `retention_days` must be a whole number from 1 to 3650. Any other value confers nothing. When
+  several rows name an event, one valid and elapsed duration is enough.
+- It only adds to the purge: ordinary expiry applies whatever the relation says, and an event
+  outside the purge's Organization scope is never deleted. Metrics, spans and metric loss markers
+  have no early rule.
+- `limit`, the deletion counts and `hasMore` work as before; an event counts once.
+- Trust: the relation is SQL that decides deletions. Write it in server code, bind its values and
+  never build it from request input. Give your tables aliases and qualify your columns; do not
+  refer to names used inside the purge. Write no double quote in its text: D1 can read a misspelled
+  `"column"` as a string, so the call is refused. Drizzle tables, columns and `sql.identifier` are
+  fine. If it reads the clock, pass the same `nowMs` to both. The purge evaluates it inside the
+  DELETE, so evidence you remove or filter out beforehand no longer counts. Your App must stop
+  naming an event as soon as it needs it again.
+- Cost: each call evaluates the whole relation once and looks named events up by index. Keep it
+  sparse: drop evidence for events already deleted. Its bound values share D1's limit of 100
+  per statement with the purge.
+- Failure: a relation that does not compile, uses a column its own tables lack, or fails while it
+  runs rejects the call, and nothing is deleted, ordinary expiry and metrics included.
+- Opt out: omit `earlyEvents`. The purge is then the ordinary one; no schema or setting depends on
+  it. Events already deleted do not come back.
 
 ## Trace links on log records
 

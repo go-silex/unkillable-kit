@@ -16,7 +16,7 @@ import type { OtelPurgeQuery } from '../types'
 import { runBatch, runChangesBatch } from './d1-batch'
 import { jsonChunks, jsonProjection, keyAdmitted } from './ingest'
 import { assertOrgId, type MatchedOtelIngestKey, otelIngestKeyUsageStatement } from './keys'
-import { purgeScope, purgeStatement } from './query'
+import { purgeScope, purgeStatement } from './purge'
 
 const SPANS_PROJECTION = jsonProjection(otelSpans)
 const TRACE_ID_RE = /^[0-9a-f]{32}$/

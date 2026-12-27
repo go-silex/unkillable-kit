@@ -95,6 +95,7 @@ export {
   type OtelSkillStat,
   type OtelSummary,
   type OtelSummaryQuery,
+  type OtelTelemetryPurgeQuery,
   type OtelToolStat,
   type OtelUserStat,
   type OtlpLogsResponse,

@@ -18,6 +18,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   evaluator, its stored state and its messages are unchanged
   ([structured decisions](docs/kit/observability.md#scheduled-application-alerts-opt-in),
   go-silex/unkillable-kit#1016).
+- `purgeExpiredTelemetry` in `@kit/otel/repos` accepts an optional `earlyEvents` SQL relation, so an
+  App can expire log events it no longer needs before their Organization's retention, in the same
+  bounded purge. Without it the purge is unchanged
+  ([early event expiry](packages/otel/README.md#early-event-expiry-opt-in),
+  go-silex/unkillable-kit#1022).
 
 ### Dependencies
 

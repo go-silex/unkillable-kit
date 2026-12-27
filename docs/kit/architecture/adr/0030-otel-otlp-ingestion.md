@@ -3,8 +3,10 @@ title: 'ADR-0030 — Multi-tenant OTLP/HTTP ingestion and D1 query package (@kit
 status: accepted
 normative: true
 date: 2026-12-11
-amended: 2026-12-21
+amended: 2026-12-27
 supersedes_notes: >
+  2026-12-27: D4 adds the opt-in early expiry of log events
+  (go-silex/unkillable-kit#1022).
   2026-12-21: Editorial condensation; listings duplicated by current sources
   removed; no decision changed (go-silex/unkillable-kit#899).
 axial: false
@@ -93,6 +95,19 @@ Truncation of `attributes_json`, including the query attributes kept ahead of th
 deletes rows whose `received_at` precedes each Organization's cutoff, for one Organization or
 every Organization that has issued an ingest key, at most `limit` rows per table per call
 (default 5,000), and returns `hasMore`.
+
+`purgeExpiredTelemetry({ earlyEvents })` lets a Product expire some log events sooner. The Kit owns
+deletion, Organization scope, time bounds and batch accounting; the Product owns only the evidence,
+a trusted server-authored SQL relation of `org_id`, `event_id` and `retention_days`. The bounded
+event DELETE evaluates it before its limit, so protected rows cannot stall progress and evidence
+read earlier cannot outlive its withdrawal. Both identifiers match exactly within the purge scope,
+the duration must be a whole number in the range above, and the cutoff stays on `received_at`,
+strictly. Ordinary expiry always suffices, so the relation can add deletions but never delay one.
+Metrics, spans and loss markers have no early rule. The Kit ships no built-in policy. Without the
+option the purge is unchanged. The relation is trusted code, not a sandbox: a wrong one deletes
+events the Product still needs, within the scope. One that does not compile, names a column its own
+tables lack, or fails while running fails the whole batch and deletes nothing. Use is the
+[README](../../../../packages/otel/README.md#early-event-expiry-opt-in).
 
 ### D5 — Opt-in D1 schema set `otel`
 
