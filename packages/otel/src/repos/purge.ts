@@ -19,7 +19,7 @@ import {
   type OtelPurgeResult,
   type OtelTelemetryPurgeQuery,
 } from '../types'
-import { runChangesBatch } from './d1-batch'
+import { dialect, runChangesBatch } from './d1-batch'
 import { assertOrgId } from './keys'
 
 const DAY_MS = 86_400_000
@@ -49,13 +49,15 @@ export function purgeStatement(
 }
 
 /**
- * Select at most `limit` distinct in-scope events that `earlyEvents` lets expire. `CROSS JOIN`
+ * Select at most `limit` distinct in-scope events that `earlyEvents` lets expire. `MATERIALIZED`
+ * evaluates each evidence row once, so the duration checked is the duration applied. `CROSS JOIN`
  * makes SQLite start from the evidence and look each event up by id. The casts keep a projected
  * affinity or collation from loosening the match. Bound numbers arrive as REAL, so a whole REAL
  * is a valid duration.
  */
 function earlyExpiredEvents(earlyEvents: SQL, orgScope: SQL, nowMs: number, limit: number): SQL {
-  return sql`SELECT DISTINCT t.rowid FROM (${earlyEvents}) AS e
+  return sql`WITH kit_early_events AS MATERIALIZED (SELECT * FROM (${earlyEvents}))
+    SELECT DISTINCT t.rowid FROM kit_early_events AS e
     CROSS JOIN ${otelEvents} AS t
       ON t.id = CAST(e.event_id AS TEXT) COLLATE BINARY
       AND t.org_id = CAST(e.org_id AS TEXT) COLLATE BINARY
@@ -73,9 +75,9 @@ function earlyExpiredEvents(earlyEvents: SQL, orgScope: SQL, nowMs: number, limi
  * read whole; `UNION` counts an event eligible through both once.
  *
  * The first statement reads no row. Inside the DELETE, a column missing from the evidence would
- * resolve to the row being deleted and match every event. With two copies of the table in the
- * outer scope the same mistake is ambiguous, an error that fails the batch. Compiling the evidence
- * alone is not enough: D1 reads an unknown double-quoted name, as Drizzle writes them, as a string.
+ * resolve to the row being deleted and match every event; compiled alone, the same mistake is an
+ * error that fails the batch. Drizzle names are safe through `dialect`; a hand-written double
+ * quote could still turn a missing column into a string, so it is refused.
  */
 export function earlyEventPurge(
   earlyEvents: SQL,
@@ -83,10 +85,11 @@ export function earlyEventPurge(
   nowMs: number,
   limit: number,
 ): SQL[] {
+  if (dialect.sqlToQuery(earlyEvents).sql.includes('"')) {
+    throw new Error('earlyEvents must not contain double quotes: use Drizzle names, bind values')
+  }
   return [
-    sql`SELECT 1 FROM ${otelEvents} AS a, ${otelEvents} AS b
-      WHERE EXISTS (SELECT e.org_id, e.event_id, e.retention_days FROM (${earlyEvents}) AS e)
-      LIMIT 0`,
+    sql`SELECT e.org_id, e.event_id, e.retention_days FROM (${earlyEvents}) AS e LIMIT 0`,
     sql`DELETE FROM ${otelEvents} WHERE rowid IN (
       SELECT * FROM (${expiredRows(otelEvents, orgScope, nowMs, limit)})
       UNION

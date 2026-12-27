@@ -156,11 +156,13 @@ await purgeExpiredTelemetry(db, {
 - `limit`, the deletion counts and `hasMore` work as before; an event counts once.
 - Trust: the relation is SQL that decides deletions. Write it in server code, bind its values and
   never build it from request input. Give your tables aliases and qualify your columns; do not
-  refer to names used inside the purge. If it reads the clock, pass the same `nowMs` to both. The
-  purge evaluates it inside the DELETE, so evidence you remove or filter out beforehand no longer
-  counts. Your App must stop naming an event as soon as it needs it again.
-- Cost: each call reads the relation from its start and looks each named event up by index. Keep
-  it sparse: drop evidence for events already deleted. Its bound values share D1's limit of 100
+  refer to names used inside the purge. Write no double quote in its text: D1 can read a misspelled
+  `"column"` as a string, so the call is refused. Drizzle tables, columns and `sql.identifier` are
+  fine. If it reads the clock, pass the same `nowMs` to both. The purge evaluates it inside the
+  DELETE, so evidence you remove or filter out beforehand no longer counts. Your App must stop
+  naming an event as soon as it needs it again.
+- Cost: each call evaluates the whole relation once and looks named events up by index. Keep it
+  sparse: drop evidence for events already deleted. Its bound values share D1's limit of 100
   per statement with the purge.
 - Failure: a relation that does not compile, uses a column its own tables lack, or fails while it
   runs rejects the call, and nothing is deleted, ordinary expiry and metrics included.

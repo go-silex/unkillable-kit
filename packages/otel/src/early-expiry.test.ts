@@ -174,6 +174,19 @@ describe('purgeExpiredTelemetry earlyEvents', () => {
     expect((await purgeWith(sql`${3649}`)).deletedEvents).toBe(1)
   })
 
+  it('applies the duration it validated when the relation is not deterministic', async () => {
+    const { d1, events, consume, ids } = await setup()
+    await events(ORG_A, { e1: NOW - 1.75 * DAY })
+    await consume({ event: 'e1' })
+    // 1.5 days is invalid and 2 days have not elapsed: neither draw may delete the event.
+    const earlyEvents = sql`SELECT c.org_id, c.event_id,
+      CASE WHEN random() & 1 THEN 1.5 ELSE 2 END AS retention_days FROM consumed AS c`
+    for (let call = 0; call < 100; call++) {
+      await purgeExpiredTelemetry(d1, { nowMs: NOW, earlyEvents })
+    }
+    expect(await ids()).toEqual(['e1'])
+  })
+
   it('measures age from receipt, strictly', async () => {
     const { d1, events, consume, ids } = await setup()
     await events(ORG_A, { boundary: NOW - DAY, past: NOW - DAY - 1 })
@@ -300,12 +313,15 @@ describe('purgeExpiredTelemetry earlyEvents', () => {
       sql`SELECT otel_events.org_id AS org_id, otel_events.id AS event_id, 1 AS retention_days`,
       sql`SELECT event_id, 1 AS retention_days FROM no_org`,
       sql`SELECT * FROM absent`,
+      sql`${CONSUMED} WHERE ${sql.identifier('consumed_at')} IS NOT NULL`,
     ]
-    // D1 would read the quoted name as a string on its own, so only the ambiguity stops it there.
-    const quoted = sql`SELECT "org_id" AS org_id, event_id, 1 AS retention_days FROM no_org`
-    await expect(purgeExpiredTelemetry(d1, { nowMs: NOW, earlyEvents: quoted })).rejects.toThrow(
-      /ambiguous/,
-    )
+    // D1 reads these quoted names as strings, so they are refused before reaching it.
+    for (const name of [sql.raw('"consumed_at"'), sql.raw('"org_id"')]) {
+      const earlyEvents = sql`${CONSUMED} WHERE ${name} IS NOT NULL`
+      await expect(purgeExpiredTelemetry(d1, { nowMs: NOW, earlyEvents })).rejects.toThrow(
+        /double quotes/,
+      )
+    }
     for (const earlyEvents of broken) {
       await expect(purgeExpiredTelemetry(d1, { nowMs: NOW, earlyEvents })).rejects.toThrow()
     }
@@ -329,7 +345,7 @@ describe('purgeExpiredTelemetry earlyEvents', () => {
     )
     expect(defaultPlan).toContainEqual(received)
     expect(earlyPlan).toContainEqual(received)
-    const evidence = earlyPlan.findIndex((detail) => detail.startsWith('SCAN c'))
+    const evidence = earlyPlan.findIndex((detail) => /^SCAN e\b/.test(detail))
     expect(evidence).toBeGreaterThan(-1)
     expect(earlyPlan[evidence + 1]).toMatch(/^SEARCH t USING .*\(id=\?/)
     expect(earlyPlan.filter((detail) => /^SCAN (t|otel_events)\b/.test(detail))).toEqual([])
