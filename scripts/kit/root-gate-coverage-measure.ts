@@ -58,9 +58,12 @@ function collectFile(
   const offset = normalized.lastIndexOf(marker)
   const name = offset < 0 ? '' : normalized.slice(offset + marker.length)
   const result = record(deref(task.result), dir)
-  if (!name || deref(result.state) !== 'pass' || run.files.has(name))
+  const state = deref(result.state)
+  if (!name || (state !== 'pass' && state !== 'skip') || run.files.has(name))
     throw new Error(`unsuccessful, foreign or duplicate file in ${dir}`)
   run.files.add(name)
+  // Vitest skipped the whole file, so its duration does not measure its tests.
+  if (state === 'skip') return
   const duration = [
     'environmentLoad',
     'setupDuration',

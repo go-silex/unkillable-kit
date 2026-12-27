@@ -2489,6 +2489,102 @@ function weightedPartitionPlanning() {
   assert.equal(weights[native[0]] + weights[native[1]], 20, 'native shard has both heavy files')
 }
 
+// go-silex/unkillable-kit#1020: a skipped file belongs to its run's inventory but is not a sample.
+function skippedFileWeights() {
+  const workspace = 'apps/example-api'
+  const base = mkdtempSync(join(tmpdir(), 'kit-skipped-weights-'))
+  type File = [name: string, state?: string, duration?: number]
+  let runs = 0
+  // Writes one run, one entry per part, as the flatted tables Vitest stores in its blobs.
+  function run(...parts: File[][]) {
+    const runId = String(++runs)
+    return parts.map((files, position) => {
+      const id = `${position + 1}-${parts.length}`
+      const dir = join(base, `${runId}-${id}`)
+      const refs: string[] = []
+      const table: unknown[] = [['1', '2'], '0.0.0-fixture', refs]
+      const add = (value: unknown) => String(table.push(value) - 1)
+      for (const [name, state, duration = 5] of files) {
+        const result = state ? { state: add(state), duration } : { duration }
+        const filepath = add(name.startsWith('/') ? name : `/tree/${workspace}/${name}`)
+        refs.push(add({ filepath, result: add(result), collectDuration: 0 }))
+      }
+      const blob = JSON.stringify(table)
+      mkdirSync(dir)
+      writeFileSync(join(dir, `blob-${id}.json`), blob)
+      writeFileSync(
+        join(dir, `part-${id}.json`),
+        JSON.stringify({
+          version: 1,
+          kind: 'coverage-part',
+          workspace,
+          index: position + 1,
+          count: parts.length,
+          runId,
+          vitestVersion: '0.0.0-fixture',
+          blobSha256: createHash('sha256').update(blob).digest('hex'),
+          exitCode: 0,
+          complete: true,
+        }),
+      )
+      return dir
+    })
+  }
+  const refresh = (...dirs: string[]) => weightsFromBlobs(workspace, dirs)
+  try {
+    const skipped = run([['a', 'pass', 10]], [['mode', 'skip', 9000]])
+    const weights = refresh(...skipped)
+    assert.deepEqual(weights, { a: 10 })
+    assert.deepEqual(weightedParts(['a', 'mode'], 2, weights), [['mode'], ['a']])
+    assert.deepEqual(
+      refresh(
+        ...skipped,
+        ...run([['a', 'pass', 40]], [['mode', 'pass', 300]]),
+        ...run([['mode', 'skip', 9000]], [['a', 'pass', 20]]),
+      ),
+      { a: 20, mode: 300 },
+      'medians use passing runs only',
+    )
+    for (const states of [
+      ['skip', 'pass'],
+      ['pass', 'skip'],
+      ['skip', 'skip'],
+    ]) {
+      const [first, second] = states.map((state): File => ['mode', state])
+      for (const parts of [
+        [[['a', 'pass'], first], [second]],
+        [[['a', 'pass'], first, second], [['b', 'pass']]],
+      ] as File[][][])
+        assert.throws(() => refresh(...run(...parts)), /duplicate file/, states.join('/'))
+    }
+    for (const state of ['fail', 'run', 'todo', 'other', undefined])
+      assert.throws(
+        () => refresh(...run([['a', 'pass']], [['mode', state]])),
+        /unsuccessful/,
+        `state ${state}`,
+      )
+    assert.throws(
+      () => refresh(...run([['a', 'pass']], [['/tree/apps/other/mode', 'skip']])),
+      /foreign/,
+    )
+    assert.throws(() => refresh(...run([['a', 'skip']], [['mode', 'skip']])), /no timing samples/)
+    assert.throws(() => refresh(skipped[0]), /incomplete part set/)
+    assert.throws(() => refresh(...skipped, skipped[1]), /duplicate part/)
+    const manifestPath = join(skipped[1], 'part-2-2.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    for (const [change, message] of [
+      [{ exitCode: 1 }, /not a successful/],
+      [{ index: 3 }, /invalid part identity/],
+      [{ blobSha256: 'a'.repeat(64) }, /blob digest mismatch/],
+    ] as const) {
+      writeFileSync(manifestPath, JSON.stringify({ ...manifest, ...change }))
+      assert.throws(() => refresh(...skipped), message)
+    }
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+}
+
 // go-silex/unkillable-kit#527: after "Re-run failed jobs", the merge holds only the re-run parts.
 function partialRerunRaw() {
   const workspace = 'apps/example-api'
@@ -2629,6 +2725,10 @@ function partitionVitest() {
         `import { test, expect } from 'vitest'\nimport { ${name} } from './${name}'\ntest('${name}', () => expect(${name}()).toBe('${name}'))\n`,
       )
     }
+    writeFileSync(
+      join(app, 'src/mode.test.ts'),
+      "import { test } from 'vitest'\ntest.runIf(process.env.OTHER_MODE)('mode', () => {})\n",
+    )
     const invoke = (...args: string[]) =>
       command(fixture, env, process.execPath, ['run', 'validate:full', '--', ...args])
     function assertInvalidDeclarations(partitionFile: string) {
@@ -2795,28 +2895,35 @@ function partitionVitest() {
       )
       largeWeights['src/one.test.ts'] = 9000
       assert.ok(Buffer.byteLength(JSON.stringify(largeWeights)) > 136001)
-      const expectedFiles = [
+      const measuredFiles = [
         'src/one.test.ts',
         'src/two.test.ts',
         'src/three.test.ts',
         'src/four.test.ts',
       ].sort()
+      // Vitest skips this file here: it is discovered and assigned, but never measured.
+      const expectedFiles = [...measuredFiles, 'src/mode.test.ts'].sort()
+      const weightsCli = (...args: string[]) => {
+        const result = command(fixture, env, process.execPath, [
+          'run',
+          'scripts/kit/root-gate-coverage-weights-cli.ts',
+          ...args,
+        ])
+        requireSuccess(result)
+        return JSON.parse(result.stdout)
+      }
+      const assertAssignment = (mode: string) => {
+        const assignment = weightsCli('print', 'apps/example-api')
+        assert.equal(assignment.mode, mode)
+        assert.deepEqual(assignment.parts.flat().sort(), expectedFiles)
+        return assignment
+      }
       for (const [label, mode, weights] of [
         ['weighted', 'weighted', largeWeights],
         ['invalid fallback', 'native', { 'src/one.test.ts': -1 }],
       ] as const) {
         writeFileSync(weightsPath, JSON.stringify({ 'apps/example-api': weights }))
-        const printed = command(fixture, env, process.execPath, [
-          'run',
-          'scripts/kit/root-gate-coverage-weights-cli.ts',
-          'print',
-          'apps/example-api',
-        ])
-        requireSuccess(printed)
-        const assignment = JSON.parse(printed.stdout)
-        assert.equal(assignment.mode, mode)
-        assert.deepEqual(assignment.parts.flat().sort(), expectedFiles)
-        assert.equal(new Set(assignment.parts.flat()).size, expectedFiles.length)
+        const assignment = assertAssignment(mode)
         const rawRoot = join(fixture, label.replace(' ', '-'))
         mkdirSync(rawRoot)
         const replayDir = join(fixture, `${label.replace(' ', '-')}-blobs`)
@@ -2843,9 +2950,10 @@ function partitionVitest() {
         const dirs = [1, 2].map((i) =>
           join(rawRoot, `coverage-raw-12345-1-apps__example-api-${i}-of-2`),
         )
-        const refreshed = weightsFromBlobs('apps/example-api', dirs)
-        assert.deepEqual(Object.keys(refreshed), expectedFiles)
-        assert.ok(Object.values(refreshed).every((duration) => duration > 0))
+        const refreshed = weightsCli('refresh', 'apps/example-api', ...dirs)
+        const measured = refreshed['apps/example-api'] as Record<string, number>
+        assert.deepEqual(Object.keys(measured), measuredFiles)
+        assert.ok(Object.values(measured).every((duration) => duration > 0))
         assert.throws(
           () => weightsFromBlobs('apps/example-api', dirs.slice(0, 1)),
           /incomplete part set/,
@@ -2875,6 +2983,8 @@ function partitionVitest() {
           label,
         )
         rmSync(receipt)
+        writeFileSync(weightsPath, JSON.stringify(refreshed))
+        assertAssignment('weighted')
       }
       rmSync(weightsPath)
     }
@@ -3263,6 +3373,7 @@ try {
   emptyPartitionJoin()
   declaredPartitions()
   weightedPartitionPlanning()
+  skippedFileWeights()
   partialRerunRaw()
   partitionVitest()
   console.log('PASS full execution, plan, fail-fast and join admission guards')
