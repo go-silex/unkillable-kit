@@ -190,7 +190,9 @@ bun scripts/kit/root-gate-coverage-weights-cli.ts refresh apps/my-api /path/to/p
 The output is a JSON object for that App; merge it into the Product file without discarding
 other Apps, then commit it. The tool checks each part manifest and blob digest and uses the
 median of each file's measured execution, collection, setup and worker times across the supplied
-runs. A part manifest alone does not prove that the overall run was green: check the run verdict.
+runs. A file that Vitest skipped in a run gives no timing for that run; without any timing it is
+left out of the output. A part manifest alone does not prove that the overall run was green: check
+the run verdict.
 To inspect the assignment without running tests:
 
 ```sh
