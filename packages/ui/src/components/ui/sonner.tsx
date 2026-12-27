@@ -10,8 +10,11 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react'
 import { Toaster as Sonner, type ToasterProps } from 'sonner'
+import { useUndoOfferHost } from '../undo-offer/undo-offer'
 
 function Toaster({ theme = 'system', ...props }: ToasterProps) {
+  // A Toaster with an id only shows toasts addressed to it, never undo offers.
+  useUndoOfferHost(props.id === undefined)
   return (
     <Sonner
       theme={theme}

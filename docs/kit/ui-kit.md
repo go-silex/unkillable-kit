@@ -313,6 +313,45 @@ Existing `Empty`, `AlertDialog`, `TableHead` and `ToggleGroup` remain available 
 Set `activateOnFocus={false}` on `TabsList` for manual activation.
 Pass App i18n labels: `PasswordInput` `showPasswordLabel`/`hidePasswordLabel`; `DialogContent`, `DialogFooter`, `SheetContent` `closeLabel`; `Sidebar` `mobileTitle`/`mobileDescription`; `SidebarTrigger`, `SidebarRail` `toggleLabel`.
 
+### Undo offers
+
+An undo offer is a toast with one undo button, shown after a successful change. Wrap the existing
+`Toaster` and the callers in one `UndoOfferProvider`, then call the function from `useUndoOffer`:
+
+```tsx
+<UndoOfferProvider accountId={account.id} organizationId={organization.id}>
+  <Routes />
+  <Toaster />
+</UndoOfferProvider>
+```
+
+```tsx
+const offerUndo = useUndoOffer()
+
+async function rename(next: string) {
+  const previous = title
+  await saveTitle(next)
+  offerUndo(t('title.saved'), { label: t('undo'), onUndo: () => saveTitle(previous) })
+}
+```
+
+- An offer lasts eight active seconds. The clock pauses while the card is hovered, contains
+  keyboard focus or is hidden by the toast stack, and while the document is hidden. It resumes
+  with the remaining time once no reason to pause is left.
+- `onUndo` runs at most once. Expiry, the close button, a swipe, `toast.dismiss` and the function
+  returned by `offerUndo` close the offer without running it. Offers are independent.
+- Changing `accountId` or `organizationId`, or removing the `Toaster`, retires every open offer for
+  good. Returning to the same Organization or mounting another `Toaster` does not bring it back.
+- `offerUndo` belongs to the render that returned it. Keep the one read before the save, as the
+  closure above does: if the scope changed meanwhile, it shows nothing. Do not read it from a
+  "latest value" ref. A library that swaps in the latest callback while an operation runs, such as
+  the `onSuccess` option of a TanStack Query `useMutation`, needs the function carried from the
+  start, for example `onMutate: () => ({ offerUndo })`, then `context.offerUndo` in `onSuccess`.
+- With no `Toaster` inside the provider, `offerUndo` shows nothing. A `Toaster` with an `id` does
+  not host offers.
+- The App owns the text, styling options, inverse operation, its authorization, its errors and any
+  persistence. Handle a rejection inside `onUndo`. Use `toast` for every other notification.
+
 ### Confirmations and forms
 
 Choose one owner for completion. Both confirmations take `open`, `onOpenChange`, `title`,

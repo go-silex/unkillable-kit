@@ -17,6 +17,7 @@ Reusable React components and styling; it does not own application-specific scre
 - `DatePicker`: due dates; pass `placeholder` from App i18n. It is a Kit composition (Popover + Calendar), not a base-nova registry item.
 - `LocaleSwitcher`: auth chips, settings and the shell menu. Pass `locales` from `@kit/i18n`. It renders nothing for a single locale.
 - `Combobox` (including `ComboboxChips`): multi-select, such as assignees.
+- Show an undo action after a change with `UndoOfferProvider` and `useUndoOffer`, not a raw `toast` action: see [undo offers](../../docs/kit/ui-kit.md#undo-offers).
 - `NavUser` is the footer user menu: pass `user`, optional `children` items and `onLogout`.
 - Add more primitives via `bun run --filter @kit/ui ui:add <name>`. `bunx --bun shadcn@latest add sidebar-07` in `packages/ui` generates Acme chrome (`AppSidebar`, `NavMain`, `NavProjects`, `TeamSwitcher`); delete it after install: it is not `@kit/ui` API and must stay out.
 

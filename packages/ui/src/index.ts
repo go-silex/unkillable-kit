@@ -70,6 +70,12 @@ export * from './components/ui/textarea'
 export * from './components/ui/toggle'
 export * from './components/ui/toggle-group'
 export * from './components/ui/tooltip'
+export {
+  type OfferUndo,
+  type UndoOfferOptions,
+  UndoOfferProvider,
+  useUndoOffer,
+} from './components/undo-offer/undo-offer'
 export { useIsMobile } from './hooks/use-mobile'
 export { cn } from './lib/utils'
 export { type Theme, ThemeProvider, useTheme } from './theme'
