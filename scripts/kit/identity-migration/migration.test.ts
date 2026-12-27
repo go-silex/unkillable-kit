@@ -45,7 +45,7 @@ import { generatedHeader, projectProductIdentity } from '../product-identity.ts'
 import { applyIdentityMigration, planIdentityRestore, restoreIdentity } from './apply.ts'
 import { type LegacyName, writeLegacyApp } from './fixture.ts'
 import type { Choice } from './model.ts'
-import { type MigrationInput, planIdentityMigration } from './plan.ts'
+import { type MigrationInput, type MigrationPlan, planIdentityMigration } from './plan.ts'
 import { admitsReaders } from './replace.ts'
 
 const suite = createSuite('identity migration')
@@ -281,7 +281,7 @@ suite.test('a mapping never claims a value that the cascade does not show', () =
     }),
     app: web,
   })
-  assert.match(print.conflicts.join('\n'), /src\/print\.css#:root --ring: decide adopt or local/)
+  assert.match(print.conflicts.join('\n'), /src\/print\.css#:root --ring: decide local/)
   assert.doesNotMatch(print.generated['identity.css']!, /--ring/)
 
   const font = planIdentityMigration({
@@ -748,7 +748,7 @@ p { background: url("../../../.env"); }
     assert.match(notices, /@theme\/extra\.css is loaded as is and was not inventoried/)
     assert.match(notices, /^src\/old\.scss: not plain CSS and was not inventoried$/m)
     // Nothing the command can follow loads this module, so its order is not known.
-    assert.match(plan.conflicts.join('\n'), /src\/lazy\.css#:root --ring: decide adopt or local/)
+    assert.match(plan.conflicts.join('\n'), /src\/lazy\.css#:root --ring: decide local/)
   } finally {
     if (TMPDIR === undefined) delete process.env.TMPDIR
     else process.env.TMPDIR = TMPDIR
@@ -1319,7 +1319,7 @@ suite.test('adopting a page color through a variable that stays local is a confl
     },
   })
   assert.deepEqual(conflicts, [
-    '--foreground: adopt or leave every declaration of the token, not a mix',
+    '--foreground: adopt or leave every declaration of the token, not a mix; first remove by hand any that can only stay local',
   ])
 })
 
@@ -1328,12 +1328,10 @@ suite.test(
   () => {
     const variable = '@layer branding { :root { --identity-font-sans: Georgia, serif; } }\n'
     const local = 'src/style.css#@layer branding :root --identity-font-sans'
-    for (const [selector, id] of [
-      [':root', 'src/style.css#:root --font-sans'],
-      ['.panel', 'src/style.css#.panel --font-sans'],
-    ] as const) {
+    const id = 'src/style.css#:root --font-sans'
+    for (const priority of ['', ' !important']) {
       const root = checkout(web, {
-        'src/style.css': `${variable}${selector} { --font-sans: Verdana, sans-serif; }\n`,
+        'src/style.css': `${variable}:root { --font-sans: Verdana, sans-serif${priority}; }\n`,
       })
       const input: MigrationInput = {
         checkout: root,
@@ -1361,15 +1359,13 @@ suite.test(
   },
 )
 
-suite.test('a removed declaration always leaves the identity value or a conflict', () => {
-  const plan = (style: string, choices: Record<string, Choice>, sans?: string[]) => {
+suite.test('only a declaration for the whole page can be adopted', () => {
+  const plan = (style: string, choices: Record<string, Choice>, document: VisualIdentityLayer) => {
     const root = checkout(web, { 'src/style.css': style })
     const input: MigrationInput = {
       checkout: root,
       app: web,
-      target: {
-        document: { ...webTarget, ...(sans ? { tokens: { typography: { sans } } } : {}) },
-      },
+      target: { document },
       decisions: {
         'index.html#title': 'keep',
         'index.html#application-name': 'local',
@@ -1388,51 +1384,90 @@ suite.test('a removed declaration always leaves the identity value or a conflict
     assert.deepEqual(tree(root), before)
     return result
   }
-  const arial = ['Arial', 'sans-serif']
-  const variable = '--identity-font-sans: Georgia, serif;'
-  const panel = '.panel { --font-sans: Verdana, sans-serif; font-family: var(--font-sans); }\n'
-  const sidebar = '.sidebar { --font-sans: Georgia, serif; }'
-  const mix = '--font-sans: adopt or leave every declaration of the token, not a mix'
-  const own = /^--identity-font-sans: it stays local/
+  const arial = { ...webTarget, tokens: { typography: { sans: ['Arial', 'sans-serif'] } } }
+  const night: VisualIdentityLayer = {
+    displayName: 'Acme',
+    modes: { dark: { colors: { background: '#202020' } } },
+  }
+  const css = ({ generated }: MigrationPlan) => generated['identity.css']!
+  const lightBackground = /:root \{[^}]*--background:/
+  const darkBackground = /\.dark \{[^}]*--background: #202020/
 
-  // A local declaration in one scope supplies nothing to another one.
-  const both = plan(
-    `@layer branding { :root { ${variable} } ${sidebar} }\n${panel}`,
-    {
-      '@layer branding :root --identity-font-sans': 'local',
-      '@layer branding .sidebar --font-sans': 'local',
-      '.panel --font-sans': 'adopt',
-    },
+  // Every kind of scope, state or condition stays in the App, whatever else it declares.
+  for (const [selector, token, document] of [
+    ['.dark .login', '--background', night],
+    ['.login:hover', '--background', night],
+    ['html', '--background', night],
+    ['@layer base .dark .login', '--background', night],
+    ['@media (prefers-color-scheme: dark) :root', '--background', night],
+    ['@layer base @media print :root', '--background', night],
+    ['.panel', '--font-sans', arial],
+    ['.dark', '--font-sans', arial],
+    ['@layer base .panel', '--font-sans', arial],
+  ] as const) {
+    const value = token === '--background' ? '#242424' : 'Verdana, sans-serif'
+    const parts = selector.split(/ (?=@)| (?=:root$)|(?<=^@layer base) /)
+    const style = `${parts.join(' { ')} { ${token}: ${value}; }${' }'.repeat(parts.length - 1)}\n`
+    const id = `${selector} ${token}`
+    assert.deepEqual(plan(style, { [id]: 'adopt' }, document).conflicts, [
+      `src/style.css#${id}: "adopt" is not one of local`,
+    ])
+    const local = plan(style, { [id]: 'local' }, document)
+    assert.deepEqual(local.conflicts, [])
+    assert.ok(local.edits.every(({ after }) => after.includes(`${token}: ${value}`)))
+    if (token === '--background') assert.doesNotMatch(css(local), lightBackground)
+  }
+
+  // The sign-in page keeps its own light fallback.
+  const login =
+    '.dark .login { --background: #242424; }\n.login { color: #fff; background-color: var(--background, #1a1a1a); }\n'
+  const signIn = plan(login, { '.dark .login --background': 'local', custom: 'local' }, night)
+  assert.deepEqual(signIn.conflicts, [])
+  assert.match(css(signIn), darkBackground)
+  assert.doesNotMatch(css(signIn), lightBackground)
+
+  // A panel cannot be adopted beside a font that another scope keeps either.
+  const fonts = plan(
+    '@layer base { .sidebar { --font-sans: Georgia, serif; } }\n.panel { --font-sans: Verdana; }\n',
+    { '@layer base .sidebar --font-sans': 'local', '.panel --font-sans': 'adopt' },
     arial,
   )
-  assert.equal(both.conflicts[0], mix)
-  assert.match(both.conflicts[1]!, own)
-  // The same without the variable of the identity.
-  const scopes = { '@layer branding .sidebar --font-sans': 'local', '.panel --font-sans': 'adopt' }
-  assert.deepEqual(
-    plan(`@layer branding { ${sidebar} }\n${panel}`, scopes as Record<string, Choice>, arial)
-      .conflicts,
-    [mix],
-  )
+  assert.deepEqual(fonts.conflicts, [
+    'src/style.css#.panel --font-sans: "adopt" is not one of local',
+  ])
+
+  // The whole page still adopts, in a layer or with !important, and dark mode adds no light value.
+  for (const [style, id] of [
+    ['.dark { --background: #242424; }', '.dark --background'],
+    ['@layer base { .dark { --background: #242424; } }', '@layer base .dark --background'],
+    ['.dark { --background: #242424 !important; }', '.dark --background'],
+  ] as const) {
+    const result = plan(`${style}\n`, { [id]: 'adopt' }, night)
+    assert.deepEqual(result.conflicts, [])
+    assert.ok(result.edits.every(({ after }) => !after.includes('#242424')))
+    assert.match(css(result), darkBackground)
+    assert.doesNotMatch(css(result), lightBackground)
+  }
+  for (const [style, id] of [
+    ['@layer base { :root { --font-sans: Verdana; } }', '@layer base :root --font-sans'],
+    ['@theme { --font-sans: Verdana; }', '@theme --font-sans'],
+    [':root { --font-sans: Verdana !important; }', ':root --font-sans'],
+  ] as const) {
+    const result = plan(`${style}\n`, { [id]: 'adopt' }, arial)
+    assert.deepEqual(result.conflicts, [])
+    assert.ok(result.edits.every(({ after }) => !after.includes('Verdana')))
+    assert.match(css(result), /--identity-font-sans:\s+['"]?Arial/)
+  }
+
   // The App sets the variable after the identity, so its own font would win.
   for (const selector of [':root', 'body']) {
     const { conflicts } = plan(
-      `${selector} { ${variable} }\nbody { font-family: Verdana, sans-serif; }\n`,
+      `${selector} { --identity-font-sans: Georgia, serif; }\nbody { font-family: Verdana, sans-serif; }\n`,
       { custom: 'local', 'body font-family': 'adopt' },
       arial,
     )
     assert.equal(conflicts.length, 1, conflicts.join('\n'))
-    assert.match(conflicts[0]!, own)
-  }
-  // Nothing stays local: the identity supplies the font, its default included.
-  for (const sans of [arial, undefined]) {
-    const { conflicts, generated } = plan(panel, { '.panel --font-sans': 'adopt' }, sans)
-    assert.deepEqual(conflicts, [])
-    assert.match(generated['identity.css']!, /--font-sans: var\(--identity-font-sans\)/)
-    assert.match(
-      generated['identity.css']!,
-      sans ? /--identity-font-sans:\s+['"]?Arial/ : /--identity-font-sans:\s+\S/,
-    )
+    assert.match(conflicts[0]!, /^--identity-font-sans: it stays local/)
   }
 })
 

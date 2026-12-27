@@ -52,13 +52,9 @@ function refuseUncoveredDark(
   }
 }
 
-const propertyOf = ({ source }: PlannedItem) => source.slice(0, source.indexOf(':'))
-
-/** The variable that supplies an adopted place; a removed declaration leaves it to its own. */
-function suppliedBy(item: PlannedItem): string | undefined {
-  if (item.token || item.adopt?.with === 'nothing') return item.token ?? propertyOf(item)
-  return item.adopt?.with.startsWith('--') ? item.adopt.with : undefined
-}
+/** The variable that supplies an adopted place. */
+const suppliedBy = ({ token, adopt }: PlannedItem) =>
+  token ?? (adopt?.with.startsWith('--') ? adopt.with : undefined)
 
 const fontVariable = '--identity-font-sans'
 
@@ -84,7 +80,9 @@ export function projectedTokens(
   for (const name of local) {
     names.delete(name)
     if (adopted.has(name) && name !== fontVariable)
-      conflicts.push(`${name}: adopt or leave every declaration of the token, not a mix`)
+      conflicts.push(
+        `${name}: adopt or leave every declaration of the token, not a mix; first remove by hand any that can only stay local`,
+      )
   }
   // It only repeats the other variable, so it has no value of its own to supply.
   if (local.has(fontVariable)) names.delete('--font-sans')
@@ -153,8 +151,9 @@ function replacement(item: PlannedItem, identity: ResolvedVisualIdentity): strin
   const { adopt, properties } = item
   if (!adopt || adopt.with === 'nothing') return ''
   if (adopt.with.startsWith('--')) {
+    const property = item.source.slice(0, item.source.indexOf(':'))
     const priority = item.source.endsWith('!important') ? ' !important' : ''
-    return `${propertyOf(item)}: var(${adopt.with})${priority};`
+    return `${property}: var(${adopt.with})${priority};`
   }
   if (!isSet(identity, properties[0]!)) return undefined
   const value = String(readValue(identity, properties[0]!))

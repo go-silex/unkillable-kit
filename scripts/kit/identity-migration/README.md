@@ -45,7 +45,10 @@ A place that nothing competes with is kept. The owner decides when:
 - the target or another place gives the same property a different value;
 - the value has no exact typed form, for example `rgb()`, an alpha color or a `px` radius;
 - the mapping is inferred, for example a color written on `body` or a file named `logo`;
-- a token is scoped, conditional, in a cascade layer, or loads before `@kit/ui`;
+- a token is in a cascade layer, marked `!important`, or loads before `@kit/ui`;
+- a token is set for a component, a state or a condition, for example `.panel`, `.dark .login` or a
+  media query. The identity only knows `:root` and `.dark` for the whole page, so it can only stay
+  `local`. To make that place follow the identity, remove the declaration by hand;
 - the styles or components contain other hard-coded colors or fonts;
 - the styles set an `--identity-*` variable. In a cascade layer or before `@kit/ui`, it would lose to
   the identity, so `local` also keeps the identity from setting that variable;
@@ -65,9 +68,9 @@ Put the choices in a JSON file outside the App's `src/` and `public/`, then prin
 
 Keep custom CSS that the identity cannot express: it still loads after the identity. For one token,
 adopt every declaration or leave every declaration local. A page color or font that you adopt also
-reads its token, so it counts as one of them, and so does a declaration in a scope of its own. The
-identity supplies its font through `--identity-font-sans`: while the App sets that variable, in any
-scope, adopting a font is a conflict. Leave the App's fonts local, or remove the variable first. If
+reads its token, so it counts as one of them. The identity supplies its font through
+`--identity-font-sans`: while the App sets that variable, in any scope, adopting a font is a
+conflict. Leave the App's fonts local, or remove the variable first. If
 you adopt a token's `.dark` value, adopt its `:root` value too: a kept `:root` loads after the
 identity and would also decide dark mode, so a different value is a conflict. Adopting a name is
 refused while a component still spells the old one.

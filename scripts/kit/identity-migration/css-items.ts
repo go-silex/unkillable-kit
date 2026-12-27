@@ -28,9 +28,22 @@ const pageSelectors = new Set([':root', 'html', 'body'])
 
 export type Stylesheet = { path: string; root: Root; layered: boolean; conditional: boolean }
 
-type Place = { sheet: Stylesheet; node: Declaration; selectors: string[]; context: string }
+type Place = {
+  sheet: Stylesheet
+  node: Declaration
+  selectors: string[]
+  context: string
+  layered: boolean
+  /** The modes it sets for the whole page; absent in a scope, a state or a condition. */
+  pageModes?: readonly Mode[] | undefined
+}
 
-function place(sheet: Stylesheet, node: Declaration): Place & { layered: boolean } {
+const splitSelector = (rule: Node) => (rule as Rule).selector.split(',').map((part) => part.trim())
+/** A cascade layer or a Tailwind theme: it changes the priority, not where a value applies. */
+const isLayer = ({ type, name }: Node & { name?: string }) =>
+  type === 'atrule' && (name === 'layer' || name === 'theme')
+
+function place(sheet: Stylesheet, node: Declaration): Place {
   const parents: Node[] = []
   for (let parent = node.parent; parent && parent.type !== 'root'; parent = parent.parent)
     parents.unshift(parent)
@@ -42,17 +55,19 @@ function place(sheet: Stylesheet, node: Declaration): Place & { layered: boolean
   const [rule] = parents
   // Only a plain, unconditional, top-level rule has the simple cascade the mapping relies on.
   const plain = parents.length === 1 && rule!.type === 'rule' && !sheet.conditional
+  const last = parents.at(-1)!
+  let pageModes: readonly Mode[] | undefined
+  if (!sheet.conditional && parents.slice(0, -1).every(isLayer)) {
+    if (last.type === 'rule') pageModes = appliedModes(splitSelector(last))
+    else if (isLayer(last)) pageModes = modes
+  }
   return {
     sheet,
     node,
-    selectors: plain ? (rule as Rule).selector.split(',').map((part) => part.trim()) : [],
+    selectors: plain ? splitSelector(rule!) : [],
     context: context.join(' '),
-    layered:
-      sheet.layered ||
-      parents.some(
-        ({ type, name }: Node & { name?: string }) =>
-          type === 'atrule' && (name === 'layer' || name === 'theme'),
-      ),
+    layered: sheet.layered || parents.some(isLayer),
+    pageModes,
   }
 }
 
@@ -115,7 +130,7 @@ function pageProperty({ prop, value }: Declaration) {
 }
 
 /** A literal on the page itself: its role is inferred, so the owner confirms it. */
-function pageItem(at: Place & { layered: boolean }): Item | undefined {
+function pageItem(at: Place): Item | undefined {
   const target = pageProperty(at.node)
   if (!target || at.layered || at.selectors.length === 0) return undefined
   if (!at.selectors.every((name) => pageSelectors.has(name))) return undefined
@@ -160,17 +175,26 @@ function customItem(path: string, nodes: readonly Declaration[]): Item {
   }
 }
 
-/** A token in a scope or condition of its own; the identity cannot represent where it applies. */
-function scopedItem(at: Place & { layered: boolean }): Item {
+/** A token whose priority or place the identity cannot represent; only a whole page can adopt it. */
+function overrideItem(at: Place): Item {
   const { span, ...item } = base(at)
+  const applies = tokenModes(at)
+  const light = applies?.includes('light')
   return {
     ...item,
-    properties: [],
+    properties: applies && !light ? tokenPaths(at.node.prop, applies) : [],
     // A layered declaration loses to the identity, so leaving it alone must exclude the token.
-    ...(at.layered ? { token: at.node.prop } : {}),
-    choices: ['adopt', 'local'],
-    reason: 'a scoped or conditional override of an identity token',
-    adopt: { ...span, with: 'nothing' },
+    ...(at.layered || light ? { token: at.node.prop } : {}),
+    ...(applies
+      ? {
+          choices: ['adopt', 'local'],
+          reason: 'an identity token in a cascade layer or marked !important',
+          adopt: { ...span, with: 'nothing' },
+        }
+      : {
+          choices: ['local'],
+          reason: 'a scoped or conditional override of an identity token, which stays in the App',
+        }),
   }
 }
 
@@ -186,12 +210,14 @@ function variableItem(at: Place): Item {
   }
 }
 
-/** The modes a plain page-level token supplies; radius and font have no dark variant. */
-function tokenModes(at: Place & { layered: boolean }): readonly Mode[] | undefined {
-  const applies = at.layered || at.node.important ? undefined : appliedModes(at.selectors)
-  const shared = at.node.prop === '--radius' || at.node.prop === '--font-sans'
-  return shared && !applies?.includes('light') ? undefined : applies
+/** The modes a page-level token supplies; radius and font have no dark variant. */
+function tokenModes({ node, pageModes }: Place): readonly Mode[] | undefined {
+  const shared = node.prop === '--radius' || node.prop === '--font-sans'
+  return shared && !pageModes?.includes('light') ? undefined : pageModes
 }
+
+/** The same, for a declaration that also has the simple cascade the mapping relies on. */
+const plainModes = (at: Place) => (at.layered || at.node.important ? undefined : tokenModes(at))
 
 function sheetItems(sheet: Stylesheet, tokens: Token[], beforeKit: ReadonlySet<string>): Item[] {
   const items: Item[] = []
@@ -200,9 +226,9 @@ function sheetItems(sheet: Stylesheet, tokens: Token[], beforeKit: ReadonlySet<s
     if ((node.parent as AtRule).name === 'font-face') return
     const at = place(sheet, node)
     if (isIdentityToken(node.prop)) {
-      const applies = tokenModes(at)
+      const applies = plainModes(at)
       if (applies) tokens.push({ ...at, applies, order: tokens.length })
-      else items.push(scopedItem(at))
+      else items.push(overrideItem(at))
       return
     }
     if (node.prop.startsWith('--identity-') && (at.layered || beforeKit.has(sheet.path))) {
