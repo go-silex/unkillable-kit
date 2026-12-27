@@ -83,6 +83,7 @@ export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:deps-guard', 1],
   ['test:biome-strict', 1],
   ['test:skin-adapter', 1],
+  ['test:identity-migration', 4],
   ['test:gallery', 3],
 ])
 const unmeasuredSeconds = 10
