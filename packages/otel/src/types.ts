@@ -1,4 +1,5 @@
 import type { ListPage } from '@kit/types'
+import type { SQL } from 'drizzle-orm'
 
 export const DEFAULT_RETENTION_DAYS = 90
 export const MIN_RETENTION_DAYS = 1
@@ -223,6 +224,16 @@ export interface OtelPurgeQuery {
   nowMs?: number
   /** Maximum rows deleted per table in this call (default 5000, at most 50000). */
   limit?: number
+}
+
+export interface OtelTelemetryPurgeQuery extends OtelPurgeQuery {
+  /**
+   * Trusted, server-authored `SELECT` naming events that may expire before their Organization's
+   * retention. It projects `org_id`, `event_id` (text) and `retention_days` (a whole number of
+   * days, 1 to 3650); other values confer nothing. Bind values, never build it from request
+   * input, and pass the same `nowMs` here when it reads the clock.
+   */
+  earlyEvents?: SQL
 }
 
 export interface OtelPurgeResult {
