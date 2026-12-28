@@ -736,10 +736,9 @@ function consumerCoverageShardJoin() {
       join(fixture, 'scripts/kit/test-coverage.ts'),
       `import { readFileSync } from 'node:fs'\nif (process.env.COVERAGE_LIST_PARTS === '1') process.stdout.write(readFileSync('partitions.txt'))\nelse console.log('apps/example-api\\napps/acme-api\\npackages/core')\n`,
     )
-    for (const count of [2, 3, 4]) {
-      writeFileSync(join(fixture, 'partitions.txt'), `apps/example-api 2\napps/acme-api ${count}\n`)
-      coverageShardJoin(fixture, env)
-    }
+    // example 2 + acme 3 + unpartitioned core. Counts 2/3/4 stay on declaredPartitions' join.
+    writeFileSync(join(fixture, 'partitions.txt'), 'apps/example-api 2\napps/acme-api 3\n')
+    coverageShardJoin(fixture, env)
   })
 }
 
