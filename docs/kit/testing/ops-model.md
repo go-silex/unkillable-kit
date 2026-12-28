@@ -140,8 +140,9 @@ Kit pushes, dispatch and ordinary local runs keep the full bar; Product push pla
 Local Product pre-push covers touched Apps and dependents (else all Product Apps) at full floors
 ([ADR-0024 D7](../architecture/adr/0024-root-single-quality-gate.md#d7--local-pre-push-product-coverage-narrowing)); uncertainty runs the full bar. Hosted CI stays authoritative.
 
-Ordinary coverage groups target 75 s in a Kit checkout. In a Product checkout, unpartitioned
-Kit workspaces and Product Apps share 90 s groups; unmeasured Product Apps default to 30 s.
+Hosted Kit coverage groups target 75 s. To reproduce them locally, run
+`TREE_ROLE=kit bun run validate:full -- --coverage-plan`. Product and standalone plans
+target 90 s; unmeasured Product Apps default to 30 s.
 Each runs native Vitest sequentially with its isolation, floors and
 workers. Each selected partitioned App gets weighted or natively sharded parts, merge and
 receipt. Local monolithic coverage is the reference

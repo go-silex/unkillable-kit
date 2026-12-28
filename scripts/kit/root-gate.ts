@@ -301,12 +301,10 @@ function partsPlan(productApps: string[]) {
   })
 }
 
-const treeMode = () => resolveTreeIdentity({ root, env: gateEnv() }).mode
-
 function coveragePlan(productApps: string[]) {
   const { workspaces: bar, partitions } = coverageSelection(productApps)
   const unpartitioned = bar.filter((workspace) => !partitions.has(workspace))
-  return packCoverage(unpartitioned, productApps, treeMode())
+  return packCoverage(unpartitioned, productApps, process.env.TREE_ROLE === 'kit')
 }
 
 function partitionRun(workspace: string, runnerHash: string, proof: boolean) {
@@ -354,7 +352,7 @@ function joinReceipts(
     process.env.GITHUB_ACTIONS === 'true' &&
     process.env.GITHUB_EVENT_NAME === 'push' &&
     ['refs/heads/main', 'refs/heads/staging'].includes(process.env.GITHUB_REF ?? '') &&
-    treeMode() === 'product'
+    resolveTreeIdentity({ root, env: gateEnv() }).mode === 'product'
   if (lightPush) {
     joinLightPush(dir, coverageResult, partsResult, tasks, expected)
     return true
@@ -380,7 +378,7 @@ function joinOuterProof(
   if (status !== 'success' || partsResult !== 'success')
     fail('outer proof producers did not succeed')
   if (
-    treeMode() !== 'product' ||
+    resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product' ||
     kitApps.carried.length !== 0 ||
     kitApps.omitted.length === 0 ||
     productApps.length === 0
@@ -414,7 +412,8 @@ try {
   if (lockRefusal) fail(lockRefusal)
   const args = process.argv.slice(2)
   const current = recipe(args)
-  const toolingSelection = () => resolveToolingScope(root, treeMode(), current.tasks)
+  const toolingSelection = () =>
+    resolveToolingScope(root, resolveTreeIdentity({ root, env: gateEnv() }).mode, current.tasks)
   const provided = args.slice(0, current.tasks.length)
   if (JSON.stringify(provided) !== JSON.stringify(current.tasks))
     fail('arguments differ from canonical recipe')
@@ -462,7 +461,8 @@ try {
     console.log(JSON.stringify(partsPlan(productApps)))
   } else if (current.name === 'validate:full' && options.join(' ') === '--product-tooling') {
     // The pre-push tooling lane of a Product: it needs neither `validate:tooling` nor its selector.
-    if (treeMode() !== 'product') fail('--product-tooling requires a Product checkout')
+    if (resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product')
+      fail('--product-tooling requires a Product checkout')
     const outcome = await together([...productPushToolingTasks], localTogether)
     if (outcome.code === 0)
       console.log(`root-gate: Product tooling passed (${productPushToolingTasks.length} tasks)`)
@@ -475,7 +475,8 @@ try {
       for (const workspace of coveragePartitions().keys())
         if (!bar.includes(workspace)) fail(`partition outside coverage bar: ${workspace}`)
       let selection: LocalCoverageSelection
-      if (treeMode() !== 'product') selection = { kind: 'full', reason: 'Kit mode' }
+      if (resolveTreeIdentity({ root, env: gateEnv() }).mode !== 'product')
+        selection = { kind: 'full', reason: 'Kit mode' }
       else {
         const encoded = options[2]
         if (
