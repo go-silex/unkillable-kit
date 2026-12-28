@@ -253,6 +253,12 @@
       "file": "0044_oidc_subjects.sql",
       "set": "oidc_subjects",
       "kitSha256": "6c15e98139680d9edf97bdab93d114986b4e3370ec4d7db6a2482940779e92a0"
+    },
+    {
+      "id": "oidc_sessions",
+      "file": "0045_oidc_sessions.sql",
+      "set": "oidc_sessions",
+      "kitSha256": "6e08cb2f2ba7838cf7410ba3576fd231e0707c11a0ac4552bd9b5314fd7a171a"
     }
   ]
 }

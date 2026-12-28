@@ -20,6 +20,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Subjects issued by Google are refused; use native Google sign-in for them
   ([sign in an existing User](packages/auth/README.md#sign-in-an-existing-user),
   go-silex/unkillable-kit#1043).
+- An App can bound how long it relies on a session opened from an OpenID sign-in, revalidate it with
+  the issuer without showing a page, and receive back-channel logout notices. A notice closes one
+  browser's session or all earlier sessions of the subject; it never suspends the User or touches API
+  keys and grants. Opt-in with `oidcSignIn: 'tracked'`, `@kit/auth/oidc-session` and
+  `@kit/auth/oidc-logout-receiver`: Apps that use them sync and apply the `oidc_sessions` schema set
+  (`0045_oidc_sessions.sql`) first and install the `jose` peer; others are unchanged
+  ([revalidate sessions](packages/auth/README.md#revalidate-sessions-and-receive-logout),
+  go-silex/unkillable-kit#1044).
 
 ### Tasks and items
 

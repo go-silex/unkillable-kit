@@ -30,10 +30,11 @@ export default {
     })
     const path = new URL(request.url).pathname
     if (path === '/__test/register') {
+      const app = new URL(request.url).searchParams.get('app') ?? 'https://client.example.test'
       const client = await registerOidcClient(auth, {
         headers: request.headers,
-        redirectUris: ['https://client.example.test/callback'],
-        backchannelLogoutUri: 'https://client.example.test/backchannel-logout',
+        redirectUris: [`${app}/callback`],
+        backchannelLogoutUri: `${app}/backchannel-logout`,
         firstParty: true,
       })
       return Response.json(client)

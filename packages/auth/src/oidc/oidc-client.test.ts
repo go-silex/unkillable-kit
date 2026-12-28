@@ -354,3 +354,51 @@ describe('issuer response', () => {
     })
   })
 })
+
+describe('revalidation', () => {
+  const NOW = Date.UTC(2026, 0, 5, 10)
+  const ask = async (now = NOW) => {
+    const client = createOidcClient({ ...options, now: () => now })
+    const check = await client.revalidate({ sessionId: 'session-1', returnTo: '/app/a' })
+    if (check.status !== 'redirect') throw new Error(check.status)
+    const query = new URL(check.response.headers.get('location') as string).searchParams
+    nonce = query.get('nonce') as string
+    return { query, state: query.get('state') as string, cookie: cookies(check.response) }
+  }
+  const asked = { sessionId: 'session-1', requestedAt: NOW }
+
+  it('asks without a page and ties the answer to the session and the time of the request', async () => {
+    const { query, state, cookie } = await ask()
+    expect(query.get('prompt')).toBe('none')
+    const answered = await finish(`code=c&state=${state}`, cookie, { now: () => NOW + 60_000 })
+    expect(answered.result).toMatchObject({
+      status: 'verified',
+      returnTo: '/app/a',
+      revalidation: asked,
+    })
+    const late = await finish(`code=c&state=${state}`, cookie, { now: () => NOW + 600_000 })
+    expect(late.result).toEqual({ status: 'expired', returnTo: '/app/a', revalidation: asked })
+  })
+
+  it('reports an ended issuer session, and leaves sign-in results unmarked', async () => {
+    const { state, cookie } = await ask()
+    const ended = await finish(`error=login_required&state=${state}`, cookie, { now: () => NOW })
+    expect(ended.result).toEqual({
+      status: 'failed',
+      code: 'login_required',
+      returnTo: '/app/a',
+      revalidation: asked,
+    })
+    const signIn = await begin('/app/a')
+    expect(signIn.query.has('prompt')).toBe(false)
+    const { result } = await finish(`code=c&state=${signIn.state}`, signIn.cookie)
+    expect(result.status).toBe('verified')
+    expect(result).not.toHaveProperty('revalidation')
+  })
+
+  it('reports an unreachable issuer instead of throwing', async () => {
+    const fetch: OidcClientOptions['fetch'] = async () => new Response(null, { status: 503 })
+    const check = await createOidcClient({ ...options, fetch }).revalidate({ sessionId: 's' })
+    expect(check.status).toBe('unavailable')
+  })
+})
