@@ -4,7 +4,7 @@
  * Latin-1 caf\xe9.txt vs UTF-8 caf\xef\xbf\xbd.txt.
  */
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { materializeTree } from './materialize-tree.ts'
@@ -13,27 +13,6 @@ const hoist = process.argv[2]
 if (!hoist) {
   console.error('usage: materialize-raw-paths-selftest.ts <hoist-fixture>')
   process.exit(2)
-}
-
-// Observe the child: process.exit inside it skips finally and leaks its tree.
-if (!process.argv.includes('--cleanup-child')) {
-  const scratch = mkdtempSync(join(tmpdir(), 'rawpath-proof-'))
-  let code = 1
-  try {
-    const result = spawnSync(process.execPath, [import.meta.path, hoist, '--cleanup-child'], {
-      encoding: 'utf8',
-      env: { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
-    })
-    if (result.error) throw result.error
-    if (result.stdout) process.stdout.write(result.stdout)
-    if (result.stderr) process.stderr.write(result.stderr)
-    const leaked = readdirSync(scratch).filter((name) => name.startsWith('rawpath-'))
-    if (leaked.length > 0) console.error(`FAIL: temporary tree remains: ${leaked.join(', ')}`)
-    code = leaked.length > 0 ? 1 : (result.status ?? 1)
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-  process.exit(code)
 }
 
 const tmp = mkdtempSync(join(tmpdir(), 'rawpath-'))

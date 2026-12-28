@@ -1,6 +1,11 @@
 import { AppError } from '@kit/core'
 import type { MiddlewareHandler } from 'hono'
 import type { AppEnv } from '../../types'
+import { ruleInputSchema, userRuleInputSchema } from './shared.schemas'
+
+const selectorKeys = [
+  ...new Set(ruleInputSchema.shape.selector.options.flatMap((option) => Object.keys(option.shape))),
+]
 
 function hasUnknownKeys(value: unknown, allowed: readonly string[]): boolean {
   return (
@@ -24,7 +29,7 @@ function strictBody(keys: readonly string[], message: string): MiddlewareHandler
       body !== null &&
       typeof body === 'object' &&
       'selector' in body &&
-      hasUnknownKeys(body.selector, ['kind', 'value'])
+      hasUnknownKeys(body.selector, selectorKeys)
     )
       throw AppError.validation(message)
     await next()
@@ -32,10 +37,10 @@ function strictBody(keys: readonly string[], message: string): MiddlewareHandler
 }
 
 export const strictAdminBody = strictBody(
-  ['selector', 'channel', 'enabled', 'locked'],
+  Object.keys(ruleInputSchema.shape),
   'Invalid request body',
 )
 export const strictUserBody = strictBody(
-  ['selector', 'channel', 'enabled'],
+  Object.keys(userRuleInputSchema.shape),
   'Invalid notification rule',
 )

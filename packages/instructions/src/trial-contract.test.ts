@@ -20,6 +20,7 @@ import {
   unconfirmed,
   valid,
 } from './test/inference'
+import { activate, rows } from './test/selection'
 import {
   fixtureDefinitions,
   orgA,
@@ -71,17 +72,6 @@ describe.each(stores)('trial contract on a %s store', (_, open) => {
 
   const timeout = Object.assign(new Error('marker-timeout'), { name: 'TimeoutError' })
   const malformed = () => new Response('marker-not-json', { status: 200 })
-  const failingStream = (name?: string) => () =>
-    new Response(
-      new ReadableStream({
-        pull(controller) {
-          const error = new Error('marker-stream')
-          if (name !== undefined) error.name = name
-          controller.error(error)
-        },
-      }),
-      { status: 200 },
-    )
   const cases: [string, Reply[], Record<string, unknown>, number][] = [
     ['two invalid outputs', [invalid(), invalid()], { failure: 'output-invalid' }, 2],
     [
@@ -103,18 +93,6 @@ describe.each(stores)('trial contract on a %s store', (_, open) => {
       { failure: 'budget-refused' },
       2,
     ],
-    [
-      'a failing stream, then a valid output',
-      [{ response: failingStream() }, valid()],
-      { outcome: 'succeeded' },
-      2,
-    ],
-    [
-      'an aborted stream, then a valid output',
-      [{ response: failingStream('AbortError') }, valid()],
-      { outcome: 'succeeded' },
-      2,
-    ],
   ]
   it.each(cases)('ends %s within the attempts', async (_, replies, expected, calls) => {
     const store = open()
@@ -127,6 +105,52 @@ describe.each(stores)('trial contract on a %s store', (_, open) => {
     expect(await storedTrial(store, result.trialId)).toMatchObject({ attempts: calls })
     // Only a success's own preview carries content.
     noMarker(result.outcome === 'failed' ? result : result.trialId, trialRows(store))
+  })
+
+  it('records inference-failed after one attempt when a 200 read fails after emitting 250 tokens', async () => {
+    const store = open()
+    const revisionId = await revisionOf(store)
+    let pulls = 0
+    const cutOff = () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode(
+                JSON.stringify({
+                  choices: [{ message: { content: 'marker-output-valid' } }],
+                  usage: { total_tokens: 250 },
+                }),
+              ),
+            )
+          },
+          pull(controller) {
+            pulls += 1
+            controller.error(Object.assign(new Error('marker-read'), { name: 'AbortError' }))
+          },
+        }),
+        { status: 200 },
+      )
+    // 250 is under the 256 ceiling; the unused second reply is the accepted 10. A retry would succeed.
+    const ai = scriptedInference([{ response: cutOff }, valid()])
+    const result = await tryRevision(store, { scope: orgA, revisionId, ai })
+    expect(pulls).toBe(1)
+    expect(ai.calls).toHaveLength(1)
+    expect(result).toMatchObject({ ok: true, outcome: 'failed', failure: 'inference-failed' })
+    if (!result.ok) throw new Error('expected trial')
+    expect(await storedTrial(store, result.trialId)).toMatchObject({
+      outcome: 'failed',
+      failure: 'inference-failed',
+      attempts: 1,
+      tokens: 0,
+      ceiling: { totalTokens: 256 },
+    })
+    expect(await activate(store, orgA, revisionId, 0)).toEqual({
+      ok: false,
+      reason: 'revision-not-tested',
+    })
+    expect(rows(store, 'selections')).toEqual([])
+    noMarker(result, trialRows(store))
   })
 
   it('never records success after an answer whose reported usage the Kit cannot read', async () => {

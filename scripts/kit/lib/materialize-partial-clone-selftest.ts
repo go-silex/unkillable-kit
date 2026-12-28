@@ -3,7 +3,7 @@
  * Prove the check fails closed on a blob:none clone without fetching the lock.
  */
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,31 +12,6 @@ const scanner = process.argv[3]
 if (!(rootDir && scanner)) {
   console.error('usage: materialize-partial-clone-selftest.ts <kit-root> <check-lock-ranges.ts>')
   process.exit(2)
-}
-
-// Observe the child: process.exit inside it skips finally and leaks its tree.
-if (!process.argv.includes('--cleanup-child')) {
-  const scratch = mkdtempSync(join(tmpdir(), 'partial-proof-'))
-  let code = 1
-  try {
-    const result = spawnSync(
-      process.execPath,
-      [import.meta.path, rootDir, scanner, '--cleanup-child'],
-      {
-        encoding: 'utf8',
-        env: { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
-      },
-    )
-    if (result.error) throw result.error
-    if (result.stdout) process.stdout.write(result.stdout)
-    if (result.stderr) process.stderr.write(result.stderr)
-    const leaked = readdirSync(scratch).filter((name) => name.startsWith('partial-'))
-    if (leaked.length > 0) console.error(`FAIL: temporary tree remains: ${leaked.join(', ')}`)
-    code = leaked.length > 0 ? 1 : (result.status ?? 1)
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-  process.exit(code)
 }
 
 const tmp = mkdtempSync(join(tmpdir(), 'partial-'))

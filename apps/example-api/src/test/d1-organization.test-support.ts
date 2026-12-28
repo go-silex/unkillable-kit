@@ -113,12 +113,12 @@ export async function measureOrganizations(record: Set<string>) {
 
   await probe('GET /api/orgs/:orgId/modules', 3, { path: `${team}/modules`, headers: owner })
   await probe('GET /api/orgs/:orgId/modules', 3, { ...apiKey, path: `${team}/modules` })
-  await probe('PATCH /api/orgs/:orgId/modules/:moduleId', 8, {
+  await probe('PATCH /api/orgs/:orgId/modules/:moduleId', 7, {
     path: `${team}/modules/demo`,
     headers: owner,
     body: { enabled: false },
   })
-  const enableDemo = await probe('PATCH /api/orgs/:orgId/modules/:moduleId', 8, {
+  const enableDemo = await probe('PATCH /api/orgs/:orgId/modules/:moduleId', 7, {
     ...apiKey,
     path: `${team}/modules/demo`,
     body: { enabled: true },

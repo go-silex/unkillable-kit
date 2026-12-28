@@ -40,18 +40,10 @@ const createTaskBodySchema = z
   .strict()
 
 const updateTaskBodySchema = createTaskBodySchema.extend({
-  title: z.string().min(1).max(500).optional(),
-  description: z.string().max(20_000).nullable().optional(),
-  boardKey: z
-    .string()
-    .min(1)
-    .max(64)
-    .regex(/^[a-z][a-z0-9_-]*$/, 'board_key must be lowercase slug')
-    .optional(),
-  externalUrl: z
-    .union([z.string().url(), z.literal('')])
-    .nullable()
-    .optional(),
+  title: createTaskBodySchema.shape.title.optional(),
+  description: createTaskBodySchema.shape.description.unwrap().nullable().optional(),
+  boardKey: createTaskBodySchema.shape.boardKey.optional(),
+  externalUrl: createTaskBodySchema.shape.externalUrl.unwrap().nullable().optional(),
 })
 
 const taskSchema = z

@@ -24,16 +24,27 @@ function jsonResponse(status: number, body: unknown, headers?: Record<string, st
   return new Response(JSON.stringify(body), { status, headers })
 }
 
+/** First read returns `chunk` when given; the next read fails. A start() error would drop the chunk. */
 function failingBody(reason: unknown, chunk?: Uint8Array): Response {
   return new Response(
     new ReadableStream({
       start(controller) {
         if (chunk) controller.enqueue(chunk)
+      },
+      pull(controller) {
         controller.error(reason)
       },
     }),
     { status: 200 },
   )
+}
+
+/** Prefix ending on the lead byte of é, and the remainder. The cut is inside the character. */
+function splitInsideE(text: string): { head: Uint8Array; tail: Uint8Array } {
+  const bytes = new TextEncoder().encode(text)
+  const lead = bytes.indexOf(0xc3)
+  if (lead < 0 || bytes[lead + 1] !== 0xa9) throw new Error('expected é')
+  return { head: bytes.subarray(0, lead + 1), tail: bytes.subarray(lead + 1) }
 }
 
 function binding(response: Response | (() => Promise<Response> | Response)): InferenceBinding & {
@@ -267,37 +278,48 @@ describe('complete', () => {
     logs.restore()
   })
 
-  it('maps a 200 whose body fails to a code, without the body or another call', async () => {
+  it('treats a failed 200 read as a malformed answer, without the body or another call', async () => {
     const logs = silence()
-    const chunk = new TextEncoder().encode(JSON.stringify(answer(CANARY, 4)))
-    const cases: [string, unknown, Uint8Array | undefined][] = [
-      ['GATEWAY_EXHAUSTED', new Error(CANARY), undefined],
-      ['GATEWAY_EXHAUSTED', new Error(CANARY), chunk],
-      ['GATEWAY_EXHAUSTED', CANARY, chunk],
-      ['TIMEOUT', Object.assign(new Error(CANARY), { name: 'AbortError' }), chunk],
-      ['TIMEOUT', new DOMException(CANARY, 'AbortError'), undefined],
-      ['TIMEOUT', Object.assign(new Error(CANARY), { name: 'TimeoutError' }), undefined],
+    const { head } = splitInsideE(JSON.stringify(answer(`café ${CANARY}`, 4)))
+    const reasons = [
+      new Error(CANARY),
+      CANARY,
+      Object.assign(new Error(CANARY), { name: 'AbortError' }),
+      new DOMException(CANARY, 'AbortError'),
+      Object.assign(new Error(CANARY), { name: 'TimeoutError' }),
     ]
-    for (const [code, reason, first] of cases) {
-      const port = binding(failingBody(reason, first))
+    for (const reason of reasons) {
+      const port = binding(failingBody(reason, head))
       const error = await complete(port, config, { profile: 'low', prompt: 'hi' }).then(
         () => null,
         (err: unknown) => err,
       )
-      expect(error).toMatchObject({ name: 'InferError', code, message: code })
+      expect(error).toMatchObject({
+        name: 'InferError',
+        code: 'MALFORMED_ANSWER',
+        message: 'MALFORMED_ANSWER',
+      })
       expect(String(error)).not.toContain(CANARY)
       const cause =
         error !== null && typeof error === 'object' && 'cause' in error ? error.cause : undefined
       expect(cause).toBeUndefined()
       expect(port.calls).toHaveLength(1)
     }
+    const beforeAnyByte = binding(
+      failingBody(Object.assign(new Error(CANARY), { name: 'AbortError' })),
+    )
+    await expect(
+      complete(beforeAnyByte, config, { profile: 'low', prompt: 'hi' }),
+    ).rejects.toMatchObject({ code: 'MALFORMED_ANSWER', message: 'MALFORMED_ANSWER' })
     expect(logs.lines.join('\n')).not.toContain(CANARY)
     logs.restore()
   })
 
   it('keeps the decided code when its own cancel aborts', async () => {
     const logs = silence()
+    let cancels = 0
     const aborting = () => {
+      cancels += 1
       throw Object.assign(new Error(CANARY), { name: 'AbortError' })
     }
     const bytes = new TextEncoder().encode(JSON.stringify(answer('ok', 1)))
@@ -305,7 +327,6 @@ describe('complete', () => {
       new ReadableStream({
         pull(controller) {
           controller.enqueue(new Uint8Array(70_000))
-          controller.close()
         },
         cancel: aborting,
       }),
@@ -337,6 +358,7 @@ describe('complete', () => {
       [refused, 'BUDGET_REFUSED'],
     ]
     for (const [response, code] of cases) {
+      const seen = cancels
       const error = await complete(binding(response), config, {
         profile: 'low',
         prompt: 'hi',
@@ -346,18 +368,18 @@ describe('complete', () => {
       )
       expect(error).toMatchObject({ code, message: code })
       expect(String(error)).not.toContain(CANARY)
+      expect(cancels).toBe(seen + 1)
     }
     expect(logs.lines.join('\n')).not.toContain(CANARY)
     logs.restore()
   })
 
   it('reads a character split across chunks of a 200', async () => {
-    const bytes = new TextEncoder().encode(JSON.stringify(answer('café', 2)))
-    const cut = bytes.indexOf(0xc3)
+    const { head, tail } = splitInsideE(JSON.stringify(answer('café', 2)))
     const stream = new ReadableStream({
       start(controller) {
-        controller.enqueue(bytes.subarray(0, cut))
-        controller.enqueue(bytes.subarray(cut))
+        controller.enqueue(head)
+        controller.enqueue(tail)
         controller.close()
       },
     })

@@ -12,7 +12,7 @@ export function LoadError({
 }: {
   m: Messages
   error: unknown
-  onRetry?: () => void
+  onRetry: () => void
   compact?: boolean
   alert?: boolean
 }) {
@@ -25,11 +25,9 @@ export function LoadError({
     >
       <p className="text-sm font-medium text-destructive">{m.loadFailed}</p>
       <p className="max-w-sm text-xs text-muted-foreground">{apiErrorToMessage(error, m)}</p>
-      {onRetry ? (
-        <Button type="button" variant="secondary" size="sm" onClick={() => void onRetry()}>
-          {m.retry}
-        </Button>
-      ) : null}
+      <Button type="button" variant="secondary" size="sm" onClick={() => void onRetry()}>
+        {m.retry}
+      </Button>
     </div>
   )
 }

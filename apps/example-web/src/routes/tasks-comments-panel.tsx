@@ -11,7 +11,7 @@ type Props = {
   loading: boolean
   isError?: boolean
   error?: unknown
-  onRetry?: () => void
+  onRetry: () => void
   commentBody: string
   onCommentBodyChange: (v: string) => void
   onAddComment: () => void

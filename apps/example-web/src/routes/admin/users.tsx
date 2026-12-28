@@ -15,7 +15,6 @@ import { toast } from 'sonner'
 import { PageHeader } from '../../components/app-shell'
 import { apiErrorToMessage, apiFetch } from '../../lib/api'
 import { useLocale } from '../../lib/locale'
-import type { Messages } from '../../messages/fr'
 import { ImpersonationPermissionsCard } from './impersonation-permissions-card'
 import { ImpersonationStart } from './impersonation-start'
 import { AdminUsersCreateCard } from './users-create-card'
@@ -29,35 +28,6 @@ type AdminUser = {
 }
 
 const ADMIN_USERS_PAGE_SIZE = 50
-
-function UsersPageContinuation({
-  failed,
-  hasNextPage,
-  fetching,
-  error,
-  onFetch,
-  m,
-}: {
-  failed: boolean
-  hasNextPage: boolean
-  fetching: boolean
-  error: unknown
-  onFetch: () => void
-  m: Messages
-}) {
-  if (!hasNextPage && !failed) return null
-  let label = m.adminUserLoadMore
-  if (failed) label = m.retry
-  if (fetching) label = m.adminUserLoadingMore
-  return (
-    <>
-      {failed ? <p className="text-sm text-destructive">{apiErrorToMessage(error, m)}</p> : null}
-      <Button type="button" variant="outline" disabled={fetching} onClick={onFetch}>
-        {label}
-      </Button>
-    </>
-  )
-}
 
 export function AdminUsersPage() {
   const { m } = useLocale()
@@ -91,6 +61,25 @@ export function AdminUsersPage() {
     onSuccess: () => toast.success(m.adminUserWelcomeResent),
     onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),
   })
+  let nextPageLabel = m.adminUserLoadMore
+  if (nextPageFailed) nextPageLabel = m.retry
+  if (users.isFetchingNextPage) nextPageLabel = m.adminUserLoadingMore
+  const nextPageError = nextPageFailed ? (
+    <p role="alert" className="text-sm text-destructive">
+      {apiErrorToMessage(users.error, m)}
+    </p>
+  ) : null
+  const nextPageAction =
+    users.hasNextPage || nextPageFailed ? (
+      <Button
+        type="button"
+        variant="outline"
+        disabled={users.isFetchingNextPage}
+        onClick={() => users.fetchNextPage()}
+      >
+        {nextPageLabel}
+      </Button>
+    ) : null
 
   return (
     <div className="space-y-6">
@@ -155,14 +144,8 @@ export function AdminUsersPage() {
                   </li>
                 ))}
               </ul>
-              <UsersPageContinuation
-                failed={nextPageFailed}
-                hasNextPage={users.hasNextPage}
-                fetching={users.isFetchingNextPage}
-                error={users.error}
-                onFetch={() => users.fetchNextPage()}
-                m={m}
-              />
+              {nextPageError}
+              {nextPageAction}
             </div>
           )}
         </CardContent>

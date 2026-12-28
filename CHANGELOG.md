@@ -14,7 +14,7 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - Run details show `Started` rather than `Unknown` while a task is in progress.
 - A storage failure during a retried read no longer marks the tool itself as failed.
-- If an inference response is interrupted, the connector reports `TIMEOUT` for an abort or timeout and `GATEWAY_EXHAUSTED` for other stream failures.
+- If an HTTP 200 inference response is interrupted, the connector reports `MALFORMED_ANSWER`. An instruction trial stops rather than retrying with unknown token usage.
 - Slack history no longer repeats a reply returned in both the channel and a thread on the same page. Long mentions preserve whole characters and escaped entities at the cutoff.
 
 ### Product checks

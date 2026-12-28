@@ -111,8 +111,31 @@ function runCheck(tree: string, overrides: NodeJS.ProcessEnv = {}) {
   })
 }
 
-function helper(name: string, args: string[], flags: string[] = []) {
-  return command('bun', [...flags, join(import.meta.dir, 'lib', `${name}.ts`), ...args])
+function helper(
+  name: string,
+  args: string[],
+  flags: string[] = [],
+  overrides: NodeJS.ProcessEnv = {},
+) {
+  const script = join(import.meta.dir, 'lib', `${name}.ts`)
+  return command('bun', [...flags, script, ...args], kitRoot, overrides)
+}
+
+// Runner-owned area: process.exit skips finally, so the tree can only remain here.
+function isolatedHelper(name: string, args: string[], leakPrefix: string): Result {
+  const scratch = join(tmp, `${leakPrefix}proof`)
+  mkdir(scratch)
+  let result: Result
+  try {
+    result = helper(name, args, [], { TMPDIR: scratch, TMP: scratch, TEMP: scratch })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    result = { code: 1, stdout: `${message}\n` }
+  }
+  const leaked = readdirSync(scratch).filter((entry) => entry.startsWith(leakPrefix))
+  rmSync(scratch, { recursive: true, force: true })
+  if (leaked.length === 0) return result
+  return { code: 1, stdout: `${result.stdout}FAIL: temporary tree remains: ${leaked.join(', ')}\n` }
 }
 
 function materializeScript(snapshot: string) {
@@ -1085,10 +1108,10 @@ async function selfTest() {
   for (const [label, result, marker] of [
     [
       'partial clone',
-      helper('materialize-partial-clone-selftest', [kitRoot, scanner]),
+      isolatedHelper('materialize-partial-clone-selftest', [kitRoot, scanner], 'partial-'),
       'PASS: partial clone',
     ],
-    ['raw paths', helper('materialize-raw-paths-selftest', [hoist]), 'PASS:'],
+    ['raw paths', isolatedHelper('materialize-raw-paths-selftest', [hoist], 'rawpath-'), 'PASS:'],
   ] as const) {
     reportMaterializeCase(label, result, marker)
   }

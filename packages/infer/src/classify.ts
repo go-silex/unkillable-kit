@@ -1,11 +1,5 @@
 import * as z from 'zod'
-import {
-  InferError,
-  type InferFailureCode,
-  type InferFinish,
-  type InferResult,
-  thrownFailureCode,
-} from './codes'
+import type { InferFailureCode, InferFinish, InferResult } from './codes'
 
 const MAX_BODY_BYTES = 65_536
 
@@ -51,9 +45,10 @@ async function readBounded(response: Response): Promise<string | null> {
       }
       text += decoder.decode(value, { stream: true })
     }
-  } catch (err) {
+  } catch {
+    // The gateway already answered. A failed read is incomplete, not a pre-answer failure.
     await discard(reader)
-    throw new InferError(thrownFailureCode(err))
+    return null
   }
   return text + decoder.decode()
 }

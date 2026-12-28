@@ -320,6 +320,66 @@ describe('readChannelHistory', () => {
     })
   })
 
+  it('lists one canonical timestamp from this page, preferring the replies object', async () => {
+    const h = await opted()
+    const parentTs = OLDEST
+    const firstTs = '1700000001.000050'
+    const broadcastTs = '1700000001.000100'
+    const replyTs = '1700000001.000200'
+    const parent = message(parentTs, { reply_count: 2, thread_ts: parentTs, text: 'parent-text' })
+    h.fake.on('conversations.info', channelBody())
+    h.fake.on('conversations.history', {
+      body: {
+        ok: true,
+        messages: [
+          message(firstTs, { text: 'first-copy' }),
+          message('1700000001.0000500', { text: 'second-copy' }),
+          message(broadcastTs, {
+            thread_ts: parentTs,
+            subtype: 'thread_broadcast',
+            text: 'channel-copy',
+          }),
+          message('01700000001.000200', { text: 'seconds-copy' }),
+          parent,
+        ],
+      },
+    })
+    h.fake.on('conversations.replies', {
+      body: {
+        ok: true,
+        messages: [
+          parent,
+          message('1700000001.0001000', {
+            thread_ts: parentTs,
+            subtype: 'thread_broadcast',
+            text: 'thread-copy',
+          }),
+          message(replyTs, { thread_ts: parentTs, text: 'plain-reply' }),
+        ],
+      },
+    })
+    const page = await h.slack.readChannelHistory(h.input)
+    expect(page).toEqual({
+      status: 'ok',
+      value: {
+        messages: [
+          expect.objectContaining({ ts: firstTs, text: 'first-copy' }),
+          expect.objectContaining({ ts: parentTs, text: 'parent-text', replyCount: 2 }),
+          expect.objectContaining({
+            ts: '1700000001.0001000',
+            text: 'thread-copy',
+            subtype: 'thread_broadcast',
+          }),
+          expect.objectContaining({ ts: replyTs, text: 'plain-reply' }),
+        ],
+        nextCursor: null,
+      },
+    })
+    expect(JSON.stringify(page)).not.toContain('second-copy')
+    expect(JSON.stringify(page)).not.toContain('channel-copy')
+    expect(JSON.stringify(page)).not.toContain('seconds-copy')
+  })
+
   it('keeps a broadcast on this page when its parent is not on this page', async () => {
     const h = await opted()
     const parentTs = '1700000000.000100'

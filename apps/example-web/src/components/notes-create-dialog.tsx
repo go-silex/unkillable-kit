@@ -1,6 +1,6 @@
 import { FieldControl, FormOverlay, Input, Textarea } from '@kit/ui'
 import { useForm, useStore } from '@tanstack/react-form'
-import { type RefObject, useRef, useState } from 'react'
+import { type RefObject, useState } from 'react'
 import { toast } from 'sonner'
 import { apiErrorFieldErrors, apiErrorToMessage, fieldErrorsFirstMessages } from '../lib/api'
 import { useLocale } from '../lib/locale'
@@ -19,10 +19,7 @@ export function NotesCreateDialog({
 }) {
   const { m } = useLocale()
   const [submitError, setSubmitError] = useState<string>()
-  const reportError = useRef<(error: unknown) => void>(() => {})
-  const createNote = useCreateNote({
-    onError: (error) => reportError.current(error),
-  })
+  const createNote = useCreateNote({ onError: reportError })
 
   const form = useForm({
     defaultValues: { title: '', body: '' },
@@ -53,7 +50,7 @@ export function NotesCreateDialog({
     },
   })
 
-  reportError.current = (error) => {
+  function reportError(error: unknown): void {
     const message = apiErrorToMessage(error, m)
     const fe = apiErrorFieldErrors(error)
     if (fe) {

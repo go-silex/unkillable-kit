@@ -7,7 +7,6 @@ import {
   type InferRequest,
   type InferResult,
   isRouteSegment,
-  thrownFailureCode,
 } from './codes'
 
 /**
@@ -68,7 +67,9 @@ export async function complete(
       returnRawResponse: true,
     })
   } catch (err) {
-    throw new InferError(thrownFailureCode(err))
+    const timedOut =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+    throw new InferError(timedOut ? 'TIMEOUT' : 'GATEWAY_EXHAUSTED')
   }
   const classified = await classify(response)
   if (typeof classified === 'string') throw new InferError(classified)

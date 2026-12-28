@@ -119,8 +119,32 @@ describe('admin notification request validation and cursors', () => {
           f.env,
         )
         expect(response.status, `${path} ${input}`).toBe(400)
+        if (input.includes('"extra"') || input.includes('__proto__')) {
+          const payload = (await response.json()) as {
+            error: { code: string; message: string; details?: unknown }
+          }
+          expect(payload.error, `${path} ${input}`).toEqual({
+            code: 'VALIDATION_ERROR',
+            message: 'Invalid request body',
+          })
+        }
       }
     }
+    const nulled = await f.app.request(
+      '/api/platform/notification-rules',
+      {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ ...ruleInput, selector: null }),
+      },
+      f.env,
+    )
+    expect(nulled.status).toBe(400)
+    const nulledBody = (await nulled.json()) as {
+      error: { message: string; details?: { fieldErrors?: unknown } }
+    }
+    expect(nulledBody.error.message).toBe('Invalid request')
+    expect(nulledBody.error.details?.fieldErrors).toEqual(expect.any(Object))
   })
 
   it('round-trips a maximum-size deployment rule cursor over HTTP', async () => {
