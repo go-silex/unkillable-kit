@@ -1,16 +1,18 @@
 // Medians of the per-workspace root-gate:task records of 14 Kit main CI runs with the full bar
 // (2026-12-14–15), on public-repository runners, with a 1 s minimum. Re-measure from those
-// records when a suite changes cost.
+// records when a suite changes cost. MCP (4.80 s) and production-alerts (8.63 s) use the
+// 14 full Kit runs from 2026-12-25–27 listed in root-gate-tooling.ts.
 const coverageSeconds: ReadonlyMap<string, number> = new Map([
   ['apps/example-api', 68],
   ['apps/example-web', 56],
   ['packages/auth', 35],
   ['packages/ui', 19],
-  ['packages/mcp', 15],
   ['packages/slack', 9],
+  ['packages/production-alerts', 9],
   ['apps/starter-api', 9],
   ['packages/flows', 6],
   ['packages/changelog', 5],
+  ['packages/mcp', 5],
   ['packages/notifications', 5],
   ['apps/starter-web-shell', 4],
   ['packages/instructions', 4],
@@ -28,7 +30,6 @@ const coverageSeconds: ReadonlyMap<string, number> = new Map([
   ['packages/forge', 1],
   ['packages/health', 1],
   ['packages/observability', 1],
-  ['packages/production-alerts', 1],
   ['packages/storage', 1],
   ['packages/api-client', 1],
   ['packages/types', 1],
