@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { demoUsers, schema } from '../db/schema'
 import { isModuleEffective } from '../services/platform-modules'
 import { createApiTestContext, loginCookie, sessionHeaders, TEST_ORIGIN } from '../test/api-fixture'
+import { hashFixtureCredential } from '../test/fixture-credential'
 import { createMemoryEnv } from '../test/memory-env'
 import { SEED_NOTES, SEED_USERS } from './demo-data'
 import { seedSampleBoard } from './sample-board'
@@ -14,7 +15,7 @@ import { TENANCY_PASSWORD } from './tenancy-data'
 describe('seedDemoDatabase', () => {
   it('gives the suggested account notes and a populated board across stages', async () => {
     const { app, env, db } = createApiTestContext()
-    await seedDemoDatabase(db, { environment: 'test' })
+    await seedDemoDatabase(db, { environment: 'test' }, hashFixtureCredential)
     await seedSampleBoard(db, 1000)
     await seedSampleBoard(db, 2000)
     const cookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
@@ -68,7 +69,11 @@ describe('seedDemoDatabase', () => {
     const env = createMemoryEnv()
     const db = createDb(env.DB, schema)
 
-    const first = await seedDemoDatabase(db, { now: 1_000, environment: 'test' })
+    const first = await seedDemoDatabase(
+      db,
+      { now: 1_000, environment: 'test' },
+      hashFixtureCredential,
+    )
     expect(first.reset).toBe(false)
     expect(first.users.every((u) => u.created)).toBe(true)
     expect(first.users).toHaveLength(SEED_USERS.length)
@@ -83,7 +88,11 @@ describe('seedDemoDatabase', () => {
     expect(await isModuleEffective(db, 'org_team', 'demo')).toBe(true)
     expect(await isModuleEffective(db, 'org_beta', 'demo')).toBe(false)
 
-    const second = await seedDemoDatabase(db, { now: 2_000, environment: 'test' })
+    const second = await seedDemoDatabase(
+      db,
+      { now: 2_000, environment: 'test' },
+      hashFixtureCredential,
+    )
     expect(second.users.every((u) => !u.created)).toBe(true)
     expect(second.notes.every((n) => !n.created)).toBe(true)
   })
@@ -92,8 +101,12 @@ describe('seedDemoDatabase', () => {
     const env = createMemoryEnv()
     const db = createDb(env.DB, schema)
 
-    await seedDemoDatabase(db, { now: 1_000, environment: 'test' })
-    const afterReset = await seedDemoDatabase(db, { reset: true, now: 9_000, environment: 'test' })
+    await seedDemoDatabase(db, { now: 1_000, environment: 'test' }, hashFixtureCredential)
+    const afterReset = await seedDemoDatabase(
+      db,
+      { reset: true, now: 9_000, environment: 'test' },
+      hashFixtureCredential,
+    )
     expect(afterReset.reset).toBe(true)
     expect(afterReset.users.every((u) => u.created)).toBe(true)
     expect(afterReset.notes.every((n) => n.created)).toBe(true)

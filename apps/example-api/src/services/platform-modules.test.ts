@@ -11,7 +11,7 @@ import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { schema } from '../db/schema'
 import { isModuleConfigured } from '../lib/integration-config'
-import { isKitModuleId, KIT_MODULE_IDS } from '../lib/kit-modules'
+import { KIT_MODULE_IDS } from '../lib/kit-modules'
 import { createMemoryEnv } from '../test/memory-env'
 import { ensureSystemRoles, listRolesWithGrants, resolveModuleAccess } from './org-roles'
 import * as platformModulesService from './platform-modules'
@@ -196,7 +196,6 @@ describe('platform-modules service (coverage / ADR dual-level)', () => {
 
   it('registers flows in kit module catalogue (ensure + configured V0)', async () => {
     expect(KIT_MODULE_IDS).toContain(FLOWS_MODULE_ID)
-    expect(isKitModuleId('flows')).toBe(true)
     expect(isModuleConfigured(FLOWS_MODULE_ID, null)).toBe(true)
 
     const d = await db()

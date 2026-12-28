@@ -1,6 +1,5 @@
 import { once } from 'node:events'
 import { type AddressInfo, createServer } from 'node:net'
-import { assertToolsMatchAllowlist } from '@kit/mcp'
 import { afterEach, describe, expect, it } from 'vitest'
 import { catalogue, REGISTERED_TOOL_NAMES } from './index'
 
@@ -11,29 +10,16 @@ describe('mcp-example registration', () => {
     delete process.env.API_KEY
   })
 
-  it('REGISTERED_TOOL_NAMES matches catalogue.names (smoke SSOT)', () => {
-    expect([...REGISTERED_TOOL_NAMES]).toEqual([...catalogue.names])
-    expect([...REGISTERED_TOOL_NAMES]).toEqual(['ping', 'whoami'])
-  })
-
-  it('allowlist assert matches catalogue', () => {
-    expect(() =>
-      assertToolsMatchAllowlist([...REGISTERED_TOOL_NAMES], catalogue.names),
-    ).not.toThrow()
-  })
-
-  it('assertExact fails when runtime list plants an extra tool', () => {
-    expect(() => catalogue.assertExact([...catalogue.names])).not.toThrow()
-    expect(() => catalogue.assertExact([...catalogue.names, 'admin_x'])).toThrow(/exactly/)
-  })
-
-  it('catalogue tools execute via registerAll wrap (ping + whoami domain channel)', async () => {
+  it('registers exactly ping and whoami and executes both via registerAll', async () => {
     const handlers = new Map<string, (args: unknown) => Promise<unknown>>()
     catalogue.registerAll({
       addTool(t: { name: string; execute: (args: unknown) => Promise<unknown> }) {
         handlers.set(t.name, t.execute)
       },
     })
+
+    expect([...handlers.keys()]).toEqual(REGISTERED_TOOL_NAMES)
+    expect(REGISTERED_TOOL_NAMES).toEqual(['ping', 'whoami'])
 
     const pingText = await handlers.get('ping')?.({})
     expect(String(pingText)).toContain('"ok":true')

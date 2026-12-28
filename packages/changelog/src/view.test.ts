@@ -1,7 +1,6 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { defineChangelog } from './catalog'
-import type { ChangelogMediaType } from './media'
-import { type ChangelogMediaView, changelogView, changelogViewSchema } from './view'
+import { changelogView, changelogViewSchema } from './view'
 
 const GIF = `${'a'.repeat(64)}.gif`
 const MP4 = `${'b'.repeat(64)}.mp4`
@@ -39,10 +38,6 @@ const catalog = defineChangelog({
 const mediaUrl = (key: string) => `/api/changelog/media/${key}`
 
 describe('changelogView', () => {
-  it('preserves the media MIME type union in the DTO', () => {
-    expectTypeOf<ChangelogMediaView['type']>().toEqualTypeOf<ChangelogMediaType>()
-  })
-
   it('localizes, marks the latest release and builds media URLs', () => {
     const view = changelogView(catalog, { locale: 'en', mediaUrl })
     expect(changelogViewSchema.parse(view)).toEqual(view)

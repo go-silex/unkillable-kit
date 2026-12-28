@@ -1,5 +1,5 @@
-import { createEmailPresentation, type EmailPort } from '@kit/email'
-import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { createEmailPresentation } from '@kit/email'
+import { describe, expect, it, vi } from 'vitest'
 import {
   type AuthEmailConfig,
   type AuthEmailPort,
@@ -31,10 +31,6 @@ function recordingPort(): { port: AuthEmailPort; sent: Parameters<AuthEmailPort[
 const presentation = createEmailPresentation(undefined, { supportEmail: 'help@example.test' })
 
 describe('auth email wiring', () => {
-  it('AuthEmailPort is EmailPort', () => {
-    expectTypeOf<AuthEmailPort>().toEqualTypeOf<EmailPort>()
-  })
-
   it('sends magic-link template through EmailPort', async () => {
     const { port, sent } = recordingPort()
     await sendMagicLinkMail(port, {

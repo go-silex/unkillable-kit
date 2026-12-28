@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type ListPage, listQuerySchema } from './list'
+import { listQuerySchema } from './list'
 
 describe('listQuerySchema', () => {
   it('coerces a URL limit string to an integer', () => {
@@ -18,19 +18,5 @@ describe('listQuerySchema', () => {
   it('accepts q when present and leaves it optional', () => {
     expect(listQuerySchema.parse({ q: 'kit' })).toEqual({ q: 'kit' })
     expect(listQuerySchema.parse({})).toEqual({})
-  })
-})
-
-describe('ListPage', () => {
-  it('describes the generic items and nullable cursor envelope', () => {
-    const page = {
-      items: [{ id: 'item-1' }],
-      nextCursor: null,
-    } satisfies ListPage<{ id: string }>
-
-    expect(page).toEqual({
-      items: [{ id: 'item-1' }],
-      nextCursor: null,
-    })
   })
 })

@@ -381,12 +381,12 @@ async function fixtures() {
   // API-only: replace the whole frontend block. A no-op replace would still pass the filled product.
   const apiOnly = copy(product, 'api-only')
   rewrite(apiOnly, stack, replace([frontendBlock, 'frontend: null\n']))
-  suite.test('api-only fixture replacement occurred', () => {
+  suite.test('api-only explicit null passes', () => {
     const text = readFileSync(join(apiOnly, stack), 'utf8')
     assert.match(text, /^frontend: null$/m)
     assert.ok(!text.includes('apps/acme-web'), text)
+    assertScan(0, apiOnly, productOk)
   })
-  assertCase('api-only explicit null passes', 0, apiOnly, productOk)
 
   const apiAnchor = copy(apiOnly, 'api-only-anchor')
   rewrite(apiAnchor, stack, replace(['frontend: null\n', 'frontend: &noFrontend null\n']))

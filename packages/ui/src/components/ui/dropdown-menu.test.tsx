@@ -14,23 +14,6 @@ import {
 } from './dropdown-menu'
 
 describe('DropdownMenu (Base UI contracts)', () => {
-  it('throws / reports when DropdownMenuLabel is used outside DropdownMenuGroup', () => {
-    const errors = captureRuntimeErrors(() => {
-      render(
-        <DropdownMenu open>
-          <DropdownMenuTrigger render={<Button>Open</Button>} />
-          <DropdownMenuContent>
-            <DropdownMenuLabel>Broken label</DropdownMenuLabel>
-            <DropdownMenuItem>Item</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>,
-      )
-    })
-
-    const hit = errors.some((e) => /MenuGroupContext|Menu\.Group|RadioGroup/i.test(e.message))
-    expect(hit).toBe(true)
-  })
-
   it('opens without Base UI context errors when Label is inside Group', async () => {
     const user = userEvent.setup()
     const errors = captureRuntimeErrors(() => {

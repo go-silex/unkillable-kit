@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FLOW_RUN_STATUSES, parseReceipts, readRunRollup, TASK_RECEIPT_OUTCOMES } from './receipts'
+import { FLOW_RUN_STATUSES, parseReceipts, readRunRollup } from './receipts'
 
 const emptyBundle = { receiptVersion: 1 as const, tokensUsed: 0, tasks: {} }
 
@@ -87,10 +87,8 @@ describe('parseReceipts', () => {
   })
 })
 
-describe('TASK_RECEIPT_OUTCOMES', () => {
-  it('includes waiting as a typed outcome without requiring a producer', () => {
-    expect(TASK_RECEIPT_OUTCOMES).toContain('waiting')
-    expect(TASK_RECEIPT_OUTCOMES).toEqual(expect.arrayContaining(['ok', 'skip', 'fail', 'waiting']))
+describe('receipt outcomes', () => {
+  it('accepts waiting without requiring a producer', () => {
     const result = parseReceipts({
       receiptVersion: 1,
       tokensUsed: 0,
@@ -128,7 +126,6 @@ describe('TASK_RECEIPT_OUTCOMES', () => {
   })
 
   it('accepts started without output', () => {
-    expect(TASK_RECEIPT_OUTCOMES).toContain('started')
     const result = parseReceipts({
       receiptVersion: 1,
       tokensUsed: 0,

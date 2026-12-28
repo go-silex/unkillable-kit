@@ -2,6 +2,7 @@ import {
   canViewByAudience,
   filterForAudience,
   canSetVisibility as sharedCanSetVisibility,
+  isAudience as sharedIsAudience,
 } from '@kit/types'
 import { describe, expect, it } from 'vitest'
 import {
@@ -80,24 +81,17 @@ describe('target helpers', () => {
 
 describe('visibility', () => {
   it('re-exports the @kit/types helpers (no local fork)', () => {
-    expect(typeof canViewByAudience).toBe('function')
-    expect(typeof filterForAudience).toBe('function')
-    expect(typeof sharedCanSetVisibility).toBe('function')
+    expect(isAudience).toBe(sharedIsAudience)
     expect(canViewComment).toBe(canViewByAudience)
     expect(filterCommentsForAudience).toBe(filterForAudience)
     expect(canSetCommentVisibility).toBe(sharedCanSetVisibility)
   })
 })
 
-describe('parse update + audience helpers', () => {
+describe('parse update + target helpers', () => {
   it('parseUpdateCommentInput', () => {
     expect(parseUpdateCommentInput({ body: 'x' }).success).toBe(true)
     expect(parseUpdateCommentInput({ body: '' }).success).toBe(false)
-  })
-
-  it('isAudience', () => {
-    expect(isAudience('staff')).toBe(true)
-    expect(isAudience('nope')).toBe(false)
   })
 
   it('targetKey + matchesTarget negative', () => {

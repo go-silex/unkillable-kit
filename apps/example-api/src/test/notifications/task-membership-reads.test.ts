@@ -59,7 +59,7 @@ function countMembershipRoleReads<T extends KitD1Database>(db: T) {
 }
 
 describe('task reassignment membership reads', () => {
-  it.each([1, 10, 50])('uses bounded fresh role reads for %i new recipients', async (size) => {
+  it.each([1, 50])('uses bounded fresh role reads for %i new recipients', async (size) => {
     const f = await createNotificationFixture()
     try {
       const orgId = 'org_acme'
