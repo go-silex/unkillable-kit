@@ -116,7 +116,7 @@ function fixture(): CheckoutIdentity {
   mkdirSync(bin)
   mkdirSync(home)
   symlinkSync(process.execPath, join(bin, 'bun'))
-  for (const name of ['bash', 'dirname', 'git', 'ln', 'mkdir', 'mv', 'sh']) {
+  for (const name of ['bash', 'cmp', 'dirname', 'git', 'ln', 'mkdir', 'mv', 'sh']) {
     const executable = Bun.which(name)
     assert.ok(executable, `${name} is required for the CI join fixture`)
     symlinkSync(executable, join(bin, name))
@@ -368,10 +368,10 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
       { index, count: shards.length },
     )
   }
-  // Several matches: separate directories named exactly as the artifacts, then the shell stage.
+  receipt(`shard-receipts/root-core-${attempt}/root-core.json`, 'core', full, full.core)
   checked(
     step('Stage shard receipts', {
-      SHARD_PATTERN: `@(root-coverage|tooling)-${attempt}-*`,
+      SHARD_PATTERN: `@(root-core-${attempt}|@(root-coverage|tooling)-${attempt}-*)`,
     }),
     `${mode}: Stage shard receipts`,
   )
