@@ -31,9 +31,9 @@ let notices: { app: AppName; body: string; status: number }[]
 const byHost = (url: string) =>
   (Object.keys(ORIGINS) as Name[]).find((name) => ORIGINS[name] === new URL(url).origin)
 
-async function bundle(file: string) {
+async function bundle(entry: URL) {
   const result = await build({
-    entryPoints: [fileURLToPath(new URL(file, import.meta.url))],
+    entryPoints: [fileURLToPath(entry)],
     bundle: true,
     write: false,
     format: 'esm',
@@ -104,10 +104,10 @@ beforeAll(async () => {
     },
     dev: { outboundService: { type: 'fetcher' as const, handler: network } },
   })
-  const app = await bundle('./oidc-tracked-app.fixture.ts')
+  const app = await bundle(new URL('./oidc-tracked-app.fixture.ts', import.meta.url))
   miniflare = new Miniflare({
     workers: [
-      worker('issuer', 1, await bundle('./oidc-worker.fixture.ts')),
+      worker('issuer', 1, await bundle(new URL('./oidc-worker.fixture.ts', import.meta.url))),
       worker('one', 2, app),
       worker('two', 3, app),
     ],
