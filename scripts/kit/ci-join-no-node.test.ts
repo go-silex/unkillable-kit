@@ -205,7 +205,7 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
   ]) {
     assert.match(outputs, pattern)
   }
-  const vars = { ...git, GITHUB_REPOSITORY: 'go-silex/unkillable-kit' }
+  const vars = { ...git, GITHUB_REPOSITORY: 'go-silex/unkillable-kit', TREE_ROLE: 'kit' }
   const baseline = (recipe: string, flag: string) =>
     checked(command(['bun', 'run', recipe, '--', flag], checkout, vars), `Kit: ${flag}`)
   const tooling = JSON.parse(baseline('validate:tooling', '--plan')) as { toolingShards: unknown }
