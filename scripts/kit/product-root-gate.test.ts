@@ -35,6 +35,7 @@ const thinTasks = recipeTasks(rootScripts['validate:full']).filter(
   (task) => task === 'typecheck' || task === 'test:coverage',
 )
 const thinRecipe = `${rootGateLaunch} ${thinTasks.join(' ')}`
+const compileCache = (root: string) => join(root, '.git', 'node-compile-cache')
 
 type CommandResult = { status: number; stdout: string; stderr: string }
 
@@ -85,7 +86,7 @@ async function setup(fixtureRoot: string) {
     GITHUB_RUN_ATTEMPT: '1',
     TURBO_TELEMETRY_DISABLED: '1',
     // Reuse Node bytecode across Vitest launches, never across disposable checkouts.
-    NODE_COMPILE_CACHE: join(fixtureRoot, '.git', 'node-compile-cache'),
+    NODE_COMPILE_CACHE: compileCache(fixtureRoot),
   })
 
   const command = (executable: string, args: string[], extraEnv?: NodeJS.ProcessEnv) =>
@@ -615,6 +616,7 @@ test('second fixture value', () => expect(value).toBe(2))
       const workEnv: NodeJS.ProcessEnv = {
         ...env,
         GITHUB_EVENT_PATH: join(workRoot, 'event.json'),
+        NODE_COMPILE_CACHE: compileCache(workRoot),
       }
       const workGate = (...args: string[]) =>
         runCommand(workRoot, workEnv, process.execPath, ['run', 'validate:full', '--', ...args])
@@ -770,7 +772,12 @@ test('second fixture value', () => expect(value).toBe(2))
 
     const fixtureRoot7 = realpathSync(mkdtempSync(join(tmpdir(), 'product-root-gate-7-')))
     try {
-      cpSync(fixtureRoot, fixtureRoot7, { recursive: true, verbatimSymlinks: true })
+      cpSync(fixtureRoot, fixtureRoot7, {
+        recursive: true,
+        verbatimSymlinks: true,
+        filter: (source) => source !== env.NODE_COMPILE_CACHE,
+      })
+      assert.ok(!existsSync(compileCache(fixtureRoot7)), 'partition clone inherited bytecode')
       await runWithHostBudget([
         () => verifyPartitionCount(7, fixtureRoot7),
         () => verifyPartitionCount(8, fixtureRoot),
