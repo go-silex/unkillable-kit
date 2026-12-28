@@ -181,7 +181,7 @@ it('returns the verified provider identity to the App policy without writing to 
   })
   expect(attempt.setCookie).toHaveLength(1)
   expect(attempt.setCookie[0]).toMatch(
-    /^__Host-kit-oidc-attempt=[0-9a-f]+; Max-Age=3600; Path=\/; HttpOnly; SameSite=Lax; Secure$/,
+    /^__Host-kit-oidc-[\w-]{43}=[0-9a-f]+; Max-Age=3600; Path=\/; HttpOnly; SameSite=Lax; Secure$/,
   )
 
   const { response, text, result } = await complete(
@@ -198,7 +198,7 @@ it('returns the verified provider identity to the App policy without writing to 
     returnTo: '/app/reports?page=2#top',
   })
   expect(response.headers.getSetCookie()).toEqual([
-    '__Host-kit-oidc-attempt=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+    `${attempt.cookie.split('=', 1)[0]}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure`,
   ])
   expect(response.headers.get('cache-control')).toBe('no-store')
   expect(text).not.toMatch(/access_token|id_token|eyJ/)

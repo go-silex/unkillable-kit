@@ -72,10 +72,11 @@ async function finish(
   cookie: string,
   input: Partial<OidcClientOptions> = {},
   method = 'GET',
+  received = CALLBACK,
 ) {
   let result: OidcSignInResult | undefined
   const response = await createOidcClient({ ...options, ...input }).complete(
-    new Request(`${CALLBACK}?${query}`, { method, headers: { cookie } }),
+    new Request(`${received}?${query}`, { method, headers: { cookie } }),
     (outcome) => {
       result = outcome
       return Response.redirect('https://app.example.test/next')
@@ -88,6 +89,7 @@ describe('configuration', () => {
   it.each<[string, Partial<OidcClientOptions>]>([
     ['http issuer', { issuer: 'http://issuer.example.test' }],
     ['issuer query', { issuer: `${ISSUER}?tenant=a` }],
+    ['loopback http issuer', { issuer: 'http://localhost:8787' }],
     ['http callback', { callbackUrl: 'http://app.example.test/callback' }],
     ['callback query', { callbackUrl: `${CALLBACK}?a=b` }],
     ['callback fragment', { callbackUrl: `${CALLBACK}#a` }],
@@ -101,27 +103,37 @@ describe('configuration', () => {
     expect(() => createOidcClient({ ...options, ...input })).toThrow('@kit/auth: OIDC')
   })
 
-  it('does not contact an issuer whose discovery names another one', async () => {
-    metadata.issuer = 'https://other.example.test'
-    await expect(createOidcClient(options).start()).rejects.toThrow(
-      /^@kit\/auth: OIDC sign-in could not start \(\w+\)$/,
-    )
-    expect(requests).toHaveLength(1)
+  it('refuses a callback URL that would not be sent as registered', () => {
+    const callbackUrl = 'https://app.example.test:443/oidc/callback'
+    expect(() => createOidcClient({ ...options, callbackUrl })).toThrow(`set as ${CALLBACK}`)
   })
 
-  it('supports loopback development over http', async () => {
-    const loopback = 'http://localhost:8787'
-    metadata = {
-      ...metadata,
-      issuer: loopback,
-      authorization_endpoint: `${loopback}/authorize`,
-    }
-    const response = await createOidcClient({
-      ...options,
-      issuer: loopback,
-      callbackUrl: 'http://127.0.0.1:8788/callback',
-    }).start()
-    expect(response.headers.get('set-cookie')).toMatch(/^kit-oidc-attempt=(?!.*Secure)/)
+  it.each([
+    ['another issuer', ISSUER, 'https://other.example.test'],
+    ['a different spelling', ISSUER, `${ISSUER}/`],
+    [
+      'a discovery document URL',
+      `${ISSUER}/.well-known/openid-configuration`,
+      'https://other.example.test',
+    ],
+    [
+      'a multitenant authority',
+      'https://login.microsoftonline.com/common/v2.0',
+      'https://login.microsoftonline.com/{tenantid}/v2.0',
+    ],
+  ])('refuses %s before redirecting', async (_name, issuer, discovered) => {
+    metadata.issuer = discovered
+    const fetch: OidcClientOptions['fetch'] = async () => Response.json(metadata)
+    await expect(createOidcClient({ ...options, issuer, fetch }).start()).rejects.toThrow(
+      /^@kit\/auth: OIDC sign-in could not start \(\w+\)$/,
+    )
+  })
+
+  it('never sends the client secret over http', async () => {
+    metadata.token_endpoint = 'http://remote.example.test/token'
+    const { state, cookie } = await begin()
+    expect((await finish(`code=c&state=${state}`, cookie)).result.status).toBe('failed')
+    expect(requests.some(({ headers }) => headers.has('authorization'))).toBe(false)
   })
 })
 
@@ -206,6 +218,17 @@ describe('attempt', () => {
     ['an altered cookie', (a) => [`code=c&state=${a.state}`, a.cookie.slice(0, -2)]],
     ['a duplicated cookie', (a) => [`code=c&state=${a.state}`, `${a.cookie}; ${a.cookie}`]],
     ['a POST', (a) => [`code=c&state=${a.state}`, a.cookie, {}, 'POST']],
+    ['another path', (a) => [`code=c&state=${a.state}`, a.cookie, {}, 'GET', `${CALLBACK}/b`]],
+    [
+      'another origin',
+      (a) => [
+        `code=c&state=${a.state}`,
+        a.cookie,
+        {},
+        'GET',
+        'https://other.example.test/oidc/callback',
+      ],
+    ],
     ['another client', (a) => [`code=c&state=${a.state}`, a.cookie, { clientId: 'client-b' }]],
     [
       'another issuer',
@@ -213,7 +236,13 @@ describe('attempt', () => {
     ],
     [
       'another callback',
-      (a) => [`code=c&state=${a.state}`, a.cookie, { callbackUrl: `${CALLBACK}/b` }],
+      (a) => [
+        `code=c&state=${a.state}`,
+        a.cookie,
+        { callbackUrl: `${CALLBACK}/b` },
+        'GET',
+        `${CALLBACK}/b`,
+      ],
     ],
   ])('treats %s as mismatched before contacting the issuer', async (_name, args) => {
     const attempt = await begin('/app/a')
@@ -222,6 +251,58 @@ describe('attempt', () => {
     expect(result).toEqual({ status: 'mismatched', returnTo: '/app/home' })
     expect(response.headers.has('set-cookie')).toBe(false)
     expect(requests).toEqual([])
+  })
+})
+
+describe('attempts sharing one browser', () => {
+  it('keeps each one across tabs, Apps on one hostname and a late callback', async () => {
+    const other = { clientId: 'client-b', callbackUrl: 'https://app.example.test:8443/callback' }
+    const late = await begin('/app/late')
+    const lateNonce = nonce
+    const jar = [late.cookie]
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const fetch: OidcClientOptions['fetch'] = async (url, init) => {
+      await held
+      return issuerFetch(url, init)
+    }
+    const pending = finish(`code=c&state=${late.state}`, jar.join('; '), { fetch })
+
+    const second = await begin('/app/second')
+    const secondNonce = nonce
+    const foreign = await begin('/app/foreign', other)
+    const foreignNonce = nonce
+    jar.push(second.cookie, foreign.cookie)
+    expect(new Set(jar.map((pair) => pair.split('=', 1)[0])).size).toBe(3)
+
+    nonce = lateNonce
+    release()
+    const { response, result } = await pending
+    expect(result).toMatchObject({ status: 'verified', returnTo: '/app/late' })
+    expect(response.headers.getSetCookie()).toHaveLength(1)
+    expect(response.headers.get('set-cookie')).toContain(`${late.cookie.split('=', 1)[0]}=;`)
+    jar.shift()
+
+    nonce = secondNonce
+    expect((await finish(`code=c&state=${second.state}`, jar.join('; '))).result).toMatchObject({
+      status: 'verified',
+      returnTo: '/app/second',
+    })
+    nonce = foreignNonce
+    overrides = { claims: { aud: 'client-b' } }
+    expect(
+      (
+        await finish(
+          `code=c&state=${foreign.state}`,
+          jar.join('; '),
+          other,
+          'GET',
+          other.callbackUrl,
+        )
+      ).result,
+    ).toMatchObject({ status: 'verified', returnTo: '/app/foreign' })
   })
 })
 

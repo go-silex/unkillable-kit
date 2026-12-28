@@ -22,9 +22,9 @@ summary: 'Optional confidential OpenID client in @kit/auth returns a verified id
 ## Decision
 
 1. The client is an optional entry of `@kit/auth`, `@kit/auth/oidc-client`. [ADR-0001](./0001-primary-axis-packages-compose-apps.md) promotes a capability with two call sites or an ADR; this record is that ADR and claims no deployed consumer.
-2. `openid-client`, an optional peer, owns the protocol and its validation. The Kit owns the composition: one pinned issuer, one exact callback URL, a confidential client, authorization code with PKCE S256, ID token signature checks, and the local return destination.
+2. `openid-client`, an optional peer, owns the protocol and its validation. The Kit owns the composition: one issuer and one callback URL, both HTTPS and compared exactly, a confidential client, authorization code with PKCE S256, ID token signature checks, and the local return destination.
 3. The outcome goes to an App policy. The Kit creates no User, session, account link or grant, and returns no provider token. An App identifies a person by issuer and subject together, never by email.
-4. The attempt lives in one sealed, host-only, HTTP-only cookie bound to the issuer, client and callback. There is no attempt table. Clearing the cookie stops an ordinary replay; the issuer's single-use authorization code stops a replay that restores it, including a concurrent one. An issuer that accepts a code twice is outside this contract.
+4. Each attempt lives in its own sealed, host-only, HTTP-only cookie bound to the issuer, client and callback. There is no attempt table. Clearing the cookie stops an ordinary replay; the issuer's single-use authorization code stops a replay that restores it, including a concurrent one. An issuer that accepts a code twice is outside this contract.
 5. An App that does not construct the client behaves as before and does not install the peer. An OpenID identity grants no MCP authority ([ADR-0015](./0015-mcp-remote-oauth-worker.md)).
 
 ## Alternatives rejected

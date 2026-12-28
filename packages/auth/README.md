@@ -597,7 +597,7 @@ people in, while the client App decides what an identity means locally
 ([ADR-0035](../../docs/kit/architecture/adr/0035-optional-oidc-client.md)). An App that does not
 create a client keeps its own sign-in unchanged.
 
-Install `openid-client` in the App and import `@kit/auth/oidc-client` only in the Worker that uses
+Install `openid-client` next to `better-auth` in the App and import `@kit/auth/oidc-client` only in the Worker that uses
 it. No schema set is needed.
 
 ```ts
@@ -628,10 +628,11 @@ app.get('/sign-in/callback', (c) =>
 ### Client configuration
 
 - `issuer` is the exact issuer identifier; for the Kit provider, `<auth-origin>/api/auth`. Discovery,
-  the authorization response and the ID token must all name it.
-- `callbackUrl` is the exact redirect URI registered at the issuer, without query or fragment. Both
-  URLs require HTTPS, except on loopback hosts. The Kit provider registers only HTTPS callbacks,
-  including for local development.
+  the authorization response and the ID token must all name it, so a multitenant authority such as
+  Microsoft Entra needs its tenant-specific issuer.
+- `callbackUrl` is the exact redirect URI registered at the issuer, without query, fragment or
+  explicit default port. A response received at another origin or path is `mismatched`.
+- Both URLs require HTTPS, including for local development.
 - `clientSecret` is sent only to the token endpoint, with `client_secret_basic`, the method
   `registerOidcClient` assigns.
 - `secret` seals the attempt cookie: at least 32 random characters, server-only. Rotating it ends
@@ -647,21 +648,21 @@ response, made non-cacheable, with the attempt cleared.
 
 ### Outcomes
 
-| Status       | Meaning                                                                            |
-| ------------ | ---------------------------------------------------------------------------------- |
-| `verified`   | The issuer's signed ID token passed every check for this attempt                   |
-| `cancelled`  | The issuer reported `access_denied`                                                |
-| `expired`    | The attempt is more than ten minutes old; `returnTo` is kept for up to an hour     |
-| `mismatched` | No attempt in this browser matches: forged, reused, or replaced by a newer `start` |
-| `failed`     | The issuer refused, was unreachable or returned an invalid response; see `code`    |
+| Status       | Meaning                                                                         |
+| ------------ | ------------------------------------------------------------------------------- |
+| `verified`   | The issuer's signed ID token passed every check for this attempt                |
+| `cancelled`  | The issuer reported `access_denied`                                             |
+| `expired`    | The attempt is more than ten minutes old; `returnTo` is kept for up to an hour  |
+| `mismatched` | No attempt in this browser matches: forged, reused, or received elsewhere       |
+| `failed`     | The issuer refused, was unreachable or returned an invalid response; see `code` |
 
 Offer a link to the start route with `returnTo` after any failure. Do not restart automatically:
-a persistent failure would loop. `code` is a short protocol or library code that is safe to log.
-Never log the callback URL, which carries the authorization code.
+a persistent failure would loop. `code` is a single word from the issuer or the library, never a
+message, token or claim. Never log the callback URL, which carries the authorization code.
 
-A browser holds one attempt at a time, so starting in a second tab makes the first tab's callback
-`mismatched`. A `mismatched` callback leaves the current attempt usable. A reused callback finds no
-cookie; if the cookie is restored, the issuer refuses the spent code and the outcome is `failed`.
+Each attempt has its own cookie, so tabs, and Apps sharing a hostname, do not affect one another.
+A reused callback finds no cookie; if the cookie is restored, the issuer refuses the spent code and
+the outcome is `failed`. An abandoned attempt's cookie expires after an hour.
 
 ### App responsibilities
 

@@ -1,8 +1,7 @@
-import { isLoopbackHost, parseUniqueCookie } from '@kit/core'
+import { parseUniqueCookie } from '@kit/core'
 import { symmetricDecrypt, symmetricEncrypt } from 'better-auth/crypto'
 import {
   AuthorizationResponseError,
-  allowInsecureRequests,
   authorizationCodeGrant,
   buildAuthorizationUrl,
   ClientError,
@@ -25,6 +24,9 @@ import { callerTargetLeavesOrigin } from '../policy/redirect-targets'
 const ATTEMPT_TTL_MS = 10 * 60 * 1000
 /** Outlives the attempt so that an expired one is recognized and keeps its destination. */
 const COOKIE_MAX_AGE_S = 60 * 60
+const COOKIE_ATTRIBUTES = 'Path=/; HttpOnly; SameSite=Lax; Secure'
+/** One cookie per attempt: no other tab, App on this hostname or late callback can replace it. */
+const attemptCookie = (state: string) => `__Host-kit-oidc-${state}`
 /** Keeps the sealed cookie, twice the size of its content, under the 4096-byte browser limit. */
 const RETURN_TO_MAX_LENGTH = 1024
 const ISSUER_TIMEOUT_S = 10
@@ -39,12 +41,12 @@ const attemptSchema = z.object({
 type Attempt = z.infer<typeof attemptSchema>
 
 export type OidcClientOptions = {
-  /** Exact issuer identifier. Discovery and ID tokens naming another issuer are refused. */
+  /** Exact HTTPS issuer identifier. Discovery or an ID token naming another issuer is refused. */
   issuer: string
   clientId: string
   /** Sent only to the issuer's token endpoint, with `client_secret_basic`. */
   clientSecret: string
-  /** The exact redirect URI registered at the issuer, without query or fragment. */
+  /** The exact HTTPS redirect URI registered at the issuer, without query or fragment. */
   callbackUrl: string
   /** App secret of at least 32 characters that seals the attempt cookie. */
   secret: string
@@ -73,7 +75,7 @@ export type OidcSignInResult =
       status: 'mismatched' | 'expired' | 'cancelled' | 'failed'
       /** Destination to pass to a new `start`. */
       returnTo: string
-      /** Protocol or library error code, safe to log. */
+      /** Single-word protocol or library error code, never a message. */
       code?: string
     }
 
@@ -90,13 +92,11 @@ export type OidcClient = {
   ) => Promise<Response>
 }
 
-function secureUrl(name: string, value: string) {
+function httpsUrl(name: string, value: string) {
   const url = URL.parse(value)
-  const secure =
-    url?.protocol === 'https:' || (url?.protocol === 'http:' && isLoopbackHost(url.hostname))
-  if (!(url && secure) || url.username || url.password || /[?#]/.test(value)) {
+  if (url?.protocol !== 'https:' || url.username || url.password || /[?#]/.test(value)) {
     throw new Error(
-      `@kit/auth: OIDC ${name} must be an https URL (http on loopback) without credentials, query or fragment`,
+      `@kit/auth: OIDC ${name} must be an https URL without credentials, query or fragment`,
     )
   }
   return url
@@ -113,8 +113,12 @@ function errorCode(error: unknown) {
 /** Optional confidential OpenID client. Importing this entry requires the `openid-client` peer. */
 export function createOidcClient(options: OidcClientOptions): OidcClient {
   const { clientId, clientSecret, allowReturnTo } = options
-  const issuer = secureUrl('issuer', options.issuer)
-  const callback = secureUrl('callbackUrl', options.callbackUrl)
+  const issuer = httpsUrl('issuer', options.issuer)
+  const callback = httpsUrl('callbackUrl', options.callbackUrl)
+  // Issuers compare redirect URIs as strings, and the library sends the normalized spelling.
+  if (callback.href !== options.callbackUrl) {
+    throw new Error(`@kit/auth: OIDC callbackUrl must be registered and set as ${callback.href}`)
+  }
   const scopes = options.scopes ?? ['openid', 'email', 'profile']
   if (!(clientId && clientSecret))
     throw new Error('@kit/auth: OIDC client credentials are required')
@@ -123,13 +127,10 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
   }
   if (!scopes.includes('openid')) throw new Error('@kit/auth: OIDC scopes must include openid')
 
-  const secure = callback.protocol === 'https:'
-  const cookieName = `${secure ? '__Host-' : ''}kit-oidc-attempt`
-  const cookieAttributes = `Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
   // Another client, issuer or callback derives another key, so it cannot open this attempt.
   const key = JSON.stringify([
     'kit-oidc-attempt',
-    issuer.href,
+    options.issuer,
     clientId,
     callback.href,
     options.secret,
@@ -147,42 +148,42 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
     throw new Error('@kit/auth: OIDC defaultReturnTo must be a local path')
   }
 
-  function issuerConfiguration() {
-    return discovery(issuer, clientId, undefined, ClientSecretBasic(clientSecret), {
+  async function issuerConfiguration() {
+    const config = await discovery(issuer, clientId, undefined, ClientSecretBasic(clientSecret), {
       timeout: ISSUER_TIMEOUT_S,
-      execute: [
-        enableNonRepudiationChecks,
-        ...(issuer.protocol === 'http:' ? [allowInsecureRequests] : []),
-      ],
+      execute: [enableNonRepudiationChecks],
       ...(options.fetch ? { [customFetch]: options.fetch } : {}),
     })
+    // The library exempts multitenant authorities and discovery document URLs from this check.
+    if (config.serverMetadata().issuer !== options.issuer) {
+      throw Object.assign(new ClientError('issuer mismatch'), { code: 'ISSUER_MISMATCH' })
+    }
+    return config
   }
 
-  async function readAttempt(request: Request): Promise<Attempt | undefined> {
-    const sealed = parseUniqueCookie(request.headers.get('cookie'), cookieName)
+  /** The attempt this browser started for this client, when the callback answers it. */
+  async function readAttempt(request: Request, url: URL): Promise<Attempt | undefined> {
+    const [state, ...others] = url.searchParams.getAll('state')
+    const received = `${url.origin}${url.pathname}`
+    if (request.method !== 'GET' || received !== callback.href || !state || others.length > 0) {
+      return undefined
+    }
+    const sealed = parseUniqueCookie(request.headers.get('cookie'), attemptCookie(state))
     if (!sealed) return undefined
     try {
-      return attemptSchema.parse(JSON.parse(await symmetricDecrypt({ key, data: sealed })))
+      const attempt = attemptSchema.parse(JSON.parse(await symmetricDecrypt({ key, data: sealed })))
+      return attempt.state === state ? attempt : undefined
     } catch {
       // Tampered, or sealed for another client or with a retired secret.
       return undefined
     }
   }
 
-  async function verify(request: Request): Promise<OidcSignInResult> {
-    const { search, searchParams } = new URL(request.url)
-    const attempt = request.method === 'GET' ? await readAttempt(request) : undefined
-    const states = searchParams.getAll('state')
-    if (!attempt || states.length !== 1 || states[0] !== attempt.state) {
-      return { status: 'mismatched', returnTo: defaultReturnTo }
-    }
+  async function verify(attempt: Attempt, url: URL): Promise<OidcSignInResult> {
     const { returnTo } = attempt
     if (attempt.expiresAt <= Date.now()) return { status: 'expired', returnTo }
     try {
-      // The registered callback, not the request URL, is the redirect URI sent to the issuer.
-      const response = new URL(callback)
-      response.search = search
-      const tokens = await authorizationCodeGrant(await issuerConfiguration(), response, {
+      const tokens = await authorizationCodeGrant(await issuerConfiguration(), url, {
         expectedState: attempt.state,
         expectedNonce: attempt.nonce,
         pkceCodeVerifier: attempt.verifier,
@@ -233,20 +234,25 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
         headers: {
           location: location.href,
           'cache-control': 'no-store',
-          'set-cookie': `${cookieName}=${sealed}; Max-Age=${COOKIE_MAX_AGE_S}; ${cookieAttributes}`,
+          'set-cookie': `${attemptCookie(attempt.state)}=${sealed}; Max-Age=${COOKIE_MAX_AGE_S}; ${COOKIE_ATTRIBUTES}`,
         },
       })
     },
 
     async complete(request, policy) {
-      const result = await verify(request)
-      const answer = await policy(result)
+      const url = new URL(request.url)
+      const attempt = await readAttempt(request, url)
+      const answer = await policy(
+        attempt ? await verify(attempt, url) : { status: 'mismatched', returnTo: defaultReturnTo },
+      )
       const response = new Response(answer.body, answer)
       response.headers.set('cache-control', 'no-store')
       response.headers.set('referrer-policy', 'no-referrer')
-      // A forged callback must not end the attempt in progress in the same browser.
-      if (result.status !== 'mismatched') {
-        response.headers.append('set-cookie', `${cookieName}=; Max-Age=0; ${cookieAttributes}`)
+      if (attempt) {
+        response.headers.append(
+          'set-cookie',
+          `${attemptCookie(attempt.state)}=; Max-Age=0; ${COOKIE_ATTRIBUTES}`,
+        )
       }
       return response
     },
