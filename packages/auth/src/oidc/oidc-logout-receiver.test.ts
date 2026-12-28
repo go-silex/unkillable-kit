@@ -105,6 +105,34 @@ it.each(['/.well-known/openid-configuration', '/jwks'])(
   },
 )
 
+it('accepts only the algorithms the issuer declares for ID tokens', async () => {
+  const token = await sign({ sid: 's-1' })
+  const declare = (algorithms?: string[]) => {
+    documents['/.well-known/openid-configuration'] = () =>
+      Response.json({
+        issuer: ISSUER,
+        jwks_uri: `${ISSUER}/jwks`,
+        id_token_signing_alg_values_supported: algorithms,
+      })
+  }
+  declare(['ES256'])
+  expect(await receive(form(token))).toEqual({ status: 400, notices: [] })
+  declare(['ES256', 'RS256'])
+  expect((await receive(form(token))).status).toBe(200)
+
+  // Without a declaration, RS256 alone, even if the issuer publishes another key.
+  const other = await generateKeyPair('ES256')
+  const published = { ...(await exportJWK(other.publicKey)), kid: 'e', alg: 'ES256' }
+  documents['/jwks'] = () => Response.json({ keys: [jwk, published] })
+  const elliptic = await new SignJWT({ ...base, events: event, sid: 's-1' })
+    .setProtectedHeader({ alg: 'ES256', kid: 'e' })
+    .sign(other.privateKey)
+  declare()
+  expect(await receive(form(elliptic))).toEqual({ status: 400, notices: [] })
+  declare(['ES256'])
+  expect((await receive(form(elliptic))).status).toBe(200)
+})
+
 it('never reads signing keys over http', async () => {
   documents['/.well-known/openid-configuration'] = () =>
     Response.json({ issuer: ISSUER, jwks_uri: 'http://issuer.example.test/jwks' })

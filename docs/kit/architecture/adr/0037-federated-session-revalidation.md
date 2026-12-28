@@ -23,10 +23,10 @@ A session opened under [ADR-0036](./0036-oidc-subject-bindings.md) lives on afte
 ## Decision
 
 1. `@kit/auth` owns freshness and logout of these sessions. [ADR-0001](./0001-primary-axis-packages-compose-apps.md) promotes a capability with two call sites or an ADR; this record is that ADR and claims no deployed consumer.
-2. A row of the opt-in `oidc_sessions` set ([ADR-0008](./0008-kit-schema-identity-product-compose.md)) ties one App session to one issuer session (`sid`) and holds its last successful validation. It goes with the session. `createBetterAuth({ oidcSignIn: 'tracked' })` writes it before the cookie; the App session, its generation and its cookie are those of any other sign-in.
+2. A row of the opt-in `oidc_sessions` set ([ADR-0008](./0008-kit-schema-identity-product-compose.md)) ties one App session to one issuer session (`sid`) and holds its last successful validation. It goes with the session. `createBetterAuth({ oidcSignIn: 'tracked' })` writes both rows in one batch; the App session, its generation and its cookie are those of any other sign-in.
 3. Revalidation is a `prompt=none` authorization through the existing client. Only an answer naming the same issuer, subject and `sid` confirms the session. Freshness then counts from the request, so holding the answer back gains nothing. A different answer closes the session that asked. Anything else changes nothing.
 4. The absolute lifetime counts from sign-in and no validation extends it. The Kit has no default for either limit.
-5. A logout token is validated with `jose`, an optional peer, against the issuer's current keys. With a `sid` it closes the sessions of that issuer session. With a subject alone it closes the subject's sessions whose sign-in is not later than the token, comparing two times of the issuer's clock. Applying it twice has no further effect, so no token identifier is stored.
+5. A logout token is validated with `jose`, an optional peer, against the issuer's current keys. With a `sid` it closes the sessions of that issuer session. With a subject alone it closes the subject's sessions whose sign-in is earlier than the token, comparing two times of the issuer's clock. Those times are in seconds: a sign-in of the same second is not closed but must be revalidated. A repeated token closes nothing more, so no token identifier is stored.
 6. Closing sessions never changes the User, the credential generation, API keys or grants. Suspension stays an App decision, through account state.
 7. The App calls the freshness check where its policy needs it. An App without the option behaves as before.
 
@@ -42,3 +42,4 @@ A session opened under [ADR-0036](./0036-oidc-subject-bindings.md) lives on afte
 - A route that omits the check accepts the session until it ends.
 - A notice received while a sign-in is being completed finds no session to close. The next revalidation closes it.
 - The issuer must send `sid` in ID tokens.
+- An issuer session is identified by issuer and `sid`, whatever the client. If one App database holds sessions of two clients of the same issuer, a notice to either closes the sessions of both.

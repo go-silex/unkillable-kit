@@ -51,15 +51,15 @@ export default {
       allowReturnTo: ({ pathname }) => pathname.startsWith('/app/'),
       now,
     })
-    const signIn = (returnTo: string) =>
-      Response.redirect(`${env.ORIGIN}/start?${new URLSearchParams({ returnTo })}`)
 
     async function afterCallback(result: OidcSignInResult) {
       const { revalidation, returnTo } = result
       if (revalidation) {
         const outcome = await settleOidcRevalidation(auth, db, { ...result, revalidation })
-        if (outcome === 'confirmed') return Response.redirect(`${env.ORIGIN}${returnTo}`)
-        return outcome === 'ended' ? signIn(returnTo) : new Response('unavailable', { status: 503 })
+        // The page reads the browser's current session, which another tab may have replaced.
+        return outcome === 'unavailable'
+          ? new Response('unavailable', { status: 503 })
+          : Response.redirect(`${env.ORIGIN}${returnTo}`)
       }
       if (result.status !== 'verified') return new Response(result.status, { status: 403 })
       const user = await findOidcUser(db, result.identity)

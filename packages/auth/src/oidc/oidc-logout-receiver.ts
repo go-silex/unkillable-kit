@@ -75,7 +75,8 @@ export function createOidcLogoutReceiver(options: OidcLogoutReceiverOptions): Oi
   /** The issuer's signing keys as of this request, so a rotated key is known and a removed one is not. */
   async function issuerKeys() {
     const config = await discoverIssuer(issuer, clientId, None(), fetch)
-    const keys = createRemoteJWKSet(httpsUrl('jwks_uri', config.serverMetadata().jwks_uri ?? ''), {
+    const metadata = config.serverMetadata()
+    const keys = createRemoteJWKSet(httpsUrl('jwks_uri', metadata.jwks_uri ?? ''), {
       timeoutDuration: ISSUER_TIMEOUT_S * 1000,
       ...(fetch
         ? {
@@ -89,22 +90,24 @@ export function createOidcLogoutReceiver(options: OidcLogoutReceiverOptions): Oi
         : {}),
     })
     await keys.reload()
-    return keys
+    // The same algorithms as the client accepts for ID tokens.
+    return { keys, algorithms: metadata.id_token_signing_alg_values_supported ?? ['RS256'] }
   }
 
   return {
     async receive(request, apply) {
       const token = await logoutToken(request)
       if (!token) return answer(400)
-      let keys: Awaited<ReturnType<typeof issuerKeys>>
+      let trusted: Awaited<ReturnType<typeof issuerKeys>>
       try {
-        keys = await issuerKeys()
+        trusted = await issuerKeys()
       } catch {
         return answer(503)
       }
       let notice: OidcLogoutNotice | undefined
       try {
-        const { payload } = await jwtVerify(token, keys, {
+        const { payload } = await jwtVerify(token, trusted.keys, {
+          algorithms: trusted.algorithms,
           issuer,
           audience: clientId,
           requiredClaims: ['iat', 'exp', 'jti'],

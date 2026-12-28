@@ -254,10 +254,38 @@ it('reconciles an App that missed the notice when its freshness runs out', async
   const start = Date.now()
   expect((await person.visit('one', '/app/page')).status).toBe(401)
   expect((await person.visit('two', '/app/page', start + 14 * MINUTE)).status).toBe(200)
-  // The issuer answers `login_required`; the App closes the session and starts a sign-in there.
-  const late = await person.visit('two', '/app/page', start + 16 * MINUTE)
-  expect(late.path).toBe('/login')
+  // The issuer answers `login_required`; the App closes the session and the page asks for another.
+  expect(await person.visit('two', '/app/page', start + 16 * MINUTE)).toMatchObject({
+    status: 401,
+    path: '/app/page',
+  })
   expect((await person.visit('two', '/app/page', start)).status).toBe(401)
+})
+
+it('keeps the session another tab opened while an old check was running', async () => {
+  const person = await signedIn()
+  await (await database('issuer')).prepare('DELETE FROM session').run()
+  const asking = await call('one', `${ORIGINS.one}/app/page`, {
+    headers: {
+      cookie: person.cookie('one'),
+      'x-test-client': clients.one,
+      'x-test-now': String(Date.now() + 16 * MINUTE),
+    },
+  })
+  const issuerAnswer = await call('issuer', asking.headers.get('location') as string)
+  expect(issuerAnswer.headers.get('location')).toContain('error=login_required')
+  await person.signInAtIssuer()
+  expect((await person.visit('one', '/start?returnTo=/app/page')).status).toBe(200)
+
+  const current = person.cookie('one')
+  const answered = await call('one', issuerAnswer.headers.get('location') as string, {
+    headers: { cookie: `${current}; ${cookies(asking)}`, 'x-test-client': clients.one },
+  })
+  expect(answered.headers.get('location')).toBe(`${ORIGINS.one}/app/page`)
+  expect(answered.headers.getSetCookie().map((cookie) => cookie.split('=')[0])).toEqual([
+    cookies(asking).split('=')[0],
+  ])
+  expect((await person.visit('one', '/app/page')).status).toBe(200)
 })
 
 it('refuses for the time of an outage, privileged work first, then recovers the same session', async () => {

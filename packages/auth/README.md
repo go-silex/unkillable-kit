@@ -757,12 +757,13 @@ limits, decides which routes need them and owns every access decision.
 
 1. Sync and apply the `oidc_sessions` set ([schema sync](../../docs/kit/kit-schema-sync.md)). It adds
    one empty table. Install `jose` next to `openid-client`.
-2. Register the App at the issuer with a `backchannelLogoutUri`. The Kit provider sends the session
-   identifier (`sid`) only to such clients, and tracking requires it.
+2. Register the App at the issuer with a `backchannelLogoutUri`, so it receives notices. The Kit
+   provider then also sends the session identifier (`sid`) in ID tokens, which tracking requires.
 3. Pass `oidcSignIn: 'tracked'` to `createBetterAuth`. `openOidcSession` then records the issuer
    session from the verified identity, and throws if it has no `sid`.
 
-Two Apps of the same issuer use the same code, each with its own origin, client, secret and database:
+Two Apps of the same issuer use the same code, each with its own origin, client, secret and database.
+`client` and `applyAppPolicy` are those of the examples above:
 
 ```ts
 import { createOidcLogoutReceiver } from '@kit/auth/oidc-logout-receiver'
@@ -784,14 +785,19 @@ async function requireFresh(c, session, limits) {
 // In the policy of `client.complete`, before the sign-in outcomes.
 async function afterRevalidation(c, result) {
   const outcome = await settleOidcRevalidation(auth, db, result)
-  if (outcome === 'confirmed') return c.redirect(result.returnTo)
-  return outcome === 'ended' ? c.redirect('/sign-in') : c.text('Try again later', 503)
+  if (outcome === 'unavailable') return c.text('Try again later', 503)
+  // The page reads the browser's current session, which another tab may have replaced.
+  return c.redirect(result.returnTo)
 }
 
 app.get('/sign-in/callback', (c) =>
-  client.complete(c.req.raw, (result) =>
-    result.revalidation ? afterRevalidation(c, result) : signIn(c, result),
-  ),
+  client.complete(c.req.raw, (result) => {
+    const { revalidation, returnTo } = result
+    if (revalidation) return afterRevalidation(c, { ...result, revalidation })
+    if (result.status === 'verified') return applyAppPolicy(c, result.identity, returnTo)
+    const query = new URLSearchParams({ reason: result.status, returnTo })
+    return c.redirect(`/sign-in?${query}`)
+  }),
 )
 
 const receiver = createOidcLogoutReceiver({ issuer, clientId: env.OIDC_CLIENT_ID })
@@ -848,12 +854,14 @@ has another `sid`: the App opens a new session for it and never revives the old 
 the App. It answers 200 once the App has applied the notice, 400 for an invalid request, and 503 if the
 keys cannot be read. If the App throws, the error propagates.
 
-| `notice.scope` | Token claims | Sessions `endOidcSessions` closes                           |
-| -------------- | ------------ | ----------------------------------------------------------- |
-| `session`      | `sid`        | Those opened from that issuer session: one browser          |
-| `account`      | `sub` only   | All those of the subject whose sign-in is not later than it |
+| `notice.scope` | Token claims | Sessions `endOidcSessions` closes                  |
+| -------------- | ------------ | -------------------------------------------------- |
+| `session`      | `sid`        | Those opened from that issuer session: one browser |
+| `account`      | `sub` only   | All those of the subject whose sign-in is earlier  |
 
-- Repeated notices have no further effect. A late one never closes a session from a later sign-in.
+- Repeated notices close nothing more. A late one never closes a session from a later sign-in. When an
+  `account` notice and a sign-in carry the same second, their order is unknown: the session becomes
+  `stale`, and the issuer decides at the next revalidation.
 - The Kit provider always sends `sid`. When it ends all sessions of a User, Apps receive one `session`
   notice for each; other issuers may send one `account` notice.
 - Notices can be lost, and the Kit provider does not retry them. Never rely on them alone: `freshForMs`

@@ -42,12 +42,14 @@ async function app({ provider = false } = {}) {
     )
   }
   await bindOidcSubject(db, { ...ada, userId: 'u-ada' })
+  const onFirstSession = vi.fn()
   const auth = createBetterAuth({
     database,
     secret: 'test-tracked-app-secret-xxxxxxxxxxxxxxxx',
     baseURL: 'https://app.example.test',
     trustedOrigins: ['https://app.example.test'],
     oidcSignIn: 'tracked',
+    onFirstSession,
     ...(provider
       ? { oidcProvider: createOidcProvider({ loginPage: '/login', waitUntil: () => undefined }) }
       : {}),
@@ -58,6 +60,7 @@ async function app({ provider = false } = {}) {
     db,
     auth,
     read,
+    onFirstSession,
     async open(sid: string, at = Date.now()) {
       vi.setSystemTime(at)
       const headers = await openOidcSession(auth, new Request('https://app.example.test/cb'), {
@@ -197,13 +200,27 @@ describe.each([{ provider: false }, { provider: true }])('logout notices, %o', (
   })
 })
 
+it('asks the issuer again when a notice and a sign-in share a second', async () => {
+  const one = await app()
+  const { id, cookie } = await one.open('s-1')
+  const notice = { scope: 'account', subject: ada.subject, issuedAt: seconds(TEN) } as const
+  expect(await one.end(notice)).toBe(0)
+  expect(await one.read(cookie)).toBe(id)
+  expect((await one.check(id, 0)).status).toBe('stale')
+  // The issuer tells the later sign-in from the one the notice ended.
+  expect(await one.settle(id, 1, verified('s-1'))).toBe('confirmed')
+  expect((await one.check(id, 1)).status).toBe('fresh')
+})
+
 it('leaves delegations to an App suspension, not to a logout', async () => {
   const one = await app()
   const generation = () =>
     one.db.get<{ g: number }>(sql`SELECT credential_generation AS g FROM user WHERE id = 'u-ada'`)
   const before = await generation()
   await one.open('s-1')
-  await one.end({ scope: 'account', subject: ada.subject, issuedAt: seconds(TEN) })
+  expect(
+    await one.end({ scope: 'account', subject: ada.subject, issuedAt: seconds(TEN) + 1 }),
+  ).toBe(1)
   // API keys and hosted grants follow the account and this generation, not a browser session.
   expect(await generation()).toEqual(before)
 
@@ -236,7 +253,8 @@ it('opens no session it cannot track', async () => {
     })
   await expect(open()).rejects.toThrow('sid')
   await expect(open({ iat: 1 })).rejects.toThrow('sid')
-  expect(await one.db.get(sql`SELECT count(*) AS n FROM session`)).toEqual({ n: 0 })
   await one.db.run(sql`DROP TABLE oidc_session`)
   await expect(open({ iat: 1, sid: 's-1' })).rejects.toThrow()
+  expect(await one.db.get(sql`SELECT count(*) AS n FROM session`)).toEqual({ n: 0 })
+  expect(one.onFirstSession).not.toHaveBeenCalled()
 })

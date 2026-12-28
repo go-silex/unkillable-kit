@@ -2,11 +2,13 @@
  * Opens an App's own Better Auth session for a bound OpenID subject (ADR-0036). The endpoint has
  * no HTTP route: only server code holding a verified identity can call it.
  */
-import type { BetterAuthPlugin } from 'better-auth'
+import { getCurrentAdapter, runWithAdapter } from '@better-auth/core/context'
+import type { BetterAuthPlugin, DBAdapter } from 'better-auth'
 import { APIError, createAuthEndpoint } from 'better-auth/api'
 import { setSessionCookie } from 'better-auth/cookies'
 import * as z from 'zod'
 import type { BetterAuthLike } from '../better-auth-port'
+import { baSession } from '../better-auth-schema'
 import type { KitRepoDb } from '../repos/db-type'
 import { findOidcUser, type OidcSubject } from '../repos/oidc-bindings'
 import { oidcSession } from './oidc-session-schema'
@@ -15,6 +17,44 @@ import { oidcSession } from './oidc-session-schema'
 const trackedClaims = z.object({ sid: z.string().min(1), iat: z.number() })
 
 type OidcSignInInput = OidcSubject & { userId: string; claims?: object }
+
+/**
+ * Writes a new session and its tracking row in one batch, so neither exists without the other.
+ * Better Auth's session hooks run around this write as around any other.
+ */
+function trackingAdapter(
+  adapter: DBAdapter,
+  db: KitRepoDb,
+  newId: () => string,
+  { issuer, subject }: OidcSubject,
+  { sid, iat }: z.infer<typeof trackedClaims>,
+): DBAdapter {
+  return {
+    ...adapter,
+    async create<T extends Record<string, unknown>, R = T>(query: {
+      model: string
+      data: Omit<T, 'id'>
+      select?: string[]
+      forceAllowId?: boolean
+    }): Promise<R> {
+      if (query.model !== 'session') return adapter.create<T, R>(query)
+      const session = { ...query.data, id: newId() } as unknown as typeof baSession.$inferInsert &
+        Pick<typeof baSession.$inferSelect, 'createdAt'>
+      const [[created]] = await db.batch([
+        db.insert(baSession).values(session).returning(),
+        db.insert(oidcSession).values({
+          sessionId: session.id,
+          issuer,
+          subject,
+          sid,
+          issuedAt: iat,
+          validatedAt: session.createdAt.getTime(),
+        }),
+      ])
+      return created as R
+    },
+  }
+}
 
 /** Composed by `createBetterAuth` with `oidcSignIn`; `tracked` records each session (ADR-0037). */
 export function oidcSignInPlugin(db: KitRepoDb, tracked: boolean) {
@@ -47,17 +87,19 @@ export function oidcSignInPlugin(db: KitRepoDb, tracked: boolean) {
             )
           }
           // The factory's session hooks stamp the credential generation and refuse a disabled User.
-          const session = await ctx.context.internalAdapter.createSession(userId)
-          if (issued) {
-            // Before the cookie: a session that could not be recorded never reaches the browser.
-            await db.insert(oidcSession).values({
-              sessionId: session.id,
-              ...subject,
-              sid: issued.data.sid,
-              issuedAt: issued.data.iat,
-              validatedAt: session.createdAt.getTime(),
-            })
-          }
+          const create = () => ctx.context.internalAdapter.createSession(userId)
+          const session = issued
+            ? await runWithAdapter(
+                trackingAdapter(
+                  { ...ctx.context.adapter, ...(await getCurrentAdapter(ctx.context.adapter)) },
+                  db,
+                  () => ctx.context.generateId({ model: 'session' }) || crypto.randomUUID(),
+                  subject,
+                  issued.data,
+                ),
+                create,
+              )
+            : await create()
           await setSessionCookie(ctx, { session, user })
           return ctx.json({ userId })
         },
