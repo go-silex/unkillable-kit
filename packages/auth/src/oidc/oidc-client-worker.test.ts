@@ -19,9 +19,9 @@ let issuerCookie: string
 let userId: string
 let registered: { clientId: string; clientSecret: string }
 
-async function bundle(entry: string) {
+async function bundle(entry: URL) {
   const result = await build({
-    entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
+    entryPoints: [fileURLToPath(entry)],
     bundle: true,
     write: false,
     format: 'esm',
@@ -102,8 +102,8 @@ beforeAll(async () => {
   })
   miniflare = new Miniflare({
     workers: [
-      worker('issuer', await bundle('./oidc-worker.fixture.ts'), '1'),
-      worker('app', await bundle('./oidc-client-worker.fixture.ts'), '2'),
+      worker('issuer', await bundle(new URL('./oidc-worker.fixture.ts', import.meta.url)), '1'),
+      worker('app', await bundle(new URL('./oidc-client-worker.fixture.ts', import.meta.url)), '2'),
     ],
   })
   await migrate('issuer', true)
