@@ -674,7 +674,8 @@ the outcome is `failed`. An abandoned attempt's cookie expires after an hour.
 - Return only what the browser needs from the policy. Provider tokens are never returned to it.
 - Limit request rates on the start and callback routes; both make requests to the issuer.
 - Check `identity.claims.auth_time` where sign-in freshness matters. The client does not request
-  `prompt` or `max_age`, and does not refresh tokens, call UserInfo or handle logout.
+  `max_age`, and does not refresh tokens or call UserInfo. An App session otherwise continues
+  whatever happens at the issuer: [revalidate it](#revalidate-sessions-and-receive-logout) to follow.
 
 ### Sign in an existing User
 
@@ -746,6 +747,129 @@ To roll back, deploy without the option and keep the set. Bindings no longer ope
 trigger remains, so an email match still cannot claim a bound User whose email is unverified. Other
 sign-in methods work as before. Sessions already open last until they expire or are revoked. An App
 returning to its own table first copies back the bindings made since the switch.
+
+### Revalidate sessions and receive logout
+
+An App can require that the issuer has recently confirmed a session, and close it when the issuer
+reports a logout ([ADR-0037](../../docs/kit/architecture/adr/0037-federated-session-revalidation.md)).
+This is optional: with `oidcSignIn: true`, sessions behave as described above. The App sets the
+limits, decides which routes need them and owns every access decision.
+
+1. Sync and apply the `oidc_sessions` set ([schema sync](../../docs/kit/kit-schema-sync.md)). It adds
+   one empty table. Install `jose` next to `openid-client`.
+2. Register the App at the issuer with a `backchannelLogoutUri`. The Kit provider sends the session
+   identifier (`sid`) only to such clients, and tracking requires it.
+3. Pass `oidcSignIn: 'tracked'` to `createBetterAuth`. `openOidcSession` then records the issuer
+   session from the verified identity, and throws if it has no `sid`.
+
+Two Apps of the same issuer use the same code, each with its own origin, client, secret and database:
+
+```ts
+import { createOidcLogoutReceiver } from '@kit/auth/oidc-logout-receiver'
+import { checkOidcSession, endOidcSessions, settleOidcRevalidation } from '@kit/auth/oidc-session'
+
+const MINUTE = 60_000
+const ordinary = { freshForMs: 15 * MINUTE, absoluteLifetimeMs: 480 * MINUTE }
+const privileged = { ...ordinary, freshForMs: MINUTE }
+
+// After authentication, on every protected page.
+async function requireFresh(c, session, limits) {
+  const state = await checkOidcSession(db, session.id, limits)
+  if (state.status === 'fresh') return
+  if (state.status !== 'stale') return c.redirect('/sign-in')
+  const check = await client.revalidate({ sessionId: session.id, returnTo: c.req.path })
+  return check.status === 'redirect' ? check.response : c.text('Try again later', 503)
+}
+
+// In the policy of `client.complete`, before the sign-in outcomes.
+async function afterRevalidation(c, result) {
+  const outcome = await settleOidcRevalidation(auth, db, result)
+  if (outcome === 'confirmed') return c.redirect(result.returnTo)
+  return outcome === 'ended' ? c.redirect('/sign-in') : c.text('Try again later', 503)
+}
+
+app.get('/sign-in/callback', (c) =>
+  client.complete(c.req.raw, (result) =>
+    result.revalidation ? afterRevalidation(c, result) : signIn(c, result),
+  ),
+)
+
+const receiver = createOidcLogoutReceiver({ issuer, clientId: env.OIDC_CLIENT_ID })
+app.post('/oidc/logout', (c) =>
+  receiver.receive(c.req.raw, (notice) => endOidcSessions(auth, db, notice)),
+)
+```
+
+`oidc-session-worker.test.ts` runs two such Apps against the Kit provider: a logout in one browser, a
+missed notice, an outage and a suspension.
+
+#### Freshness
+
+`checkOidcSession` reads the state of a session the App has already authenticated:
+
+| Status      | Meaning                                                         | Usual answer           |
+| ----------- | --------------------------------------------------------------- | ---------------------- |
+| `fresh`     | The last successful validation is less than `freshForMs` old    | Continue               |
+| `stale`     | It is not; the session is still open                            | Revalidate             |
+| `expired`   | `absoluteLifetimeMs` has passed since sign-in                   | New sign-in            |
+| `untracked` | Another sign-in method, a session older than tracking, or ended | The App's own decision |
+
+- Freshness starts at sign-in, then at the moment the App requested the last successful validation.
+  An outage or a failed check does not move it: after a validation at 10:00 and an outage from 10:10,
+  a 15-minute limit is reached at 10:15.
+- No validation extends the absolute lifetime. It is separate from Better Auth's session expiry, which
+  still applies.
+- The Kit does not call `checkOidcSession` for the App. A route without it accepts the session until it
+  ends, including Better Auth's own endpoints.
+- For privileged work, use a shorter `freshForMs`. While the issuer is unavailable, refuse that work
+  temporarily and keep the session.
+- `revalidate` is a browser navigation. For an API request, answer with an error the page turns into a
+  navigation to a route that calls it.
+
+#### Revalidation outcomes
+
+`revalidate` asks the issuer with `prompt=none`, so the person sees no page. It returns a `redirect`, or
+`unavailable` when the issuer cannot be reached. `settleOidcRevalidation` applies the answer to the
+session that asked, and to no other:
+
+| Outcome       | Meaning                                                                        | App session |
+| ------------- | ------------------------------------------------------------------------------ | ----------- |
+| `confirmed`   | Same issuer, subject and `sid`                                                 | Fresh again |
+| `ended`       | The issuer reported `login_required`, or named another person or session       | Closed      |
+| `unavailable` | Any other result, such as an outage, an invalid response or `consent_required` | Not changed |
+
+After `unavailable`, show an error rather than redirecting back: the page would ask again and loop. If it
+persists with a `code` such as `consent_required`, offer an ordinary sign-in. A new sign-in at the issuer
+has another `sid`: the App opens a new session for it and never revives the old one.
+
+#### Logout notices
+
+`receive` validates the standard back-channel logout token against the issuer's current keys, then calls
+the App. It answers 200 once the App has applied the notice, 400 for an invalid request, and 503 if the
+keys cannot be read. If the App throws, the error propagates.
+
+| `notice.scope` | Token claims | Sessions `endOidcSessions` closes                           |
+| -------------- | ------------ | ----------------------------------------------------------- |
+| `session`      | `sid`        | Those opened from that issuer session: one browser          |
+| `account`      | `sub` only   | All those of the subject whose sign-in is not later than it |
+
+- Repeated notices have no further effect. A late one never closes a session from a later sign-in.
+- The Kit provider always sends `sid`. When it ends all sessions of a User, Apps receive one `session`
+  notice for each; other issuers may send one `account` notice.
+- Notices can be lost, and the Kit provider does not retry them. Never rely on them alone: `freshForMs`
+  bounds how long a missed one goes unnoticed. That bound also covers a notice that arrives while a
+  sign-in is being completed.
+- A logout is not a suspension, whatever its scope. `endOidcSessions` closes sessions only; API keys,
+  hosted grants, memberships and the User stay as they are. To suspend the person in this App, follow
+  [account state](#account-state): `disableAccount` also retires their grants, and enabling them again
+  restores neither old sessions nor old grants.
+- The route is public and authenticated by the token alone. Exempt it from session, origin and CSRF
+  checks, and limit its request rate and body size: each request reads the issuer's metadata and keys.
+- If the App is also an OpenID provider, closing a session notifies its own relying parties, within the
+  limits of `endOidcUserSessions`.
+
+Sessions opened before tracking are `untracked`. An App that requires tracking sends them to sign in. To
+roll back, stop calling these functions and return to `oidcSignIn: true`; the table can stay.
 
 ## Google sign-in (opt-in)
 

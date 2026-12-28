@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { getManifest, type SchemaFixtures, sqlNames } from './kit-schema-self-test'
 import type { SelfTestSuite } from './self-test'
 
-/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`, `otel_metric_losses`, `oidc_subjects`. */
+/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`, `otel_metric_losses`, `oidc_subjects`, `oidc_sessions`. */
 export function testOptInSets(
   suite: SelfTestSuite,
   fx: SchemaFixtures,
@@ -149,6 +149,27 @@ export function testOptInSets(
       db.exec(readFileSync(join(subjects, 'migrations', added[0]!), 'utf8'))
       assert.deepEqual(db.query('SELECT count(*) AS n FROM oidc_subject').get(), { n: 0 })
       inventory(subjects, defaultSeed, 'core,audit,oidc_subjects')
+    } finally {
+      db.close()
+    }
+  })
+
+  const sessions = copy(defaultApp, 'case2-oidc-sessions')
+  suite.test('2v oidc_sessions opt-in appends only the session tracking table', () => {
+    const db = new Database(':memory:')
+    try {
+      seed(sessions, '--modules', 'core,audit,oidc_subjects')
+      assert.equal(getManifest(sessions).modules.oidc_sessions, undefined)
+      const applied = sqlNames(join(sessions, 'migrations'))
+      for (const file of applied) db.exec(readFileSync(join(sessions, 'migrations', file), 'utf8'))
+      seed(sessions, '--modules', 'core,audit,oidc_subjects,oidc_sessions')
+      const added = sqlNames(join(sessions, 'migrations')).filter((file) => !applied.includes(file))
+      assert.equal(added.length, 1)
+      const { modules } = getManifest(sessions)
+      assert.equal(modules.oidc_sessions?.productFile, join('migrations', added[0]!))
+      db.exec(readFileSync(join(sessions, 'migrations', added[0]!), 'utf8'))
+      assert.deepEqual(db.query('SELECT count(*) AS n FROM oidc_session').get(), { n: 0 })
+      inventory(sessions, defaultSeed, 'core,audit,oidc_subjects,oidc_sessions')
     } finally {
       db.close()
     }

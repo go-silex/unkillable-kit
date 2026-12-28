@@ -25,10 +25,20 @@
       "import": "./src/oidc/oidc-client.ts",
       "default": "./src/oidc/oidc-client.ts"
     },
+    "./oidc-logout-receiver": {
+      "types": "./src/oidc/oidc-logout-receiver.ts",
+      "import": "./src/oidc/oidc-logout-receiver.ts",
+      "default": "./src/oidc/oidc-logout-receiver.ts"
+    },
     "./oidc-provider": {
       "types": "./src/oidc/oidc-provider.ts",
       "import": "./src/oidc/oidc-provider.ts",
       "default": "./src/oidc/oidc-provider.ts"
+    },
+    "./oidc-session": {
+      "types": "./src/oidc/oidc-session.ts",
+      "import": "./src/oidc/oidc-session.ts",
+      "default": "./src/oidc/oidc-session.ts"
     },
     "./oidc-sign-in": {
       "types": "./src/oidc/oidc-sign-in.ts",
@@ -87,6 +97,7 @@
     "better-auth": "^1.7.30",
     "drizzle-orm": "^0.45.4",
     "hono": ">=5.0.0",
+    "jose": "^6.3.1",
     "openid-client": "^6.9.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
@@ -114,6 +125,9 @@
       "optional": true
     },
     "hono": {
+      "optional": true
+    },
+    "jose": {
       "optional": true
     },
     "openid-client": {

@@ -32,6 +32,8 @@ The opt-in `oidc_provider` set adds OAuth/JWT tables; the migration stores bytes
 
 The opt-in `oidc_subjects` set (0044) adds the empty table that binds OpenID subjects to existing Users, and a trigger that refuses a new provider link to a bound User whose email is unverified. See [adoption](../../packages/auth/README.md#adopt-the-bindings).
 
+The opt-in `oidc_sessions` set (0045) adds the empty table that tracks sessions opened from an OpenID sign-in. Use it with `oidc_subjects`. See [revalidation](../../packages/auth/README.md#revalidate-sessions-and-receive-logout).
+
 The opt-in `login_addresses` set has two modules: 0036 fails on a normalized collision or non-ASCII address, so run its [adoption check](../../packages/auth/README.md#adopt-the-set) first; 0037 creates the empty request table.
 
 ## Happy path (greenfield)

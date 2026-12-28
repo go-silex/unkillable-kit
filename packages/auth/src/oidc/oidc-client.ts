@@ -8,9 +8,6 @@ import {
   ClientSecretBasic,
   type CustomFetch,
   calculatePKCECodeChallenge,
-  customFetch,
-  discovery,
-  enableNonRepudiationChecks,
   type IDToken,
   ResponseBodyError,
   randomNonce,
@@ -20,6 +17,7 @@ import {
 } from 'openid-client'
 import * as z from 'zod'
 import { callerTargetLeavesOrigin } from '../policy/redirect-targets'
+import { discoverIssuer, httpsUrl } from './oidc-issuer'
 
 const ATTEMPT_TTL_MS = 10 * 60 * 1000
 /** Outlives the attempt so that an expired one is recognized and keeps its destination. */
@@ -29,7 +27,6 @@ const COOKIE_ATTRIBUTES = 'Path=/; HttpOnly; SameSite=Lax; Secure'
 const attemptCookie = (state: string) => `__Host-kit-oidc-${state}`
 /** Keeps the sealed cookie, twice the size of its content, under the 4096-byte browser limit. */
 const RETURN_TO_MAX_LENGTH = 1024
-const ISSUER_TIMEOUT_S = 10
 
 const attemptSchema = z.object({
   state: z.string(),
@@ -37,6 +34,7 @@ const attemptSchema = z.object({
   verifier: z.string(),
   returnTo: z.string(),
   expiresAt: z.number(),
+  revalidation: z.object({ sessionId: z.string(), requestedAt: z.number() }).optional(),
 })
 type Attempt = z.infer<typeof attemptSchema>
 
@@ -58,12 +56,21 @@ export type OidcClientOptions = {
   scopes?: string[]
   /** Reaches the issuer another way, such as a service binding. Defaults to the global `fetch`. */
   fetch?: CustomFetch
+  /** Epoch milliseconds. Defaults to `Date.now`. */
+  now?: () => number
 }
 
 /** Identify a person by `issuer` and `subject` together; every other claim can change. */
 export type OidcIdentity = { issuer: string; subject: string; claims: IDToken }
 
-export type OidcSignInResult =
+/** Present when the attempt came from `revalidate`: settle it instead of signing in. */
+export type OidcRevalidation = {
+  sessionId: string
+  /** When the App asked, so holding a response back gains no freshness. Epoch milliseconds. */
+  requestedAt: number
+}
+
+export type OidcSignInResult = { revalidation?: OidcRevalidation } & (
   | { status: 'verified'; identity: OidcIdentity; returnTo: string }
   | {
       /**
@@ -78,10 +85,22 @@ export type OidcSignInResult =
       /** Single-word protocol or library error code, never a message. */
       code?: string
     }
+)
 
 export type OidcClient = {
   /** Redirects to the issuer with fresh state, nonce and PKCE verifier. */
   start: (returnTo?: string | null) => Promise<Response>
+  /**
+   * Asks the issuer, without any page (`prompt=none`), whether the browser still holds the session
+   * behind an App session. The callback goes through `complete`, with `revalidation` set.
+   * `unavailable` means the issuer cannot be reached; nothing changed.
+   */
+  revalidate: (input: {
+    sessionId: string
+    returnTo?: string | null
+  }) => Promise<
+    { status: 'redirect'; response: Response } | { status: 'unavailable'; code?: string }
+  >
   /**
    * Validates the callback and hands the outcome to the App policy, whose response is returned
    * with the attempt cleared. The Kit creates no User, session or grant.
@@ -90,16 +109,6 @@ export type OidcClient = {
     request: Request,
     policy: (result: OidcSignInResult) => Response | Promise<Response>,
   ) => Promise<Response>
-}
-
-function httpsUrl(name: string, value: string) {
-  const url = URL.parse(value)
-  if (url?.protocol !== 'https:' || url.username || url.password || /[?#]/.test(value)) {
-    throw new Error(
-      `@kit/auth: OIDC ${name} must be an https URL without credentials, query or fragment`,
-    )
-  }
-  return url
 }
 
 /** Library errors carry responses, claims and tokens: only a short code leaves this module. */
@@ -112,8 +121,8 @@ function errorCode(error: unknown) {
 
 /** Optional confidential OpenID client. Importing this entry requires the `openid-client` peer. */
 export function createOidcClient(options: OidcClientOptions): OidcClient {
-  const { clientId, clientSecret, allowReturnTo } = options
-  const issuer = httpsUrl('issuer', options.issuer)
+  const { clientId, clientSecret, allowReturnTo, now = Date.now } = options
+  httpsUrl('issuer', options.issuer)
   const callback = httpsUrl('callbackUrl', options.callbackUrl)
   // Issuers compare redirect URIs as strings, and the library sends the normalized spelling.
   if (callback.href !== options.callbackUrl) {
@@ -148,18 +157,8 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
     throw new Error('@kit/auth: OIDC defaultReturnTo must be a local path')
   }
 
-  async function issuerConfiguration() {
-    const config = await discovery(issuer, clientId, undefined, ClientSecretBasic(clientSecret), {
-      timeout: ISSUER_TIMEOUT_S,
-      execute: [enableNonRepudiationChecks],
-      ...(options.fetch ? { [customFetch]: options.fetch } : {}),
-    })
-    // The library exempts multitenant authorities and discovery document URLs from this check.
-    if (config.serverMetadata().issuer !== options.issuer) {
-      throw Object.assign(new ClientError('issuer mismatch'), { code: 'ISSUER_MISMATCH' })
-    }
-    return config
-  }
+  const issuerConfiguration = () =>
+    discoverIssuer(options.issuer, clientId, ClientSecretBasic(clientSecret), options.fetch)
 
   /** The attempt this browser started for this client, when the callback answers it. */
   async function readAttempt(request: Request, url: URL): Promise<Attempt | undefined> {
@@ -181,7 +180,7 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
 
   async function verify(attempt: Attempt, url: URL): Promise<OidcSignInResult> {
     const { returnTo } = attempt
-    if (attempt.expiresAt <= Date.now()) return { status: 'expired', returnTo }
+    if (attempt.expiresAt <= now()) return { status: 'expired', returnTo }
     try {
       const tokens = await authorizationCodeGrant(await issuerConfiguration(), url, {
         expectedState: attempt.state,
@@ -203,47 +202,67 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
     }
   }
 
+  /** Rejects with a library error when the issuer cannot be reached. */
+  async function begin(returnTo: string | null | undefined, sessionId?: string) {
+    const requested = returnTo ? localDestination(returnTo) : undefined
+    const requestedAt = now()
+    const attempt: Attempt = {
+      state: randomState(),
+      nonce: randomNonce(),
+      verifier: randomPKCECodeVerifier(),
+      returnTo: requested && allowReturnTo(requested.url) ? requested.path : defaultReturnTo,
+      expiresAt: requestedAt + ATTEMPT_TTL_MS,
+      ...(sessionId === undefined ? {} : { revalidation: { sessionId, requestedAt } }),
+    }
+    const location = buildAuthorizationUrl(await issuerConfiguration(), {
+      redirect_uri: callback.href,
+      scope: scopes.join(' '),
+      state: attempt.state,
+      nonce: attempt.nonce,
+      code_challenge: await calculatePKCECodeChallenge(attempt.verifier),
+      code_challenge_method: 'S256',
+      ...(sessionId === undefined ? {} : { prompt: 'none' }),
+    })
+    const sealed = await symmetricEncrypt({ key, data: JSON.stringify(attempt) })
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: location.href,
+        'cache-control': 'no-store',
+        'set-cookie': `${attemptCookie(attempt.state)}=${sealed}; Max-Age=${COOKIE_MAX_AGE_S}; ${COOKIE_ATTRIBUTES}`,
+      },
+    })
+  }
+
   return {
     async start(returnTo) {
-      const requested = returnTo ? localDestination(returnTo) : undefined
-      const attempt: Attempt = {
-        state: randomState(),
-        nonce: randomNonce(),
-        verifier: randomPKCECodeVerifier(),
-        returnTo: requested && allowReturnTo(requested.url) ? requested.path : defaultReturnTo,
-        expiresAt: Date.now() + ATTEMPT_TTL_MS,
-      }
-      let location: URL
       try {
-        location = buildAuthorizationUrl(await issuerConfiguration(), {
-          redirect_uri: callback.href,
-          scope: scopes.join(' '),
-          state: attempt.state,
-          nonce: attempt.nonce,
-          code_challenge: await calculatePKCECodeChallenge(attempt.verifier),
-          code_challenge_method: 'S256',
-        })
+        return await begin(returnTo)
       } catch (error) {
         throw new Error(
           `@kit/auth: OIDC sign-in could not start (${errorCode(error) ?? 'unknown'})`,
         )
       }
-      const sealed = await symmetricEncrypt({ key, data: JSON.stringify(attempt) })
-      return new Response(null, {
-        status: 302,
-        headers: {
-          location: location.href,
-          'cache-control': 'no-store',
-          'set-cookie': `${attemptCookie(attempt.state)}=${sealed}; Max-Age=${COOKIE_MAX_AGE_S}; ${COOKIE_ATTRIBUTES}`,
-        },
-      })
+    },
+
+    async revalidate({ sessionId, returnTo }) {
+      try {
+        return { status: 'redirect', response: await begin(returnTo, sessionId) }
+      } catch (error) {
+        return { status: 'unavailable', code: errorCode(error) }
+      }
     },
 
     async complete(request, policy) {
       const url = new URL(request.url)
       const attempt = await readAttempt(request, url)
       const answer = await policy(
-        attempt ? await verify(attempt, url) : { status: 'mismatched', returnTo: defaultReturnTo },
+        attempt
+          ? {
+              ...(await verify(attempt, url)),
+              ...(attempt.revalidation ? { revalidation: attempt.revalidation } : {}),
+            }
+          : { status: 'mismatched', returnTo: defaultReturnTo },
       )
       const response = new Response(answer.body, answer)
       response.headers.set('cache-control', 'no-store')

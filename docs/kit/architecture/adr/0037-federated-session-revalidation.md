@@ -1,0 +1,44 @@
+---
+title: 'ADR-0037 — Federated sessions are revalidated and closed one browser at a time'
+status: accepted
+normative: true
+date: 2026-12-28
+axial: false
+related:
+  - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
+  - docs/kit/architecture/adr/0008-kit-schema-identity-product-compose.md
+  - docs/kit/architecture/adr/0035-optional-oidc-client.md
+  - docs/kit/architecture/adr/0036-oidc-subject-bindings.md
+  - packages/auth
+  - 'go-silex/unkillable-kit#1044'
+summary: 'Opt-in freshness and logout notices for sessions opened from an OpenID sign-in; the App keeps the policy'
+---
+
+# ADR-0037 — Federated sessions are revalidated and closed one browser at a time
+
+## Context
+
+A session opened under [ADR-0036](./0036-oidc-subject-bindings.md) lives on after the issuer ends the person's session. Back-channel logout notices are sent once, best effort, so an App that relies on them alone keeps a session whose notice was lost. Closing sessions by person instead of by issuer session would close a later sign-in when a notice is late, and treating a logout as a suspension would revoke access nobody meant to revoke.
+
+## Decision
+
+1. `@kit/auth` owns freshness and logout of these sessions. [ADR-0001](./0001-primary-axis-packages-compose-apps.md) promotes a capability with two call sites or an ADR; this record is that ADR and claims no deployed consumer.
+2. A row of the opt-in `oidc_sessions` set ([ADR-0008](./0008-kit-schema-identity-product-compose.md)) ties one App session to one issuer session (`sid`) and holds its last successful validation. It goes with the session. `createBetterAuth({ oidcSignIn: 'tracked' })` writes it before the cookie; the App session, its generation and its cookie are those of any other sign-in.
+3. Revalidation is a `prompt=none` authorization through the existing client. Only an answer naming the same issuer, subject and `sid` confirms the session. Freshness then counts from the request, so holding the answer back gains nothing. A different answer closes the session that asked. Anything else changes nothing.
+4. The absolute lifetime counts from sign-in and no validation extends it. The Kit has no default for either limit.
+5. A logout token is validated with `jose`, an optional peer, against the issuer's current keys. With a `sid` it closes the sessions of that issuer session. With a subject alone it closes the subject's sessions whose sign-in is not later than the token, comparing two times of the issuer's clock. Applying it twice has no further effect, so no token identifier is stored.
+6. Closing sessions never changes the User, the credential generation, API keys or grants. Suspension stays an App decision, through account state.
+7. The App calls the freshness check where its policy needs it. An App without the option behaves as before.
+
+## Alternatives rejected
+
+- Notices alone: one lost request leaves a session open until it expires.
+- Refresh tokens or UserInfo calls: the provider supports no `offline_access`, and the App would have to store provider tokens.
+- A check inside every session read: the Kit would impose a duration and a policy on each route, and would need an answer for API requests, which cannot follow a redirect to the issuer.
+- A table of received token identifiers: it adds writes and cleanup to refuse repeats that already do nothing.
+
+## Known limits
+
+- A route that omits the check accepts the session until it ends.
+- A notice received while a sign-in is being completed finds no session to close. The next revalidation closes it.
+- The issuer must send `sid` in ID tokens.

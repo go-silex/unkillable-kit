@@ -101,9 +101,10 @@ export type CreateBetterAuthOpts = {
   oidcProvider?: OidcProviderConfig
   /**
    * Lets server code open a session for a bound OpenID subject (ADR-0036). Default false.
-   * Requires the `oidc_subjects` schema set.
+   * Requires the `oidc_subjects` schema set. `'tracked'` also records the issuer session behind
+   * each one, for revalidation and logout notices (ADR-0037), and requires `oidc_sessions`.
    */
-  oidcSignIn?: boolean
+  oidcSignIn?: boolean | 'tracked'
   /**
    * Verified login addresses (ADR-0031), on only with `enabled: true`: the whole lifecycle at once.
    * Requires `emailPort`, `emailConfig` and the `login_addresses` schema set.
@@ -223,7 +224,9 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         ...provider.plugins,
         ...(google ? [googleRedirectOnlyPlugin()] : []),
         ...(addresses?.plugins ?? []),
-        ...(opts.oidcSignIn === true ? [oidcSignInPlugin(db)] : []),
+        ...(opts.oidcSignIn === true || opts.oidcSignIn === 'tracked'
+          ? [oidcSignInPlugin(db, opts.oidcSignIn === 'tracked')]
+          : []),
         ...(emailPort && emailConfig
           ? [
               magicLink({
