@@ -39,6 +39,7 @@ describe('buildDemoEmailText', () => {
   it('escapes the subject ID in HTML but not the subject line', () => {
     const m = buildDemoEmailText({ to: 'a@b.c', subjectId: '<u1>' })
     expect(m.subject).toContain('<u1>')
+    expect(m.text.trim()).not.toBe('')
     expect(m.html).toContain('&lt;u1&gt;')
     expect(m.html).not.toContain('<u1>')
   })

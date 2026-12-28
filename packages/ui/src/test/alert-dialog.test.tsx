@@ -3,13 +3,13 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it } from 'vitest'
 
-it('portals the alert dialog to the specified target', async () => {
+it.each(['custom', 'default'])('portals the alert dialog to the %s target', async (placement) => {
   const user = userEvent.setup()
-  const target = render(<div data-testid="portal-target" />).getByTestId('portal-target')
+  const target = placement === 'custom' ? render(<div />).container : undefined
   const { container } = render(
     <AlertDialog>
       <AlertDialogTrigger>Open</AlertDialogTrigger>
-      <AlertDialogContent container={target}>
+      <AlertDialogContent {...(target ? { container: target } : {})}>
         <AlertDialogTitle>Confirm action</AlertDialogTitle>
       </AlertDialogContent>
     </AlertDialog>,
@@ -17,5 +17,5 @@ it('portals the alert dialog to the specified target', async () => {
   await user.click(screen.getByRole('button', { name: 'Open' }))
   const popup = await screen.findByRole('alertdialog', { name: 'Confirm action' })
   expect(container).not.toContainElement(popup)
-  expect(target).toContainElement(popup)
+  expect(target ?? document.body).toContainElement(popup)
 })
