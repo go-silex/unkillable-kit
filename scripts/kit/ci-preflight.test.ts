@@ -821,13 +821,8 @@ function kitJobBudget() {
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
   assert.ok(!dependencies(jobs.ci).includes('outer-proof'))
-  const download = jobs.ci.steps?.find(({ name }) => name === 'Download outer proof receipts')
   const join = jobs.ci.steps?.find(({ name }) => name === 'Join outer proof receipts')
-  const tooling = jobs.ci.steps?.find(({ name }) => name === 'Download Tooling receipts')
-  assert.ok(download?.if && join?.if)
-  assert.match(download.with?.pattern ?? '', /^outer-proof-/)
-  assert.match(tooling?.with?.pattern ?? '', /^tooling-/)
-  assert.notEqual(download.with?.path, tooling?.with?.path)
+  assert.ok(join?.if)
   for (const [outerProof, result, runs] of [
     ['true', 'success', 'true'],
     ['true', 'failure', 'false'],
@@ -836,7 +831,6 @@ function outerProofProducer(event: 'push' | 'pull_request', results: Record<stri
     ['false', 'success', 'false'],
   ] as const) {
     const github = context(event, { ...results, tooling: result }, 'false', { outerProof })
-    assert.equal(evaluate(download.if, github, false), runs)
     assert.equal(evaluate(join.if, github, false), runs)
     if (outerProof === 'true') {
       assert.equal(enabled(jobs.tooling, event, results, 'false', { outerProof }), true)
@@ -1445,15 +1439,68 @@ function runDurationWarning() {
 
 function coverageReceiptStaging() {
   const steps = jobs.ci.steps
-  const download = steps?.find((step) => step.name === 'Download Coverage receipts')
-  const staging = steps?.find((step) => step.name === 'Stage Coverage receipts')
-  assert.ok(staging?.run, 'coverage receipts need exclusive staging before the join')
+  const download = steps?.find((step) => step.name === 'Download shard receipts')
+  const staging = steps?.find((step) => step.name === 'Stage shard receipts')
+  assert.ok(staging?.run && staging.env?.SHARD_PATTERN)
+  assert.ok(download?.with?.pattern)
   const stageRun = staging.run
-  function stage(fixture: string, path?: string, bash = 'bash'): SpawnSyncReturns<string> {
+  const stagePattern = staging.env.SHARD_PATTERN
+  const downloadPattern = download.with.pattern
+  function pattern(tooling: string, outerProof: string, role = 'kit', result: Result = 'success') {
+    const scope = context('push', { 'coverage-plan': 'success', tooling: result }, tooling, {
+      outerProof,
+      outerProofRole: role,
+    })
+    scope.github = { event_name: 'push', run_id: '123', run_attempt: '1' }
+    const expand = (input: string) =>
+      input.replace(/\$\{\{.*?\}\}/gs, (expr) => evaluate(expr, scope, false))
+    const value = expand(downloadPattern)
+    assert.equal(expand(stagePattern), value)
+    return value
+  }
+  const coverageOnly = pattern('false', 'false')
+  const full = pattern('true', 'true')
+  for (const [glob, tooling, proof] of [
+    [coverageOnly, false, false],
+    [full, true, true],
+    [pattern('true', 'core'), true, false],
+    [pattern('false', 'true'), false, true],
+    [pattern('true', 'false', 'product', 'skipped'), false, false],
+    [pattern('true', 'true', 'kit', 'failure'), true, false],
+  ] as const) {
+    const coverage = [
+      'root-coverage-123-1-coverage-1',
+      'root-coverage-123-1-merge-apps__example-api',
+    ]
+    const tool = 'tooling-123-1-1'
+    const outer = 'outer-proof-123-1-core'
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        'glob=$1; shift; for name; do if [[ "$name" == $glob ]]; then echo "$name"; fi; done',
+        'glob',
+        glob,
+        ...coverage,
+        tool,
+        outer,
+        'root-coverage-123-2-coverage-1',
+        'tooling-1234-1-1',
+        'coverage-raw-123-1-apps__example-api-1-of-4',
+        'coverage-123-1-coverage-1',
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    const expected = [...coverage, ...(tooling ? [tool] : []), ...(proof ? [outer] : [])]
+    assert.deepEqual(result.stdout.trim().split('\n'), expected, glob)
+  }
+  function stage(fixture: string, path?: string, bash = 'bash', glob = coverageOnly) {
     return spawnSync(bash, ['-euc', stageRun], {
       env: {
         ...invocationEnv(),
         RUNNER_TEMP: fixture,
+        SHARD_PATTERN: glob,
         GITHUB_RUN_ID: '123',
         GITHUB_RUN_ATTEMPT: '1',
         ...(path !== undefined && { PATH: path }),
@@ -1461,11 +1508,6 @@ function coverageReceiptStaging() {
       encoding: 'utf8',
     })
   }
-  assert.ok(download?.with)
-  assert.equal(
-    download.with.pattern,
-    `root-coverage-\${{ github.run_id }}-\${{ github.run_attempt }}-*`,
-  )
   assert.notEqual(String(download.with['merge-multiple']), 'true')
   assert.equal(
     evaluate(
@@ -1480,6 +1522,28 @@ function coverageReceiptStaging() {
   const partitioned = 'root-coverage-apps__example-api.json'
   const group = 'root-coverage-123-1-coverage-1'
   const merge = 'root-coverage-123-1-merge-apps__example-api'
+  const mixed = mkdtempSync(join(tmpdir(), 'ci-mixed-receipts-'))
+  try {
+    const families = [
+      ['tooling-123-1-1/tooling-1.json', 'tooling-receipts'],
+      ['outer-proof-123-1-core/root-receipts/root-core.json', 'outer-proof-downloads'],
+    ] as const
+    for (const [file] of families) {
+      const receipt = join(mixed, 'shard-receipts', file)
+      mkdirSync(resolve(receipt, '..'), { recursive: true })
+      writeFileSync(receipt, file)
+    }
+    // A lone Coverage download extracted flat cannot inject directories for other joins.
+    assert.equal(stage(mixed).status, 1)
+    const result = stage(mixed, undefined, 'bash', full)
+    assert.equal(result.status, 0, result.stderr)
+    for (const [file, dest] of families) {
+      assert.equal(readFileSync(join(mixed, dest, file), 'utf8'), file)
+    }
+    assert.deepEqual(readdirSync(join(mixed, 'root-receipts')), [])
+  } finally {
+    rmSync(mixed, { recursive: true, force: true })
+  }
   for (const [inputs, expected] of [
     [[], []],
     [[ordinary], [ordinary]],
@@ -1497,7 +1561,7 @@ function coverageReceiptStaging() {
         mkdirSync(target)
         writeFileSync(join(target, 'root-core.json'), 'core')
         for (const file of inputs) {
-          const receipt = join(fixture, 'coverage-receipts', file)
+          const receipt = join(fixture, 'shard-receipts', file)
           mkdirSync(resolve(receipt, '..'), { recursive: true })
           writeFileSync(receipt, file)
         }
@@ -1538,7 +1602,7 @@ function coverageReceiptStaging() {
       const fixture = mkdtempSync(join(tmpdir(), 'ci-stage-failure-'))
       try {
         const bin = join(fixture, 'bin')
-        const source = join(fixture, 'coverage-receipts')
+        const source = join(fixture, 'shard-receipts')
         mkdirSync(bin)
         mkdirSync(source)
         writeFileSync(join(source, ordinary), 'receipt')
@@ -1563,7 +1627,7 @@ function coverageReceiptStaging() {
     const fixture = mkdtempSync(join(tmpdir(), 'ci-stage-no-ln-'))
     try {
       const bin = join(fixture, 'bin')
-      const source = join(fixture, 'coverage-receipts')
+      const source = join(fixture, 'shard-receipts')
       const target = join(fixture, 'root-receipts')
       mkdirSync(bin)
       mkdirSync(source)
@@ -1595,7 +1659,7 @@ function coverageReceiptStaging() {
   assertMissingLinkWithDuplicate()
   const fixture = mkdtempSync(join(tmpdir(), 'ci-receipt-inert-'))
   try {
-    const source = join(fixture, 'coverage-receipts')
+    const source = join(fixture, 'shard-receipts')
     mkdirSync(source)
     writeFileSync(join(source, '::sample%##[text\r\nnext'), '')
     const result = stage(fixture)

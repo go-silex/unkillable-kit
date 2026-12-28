@@ -377,18 +377,31 @@ jobs:
         with:
           name: root-core-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/root-receipts
-      - name: Download Coverage receipts
+      # Fetch the selected families together, never merge their files on extraction.
+      # Core stays an exact-name download: a lone pattern match loses its artifact directory.
+      - name: Download shard receipts
         if: always()
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: root-coverage-${{ github.run_id }}-${{ github.run_attempt }}-*
-          path: ${{ runner.temp }}/coverage-receipts
-      - name: Stage Coverage receipts
+          pattern: &shard-pattern >-
+            @(root-coverage${{
+              needs.coverage-plan.outputs.tooling == 'true' &&
+              !(github.event_name == 'push' && needs.coverage-plan.outputs.outer-proof-role == 'product') &&
+              '|tooling' || ''
+            }}${{
+              needs.coverage-plan.outputs.outer-proof == 'true' && needs.tooling.result == 'success' &&
+              '|outer-proof' || ''
+            }})-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/shard-receipts
+      - name: Stage shard receipts
         if: always()
+        env:
+          # A flat download must not introduce directories from an unselected family.
+          SHARD_PATTERN: *shard-pattern
         run: |
           set -euo pipefail
           shopt -s nullglob dotglob
-          source="$RUNNER_TEMP/coverage-receipts"
+          source="$RUNNER_TEMP/shard-receipts"
           target="$RUNNER_TEMP/root-receipts"
           entries=("$source"/*)
           # Pattern downloads succeed with zero matches. One match is extracted flat;
@@ -414,13 +427,25 @@ jobs:
               }
             done
           }
+          # Tooling and outer proof validate whole artifact directories, including their names.
+          stage_dir() {
+            local dest="$RUNNER_TEMP/$1"
+            [[ -d "$dest" ]] || mkdir "$dest"
+            mv -T -- "$2" "$dest/${2##*/}" 2>/dev/null || {
+              s=$?; echo "Cannot stage shard artifact" >&2; exit "$s"
+            }
+          }
           if [[ -d "${entries[0]}" ]] && (( ${#entries[@]} > 1 )); then
             for artifact in "${entries[@]}"; do
-              if [[ ! -d "$artifact" || -L "$artifact" ||
-                "${artifact##*/}" != root-coverage-"$GITHUB_RUN_ID"-"$GITHUB_RUN_ATTEMPT"-* ]]; then
-                echo "Unexpected coverage artifact" >&2
+              name="${artifact##*/}"
+              if [[ ! -d "$artifact" || -L "$artifact" || "$name" != @($SHARD_PATTERN) ]]; then
+                echo "Unexpected shard artifact" >&2
                 exit 1
               fi
+              case "$name" in
+                tooling-*) stage_dir tooling-receipts "$artifact"; continue ;;
+                outer-proof-*) stage_dir outer-proof-downloads "$artifact"; continue ;;
+              esac
               receipts=("$artifact"/*)
               if (( ${#receipts[@]} == 0 )); then
                 echo "Missing receipts in coverage artifact" >&2
@@ -431,23 +456,11 @@ jobs:
           else
             stage "${entries[@]}"
           fi
-      - name: Download Tooling receipts
-        if: always() && needs.coverage-plan.outputs.tooling == 'true' && !(github.event_name == 'push' && needs.coverage-plan.outputs.outer-proof-role == 'product')
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: tooling-${{ github.run_id }}-${{ github.run_attempt }}-*
-          path: ${{ runner.temp }}/tooling-receipts
       - name: Join Tooling receipts
         if: always() && needs.coverage-plan.outputs.tooling == 'true' && !(github.event_name == 'push' && needs.coverage-plan.outputs.outer-proof-role == 'product')
         env:
           PRODUCERS_RESULT: ${{ (needs.coverage-plan.result == 'success' && needs.tooling.result == 'success') && 'success' || 'failure' }}
         run: bun run validate:tooling -- --ci-tooling-join "$RUNNER_TEMP/tooling-receipts" --producers-result "$PRODUCERS_RESULT"
-      - name: Download outer proof receipts
-        if: always() && needs.coverage-plan.outputs.outer-proof == 'true' && needs.tooling.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: outer-proof-${{ github.run_id }}-${{ github.run_attempt }}-*
-          path: ${{ runner.temp }}/outer-proof-downloads
       - name: Join outer proof receipts
         if: always() && needs.coverage-plan.outputs.outer-proof == 'true' && needs.tooling.result == 'success'
         run: bun run kit:outer-proof -- --join "$RUNNER_TEMP/outer-proof-downloads"

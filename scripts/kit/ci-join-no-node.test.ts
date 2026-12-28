@@ -116,7 +116,7 @@ function fixture(): CheckoutIdentity {
   mkdirSync(bin)
   mkdirSync(home)
   symlinkSync(process.execPath, join(bin, 'bun'))
-  for (const name of ['bash', 'dirname', 'git', 'ln', 'mkdir', 'sh']) {
+  for (const name of ['bash', 'dirname', 'git', 'ln', 'mkdir', 'mv', 'sh']) {
     const executable = Bun.which(name)
     assert.ok(executable, `${name} is required for the CI join fixture`)
     symlinkSync(executable, join(bin, name))
@@ -339,7 +339,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   const coverageName = (shard: string) => `root-coverage-${shard.replace('/', '__')}.json`
   function coverage(id: string, shard: string, partition?: { count: number; blobs: string[] }) {
     receipt(
-      `coverage-receipts/root-coverage-${attempt}-${id}/${coverageName(shard)}`,
+      `shard-receipts/root-coverage-${attempt}-${id}/${coverageName(shard)}`,
       'coverage',
       full,
       full.coverage,
@@ -349,18 +349,6 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   for (const { id, workspaces } of groups) for (const shard of workspaces) coverage(id, shard)
   for (const { id, workspace, count } of parts) {
     coverage(`merge-${id}`, workspace, { count, blobs: Array<string>(count).fill('a'.repeat(64)) })
-  }
-  checked(step('Stage Coverage receipts'), `${mode}: Stage Coverage receipts`)
-  for (const context of fullContexts) {
-    const result = step('Join Root receipts', {
-      ...context,
-      ...partsResult,
-      TOOLING_SELECTION: 'true',
-    })
-    assert.match(
-      checked(result, `${mode} ${context.GITHUB_EVENT_NAME}: full receipts`),
-      /full Root passed/,
-    )
   }
 
   // The Product selects Tooling on dispatch and pull requests, never on the fixture's push.
@@ -373,11 +361,29 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   for (const [offset, tasks] of shards.entries()) {
     const index = offset + 1
     receipt(
-      `tooling-receipts/tooling-${attempt}-${index}/tooling-${index}.json`,
+      `shard-receipts/tooling-${attempt}-${index}/tooling-${index}.json`,
       'tooling',
       tooling,
       tasks,
       { index, count: shards.length },
+    )
+  }
+  // Several matches: separate directories named exactly as the artifacts, then the shell stage.
+  checked(
+    step('Stage shard receipts', {
+      SHARD_PATTERN: `@(root-coverage|tooling)-${attempt}-*`,
+    }),
+    `${mode}: Stage shard receipts`,
+  )
+  for (const context of fullContexts) {
+    const result = step('Join Root receipts', {
+      ...context,
+      ...partsResult,
+      TOOLING_SELECTION: 'true',
+    })
+    assert.match(
+      checked(result, `${mode} ${context.GITHUB_EVENT_NAME}: full receipts`),
+      /full Root passed/,
     )
   }
   assert.match(
