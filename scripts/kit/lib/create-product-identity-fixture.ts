@@ -71,7 +71,7 @@ export function identityGeneratorFixture(
   ]
 
   // The parent installs its own locked dependencies: a Product checkout lacks those of omitted Apps.
-  // Later copies reuse its Bun cache and pinned scanner. A failing gh is the next boundary.
+  // Later copies reuse this worker's Bun cache and pinned scanner. A failing gh is the next boundary.
   const bin = join(tmp, 'bin')
   mkdirSync(bin)
   writeFileSync(
@@ -80,10 +80,18 @@ export function identityGeneratorFixture(
 set -euo pipefail
 if [[ "$*" == 'install --frozen-lockfile --ignore-scripts' ]]; then
   "$REAL_BUN" "$@"
-  scanner=$KIT_ROOT/.cache/trufflehog
-  [[ -d $scanner ]] || scanner=$HOME/trufflehog
-  mkdir -p .cache "$HOME/trufflehog"
-  ln -s "$scanner" .cache/trufflehog
+  # Seed once from cached binaries, never link a writable cache back into the source checkout.
+  if [[ ! -d $HOME/trufflehog ]]; then
+    mkdir -p "$HOME/trufflehog"
+    for binary in "$KIT_ROOT"/.cache/trufflehog/*/*/trufflehog; do
+      [[ -f $binary ]] || continue
+      dest=$HOME/trufflehog/\${binary#"$KIT_ROOT"/.cache/trufflehog/}
+      mkdir -p "\${dest%/*}"
+      cp "$binary" "$dest"
+    done
+  fi
+  mkdir -p .cache
+  ln -s "$HOME/trufflehog" .cache/trufflehog
   exit
 fi
 exec "$REAL_BUN" "$@"
