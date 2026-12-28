@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
+import { bunVersionKeyPaths } from './lib/stack-bun-keys'
 import { checkStackDocStatus } from './lib/stack-doc-status'
 
 /**
@@ -67,7 +68,6 @@ const PINNED_COMMANDS = [
 ] as const
 const AGENT_OVERRIDES = ['default', 'always', 'never']
 const DEFAULT_MAX_AGENTS = 3
-const BUN_VERSION_KEY = /bun.*version/i
 const SCANNED_SECTIONS = ['review', 'landing']
 
 const issues: string[] = []
@@ -81,15 +81,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     return value as Record<string, unknown>
   }
   return null
-}
-
-function walkKeys(value: unknown, visit: (key: string) => void): void {
-  const record = asRecord(value)
-  if (!record) return
-  for (const [key, child] of Object.entries(record)) {
-    visit(key)
-    walkKeys(child, visit)
-  }
 }
 
 function scalar(doc: unknown, path: string[]): string | null {
@@ -190,9 +181,9 @@ function checkWorktreeSetupPin(doc: unknown): void {
 function shape(doc: unknown): void {
   checkLanding(doc)
   checkAgentOverrides(doc)
-  walkKeys(doc, (key) => {
-    if (BUN_VERSION_KEY.test(key)) report(`bun version key is forbidden: ${key}`)
-  })
+  for (const hit of bunVersionKeyPaths(doc)) {
+    report(`bun version key is forbidden: ${hit.path}`)
+  }
   checkWorktreeSetupPin(doc)
 }
 

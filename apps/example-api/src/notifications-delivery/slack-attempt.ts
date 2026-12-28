@@ -16,9 +16,13 @@ import { flaggedDestinationIds } from '../lib/slack-destinations'
 import { notificationMessages } from '../messages'
 import { findBaUserById, findOrgMemberUser } from '../repos/users'
 import { createAppNotificationPersistencePorts } from '../services/notifications/app'
-import type { DeliveryAttemptResult } from './types'
+import type { DeliveryAttemptResult, PreparedDeliveryAttempt } from './types'
 
 const skipped = (code: string): DeliveryAttemptResult => ({ status: 'skipped', code })
+const done = (result: DeliveryAttemptResult): PreparedDeliveryAttempt => ({
+  kind: 'done',
+  result,
+})
 
 export function dispatchFor(row: DeliveryRow): NotificationDispatch {
   const dispatch = notificationDispatch(row.type)
@@ -113,12 +117,12 @@ async function post(
   installation: { id: string; generation: number },
   user: { id: string; email: string; emailVerified: boolean } | null,
   slackChannelId: string | null,
-): Promise<DeliveryAttemptResult> {
+): Promise<PreparedDeliveryAttempt> {
   let origin: string
   try {
     origin = slackOrigin(env)
   } catch (error) {
-    if (error instanceof AppError) return skipped('installation_unavailable')
+    if (error instanceof AppError) return done(skipped('installation_unavailable'))
     throw error
   }
   const locale = notificationMessages.defaultLocale
@@ -131,7 +135,7 @@ async function post(
     locale,
     href,
   })
-  if (!text) return skipped('payload_invalid')
+  if (!text) return done(skipped('payload_invalid'))
   const target = user
     ? {
         kind: 'user' as const,
@@ -139,46 +143,51 @@ async function post(
       }
     : { kind: 'channel' as const, slackChannelId: slackChannelId ?? '' }
   const slack = await slackFor(env, ref.orgId, (event) => writeSlackAudit(env, event))
-  const result = await createSlackNotificationChannel({
-    slack,
-    allowedAppOrigins: [origin],
-    readAppUser: (input) => findOrgMemberUser(db, input.orgId, input.userId),
-  }).send({
-    orgId: ref.orgId,
-    deliveryId: ref.id,
-    installationId: installation.id,
-    generation: installation.generation,
-    target,
-    message: {
-      message: { text },
-      link: { href, label: notificationMessages.t(locale).manageNotificationRules },
+  return {
+    kind: 'send',
+    send: async () => {
+      const result = await createSlackNotificationChannel({
+        slack,
+        allowedAppOrigins: [origin],
+        readAppUser: (input) => findOrgMemberUser(db, input.orgId, input.userId),
+      }).send({
+        orgId: ref.orgId,
+        deliveryId: ref.id,
+        installationId: installation.id,
+        generation: installation.generation,
+        target,
+        message: {
+          message: { text },
+          link: { href, label: notificationMessages.t(locale).manageNotificationRules },
+        },
+      })
+      if (result.status === 'sent') return { status: 'sent', code: null }
+      if (result.status === 'permanent' && result.code === 'identity_unavailable')
+        return skipped('identity_unavailable')
+      if (result.status === 'permanent') return { status: 'failed', code: result.code }
+      return result
     },
-  })
-  if (result.status === 'sent') return { status: 'sent', code: null }
-  if (result.status === 'permanent' && result.code === 'identity_unavailable')
-    return skipped('identity_unavailable')
-  if (result.status === 'permanent') return { status: 'failed', code: result.code }
-  return result
+  }
 }
 
-export async function sendSlackAttempt(
+export async function prepareSlackAttempt(
   db: KitDb,
   env: Env,
   ref: DeliveryRef,
   row: DeliveryRow,
-): Promise<DeliveryAttemptResult> {
+): Promise<PreparedDeliveryAttempt> {
   const decision = await gate(db, ref, row)
-  if (decision && typeof decision !== 'string') return decision
+  if (decision && typeof decision !== 'string') return done(decision)
   if (
     row.destinationId &&
     (await flaggedDestinationIds(db, ref.orgId, [row.destinationId])).has(row.destinationId)
   )
-    return skipped('destination_invalid')
+    return done(skipped('destination_invalid'))
   const installation = await activeInstallation(db, ref.orgId)
-  if (!installation) return skipped('installation_unavailable')
+  if (!installation) return done(skipped('installation_unavailable'))
   const slackChannelId = typeof decision === 'string' ? channelId(decision, installation.id) : null
-  if (ref.kind === 'organization' && !slackChannelId) return skipped('destination_invalid')
+  if (ref.kind === 'organization' && !slackChannelId) return done(skipped('destination_invalid'))
   const user = row.userId ? await findBaUserById(db, row.userId) : null
-  if (ref.kind === 'user' && !user) return skipped('identity_unavailable')
+  if (ref.kind === 'user' && !user) return done(skipped('identity_unavailable'))
   return post(db, env, ref, row, installation, user, slackChannelId)
 }

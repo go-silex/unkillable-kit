@@ -32,13 +32,13 @@ export function AdminOrgsPage() {
         <CardHeader>
           <CardTitle className="text-base">{m.navOrgs}</CardTitle>
           <CardDescription>
-            {orgs.isLoading ? m.loading : `${orgs.data?.orgs.length ?? 0} org(s)`}
+            {orgs.isLoading ? m.loading : orgs.data ? `${orgs.data.orgs.length} org(s)` : null}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
           {orgs.isLoading ? (
             <Skeleton className="h-16 w-full" />
-          ) : orgs.isError ? (
+          ) : orgs.isLoadingError ? (
             <LoadError m={m} error={orgs.error} onRetry={() => void orgs.refetch()} />
           ) : orgs.data?.orgs.length === 0 ? (
             <p className="text-sm text-muted-foreground">{m.orgPickerEmpty}</p>

@@ -15,8 +15,12 @@ import { notificationMessages } from '../messages'
 import { findBaUserById } from '../repos/users'
 import { createAppNotificationPersistencePorts } from '../services/notifications/app'
 import { createNotificationEmailChannel } from './email-channel'
-import { dispatchFor, sendSlackAttempt } from './slack-attempt'
-import { type DeliveryAttemptResult, deliveryOutcomeSchema } from './types'
+import { dispatchFor, prepareSlackAttempt } from './slack-attempt'
+import {
+  type DeliveryAttemptResult,
+  deliveryOutcomeSchema,
+  type PreparedDeliveryAttempt,
+} from './types'
 
 const missing: DeliveryAttemptResult = { status: 'skipped', code: 'delivery_missing' }
 
@@ -122,28 +126,37 @@ export async function sendNotificationAttempt(
   if (existing) return existing
   const held = heldRetry(row, now())
   if (held) return held
-  if (row.channel === 'slack') return sendSlackAttempt(db, env, ref, row)
-  return sendEmailAttempt(db, env, ref, row, expectedWorkflowId, now)
+  const prepared =
+    row.channel === 'slack'
+      ? await prepareSlackAttempt(db, env, ref, row)
+      : await prepareEmailAttempt(db, env, ref, row)
+  if (prepared.kind === 'done') return prepared.result
+  if (!(await recordAttempt(db, ref, now()))) return currentReceipt(db, ref, expectedWorkflowId)
+  return prepared.send()
 }
 
-async function sendEmailAttempt(
+const done = (result: DeliveryAttemptResult): PreparedDeliveryAttempt => ({
+  kind: 'done',
+  result,
+})
+
+async function prepareEmailAttempt(
   db: KitDb,
   env: Env,
   ref: DeliveryRef,
   row: DeliveryRow,
-  expectedWorkflowId: string,
-  now: () => number,
-): Promise<DeliveryAttemptResult> {
+): Promise<PreparedDeliveryAttempt> {
   if (ref.kind !== 'user' || row.channel !== 'email' || !row.userId)
     throw new Error('Delivery channel not enabled')
   const dispatch = dispatchFor(row)
   dispatch.parseParams(row.params)
-  if (row.resolvedAt !== null) return { status: 'skipped', code: 'notification_resolved' }
+  if (row.resolvedAt !== null) return done({ status: 'skipped', code: 'notification_resolved' })
   if (!(await emailAllowed(db, row, row.userId, dispatch.definition)))
-    return { status: 'skipped', code: 'notification_access_denied' }
+    return done({ status: 'skipped', code: 'notification_access_denied' })
   const user = await findBaUserById(db, row.userId)
   if (!(user?.email && user.emailVerified))
-    return { status: 'skipped', code: 'email_address_unavailable' }
+    return done({ status: 'skipped', code: 'email_address_unavailable' })
+  const to = user.email
   const locale = notificationMessages.defaultLocale
   const copy = notificationMessages.t(locale)
   const { href, manageRulesHref } = links(env, row, dispatch)
@@ -160,13 +173,17 @@ async function sendEmailAttempt(
     copy: { brand: copy.emailBrand, manageRulesLabel: copy.manageNotificationRules },
   })
   const port = resolveEmailPort(env)
-  if (!(await recordAttempt(db, ref, now()))) return currentReceipt(db, ref, expectedWorkflowId)
-  const result = await createNotificationEmailChannel(port, env.EMAIL_TRANSPORT).send({
-    orgId: ref.orgId,
-    to: user.email,
-    content: rendered,
-  })
-  if (result.status === 'sent') return { status: 'sent', code: null }
-  if (result.status === 'permanent') return { status: 'failed', code: result.code }
-  return result
+  return {
+    kind: 'send',
+    send: async () => {
+      const result = await createNotificationEmailChannel(port, env.EMAIL_TRANSPORT).send({
+        orgId: ref.orgId,
+        to,
+        content: rendered,
+      })
+      if (result.status === 'sent') return { status: 'sent', code: null }
+      if (result.status === 'permanent') return { status: 'failed', code: result.code }
+      return result
+    },
+  }
 }

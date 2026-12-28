@@ -149,6 +149,8 @@ function takeUses(
   pins: Pin[],
   counts: Counts,
   visited: Set<string>,
+  cursor: Map<string, number>,
+  located: Located,
 ): void {
   if (raw === undefined || raw === null) return
   if (typeof raw !== 'string') {
@@ -157,14 +159,15 @@ function takeUses(
   }
   const value = raw.trim()
   if (value === '') return
-  const found = lines.findIndex((candidate) => candidate.includes(value))
-  const line = found < 0 ? 1 : found + 1
+  // Local refs are not pinned, but they still consume their spelling so a later copy is not the first hit.
   if (value.startsWith('./')) {
+    locate(file, lines, value, cursor, located)
     counts.local += 1
     followLocal(value, pins, counts, visited)
     return
   }
   counts.remote += 1
+  const line = locate(file, lines, value, cursor, located)
   const action = value.match(ACTION)
   if (!(action && SHA.test(action[3]))) {
     const ref = action ? action[3] : value
@@ -220,14 +223,16 @@ function scanSteps(
   pins: Pin[],
   counts: Counts,
   visited: Set<string>,
+  located: Located,
 ): void {
   if (steps === undefined) return
   if (!Array.isArray(steps)) {
     report(file, 1, `${owner} steps is not a list — cannot verify pins`)
     return
   }
+  const cursor = new Map<string, number>()
   steps.forEach((step, index) => {
-    if (isMapping(step)) takeUses(step.uses, file, lines, pins, counts, visited)
+    if (isMapping(step)) takeUses(step.uses, file, lines, pins, counts, visited, cursor, located)
     else report(file, 1, `${owner} step ${index + 1} is not a mapping — cannot verify pins`)
   })
 }
@@ -260,8 +265,10 @@ function scanWorkflow(workflow: Loaded, pins: Pin[], counts: Counts, visited: Se
       report(file, 1, `job '${id}' is not a mapping — cannot verify pins`)
       continue
     }
-    takeUses(job.uses, file, lines, pins, counts, visited)
-    scanSteps(job.steps, `job '${id}'`, file, lines, pins, counts, visited)
+    const [start, end] = jobRange(lines, id)
+    const located = { file, start, end }
+    takeUses(job.uses, file, lines, pins, counts, visited, new Map(), located)
+    scanSteps(job.steps, `job '${id}'`, file, lines, pins, counts, visited, located)
     checkFreshBun(id, job, doc, file, lines, counts)
   }
 }
@@ -274,7 +281,11 @@ function scanComposite(path: string, pins: Pin[], counts: Counts, visited: Set<s
     report(file, 1, '`runs` is not a mapping — cannot verify pins')
     return
   }
-  scanSteps(doc.runs.steps, 'runs', file, lines, pins, counts, visited)
+  scanSteps(doc.runs.steps, 'runs', file, lines, pins, counts, visited, {
+    file,
+    start: 0,
+    end: lines.length,
+  })
 }
 
 /** `owner/repo[/path]` of a remote `uses`, lowercased as GitHub resolves it; a sub-path is another action. */
@@ -378,12 +389,25 @@ function writeAuthority(
   return 'has `permissions` that are not read-only'
 }
 
-/** Lines [start, end) of the job's block under `jobs:`; the whole file when its key is not found. */
+/** Lines [start, end) of the job key under `jobs:` at the jobs-list indent. A nested key of the same name is not the job. The whole file when the key is not found. */
 function jobRange(lines: string[], id: string): [number, number] {
   const jobs = lines.findIndex((text) => /^jobs\s*:/.test(text))
   const name = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const key = new RegExp(`^(\\s+)["']?${name}["']?\\s*:`)
-  const start = lines.findIndex((text, index) => index > jobs && key.test(text))
+  let depth = -1
+  if (jobs >= 0) {
+    const block = lines[jobs].search(/\S/)
+    for (let index = jobs + 1; index < lines.length; index += 1) {
+      if (!/^\s*[^\s#]/.test(lines[index])) continue
+      const indent = lines[index].search(/\S/)
+      if (indent <= block) break
+      depth = indent
+      break
+    }
+  }
+  const start = lines.findIndex(
+    (text, index) => index > jobs && key.test(text) && (depth < 0 || text.search(/\S/) === depth),
+  )
   if (start < 0) return [0, lines.length]
   const indent = lines[start].search(/\S/)
   const end = lines.findIndex(
@@ -392,14 +416,26 @@ function jobRange(lines: string[], id: string): [number, number] {
   return [start, end < 0 ? lines.length : end]
 }
 
-/** 1-based line of the step's next `uses` spelling, searched forward in its file and within the job; else the job's first line. */
-function locate(entry: JobStep, uses: string, cursor: Map<string, number>, job: Located): number {
-  const own = entry.file === job.file
+/** 1-based line of the next `uses` field for this spelling, forward in its file and within the job; else the job's first line. A name or run that mentions the spelling is not the field. Repeated refs advance the cursor, so a later copy is not read from the first hit. */
+function locate(
+  file: string,
+  lines: string[],
+  uses: string,
+  cursor: Map<string, number>,
+  job: Located,
+): number {
+  const own = file === job.file
   const first = own ? job.start : 0
-  const end = own ? job.end : entry.lines.length
-  for (let index = cursor.get(entry.file) ?? first; index < end; index += 1) {
-    if (!entry.lines[index].includes(uses)) continue
-    cursor.set(entry.file, index + 1)
+  const end = own ? job.end : lines.length
+  const key = /(?:^\s*(?:-\s+)?|[{,]\s*)["']?uses["']?\s*:/
+  const bare = /^(?:-\s+)?["']?uses["']?\s*:\s*(?:[|>][+-]?)?\s*$/
+  for (let index = cursor.get(file) ?? first; index < end; index += 1) {
+    const code = splitComment(lines[index])[0]
+    if (!code.includes(uses)) continue
+    const above = splitComment(lines[index - 1] ?? '')[0]
+    const wrapped = bare.test(above.trim()) && code.search(/\S/) > above.search(/\S/)
+    if (!(key.test(code) || wrapped)) continue
+    cursor.set(file, index + 1)
     return index + 1
   }
   return first + 1
@@ -447,7 +483,7 @@ function checkFreshBun(
     const uses = typeof entry.step.uses === 'string' ? entry.step.uses.trim() : ''
     const setup = reason !== undefined && actionName(uses) === SETUP_BUN
     if (!(setup || uses.startsWith('./'))) continue
-    const line = locate(entry, uses, cursor, { file, start, end })
+    const line = locate(entry.file, entry.lines, uses, cursor, { file, start, end })
     const fault = freshBunFault(entry, walk, divergent, reason)
     if (fault === undefined) {
       if (setup) counts.fresh += 1

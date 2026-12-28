@@ -21,10 +21,13 @@
  * Candidate declarations are git data (`git show`), never a checkout or an execution of that commit.
  * A finding or a candidate-only wrong name excludes that candidate and the loop continues. A finding
  * or a git read failure on the deployed SHA refuses the run. A git read failure on a candidate is
- * not absence: that candidate is not green, with the error in the detail. Those details, run names
- * and surfaced git errors are untrusted: the log renders them so a newline or `::` / `##[` marker
- * cannot form a workflow command on stdout or stderr. `promote` and `target` are written only to
- * `$GITHUB_OUTPUT`.
+ * not absence: that candidate is not green, with the error in the detail. The deploy ref itself is
+ * read with `git ls-remote` and no `--exit-code`: exit 0 and empty stdout is absence (bootstrap).
+ * Any other outcome is a read failure, classified by the same probe owner as `--check`, and that
+ * refusal does not include the remote stdout or stderr — a URL there can carry credentials. Those
+ * details, run names and surfaced git errors are untrusted: the log renders them so a newline or
+ * `::` / `##[` marker cannot form a workflow command on stdout or stderr. `promote` and `target`
+ * are written only to `$GITHUB_OUTPUT`.
  *
  * `--check` (Roxabi/roxabi-boilerplate-cf#317, retirement Roxabi/roxabi-boilerplate-cf#331, Roxabi/roxabi-boilerplate-cf#325) validates the working-tree
  * declaration, then workflows the local `refs/remotes/origin/deploy/<SOURCE_BRANCH>` snapshot still
@@ -220,9 +223,25 @@ function readSource(): { repo: string; source: string; target: string } {
 function resolveDeployedTip(source: string, target: string): { tip: string; deployed: string } {
   git(['fetch', '--quiet', 'origin', `+refs/heads/${source}:refs/remotes/origin/${source}`])
   const tip = git(['rev-parse', `refs/remotes/origin/${source}`])
-  const deployed =
-    run('git', ['ls-remote', '--heads', 'origin', `refs/heads/${target}`]).out.split(/\s+/)[0] ?? ''
-  if (!deployed)
+  // SHA advertised for refs/heads/<target>, or null when origin answered and the ref is absent.
+  // Absence is exit 0 and empty stdout (ls-remote has no --exit-code). That shape is handed to
+  // classifyDeployRefProbe as its absence (rev-parse exit 1, empty streams) — the same owner as
+  // --check. Any other outcome is a read failure. Remote stdout and stderr are not forwarded: a
+  // URL there can carry credentials. Exit 1 is not absence here; rev-parse uses it for a missing ref.
+  const ref = `refs/heads/${target}`
+  const probed = spawnSync('git', ['ls-remote', '--heads', 'origin', ref], { encoding: 'utf8' })
+  const error = probed.error instanceof Error ? probed.error.message : undefined
+  const ok = !error && probed.signal === null && probed.status === 0
+  const sha = ok ? ((probed.stdout ?? '').trim().split(/\s+/)[0] ?? '') : ''
+  const classified = classifyDeployRefProbe(ref, {
+    status: ok ? (sha ? 0 : 1) : probed.status,
+    signal: probed.signal,
+    stdout: sha,
+    stderr: !ok && probed.status === 1 ? 'exit 1' : '',
+    error,
+  })
+  const deployed = 'refusal' in classified ? refuse(classified.refusal) : classified.sha || null
+  if (deployed === null)
     refuse(
       `${target} does not exist yet — bootstrap it at a green commit (deploy-cloudflare.md § Cutover)`,
     )

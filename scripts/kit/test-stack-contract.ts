@@ -129,16 +129,16 @@ function writeStack(tree: string, body: string) {
   writeFileSync(join(tree, stack), body)
 }
 
-function assertScan(expected: number, tree: string, marker: string, script = scanner) {
+function assertScan(expected: number, tree: string, marker: string | string[], script = scanner) {
   const { code, stdout } = run('bun', [...gate.flags, script], {
     env: { ...env, STACK_CONTRACT_ROOT: tree },
     mergeOutput: true,
   })
   assert.equal(code, expected, stdout)
-  assert.ok(stdout.includes(marker), `expected ${marker} in:\n${stdout}`)
+  for (const item of [marker].flat()) assert.ok(stdout.includes(item), stdout)
 }
 
-function assertCase(name: string, expected: number, tree: string, marker: string) {
+function assertCase(name: string, expected: number, tree: string, marker: string | string[]) {
   suite.test(name, () => assertScan(expected, tree, marker))
 }
 
@@ -231,12 +231,14 @@ async function fixtures() {
 
   const kitBun = copy(kit, 'kit-bun')
   appendFileSync(join(kitBun, stack), '\nruntime_pin:\n  bun-version: "1.3.14"\n')
-  assertCase(
-    'kit forbids nested bun.*version',
-    1,
-    kitBun,
-    'bun version key is forbidden: bun-version',
-  )
+  appendFileSync(join(kitBun, stack), 'pins:\n  -\n    - bun_version: "1.3.14"\n')
+  appendFileSync(join(kitBun, stack), 'note: |\n  - bun_version: "1.3.14"\n')
+  appendFileSync(join(kitBun, stack), 'notes:\n  - "bun_version: 1.3.14"\n')
+  assertCase('kit forbids nested bun.*version', 1, kitBun, [
+    'bun version key is forbidden: runtime_pin.bun-version',
+    'bun version key is forbidden: pins[0][0].bun_version',
+    'FAIL (kit, 2)',
+  ])
 
   const kitCmd = copy(kit, 'kit-cmd')
   rewrite(kitCmd, stack, replace(['validate: bun run validate', 'validate: bun run nope']))
@@ -305,7 +307,7 @@ async function fixtures() {
     for (const directory of ['packages/flows', 'scripts/kit']) {
       mkdirSync(join(mutant, directory), { recursive: true })
     }
-    // The scanner resolves yaml from the flows package: link that base and its install only.
+    // Copied scanner imports yaml via flows, and lib/stack-bun-keys.ts via the lib link.
     for (const [source, dest] of [
       [join(kitRoot, 'packages/flows/package.json'), 'packages/flows/package.json'],
       [join(kitRoot, 'packages/flows/node_modules'), 'packages/flows/node_modules'],

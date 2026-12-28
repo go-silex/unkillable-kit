@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Boxes, Building2, Palette } from 'lucide-react'
 import { PageHeader } from '../../components/app-shell'
+import { LoadError } from '../../components/load-error'
 import { apiFetch } from '../../lib/api'
 import { useMe } from '../../lib/auth'
 import { useLocale } from '../../lib/locale'
@@ -27,11 +28,18 @@ export function AdminHomePage() {
               <Building2 className="size-4" />
               {m.navOrgs}
             </CardDescription>
-            <CardTitle className="text-3xl tabular-nums">
-              {orgs.isLoading ? <Skeleton className="h-9 w-12" /> : (orgs.data?.orgs.length ?? 0)}
-            </CardTitle>
+            {orgs.data ? (
+              <CardTitle className="text-3xl tabular-nums">{orgs.data.orgs.length}</CardTitle>
+            ) : orgs.isLoading ? (
+              <CardTitle className="text-3xl tabular-nums">
+                <Skeleton className="h-9 w-12" />
+              </CardTitle>
+            ) : null}
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-3">
+            {orgs.isLoadingError ? (
+              <LoadError m={m} error={orgs.error} compact onRetry={() => void orgs.refetch()} />
+            ) : null}
             <Link to="/admin/orgs" className="text-sm font-medium text-primary hover:underline">
               {m.navOrgs} →
             </Link>

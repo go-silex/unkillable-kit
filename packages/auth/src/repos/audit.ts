@@ -41,7 +41,7 @@ export async function insertAuditEvent(
   })
 }
 
-/** Insert first_login if absent (partial unique index). Returns true if inserted. */
+/** Insert first_login if absent (partial unique index). True only when this statement inserted the row. */
 export async function insertFirstLoginIfAbsent(
   db: KitRepoDb,
   row: {
@@ -53,8 +53,8 @@ export async function insertFirstLoginIfAbsent(
     metaJson?: string | null
   },
 ): Promise<boolean> {
-  // Partial unique index is not a simple PK — use INSERT OR IGNORE.
-  await db.run(
+  // Partial unique index is not a simple PK — the insert result owns absence, not a prior read.
+  const result = await db.run(
     sql`INSERT OR IGNORE INTO audit_events
       (id, created_at, actor_user_id, action, target_type, target_id, org_id, ip, meta_json)
       VALUES (
@@ -69,7 +69,7 @@ export async function insertFirstLoginIfAbsent(
         ${row.metaJson ?? null}
       )`,
   )
-  return true
+  return result.meta.changes === 1
 }
 
 export async function listAuditEvents(

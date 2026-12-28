@@ -43,15 +43,11 @@ function requireExecutable(path: string, name: string) {
 
 const ok = 'check-qualified-refs: OK'
 const mdBareMarker = 'README.md:1: bare issue reference #12' // qualified-refs:ignore — fixture data
+const linkedLabel = 'See [#12](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/12).' // qualified-refs:ignore — fixture data
 const cases = [
   ['md-bare', 'README.md', 'Fixed in #12.', 1, mdBareMarker], // qualified-refs:ignore — fixture data
-  [
-    'md-link-label',
-    'README.md',
-    'See [#12](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/12).',
-    1,
-    mdBareMarker,
-  ],
+  ['md-link-label', 'README.md', linkedLabel, 1, mdBareMarker],
+  ['ts-link-label', 'src/a.ts', linkedLabel, 1, 'src/a.ts:1: bare issue reference #12'], // qualified-refs:ignore — fixture data
   [
     'ts-comment-bare',
     'src/a.ts',

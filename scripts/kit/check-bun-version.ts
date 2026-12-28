@@ -2,7 +2,9 @@
 /** Enforce package.json as the only Bun-version SSoT. No network access. */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { LineCounter, parseDocument } from 'yaml'
 import { createGateIssues } from './lib/gate-issues'
+import { bunVersionKeyPaths } from './lib/stack-bun-keys'
 import { splitComment, workflowSources } from './lib/workflow-sources'
 
 const ROOT = realpathSync(
@@ -50,11 +52,21 @@ function checkStack(): void {
     report(file, 1, 'missing stack manifest')
     return
   }
-  const lines = readFileSync(path, 'utf8').split(/\r?\n/)
-  for (let index = 0; index < lines.length; index += 1) {
-    if (/^\s*bun_version\s*:/.test(splitComment(lines[index])[0])) {
-      report(file, index + 1, 'bun_version is forbidden; package.json packageManager is the SSoT')
-    }
+  const text = readFileSync(path, 'utf8')
+  const lines = new LineCounter()
+  const document = parseDocument(text, { uniqueKeys: true, lineCounter: lines })
+  for (const hit of bunVersionKeyPaths(document.toJS())) {
+    const node = document.getIn(hit.at, true)
+    const offset =
+      node && typeof node === 'object' && 'range' in node && Array.isArray(node.range)
+        ? node.range[0]
+        : undefined
+    const line = typeof offset === 'number' ? lines.linePos(offset).line || 1 : 1
+    report(
+      file,
+      line,
+      `bun_version is forbidden at ${hit.path}; package.json packageManager is the SSoT`,
+    )
   }
 }
 

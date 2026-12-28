@@ -8,7 +8,6 @@ import {
   invalidRequest,
   notFoundErrorResponse,
   okResponse,
-  orgIsolationDescription,
   rateLimitErrorResponse,
   sessionOnlySecurity,
   sessionOrKeySecurity,
@@ -169,12 +168,22 @@ meRoutes.openapi(listKeys, async (c) => {
   return c.json({ keys, requestId })
 })
 
+/** Body `organizationId` wins over `X-Org-Id`. Not the shared requireOrgContext description. */
+const mintKeyOrgDescription = [
+  'Organization is the JSON body `organizationId` when present,',
+  'otherwise a non-empty `X-Org-Id` header.',
+  'There is no `{orgId}` path param and no requireOrgContext,',
+  'so a body/header mismatch is not rejected.',
+  'The header is not a request schema field.',
+  'A missing organization is a validation error (ADR-0003 D11).',
+].join(' ')
+
 const mintKey = createRoute({
   method: 'post',
   path: '/api/keys',
   tags: ['me'],
   summary: 'Mint an organization-bound API key',
-  description: orgIsolationDescription,
+  description: mintKeyOrgDescription,
   security: sessionOnlySecurity,
   request: {
     body: { content: { 'application/json': { schema: mintKeySchema } }, required: true },

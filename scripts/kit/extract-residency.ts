@@ -7,6 +7,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { type Node, type Program, parseSync, Visitor } from 'oxc-parser'
 
 const ROOT = resolve(process.env.EXTRACT_ROOT ?? join(import.meta.dirname, '../..'))
 
@@ -22,8 +23,6 @@ const SKIP_DIRS = new Set([
 ])
 
 const SQLITE_TABLE_RE = /sqliteTable\s*\(\s*['"]([^'"]+)['"]/g
-
-const POLICY_MARKERS = ['findOrgById', 'findMembership', 'AppError.notFound']
 
 function rel(path: string): string {
   return relative(ROOT, path).split(sep).join('/')
@@ -87,45 +86,59 @@ function scanAppSqliteViolations(kitTables: Set<string>): string[] {
   return violations
 }
 
-function extractFunctionBody(text: string, name: string): string | null {
-  const re = new RegExp(`(?:export\\s+)?function\\s+${name}\\s*\\([^)]*\\)\\s*(?::[^{]+)?\\{`)
-  const m = re.exec(text)
-  if (!m) return null
-  let i = m.index + m[0].length
-  let depth = 1
-  while (i < text.length && depth > 0) {
-    const ch = text[i]
-    if (ch === '{') depth++
-    else if (ch === '}') depth--
-    i++
-  }
-  return text.slice(m.index + m[0].length, i - 1)
+function bodyImplementsOrgPolicy(body: Node): boolean {
+  let policy = false
+  // oxc walks any node; the published signature only names Program.
+  new Visitor({
+    Identifier(node) {
+      if (node.name === 'findOrgById' || node.name === 'findMembership') policy = true
+    },
+    MemberExpression(node) {
+      if (
+        !node.computed &&
+        node.object.type === 'Identifier' &&
+        node.object.name === 'AppError' &&
+        node.property.type === 'Identifier' &&
+        node.property.name === 'notFound'
+      )
+        policy = true
+    },
+  }).visit(body as Program)
+  return policy
 }
 
-function isThinOrgContextWrapper(body: string): boolean {
-  const stripped = body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
-  if (!/requireOrgContext\s*\(/.test(stripped)) return false
-  return !POLICY_MARKERS.some((m) => stripped.includes(m))
+function reportNamedFunction(
+  relFile: string,
+  node: { id: { name: string } | null; body: Node | null },
+  violations: string[],
+): void {
+  const name = node.id?.name
+  if (name === 'createOrgMiddleware' || name === 'createRequestAuthorization') {
+    violations.push(
+      `${relFile}: apps/ must not define ${name} — compose createRequestAuthorization from @kit/auth/hono`,
+    )
+    return
+  }
+  if (name === 'requireOrgContext' && node.body && bodyImplementsOrgPolicy(node.body)) {
+    violations.push(
+      `${relFile}: requireOrgContext must delegate to @kit/auth/hono, not implement org policy locally`,
+    )
+  }
 }
 
 function scanOrgPolicyViolations(): string[] {
   const violations: string[] = []
   for (const file of appFiles) {
+    const relFile = rel(file)
     const text = readFileSync(file, 'utf8')
-    const localAuthorizationFactory =
-      /\bfunction\s+(createOrgMiddleware|createRequestAuthorization)\s*[<(]/.exec(text)?.[1]
-    if (localAuthorizationFactory) {
-      violations.push(
-        `${rel(file)}: apps/ must not define ${localAuthorizationFactory} — compose createRequestAuthorization from @kit/auth/hono`,
-      )
+    const { program } = parseSync(relFile, text)
+    const report = (node: { id: { name: string } | null; body: Node | null }) => {
+      reportNamedFunction(relFile, node, violations)
     }
-    const body = extractFunctionBody(text, 'requireOrgContext')
-    if (!body) continue
-    if (POLICY_MARKERS.some((m) => body.includes(m)) && !isThinOrgContextWrapper(body)) {
-      violations.push(
-        `${rel(file)}: requireOrgContext must delegate to @kit/auth/hono, not implement org policy locally`,
-      )
-    }
+    new Visitor({
+      FunctionDeclaration: report,
+      FunctionExpression: report,
+    }).visit(program)
   }
   return violations
 }

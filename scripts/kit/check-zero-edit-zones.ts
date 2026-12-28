@@ -229,15 +229,20 @@ function gitSucceeds(args: string[]): boolean {
   }
 }
 
+// Local on purpose: importing resolve-tree-identity.ts would run that file before preflight
+// proves it matches the inherited baseline.
+const githubOrigin =
+  /^(?:https:\/\/github\.com\/|ssh:\/\/(?:git@)?github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/
+
 function normalizeOriginUrl(url: string): string {
-  let u = (url || '').trim()
-  if (!u) return ''
-  u = u.replace(/\.git$/, '')
-  const ssh = u.match(/^git@github\.com:(.+)$/)
-  if (ssh) return ssh[1]
-  const https = u.match(/^https:\/\/github\.com\/(.+)$/)
-  if (https) return https[1]
-  return u
+  const raw = (url || '').trim()
+  if (!raw) return ''
+  const stripped = raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1')
+  return (
+    githubOrigin.exec(raw)?.[1] ??
+    githubOrigin.exec(stripped)?.[1] ??
+    stripped.replace(/\.git$/, '')
+  )
 }
 
 function listTrackedUnder(prefix: string): string[] {

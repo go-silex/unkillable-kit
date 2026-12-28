@@ -18,7 +18,13 @@ import { constants } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { kitAppNames } from './lib/kit-apps'
-import { idPattern, readCatalog, readManifest, type SchemaRecord } from './lib/kit-schema-input'
+import {
+  idPattern,
+  readCatalog,
+  readManifest,
+  type SchemaRecord,
+  validateRecord,
+} from './lib/kit-schema-input'
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
 import {
   assertLogicalOperand,
@@ -134,8 +140,7 @@ function isDirectory(file: string): boolean {
 
 function fileSha256(file: string): string {
   if (!isFile(file)) die(`sha256 failed for ${file}`)
-  // GNU sha256sum escapes backslashes in its filename column and prefixes the output with '\\'.
-  return `${file.includes('\\') ? '\\' : ''}${createHash('sha256').update(readFileSync(file)).digest('hex')}`
+  return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
 
 function payload(file: string, refusal: string): string {
@@ -452,7 +457,6 @@ async function syncSchema(args: SyncArgs): Promise<number> {
       )
   }
   configureSelection()
-
   type Op = { id: string; record: SchemaRecord; src?: { path: string; relative: string } }
   const plan: Op[] = []
   const unmatched: string[] = []
@@ -467,7 +471,6 @@ async function syncSchema(args: SyncArgs): Promise<number> {
       die(`recorded ${id} body drifted; not rewriting ${rel}`)
     }
   }
-
   function findExisting(id: string, kitSha256: string) {
     return (
       sql.find((item) => !claimed.has(item.rel) && sha(item.path) === kitSha256) ??
@@ -482,7 +485,6 @@ async function syncSchema(args: SyncArgs): Promise<number> {
       })
     )
   }
-
   function planModule(id: string, file: string, kitSha256: string) {
     const path = `${source}/${file}`
     const relative = `${sourceRoot}/${file}`
@@ -512,7 +514,6 @@ async function syncSchema(args: SyncArgs): Promise<number> {
   for (const { id, file, set, kitSha256 } of modules) {
     if (selected(set)) planModule(id, file, kitSha256)
   }
-
   function refuseUnselectedFiles() {
     const unselectedSets = new Set<string>()
     const unselectedFiles: string[] = []
@@ -546,7 +547,6 @@ async function syncSchema(args: SyncArgs): Promise<number> {
   }
   if (args.adopt || !exists || !setsPresent) refuseUnselectedFiles()
   if (unmatched.length) die(`adopt unmatched: ${unmatched.join(' ')}`)
-
   const describe = ({ src, record }: Op) =>
     console.log(`${label} ${src ? 'write' : 'record'} ${record.productFile}`)
   function reportPlan() {
@@ -634,6 +634,7 @@ async function syncSchema(args: SyncArgs): Promise<number> {
   }
   await setImmediate()
   throwIfInterrupted()
+  for (const { id, record } of plan) validateRecord(id, record)
   if (args.check || args.dryRun) return reportPlan()
   if (plan.length || setsDirty) await applyPlan()
   return 0

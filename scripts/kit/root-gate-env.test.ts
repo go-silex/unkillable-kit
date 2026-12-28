@@ -617,6 +617,7 @@ const scannerFiles = [
   'check-lock-ranges.ts',
   'lib/omitted-lock-rows.ts',
   'lib/materialize-tree.ts',
+  'lib/stack-bun-keys.ts',
   'lib/stack-doc-status.ts',
   'check_file_length.ts',
   'check_folder_size.ts',
@@ -897,6 +898,37 @@ async function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, e
   ])
 }
 
+async function missingParsersStayOffline(fixture: string, env: NodeJS.ProcessEnv) {
+  const requests: string[] = []
+  const registry = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      requests.push(new URL(request.url).pathname)
+      return new Response(null, { status: 404 })
+    },
+  })
+  try {
+    const endpoint = registry.url.href
+    for (const [task, parser] of [
+      ['bun-version:check', 'yaml'],
+      ['import-boundary', 'oxc-parser'],
+    ] as const) {
+      writeTaskRecipe(fixture, task)
+      const result = await runTask(
+        fixture,
+        { ...env, BUN_CONFIG_REGISTRY: endpoint, HTTP_PROXY: endpoint, HTTPS_PROXY: endpoint },
+        task,
+      )
+      assert.deepEqual(requests, [], `${task} attempted to install a missing parser`)
+      assert.notEqual(result.status, 0)
+      assert.ok(result.stderr.includes(parser), result.stderr)
+    }
+  } finally {
+    registry.stop(true)
+  }
+}
+
 async function scannerOverridesDoNotReachTasks() {
   const fixture = mkdtempSync(join(tmpdir(), 'kit-root-gate-env-'))
   try {
@@ -908,10 +940,14 @@ async function scannerOverridesDoNotReachTasks() {
       { ZERO_EDIT_MODE: 'kit', ZERO_EDIT_HARNESS_SENTINEL: empty },
     ])
     await zeroEditIdentityParity(fixture, env)
-    // Link the pinned parser first: Bun would otherwise fetch it from the registry.
+    await missingParsersStayOffline(fixture, env)
+    // Run the same scanners with their dependencies installed.
     mkdirSync(join(fixture, 'node_modules'))
-    const oxc = createRequire(join(kitRoot, 'package.json')).resolve('oxc-parser/package.json')
-    symlinkSync(dirname(oxc), join(fixture, 'node_modules/oxc-parser'), 'dir')
+    const local = createRequire(join(kitRoot, 'package.json'))
+    for (const name of ['oxc-parser', 'yaml']) {
+      const dir = dirname(local.resolve(`${name}/package.json`))
+      symlinkSync(dir, join(fixture, 'node_modules', name), 'dir')
+    }
     await scannerParity(fixture, env, 'debt:check', /FAIL: 1 untagged suppression/, [
       { DEBT_ROOT: empty },
       { DEBT_UNTAGGED_MODE: 'warn' },
@@ -956,10 +992,6 @@ async function scannerOverridesDoNotReachTasks() {
       { IMPORT_BOUNDARY_ROOT: empty },
     ])
     writeFileSync(join(fixture, '.github/workflows/ci.yml'), 'jobs: {}\n')
-    const yaml = createRequire(join(kitRoot, 'packages/flows/package.json')).resolve(
-      'yaml/package.json',
-    )
-    symlinkSync(dirname(yaml), join(fixture, 'node_modules/yaml'), 'dir')
     await scannerParity(
       fixture,
       env,

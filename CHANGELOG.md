@@ -23,6 +23,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Tasks and items
 
+- Switching Organizations clears the selected task without discarding its comment draft.
+- Editing the catalogue refreshes filtered and unfiltered lists. Item and User searches now
+  treat `%` and `_` as literal characters, not wildcards.
 - **Product action:** `@kit/tasks` no longer defaults an omitted `CreateTaskInput.done` to `false`.
   Apply the selected stage's completion hint when `done` is absent, or pass `false` explicitly to
   keep a task open. To clear a task's scope, send both `scopeKind` and `scopeId` as `null`.
@@ -36,12 +39,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### User directory and forms
 
+- A failed first load no longer shows a count of zero on the dashboard or admin pages.
+  Invitation expiry dates use the selected language.
 - Staff can search and page through the directory even when they belong to more than 100 Organizations or share them with more than 100 Users. Only Users in shared Organizations are listed.
 - If the next page fails to load, the directory keeps the current rows and lets you retry that page.
 - A failed save no longer shows duplicate error notifications. Field errors stay next to the affected fields.
 
 ### Runs and integrations
 
+- A plan with an optional field explicitly set to `undefined` now survives a JSON round trip
+  without a digest mismatch. Slack delivery attempts appear in the same counter as email attempts.
+- A saturated exception exporter no longer uses up the next report's quota.
 - Run details show `Started` rather than `Unknown` while a task is in progress.
 - A storage failure during a retried read no longer marks the tool itself as failed.
 - If an HTTP 200 inference response is interrupted, the connector reports `MALFORMED_ANSWER`. An instruction trial stops rather than retrying with unknown token usage.
@@ -53,6 +61,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### UI
 
+- `NavUser` keeps non-ASCII initials. Vertical toggle groups respond to the up and down arrow
+  keys. An unsupported gallery language or viewport falls back to a valid preview.
 - `bun run gallery` also writes `.gallery/guidance.md`: the resolved visual values and their
   sources, layout and component slots, Skin gaps and links to previews, for coding agents
   (go-silex/unkillable-kit#805).

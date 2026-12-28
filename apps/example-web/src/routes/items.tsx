@@ -32,6 +32,8 @@ import { type CreateItemValues, createItemSchema, updateItemSchema } from '../li
 
 type Item = { id: string; code: string; label: string; description: string; active: boolean }
 
+const itemsKey = ['items'] as const
+
 export function ItemsPage() {
   const { m } = useLocale()
   const qc = useQueryClient()
@@ -50,10 +52,8 @@ export function ItemsPage() {
     [],
   )
 
-  const itemsQueryKey = ['items', q] as const
-
   const items = useQuery({
-    queryKey: itemsQueryKey,
+    queryKey: [...itemsKey, q],
     queryFn: () => {
       const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''
       return apiFetch<{ items: Item[] }>(`/api/items${qs}`)
@@ -68,7 +68,7 @@ export function ItemsPage() {
       })
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: itemsQueryKey })
+      await qc.invalidateQueries({ queryKey: itemsKey })
       toast.success(m.itemCreated)
     },
     onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),
@@ -86,7 +86,7 @@ export function ItemsPage() {
       })
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: itemsQueryKey })
+      await qc.invalidateQueries({ queryKey: itemsKey })
       toast.success(m.itemUpdated)
       setEditItem(null)
     },
@@ -100,7 +100,7 @@ export function ItemsPage() {
       })
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: itemsQueryKey })
+      await qc.invalidateQueries({ queryKey: itemsKey })
       toast.success(m.itemDeleted)
     },
     onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),

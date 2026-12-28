@@ -16,3 +16,9 @@ export const deliveryOutcomeSchema = z.strictObject({
 export type DeliveryOutcome = Readonly<z.infer<typeof deliveryOutcomeSchema>>
 export type DeliveryAttemptResult =
   DeliveryOutcome | Extract<ChannelResult, { status: 'retryable' }>
+
+/** `done` is a non-send. `send` is the only point at which the step may record one real attempt. */
+export type PreparedDeliveryAttempt = Readonly<
+  | { kind: 'done'; result: DeliveryAttemptResult }
+  | { kind: 'send'; send: () => Promise<DeliveryAttemptResult> }
+>

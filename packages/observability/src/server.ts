@@ -179,8 +179,11 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
   }
 
   async function captureServer(errorType: ErrorType, captureOptions?: CaptureOptions) {
-    if (!serverBudget(1)) return drop('rate_limited')
     if (!reserve()) return
+    if (!serverBudget(1)) {
+      release()
+      return drop('rate_limited')
+    }
     const report: ExceptionReport = {
       errorType,
       location: approved(serverLocations, captureOptions?.location),
@@ -190,7 +193,7 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
     await deliver(service, 'server', [report])
   }
 
-  /** Reserve one export slot synchronously; `deliver` releases it. */
+  /** Reserve one export slot synchronously. `deliver` releases it, as does a refused quota. */
   function reserve(): boolean {
     if (inFlight >= maxInFlight) {
       drop('overloaded')
@@ -198,6 +201,10 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
     }
     inFlight += 1
     return true
+  }
+
+  function release(): void {
+    inFlight -= 1
   }
 
   async function deliver(
@@ -234,7 +241,7 @@ export function createExceptionReporter(options: ExceptionReporterOptions): Exce
     } catch {
       drop('export_failed')
     } finally {
-      inFlight -= 1
+      release()
     }
   }
 

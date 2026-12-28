@@ -1,5 +1,5 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
-import { corsAllowlist, parseBearer } from '@kit/auth'
+import { corsAllowlist, parseBearer, parseMcpAuthorizeResumeUrl } from '@kit/auth'
 import { attestRequestSession, authorizeHostedPrincipal } from '@kit/auth/snapshot'
 import { AppError } from '@kit/core'
 import { createMiddleware } from 'hono/factory'
@@ -11,11 +11,7 @@ import {
   validationErrorResponse,
 } from '../lib/openapi'
 import { authorization } from '../middleware/authorization'
-import {
-  isAllowedMcpResumeUrl,
-  mintIdentityTicket,
-  redeemIdentityTicket,
-} from '../services/mcp-identity-ticket'
+import { mintIdentityTicket, redeemIdentityTicket } from '../services/mcp-identity-ticket'
 import type { AppEnv } from '../types'
 
 export const mcpIdentityRoutes = new OpenAPIHono<AppEnv>()
@@ -60,7 +56,7 @@ const startTicket = createRoute({
 })
 
 mcpIdentityRoutes.openapi(startTicket, async (c) => {
-  const resume = isAllowedMcpResumeUrl(c.req.valid('query').resume)
+  const resume = parseMcpAuthorizeResumeUrl(c.req.valid('query').resume)
   if (!resume) {
     throw AppError.fieldErrors('Invalid MCP resume URL', {
       resume: ['Must be a loopback http(s) /authorize URL'],

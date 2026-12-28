@@ -9,7 +9,8 @@
 // A `DEBT:<slug> #N` pin is the grammar of scripts/kit/check-debt.ts, not a reference.
 
 const URL_RE = /https?:\/\/[^\s<>"'`)\]]+/g
-const LINK_TARGET_RE = /\]\([^)\s]*/g
+// Body after `](` only. Masking the bracket hides the non-Markdown label check.
+const LINK_TARGET_RE = /(?<=\]\()[^)\s]+/g
 const DEBT_PIN_RE = /DEBT:[a-z0-9]+(?:-[a-z0-9]+)*\s+#\d+/g
 const REF_RE = /(?<![\w&${])#(\d{1,5})(?!\w)/g
 

@@ -1,7 +1,14 @@
 import { Button, Empty, EmptyDescription, EmptyHeader, EmptyTitle, Skeleton } from '@kit/ui'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ListTodo, Plus } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { toast } from 'sonner'
 import { PageHeader } from '../components/app-shell'
 import { LoadError } from '../components/load-error'
@@ -19,26 +26,40 @@ type StageRow = {
   isTerminal: boolean
 }
 
-export function TasksPage() {
+const taskCommentMutationKey = ['task-comment'] as const
+
+function draftKey(orgId: string, taskId: string) {
+  return JSON.stringify([orgId, taskId])
+}
+
+function TasksOrgBody({
+  orgId,
+  drafts,
+  setDrafts,
+  submitComment,
+}: {
+  orgId: string
+  drafts: Record<string, string>
+  setDrafts: Dispatch<SetStateAction<Record<string, string>>>
+  submitComment: (input: { orgId: string; taskId: string; body: string }) => void
+}) {
   const { m } = useLocale()
-  const { activeOrgId } = useOrgContext()
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
-  const returnFocusRef = useRef<HTMLButtonElement>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({})
-  const draftKey = (orgId: string, taskId: string) => JSON.stringify([orgId, taskId])
-  const commentBody =
-    activeOrgId && selectedId ? (commentDrafts[draftKey(activeOrgId, selectedId)] ?? '') : ''
-
-  const orgHeaders = useMemo(
-    () => (activeOrgId ? { 'X-Org-Id': activeOrgId } : undefined),
-    [activeOrgId],
-  )
+  const returnFocusRef = useRef<HTMLButtonElement>(null)
+  const orgHeaders = { 'X-Org-Id': orgId }
+  const commentBody = selectedId ? (drafts[draftKey(orgId, selectedId)] ?? '') : ''
+  const commentPending = useIsMutating({
+    mutationKey: taskCommentMutationKey,
+    predicate: (mutation) => {
+      const variables = mutation.state.variables as { orgId?: string; taskId?: string } | undefined
+      return variables?.orgId === orgId && variables.taskId === selectedId
+    },
+  })
 
   const tasks = useQuery({
-    queryKey: ['tasks', activeOrgId, orgHeaders],
-    enabled: Boolean(activeOrgId),
+    queryKey: ['tasks', orgId, orgHeaders],
     queryFn: () =>
       apiFetch<{ tasks: TaskRow[] }>('/api/tasks', {
         headers: orgHeaders,
@@ -46,8 +67,7 @@ export function TasksPage() {
   })
 
   const stages = useQuery({
-    queryKey: ['task-stages', activeOrgId, orgHeaders],
-    enabled: Boolean(activeOrgId),
+    queryKey: ['task-stages', orgId, orgHeaders],
     queryFn: () =>
       apiFetch<{ stages: StageRow[] }>('/api/tasks/stages', {
         headers: orgHeaders,
@@ -55,8 +75,8 @@ export function TasksPage() {
   })
 
   const comments = useQuery({
-    queryKey: ['task-comments', activeOrgId, selectedId, orgHeaders],
-    enabled: Boolean(activeOrgId && selectedId),
+    queryKey: ['task-comments', orgId, selectedId, orgHeaders],
+    enabled: selectedId !== null,
     queryFn: () =>
       apiFetch<{ comments: { id: string; body: string; visibility: string; createdAt: number }[] }>(
         `/api/tasks/${selectedId}/comments`,
@@ -77,47 +97,62 @@ export function TasksPage() {
         body: JSON.stringify(input),
       }),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['tasks', activeOrgId] })
+      await qc.invalidateQueries({ queryKey: ['tasks', orgId] })
       toast.success(m.taskCreated)
       setOpen(false)
     },
     onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),
   })
 
-  const addComment = useMutation({
-    mutationFn: ({ orgId, taskId, body }: { orgId: string; taskId: string; body: string }) =>
-      apiFetch(`/api/tasks/${taskId}/comments`, {
-        method: 'POST',
-        headers: { 'X-Org-Id': orgId },
-        body: JSON.stringify({ body: body.trim(), visibility: 'shared' }),
-      }),
-    onSuccess: async (_result, { orgId, taskId, body }) => {
-      await qc.invalidateQueries({
-        queryKey: ['task-comments', orgId, taskId, { 'X-Org-Id': orgId }],
-        exact: true,
-      })
-      setCommentDrafts((drafts) => {
-        const key = draftKey(orgId, taskId)
-        if (drafts[key] !== body) return drafts
-        const next = { ...drafts }
-        delete next[key]
-        return next
-      })
-      toast.success(m.taskCommentAdded)
-    },
-    onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),
-  })
-
-  if (!activeOrgId) {
-    return (
-      <div className="space-y-4">
-        <PageHeader title={m.navTasks} description={m.tasksDesc} />
-        <Empty>
-          <EmptyHeader>
-            <EmptyTitle>{m.orgPickerEmpty}</EmptyTitle>
-            <EmptyDescription>{m.tasksNeedOrg}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+  let tasksBody: ReactNode
+  if (tasks.isLoading) {
+    tasksBody = <Skeleton className="h-40 w-full" />
+  } else if (tasks.isError) {
+    tasksBody = <LoadError m={m} error={tasks.error} alert onRetry={() => void tasks.refetch()} />
+  } else if ((tasks.data?.tasks.length ?? 0) === 0) {
+    tasksBody = (
+      <Empty>
+        <EmptyHeader>
+          <ListTodo className="size-8 text-muted-foreground" />
+          <EmptyTitle>{m.tasksEmpty}</EmptyTitle>
+          <EmptyDescription>{m.tasksEmptyDesc}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    )
+  } else {
+    tasksBody = (
+      <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
+        <TaskList
+          tasks={tasks.data?.tasks}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          stageLabel={stageLabel}
+          m={m}
+        />
+        <TaskCommentsPanel
+          m={m}
+          selectedId={selectedId}
+          comments={comments.data?.comments}
+          loading={comments.isLoading}
+          isError={comments.isError}
+          error={comments.error}
+          onRetry={() => {
+            void comments.refetch()
+          }}
+          commentBody={commentBody}
+          onCommentBodyChange={(body) => {
+            if (!selectedId) return
+            setDrafts((current) => ({
+              ...current,
+              [draftKey(orgId, selectedId)]: body,
+            }))
+          }}
+          onAddComment={() => {
+            if (!selectedId) return
+            submitComment({ orgId, taskId: selectedId, body: commentBody })
+          }}
+          pending={commentPending > 0}
+        />
       </div>
     )
   }
@@ -134,57 +169,7 @@ export function TasksPage() {
           </Button>
         }
       />
-
-      {tasks.isLoading ? (
-        <Skeleton className="h-40 w-full" />
-      ) : tasks.isError ? (
-        <LoadError m={m} error={tasks.error} alert onRetry={() => void tasks.refetch()} />
-      ) : (tasks.data?.tasks.length ?? 0) === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <ListTodo className="size-8 text-muted-foreground" />
-            <EmptyTitle>{m.tasksEmpty}</EmptyTitle>
-            <EmptyDescription>{m.tasksEmptyDesc}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
-          <TaskList
-            tasks={tasks.data?.tasks}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            stageLabel={stageLabel}
-            m={m}
-          />
-
-          <TaskCommentsPanel
-            m={m}
-            selectedId={selectedId}
-            comments={comments.data?.comments}
-            loading={comments.isLoading}
-            isError={comments.isError}
-            error={comments.error}
-            onRetry={() => {
-              void comments.refetch()
-            }}
-            commentBody={commentBody}
-            onCommentBodyChange={(body) => {
-              if (selectedId) {
-                setCommentDrafts((drafts) => ({
-                  ...drafts,
-                  [draftKey(activeOrgId, selectedId)]: body,
-                }))
-              }
-            }}
-            onAddComment={() => {
-              if (selectedId)
-                addComment.mutate({ orgId: activeOrgId, taskId: selectedId, body: commentBody })
-            }}
-            pending={addComment.isPending}
-          />
-        </div>
-      )}
-
+      {tasksBody}
       <TaskCreateDialog
         open={open}
         returnFocusRef={returnFocusRef}
@@ -196,5 +181,58 @@ export function TasksPage() {
         }}
       />
     </div>
+  )
+}
+
+export function TasksPage() {
+  const { m } = useLocale()
+  const { activeOrgId } = useOrgContext()
+  const qc = useQueryClient()
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const addComment = useMutation({
+    mutationKey: taskCommentMutationKey,
+    mutationFn: ({ orgId, taskId, body }: { orgId: string; taskId: string; body: string }) =>
+      apiFetch(`/api/tasks/${taskId}/comments`, {
+        method: 'POST',
+        headers: { 'X-Org-Id': orgId },
+        body: JSON.stringify({ body: body.trim(), visibility: 'shared' }),
+      }),
+    onSuccess: async (_result, { orgId, taskId, body }) => {
+      await qc.invalidateQueries({
+        queryKey: ['task-comments', orgId, taskId, { 'X-Org-Id': orgId }],
+        exact: true,
+      })
+      setDrafts((current) => {
+        const key = draftKey(orgId, taskId)
+        if (current[key] !== body) return current
+        const next = { ...current }
+        delete next[key]
+        return next
+      })
+      toast.success(m.taskCommentAdded)
+    },
+    onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),
+  })
+  if (!activeOrgId) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title={m.navTasks} description={m.tasksDesc} />
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>{m.orgPickerEmpty}</EmptyTitle>
+            <EmptyDescription>{m.tasksNeedOrg}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </div>
+    )
+  }
+  return (
+    <TasksOrgBody
+      key={activeOrgId}
+      orgId={activeOrgId}
+      drafts={drafts}
+      setDrafts={setDrafts}
+      submitComment={(input) => addComment.mutate(input)}
+    />
   )
 }

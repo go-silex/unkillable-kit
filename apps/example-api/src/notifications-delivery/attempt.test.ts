@@ -17,7 +17,6 @@ import {
   type NotificationFixture,
 } from '../test/notifications/fixture.test-support'
 import { sendNotificationAttempt } from './attempt'
-import { sendSlackAttempt } from './slack-attempt'
 
 // The attempt receives its actual D1-backed KitDb separately; these Worker bindings
 // are intentionally unavailable so an accidental dependency fails the test.
@@ -80,6 +79,10 @@ describe('live notification attempt', () => {
         status: 'skipped',
         code: 'notification_access_denied',
       })
+      expect(await loadDelivery(f.db, email.ref)).toMatchObject({
+        status: 'pending',
+        attemptCount: 0,
+      })
       expect(spy).not.toHaveBeenCalled()
       await finishDelivery(f.db, email.ref, { status: 'sent' }, Date.now())
       expect(await sendNotificationAttempt(f.db, env, email.ref, email.row.workflowId)).toEqual({
@@ -91,6 +94,10 @@ describe('live notification attempt', () => {
       expect(await sendNotificationAttempt(f.db, env, slack.ref, slack.row.workflowId)).toEqual({
         status: 'skipped',
         code: 'notification_access_denied',
+      })
+      expect(await loadDelivery(f.db, slack.ref)).toMatchObject({
+        status: 'pending',
+        attemptCount: 0,
       })
       expect(spy).not.toHaveBeenCalled()
     } finally {
@@ -125,10 +132,17 @@ describe('live notification attempt', () => {
       const owner = await findBaUserById(f.db, 'user_team_owner')
       if (!owner?.email) throw new Error('Missing owner email')
       const mail = captureMail()
-
-      expect(await sendNotificationAttempt(f.db, env, email.ref, email.row.workflowId)).toEqual({
+      const now = 1_711_000_000_000
+      expect(
+        await sendNotificationAttempt(f.db, env, email.ref, email.row.workflowId, () => now),
+      ).toEqual({
         status: 'sent',
         code: null,
+      })
+      expect(await loadDelivery(f.db, email.ref)).toMatchObject({
+        status: 'pending',
+        attemptCount: 1,
+        lastAttemptAt: now,
       })
 
       expect(mail.count).toBe(1)
@@ -193,10 +207,11 @@ describe('live notification attempt', () => {
       if (!ref) throw new Error('Missing delivery')
       const row = await loadDelivery(f.db, ref)
       if (!row) throw new Error('Missing row')
-      expect(await sendSlackAttempt(f.db, env, ref, row)).toEqual({
+      expect(await sendNotificationAttempt(f.db, env, ref, row.workflowId)).toEqual({
         status: 'skipped',
         code: 'destination_invalid',
       })
+      expect(await loadDelivery(f.db, ref)).toMatchObject({ status: 'pending', attemptCount: 0 })
     } finally {
       f.env.close()
     }

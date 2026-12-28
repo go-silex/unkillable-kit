@@ -90,7 +90,7 @@ describe('auth helpers (S1 shells)', () => {
     )
     expect(postAuthTarget(client, 'https://evil.test/invite/accept')).toBe('/app')
     expect(postAuthTarget(me({ platformRole: 'staff' }), undefined)).toBe('/admin')
-    const resume = `/mcp-oauth/resume?r=${encodeURIComponent('http://127.0.0.1:8788/authorize?client_id=c1')}`
+    const resume = `/mcp-oauth/resume?r=${encodeURIComponent('http://[::1]:8788/authorize?client_id=c1&state=s1')}`
     expect(postAuthTarget(client, resume)).toBe(resume)
     expect(postAuthTarget(client, '/mcp-oauth/resume?r=https://evil.example/authorize')).toBe(
       '/app',

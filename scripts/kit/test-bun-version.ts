@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { appendFileSync, cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { createSuite, run, tempDir } from './lib/self-test'
 
@@ -9,6 +10,14 @@ const scanner = join(kitRoot, 'scripts/kit/check-bun-version.ts')
 const gate = createGateLaunch(kitRoot, scanner)
 const suite = createSuite('Bun version self-test')
 const tmp = tempDir('bun-version.')
+const requireFromKit = createRequire(join(kitRoot, 'package.json'))
+mkdirSync(join(tmp, 'node_modules'), { recursive: true })
+mkdirSync(join(tmp, 'scripts/kit/lib'), { recursive: true })
+symlinkSync(dirname(requireFromKit.resolve('yaml/package.json')), join(tmp, 'node_modules/yaml'))
+symlinkSync(
+  join(kitRoot, 'scripts/kit/lib/stack-bun-keys.ts'),
+  join(tmp, 'scripts/kit/lib/stack-bun-keys.ts'),
+)
 
 function check(name: string, code: number, tree: string, marker: string) {
   suite.test(name, () => {
@@ -77,7 +86,56 @@ jobs:
   const duplicate = join(tmp, 'duplicate')
   cpSync(base, duplicate, { recursive: true })
   appendFileSync(join(duplicate, '.dev/stack.yml'), 'bun_version: "1.3.14"\n')
-  check('duplicated stack version', 1, duplicate, 'bun_version is forbidden')
+  check('duplicated stack version', 1, duplicate, 'bun_version is forbidden at bun_version')
+
+  const listed = join(tmp, 'listed')
+  cpSync(base, listed, { recursive: true })
+  writeFileSync(
+    join(listed, '.dev/stack.yml'),
+    `schema_version: "1.0"
+runtime: bun
+pins:
+  - bun_version: "1.3.14"
+`,
+  )
+  check(
+    'list item bun_version',
+    1,
+    listed,
+    '.dev/stack.yml:4: bun_version is forbidden at pins[0].bun_version',
+  )
+
+  const earlier = join(tmp, 'earlier-mention')
+  cpSync(base, earlier, { recursive: true })
+  writeFileSync(
+    join(earlier, '.dev/stack.yml'),
+    `schema_version: "1.0"
+runtime: bun
+note: bun_version appears here
+# bun_version: "9.9.9"
+pins:
+  - bun_version: "1.3.14"
+`,
+  )
+  check(
+    'sequence key line, not an earlier scalar or comment',
+    1,
+    earlier,
+    '.dev/stack.yml:6: bun_version is forbidden at pins[0].bun_version',
+  )
+
+  const decoy = join(tmp, 'string-decoy')
+  cpSync(base, decoy, { recursive: true })
+  writeFileSync(
+    join(decoy, '.dev/stack.yml'),
+    `schema_version: "1.0"
+runtime: bun
+note: |
+  bun_version: "1.3.14"
+  - bun_version: "1.3.14"
+`,
+  )
+  check('string decoy is not a bun_version key', 0, decoy, 'check-bun-version: OK')
 
   const pinned = join(tmp, 'pinned-workflow')
   cpSync(base, pinned, { recursive: true })

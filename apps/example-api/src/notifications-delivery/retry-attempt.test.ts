@@ -135,6 +135,7 @@ describe('retryable delivery attempt', () => {
       expect(
         await sendNotificationAttempt(db, env as never, ref, row.workflowId, () => now),
       ).toEqual({ status: 'retryable', code: 'rate_limited', retryAfterSeconds: 120 })
+      expect(await loadDelivery(db, ref)).toMatchObject({ status: 'pending', attemptCount: 0 })
     } finally {
       env.close()
     }

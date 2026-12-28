@@ -258,6 +258,53 @@ describe('createExceptionReporter capture', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
+  it('does not spend the minute quota when the export slot refuses a capture', async () => {
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const fetch = vi.fn(async () => {
+      await gate
+      return new Response(null, { status: 200 })
+    })
+    const { reporter, onDrop } = harness({
+      maxInFlight: 1,
+      serverReportsPerMinute: 2,
+      browserReportsPerMinute: 1,
+      fetch: fetch as typeof globalThis.fetch,
+    })
+    const held = reporter.capture(new Error('a'))
+    await reporter.capture(new Error('b'))
+    expect(onDrop.mock.calls).toEqual([['overloaded']])
+    expect(
+      (
+        await reporter.relayBrowserReports(
+          relayRequest(JSON.stringify({ reports: [{ errorType: 'Error' }] })),
+        )
+      ).outcome,
+    ).toBe('overloaded')
+    open()
+    await held
+    await reporter.capture(new Error('c'))
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await reporter.capture(new Error('d'))
+    expect(onDrop.mock.calls).toEqual([['overloaded'], ['overloaded'], ['rate_limited']])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const relayed = await reporter.relayBrowserReports(
+      relayRequest(JSON.stringify({ reports: [{ errorType: 'Error' }] })),
+    )
+    expect(relayed.outcome).toBe('accepted')
+    if (relayed.outcome === 'accepted') await relayed.delivery
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(
+      (
+        await reporter.relayBrowserReports(
+          relayRequest(JSON.stringify({ reports: [{ errorType: 'Error' }] })),
+        )
+      ).outcome,
+    ).toBe('rate_limited')
+  })
+
   it('treats failed, rejected and timed-out exports as drops and never rejects', async () => {
     const failed = harness({}, () => 500)
     await expect(failed.reporter.capture(new Error('x'))).resolves.toBeUndefined()

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
+import { openApiInfo } from './lib/openapi'
 import { DEMO_EMAIL, DEMO_EMAIL_B } from './seed/demo-data'
 import { createSeededDemoApi, sessionHeaders } from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
@@ -169,6 +170,40 @@ describe('MasterData demo_items API', () => {
 
     const missing = await patch('item_missing', { label: '   ' })
     expect(missing.status).toBe(404)
+  })
+
+  it('accepts the same codes as the published flagless pattern', async () => {
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: true, environment: 'test' },
+    })
+    const requestBody =
+      app.getOpenAPI31Document(openApiInfo).paths?.['/api/items']?.post?.requestBody
+    const schema =
+      requestBody && 'content' in requestBody
+        ? requestBody.content['application/json']?.schema
+        : undefined
+    const codeSchema = schema && 'properties' in schema ? schema.properties?.code : undefined
+    const pattern = codeSchema && 'pattern' in codeSchema ? codeSchema.pattern : undefined
+    if (typeof pattern !== 'string') throw new Error('POST /api/items code pattern missing')
+    const headers = sessionHeaders(
+      await businessSessionCookie(env, 'staff@kit.local'),
+      'org_acme',
+      ORIGIN,
+    )
+    for (const [code, status] of [
+      ['abc', 201],
+      ['ABC', 201],
+      ['a_b-1', 201],
+      ['-bad', 400],
+    ] as const) {
+      expect(new RegExp(pattern).test(code), code).toBe(status === 201)
+      const response = await app.request(
+        '/api/items',
+        { method: 'POST', headers, body: JSON.stringify({ code, label: 'L' }) },
+        env,
+      )
+      expect(response.status, code).toBe(status)
+    }
   })
 })
 

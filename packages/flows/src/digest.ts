@@ -3,7 +3,11 @@
  * FNV-1a 32-bit hex — **index only**, not cryptographic integrity.
  */
 
-/** Stable JSON-like stringify (sorted object keys) for digest input. Not MCP `stableJsonWire` — do not lift a shared stringify to `@kit/core` (M-04). */
+/**
+ * Stable JSON-like stringify (sorted object keys) for digest input.
+ * An object key whose value is `undefined` is omitted, the same as JSON persistence;
+ * `null` is kept. Not MCP `stableJsonWire` — do not lift a shared stringify to `@kit/core` (M-04).
+ */
 export function stableDigestInput(value: unknown): string {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value)
@@ -12,7 +16,9 @@ export function stableDigestInput(value: unknown): string {
     return `[${value.map((v) => stableDigestInput(v)).join(',')}]`
   }
   const obj = value as Record<string, unknown>
-  const keys = Object.keys(obj).sort()
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort()
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableDigestInput(obj[k])}`).join(',')}}`
 }
 

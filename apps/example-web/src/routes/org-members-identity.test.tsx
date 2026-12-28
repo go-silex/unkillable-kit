@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query'
 import { createRootRoute, createRoute, RouterProvider } from '@tanstack/react-router'
 import { act, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -17,6 +18,55 @@ beforeEach(() => {
   localStorage.setItem('kit.locale', 'en')
   vi.mocked(apiFetch).mockReset()
 })
+
+function renderMembers(queryClient: QueryClient, orgId: string) {
+  const root = createRootRoute()
+  const route = createRoute({
+    getParentRoute: () => root,
+    path: '/app/orgs/$orgId/members',
+    component: OrgMembersPage,
+  })
+  const router = createTestRouter(
+    root.addChildren([route]),
+    `/app/orgs/${orgId}/members`,
+    queryClient,
+  )
+  const view = renderWithAppProviders(<RouterProvider router={router} />, { queryClient })
+  return { router, view }
+}
+
+const expiresAt = '2026-03-05T12:00:00.000Z'
+
+it.each(['en', 'fr'] as const)(
+  'formats a pending invitation expiry in the %s app locale',
+  async (locale) => {
+    localStorage.setItem('kit.locale', locale)
+    const orgId = 'org_1'
+    const qc = createTestQueryClient()
+    for (const key of [['me'], ['org-roles'], ['org-members'], ['org-invitations']] as const) {
+      qc.setQueryDefaults(key, { staleTime: Infinity })
+    }
+    qc.setQueryData(['me'], createMe({ orgs: [createMeOrg({ id: orgId, role: 'admin' })] }))
+    qc.setQueryData(['org-roles', orgId], { roles: [] })
+    qc.setQueryData(['org-members', orgId], { members: [] })
+    qc.setQueryData(['org-invitations', orgId], {
+      invitations: [
+        {
+          id: 'inv_1',
+          email: 'guest@kit.local',
+          role: 'member',
+          status: 'pending',
+          expiresAt,
+        },
+      ],
+    })
+    const { view } = renderMembers(qc, orgId)
+    const email = await view.findByText('guest@kit.local')
+    expect(email.nextElementSibling?.textContent).toContain(
+      new Date(expiresAt).toLocaleDateString(locale),
+    )
+  },
+)
 
 it.each(['resolve', 'reject'] as const)(
   'isolates B draft and pending grant when A %s after a route switch',
@@ -59,14 +109,7 @@ it.each(['resolve', 'reject'] as const)(
       if (path.endsWith('/invitations')) return Promise.resolve({ invitations: [] })
       throw new Error(`unexpected ${path}`)
     })
-    const root = createRootRoute()
-    const route = createRoute({
-      getParentRoute: () => root,
-      path: '/app/orgs/$orgId/members',
-      component: OrgMembersPage,
-    })
-    const router = createTestRouter(root.addChildren([route]), '/app/orgs/a/members', qc)
-    const view = renderWithAppProviders(<RouterProvider router={router} />, { queryClient: qc })
+    const { router, view } = renderMembers(qc, 'a')
     const user = userEvent.setup()
     const grant = await view.findByRole('combobox', { name: /notes/i })
     fireEvent.change(view.getByPlaceholderText('lead'), { target: { value: 'draft-a' } })

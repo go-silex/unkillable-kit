@@ -92,7 +92,7 @@ export function AdminUsersPage() {
           <div>
             <CardTitle className="text-base">{m.navUsers}</CardTitle>
             <CardDescription>
-              {users.isLoading ? m.loading : `${userRows.length} user(s)`}
+              {users.isLoading ? m.loading : users.data ? `${userRows.length} user(s)` : null}
             </CardDescription>
           </div>
           <Input
@@ -106,7 +106,7 @@ export function AdminUsersPage() {
         <CardContent>
           {users.isLoading ? (
             <Skeleton className="h-16 w-full" />
-          ) : users.isError && !nextPageFailed ? (
+          ) : users.isLoadingError ? (
             <p className="text-sm text-destructive">{apiErrorToMessage(users.error, m)}</p>
           ) : (
             <div className="space-y-3">

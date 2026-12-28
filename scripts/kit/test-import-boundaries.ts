@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { specifierEdges, specifierSources } from './lib/import-boundary-cases'
 import { chomp, createSuite, write as put, run, tempDir } from './lib/self-test'
 
 const scanner = join(import.meta.dir, 'check-import-boundaries.ts')
@@ -405,6 +406,17 @@ import '@kit/core/tool/exact'
   seedWorkspace(comment)
   put(comment, 'packages/core/src/ok-comment.ts', "// import { api } from '@kit/example-api'\n")
   assertCase('0b comment is not an edge → 0', 0, comment)
+
+  const specifiers = join(tmp, 'specifiers')
+  seedWorkspace(specifiers)
+  for (const [file, lines] of Object.entries(specifierSources))
+    put(specifiers, file, `${lines.join('\n')}\n`)
+  suite.test('0c only static specifiers are edges, after a template holding /*', () => {
+    const { code, output } = scan(specifiers)
+    assert.equal(code, 1, output)
+    const edges = output.split('\n').filter((line) => line.startsWith('R1 '))
+    assert.deepEqual(edges.sort(), specifierEdges, output)
+  })
 
   // --- exemption without reason (missing #) → exit 2 ---
   const e2 = join(tmp, 'e2')

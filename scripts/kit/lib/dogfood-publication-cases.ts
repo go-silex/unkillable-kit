@@ -20,7 +20,12 @@ import { command } from './extract-process'
 
 const marker = 'config/product/inheritance.json'
 const publicIdentity = 'go-silex/unkillable-kit'
-const origin = (identity: string) => `https://github.com/${identity}.git`
+const origin = (identity: string, form: 'https' | 'scp' | 'ssh' = 'https') =>
+  form === 'scp'
+    ? `git@github.com:${identity}.git`
+    : form === 'ssh'
+      ? `ssh://git@github.com/${identity}.git`
+      : `https://github.com/${identity}.git`
 const publicFiles = [
   'package.json',
   'packages/continuity/note.txt',
@@ -30,8 +35,8 @@ const sqlInit = 'apps/acme-api/migrations/0001_kit_init.sql'
 const sqlDomain = 'apps/acme-api/migrations/0009_acme_domain.sql'
 const manifest = 'apps/acme-api/kit-schema-manifest.json'
 
-function check(condition: unknown, label: string): asserts condition {
-  requireCase(condition, `publication continuity: ${label}`)
+function check(condition: unknown, label: string, output?: string): asserts condition {
+  requireCase(condition, `publication continuity: ${label}`, output)
 }
 
 class Publication {
@@ -486,5 +491,48 @@ export async function publicationContinuity(base: Fixture, work: string) {
       `public root contains legacy commit ${sha.slice(0, 12)}`,
     )
   }
-  console.log('dogfood publication continuity: public root stayed independent and marker-free')
+  for (const form of ['https', 'scp', 'ssh'] as const) {
+    await f.git(publicTree, 'remote', 'set-url', 'origin', origin(publicIdentity, form))
+    await publication.classify(publicTree, 'kit', publicIdentity)
+    await publication.zero(publicTree, 0, `mode=kit identity=${publicIdentity}`)
+  }
+  const marked = ['place', 'holder'].join('')
+  await f.git(
+    publicTree,
+    'remote',
+    'set-url',
+    'origin',
+    `ssh://git:${marked}@github.com/${publicIdentity}.git`,
+  )
+  await publication.classify(publicTree, 'kit', publicIdentity)
+  const credentialed = await f.zero(publicTree, undefined, true, true)
+  check(
+    credentialed.code === 0 &&
+      credentialed.out.includes(`identity=${publicIdentity}`) &&
+      !credentialed.out.includes(marked),
+    'credentialed ssh origin must yield the slug on both classifiers',
+    credentialed.out,
+  )
+  for (const url of [
+    `ssh://git@gitlab.com/${publicIdentity}.git`,
+    `http://github.com/${publicIdentity}.git`,
+    `ssh://git@github.com.evil/${publicIdentity}.git`,
+  ]) {
+    await f.git(publicTree, 'remote', 'set-url', 'origin', url)
+    const classified = await f.bun('resolve-tree-identity.ts', { ROOT: publicTree }, 'merge')
+    const zones = await f.zero(publicTree, undefined, true, true)
+    check(
+      classified.code !== 0 &&
+        zones.code !== 0 &&
+        classified.out.includes('cannot classify') &&
+        zones.out.includes('cannot classify') &&
+        !classified.out.includes('mode=kit') &&
+        !zones.out.includes('mode=kit'),
+      `origin ${url} must stay unclassifiable`,
+      `${classified.out}\n${zones.out}`,
+    )
+  }
+  console.log(
+    'dogfood publication continuity: public root stayed independent and marker-free; ssh origin matches scp',
+  )
 }

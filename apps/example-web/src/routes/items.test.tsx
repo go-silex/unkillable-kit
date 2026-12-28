@@ -219,3 +219,73 @@ describe('ItemsPage deletion', () => {
     expect(screen.getByText('First item')).toBeInTheDocument()
   })
 })
+
+describe('ItemsPage catalog cache', () => {
+  const alpha = { id: 'i1', code: 'ALP', label: 'Alpha', description: '', active: true }
+  const beta = { id: 'i2', code: 'BET', label: 'Beta', description: '', active: true }
+  const created = { id: 'i3', code: 'alp-new', label: 'Alpha new', description: '', active: true }
+
+  it('refreshes filtered and default lists after a mutation when search is cleared inside staleTime', async () => {
+    const queryClient = createTestQueryClient()
+    queryClient.setQueryDefaults(['items'], { staleTime: 10_000 })
+    const notes = { notes: [{ id: 'n1', title: 'Keep' }] }
+    queryClient.setQueryData(['notes'], notes)
+
+    let catalog = [alpha, beta]
+    fetchMock.mockImplementation(
+      createApiDispatcher()
+        .on('GET', /^\/api\/items(\?.*)?$/, ({ path }) => {
+          const q = new URL(path, 'https://kit.local').searchParams.get('q')?.toLowerCase() ?? ''
+          const items = q
+            ? catalog.filter(
+                (item) =>
+                  item.code.toLowerCase().includes(q) || item.label.toLowerCase().includes(q),
+              )
+            : catalog
+          return { items: items.map((item) => ({ ...item })) }
+        })
+        .on('POST', '/api/items', () => {
+          catalog = [...catalog, created]
+          return { item: { id: created.id } }
+        }).fetch,
+    )
+
+    const user = userEvent.setup()
+    renderWithAppProviders(<ItemsPage />, { queryClient, me: meWith([adminOrg]) })
+    await screen.findByText('Alpha')
+    expect(screen.getByText('Beta')).toBeInTheDocument()
+
+    const search = screen.getByPlaceholderText(en.itemSearchPlaceholder)
+    await user.type(search, 'Alp')
+    await waitFor(() => expect(screen.queryByText('Beta')).not.toBeInTheDocument())
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: en.itemCreate }))
+    const dialog = screen.getByRole('dialog')
+    const fields = within(dialog).getAllByRole('textbox')
+    await user.type(fields[0]!, 'alp-new')
+    await user.type(fields[1]!, 'Alpha new')
+    await user.click(within(dialog).getByRole('button', { name: en.save }))
+
+    expect(await screen.findByText('Alpha new')).toBeInTheDocument()
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument()
+    expect(queryClient.getQueryData(['items', 'Alp'])).toEqual({
+      items: [alpha, created],
+    })
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.clear(search)
+    expect(await screen.findByText('Beta')).toBeInTheDocument()
+    expect(screen.getByText('Alpha new')).toBeInTheDocument()
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+    expect(search).toHaveValue('')
+    expect(queryClient.getQueryData(['items', ''])).toEqual({
+      items: [alpha, beta, created],
+    })
+    expect(queryClient.getQueryData(['items', 'Alp'])).toEqual({
+      items: [alpha, created],
+    })
+    expect(queryClient.getQueryState(['notes'])?.isInvalidated).toBe(false)
+    expect(queryClient.getQueryData(['notes'])).toEqual(notes)
+  })
+})

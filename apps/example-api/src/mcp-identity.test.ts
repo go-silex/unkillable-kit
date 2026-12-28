@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { DEMO_EMAIL, DEMO_PASSWORD } from './seed/demo-data'
-import { isAllowedMcpResumeUrl, resetIdentityTickets } from './services/mcp-identity-ticket'
+import { resetIdentityTickets } from './services/mcp-identity-ticket'
 import { loginCookie, seedDemoEnv, sessionHeaders } from './test/api-fixture'
 import { captureMail, resetTokenFromLink } from './test/mail-capture'
 import { createMemoryEnv } from './test/memory-env'
@@ -19,27 +19,24 @@ describe('MCP identity ticket', () => {
     resetIdentityTickets()
   })
 
-  it('allowlists only loopback /authorize resumes', () => {
-    expect(isAllowedMcpResumeUrl(RESUME)?.pathname).toBe('/authorize')
-    expect(isAllowedMcpResumeUrl('https://evil.example/authorize')).toBeNull()
-    expect(isAllowedMcpResumeUrl('http://127.0.0.1:8788/mcp')).toBeNull()
-  })
-
-  it('logged-out GET redirects to login and does not mint', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const res = await app.request(
-      `/api/mcp-identity/ticket?resume=${encodeURIComponent(RESUME)}`,
-      {},
-      env,
-    )
-    expect(res.status).toBe(302)
-    const location = new URL(res.headers.get('location') ?? '')
-    expect(location.pathname).toBe('/login')
-    expect(location.searchParams.get('next')).toBe(
-      `/mcp-oauth/resume?r=${encodeURIComponent(RESUME)}`,
-    )
-  })
+  it.each([RESUME, 'http://[::1]:8788/authorize?client_id=c1&state=s1'])(
+    'logged-out GET redirects to login and does not mint (%s)',
+    async (resume) => {
+      const app = createApp()
+      const env = createMemoryEnv()
+      const res = await app.request(
+        `/api/mcp-identity/ticket?resume=${encodeURIComponent(resume)}`,
+        {},
+        env,
+      )
+      expect(res.status).toBe(302)
+      const location = new URL(res.headers.get('location') ?? '')
+      expect(location.pathname).toBe('/login')
+      expect(location.searchParams.get('next')).toBe(
+        `/mcp-oauth/resume?r=${encodeURIComponent(resume)}`,
+      )
+    },
+  )
 
   it('session mints a one-time ticket; redeem returns userId; second redeem fails', async () => {
     const app = createApp()

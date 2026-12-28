@@ -1,3 +1,5 @@
+import { parseMcpAuthorizeResumeUrl } from '@kit/auth'
+
 /**
  * Allowlisted post-login return path for invite accept only.
  * Rejects open redirects (absolute URLs, protocol-relative, path traversal).
@@ -21,22 +23,6 @@ export function safeInviteReturnPath(candidate: unknown): string | null {
 /** Same-origin bounce after BA login; `r` is a loopback `/authorize` URL. */
 const MCP_OAUTH_RESUME_PATH = '/mcp-oauth/resume'
 
-/** Loopback MCP `/authorize` only — never an open redirect. */
-export function parseMcpAuthorizeResumeUrl(raw: string): string | null {
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    return null
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-  if (url.username || url.password) return null
-  const host = url.hostname.toLowerCase()
-  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') return null
-  if (url.pathname !== '/authorize') return null
-  return url.toString()
-}
-
 /** Allowlisted SPA `next` that returns to MCP authorize via the API ticket. */
 export function safeMcpOAuthResumePath(candidate: unknown): string | null {
   if (typeof candidate !== 'string') return null
@@ -48,7 +34,7 @@ export function safeMcpOAuthResumePath(candidate: unknown): string | null {
     if (u.pathname !== MCP_OAUTH_RESUME_PATH) return null
     const resume = parseMcpAuthorizeResumeUrl(u.searchParams.get('r') ?? '')
     if (!resume) return null
-    return `${MCP_OAUTH_RESUME_PATH}?r=${encodeURIComponent(resume)}`
+    return `${MCP_OAUTH_RESUME_PATH}?r=${encodeURIComponent(resume.href)}`
   } catch {
     return null
   }
