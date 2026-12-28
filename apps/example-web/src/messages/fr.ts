@@ -1,306 +1,12 @@
-import { type ChangelogCatalogMessages, changelogFr } from './changelog-catalog'
-import type { FlowsMessages } from './flows-catalog'
+import { changelogFr } from './changelog-catalog'
 import { flowsFr } from './flows-catalog'
-import { type FormOverlayMessages, formOverlayFr } from './form-overlay-catalog'
-import { type FoundationsMessages, foundationsFr } from './foundations-catalog'
-import { type ImpersonationMessages, impersonationFr } from './impersonation-catalog'
-import { type KeysMessages, keysFr } from './keys-catalog'
-import { type SortMessages, sortFr } from './sort-catalog'
+import { formOverlayFr } from './form-overlay-catalog'
+import { foundationsFr } from './foundations-catalog'
+import { impersonationFr } from './impersonation-catalog'
+import { keysFr } from './keys-catalog'
+import { sortFr } from './sort-catalog'
 
-export type Messages = {
-  appSubtitle: string
-  login: string
-  loginTitle: string
-  loginDesc: string
-  welcomeTitle: string
-  forgotPassword: string
-  forgotTitle: string
-  forgotDesc: string
-  forgotSubmit: string
-  forgotEmailHint: string
-  forgotSentTitle: string
-  forgotSentDesc: string
-  resetPasswordTitle: string
-  resetPasswordDesc: string
-  resetPasswordNew: string
-  resetPasswordConfirm: string
-  resetPasswordSubmit: string
-  resetPasswordSuccess: string
-  resetPasswordMissingToken: string
-  resetPasswordInvalidLink: string
-  resetPasswordTooShort: string
-  resetPasswordMismatch: string
-  backToLogin: string
-  loginLegal: string
-  /** Public sign-up (only when `/health.allowPublicSignup`). */
-  signUp: string
-  signUpTitle: string
-  signUpDesc: string
-  signUpSubmit: string
-  signUpName: string
-  signUpHasAccount: string
-  signUpFailed: string
-  signUpDisabled: string
-  signUpNameRequired: string
-  /** Login mode: password vs magic link (B-magic go-silex/silex-boilerplate#59). */
-  loginModePassword: string
-  loginModeMagic: string
-  magicSubmit: string
-  magicSentTitle: string
-  magicSentDesc: string
-  magicHint: string
-  email: string
-  password: string
-  showPasswordLabel: string
-  hidePasswordLabel: string
-  submit: string
-  logout: string
-  notes: string
-  notesDesc: string
-  createNote: string
-  noteBodyHint: string
-  title: string
-  body: string
-  delete: string
-  tableSearch: string
-  tableFilter: string
-  tableFilterAll: string
-  tableFilterWithBody: string
-  tableFilterEmptyBody: string
-  tableNoResults: string
-  settings: string
-  settingsDesc: string
-  appearance: string
-  themeLight: string
-  themeDark: string
-  themeSystem: string
-  language: string
-  me: string
-  sendEmail: string
-  emailSent: string
-  mailpit: string
-  health: string
-  empty: string
-  error: string
-  loadFailed: string
-  retry: string
-  dashboard: string
-  session: string
-  authMethod: string
-  loading: string
-  save: string
-  cancel: string
-  confirmDelete: string
-  noteCreated: string
-  itemCreated: string
-  itemUpdated: string
-  itemDeleted: string
-  noteDeleted: string
-  itemsTitle: string
-  itemsDescription: string
-  itemCreate: string
-  itemEdit: string
-  itemCode: string
-  itemLabel: string
-  itemDescription: string
-  itemActive: string
-  itemActiveYes: string
-  itemActiveNo: string
-  itemSearchPlaceholder: string
-  itemEmptyTitle: string
-  itemEmptyDescription: string
-  itemDeleteConfirmTitle: string
-  keyMinted: string
-  keyRevoked: string
-  keysList: string
-  emptyKeys: string
-  revokeKey: string
-  confirmRevoke: string
-  bearerTitle: string
-  bearerDesc: string
-  bearerHelp: string
-  bearerSessionNote: string
-  copied: string
-  navDashboard: string
-  navNotes: string
-  navItems: string
-  navTasks: string
-  navKeys: string
-  tasksDesc: string
-  tasksNeedOrg: string
-  tasksEmpty: string
-  tasksEmptyDesc: string
-  tasksList: string
-  taskCreate: string
-  taskCreated: string
-  taskTitle: string
-  taskDescription: string
-  taskStage: string
-  taskVisibility: string
-  taskVisibilityInternal: string
-  taskVisibilityShared: string
-  taskComments: string
-  taskSelectForComments: string
-  taskCommentsEmpty: string
-  taskCommentPlaceholder: string
-  taskCommentAdd: string
-  taskCommentAdded: string
-  navSettings: string
-  navChangelog: string
-  navDesignSystem: string
-  navPlatform: string
-  navAdmin: string
-  navApp: string
-  navOrgs: string
-  navUsers: string
-  navModules: string
-  navMembers: string
-  navAdminHome: string
-  navAppHome: string
-  shellAdminSubtitle: string
-  shellAppSubtitle: string
-  orgPicker: string
-  orgPickerEmpty: string
-  adminOrgsDesc: string
-  adminUsersDesc: string
-  adminUserCreateTitle: string
-  adminUserCreateDesc: string
-  adminUserName: string
-  adminUserPlane: string
-  adminUserPlaneClient: string
-  adminUserPlaneStaff: string
-  adminUserPlaneSuper: string
-  adminUserOrg: string
-  adminUserOrgNone: string
-  adminUserSendEmail: string
-  adminUserSubmit: string
-  adminUserCreated: string
-  adminUserSearch: string
-  adminUserLoadMore: string
-  adminUserLoadingMore: string
-  adminUserResend: string
-  adminUserWelcomeResent: string
-  orgCatalogueBadge: string
-  orgCreate: string
-  orgCreateTitle: string
-  orgCreateDesc: string
-  orgName: string
-  orgSlug: string
-  orgSlugHint: string
-  orgCreated: string
-  orgNameRequired: string
-  switchToApp: string
-  switchToAdmin: string
-  online: string
-  offline: string
-  account: string
-  displayName: string
-  displayNameHint: string
-  profileSaved: string
-  profileNameRequired: string
-  changePasswordTitle: string
-  changePasswordDesc: string
-  changePasswordCurrent: string
-  changePasswordNew: string
-  changePasswordConfirm: string
-  changePasswordSubmit: string
-  changePasswordSuccess: string
-  changePasswordWrong: string
-  changePasswordReauth: string
-  changePasswordRevokeOthers: string
-  changePasswordTooShort: string
-  changePasswordMismatch: string
-  changePasswordCurrentRequired: string
-  designSystem: string
-  designSystemDesc: string
-  designSystemFooter: string
-  dsFeedback: string
-  dsOverlays: string
-  dsData: string
-  dsTanstack: string
-  dsTemplates: string
-  dsTemplatesDesc: string
-  dsOnThisPage: string
-  forbidden: string
-  forbiddenDesc: string
-  forbiddenPlatform: string
-  forbiddenPlatformDesc: string
-  /** Stable ErrorCode → UI copy (API codes stay English; FE translates). */
-  errUnauthorized: string
-  /**
-   * Wrong credentials on password sign-in — **UI copy only**
-   * (never “unknown email” vs “bad password” in the toast; wire status may still differ).
-   */
-  loginFailed: string
-  errForbidden: string
-  errNotFound: string
-  errValidation: string
-  errConflict: string
-  errInternal: string
-  errRateLimited: string
-  errEmailInvalid: string
-  errPasswordRequired: string
-  errTitleRequired: string
-  errSupportCta: string
-  errPageTitle: string
-  notFoundTitle: string
-  notFoundDesc: string
-  backToHome: string
-  envBannerLocal: string
-  envBannerStaging: string
-  envBannerAdmin: string
-  modulesDesc: string
-  moduleOn: string
-  moduleOff: string
-  moduleNotConfigured: string
-  errIntegrationNotConfigured: string
-  inviteTitle: string
-  inviteDesc: string
-  inviteRole: string
-  roleOwner: string
-  roleAdmin: string
-  roleMember: string
-  roleReader: string
-  inviteSubmit: string
-  inviteSent: string
-  invitePending: string
-  inviteEmpty: string
-  inviteCancel: string
-  inviteCanceled: string
-  inviteNoPermission: string
-  membersList: string
-  inviteAcceptTitle: string
-  inviteAcceptDesc: string
-  inviteAcceptSubmit: string
-  inviteAcceptMissing: string
-  inviteAccepted: string
-  inviteRefreshing: string
-  inviteRefreshFailed: string
-  orgRolesTitle: string
-  orgRolesDesc: string
-  orgRoleKey: string
-  orgRoleName: string
-  orgRoleCreate: string
-  orgRoleSystem: string
-  roleCreated: string
-  roleDeleted: string
-  accessWrite: string
-  accessRead: string
-  accessDisabled: string
-  grantAccessLabel: string
-  orgRoleGrantsEmpty: string
-  confirmDeleteRole: string
-  membersEmpty: string
-  inviteExpires: string
-} & FlowsMessages &
-  FormOverlayMessages &
-  FoundationsMessages &
-  ImpersonationMessages &
-  KeysMessages &
-  ChangelogCatalogMessages &
-  SortMessages
-
-export const fr: Messages = {
+export const fr = {
   ...formOverlayFr,
   ...foundationsFr,
   ...impersonationFr,
@@ -331,6 +37,7 @@ export const fr: Messages = {
   resetPasswordMismatch: 'Les mots de passe ne correspondent pas',
   backToLogin: 'Retour à la connexion',
   loginLegal: 'En continuant, vous acceptez les conditions d’utilisation du kit démo.',
+  /** Public sign-up (only when `/health.allowPublicSignup`). */
   signUp: 'Créer un compte',
   signUpTitle: 'Créer un compte',
   signUpDesc: 'Créez un compte pour accéder à votre espace.',
@@ -340,6 +47,7 @@ export const fr: Messages = {
   signUpFailed: 'Impossible de créer le compte. Essayez de vous connecter.',
   signUpDisabled: 'L’inscription publique est désactivée.',
   signUpNameRequired: 'Le nom est requis',
+  /** Login mode: password vs magic link (B-magic go-silex/silex-boilerplate#59). */
   loginModePassword: 'Mot de passe',
   loginModeMagic: 'Lien magique',
   magicSubmit: 'Envoyer le lien',
@@ -524,7 +232,12 @@ export const fr: Messages = {
   forbiddenDesc: 'Cette page est réservée aux administrateurs.',
   forbiddenPlatform: 'Accès back-office refusé',
   forbiddenPlatformDesc: 'Le back-office est réservé au staff et super admin plateforme.',
+  /** Stable ErrorCode → UI copy (API codes stay English; FE translates). */
   errUnauthorized: 'Session expirée ou non authentifié',
+  /**
+   * Wrong credentials on password sign-in — **UI copy only**
+   * (never “unknown email” vs “bad password” in the toast; wire status may still differ).
+   */
   loginFailed: 'E-mail ou mot de passe incorrect',
   errForbidden: 'Action non autorisée',
   errNotFound: 'Ressource introuvable',
@@ -590,3 +303,5 @@ export const fr: Messages = {
   inviteExpires: 'exp.',
   ...flowsFr,
 }
+
+export type Messages = typeof fr

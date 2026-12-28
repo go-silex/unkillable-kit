@@ -1,11 +1,10 @@
 import {
   type Delegation,
+  delegationFacts,
   flag,
   identifier,
   integer,
   type Organization,
-  organization,
-  role,
   type SessionIdentity,
   sessionIdentity,
   text,
@@ -51,45 +50,25 @@ export function decodeRepresentation(data: Row | null, now: number) {
 
   const actor = sessionIdentity(identifier(data.actor), data.session_id, data.actor_email)
   const appId = identifier(data.app_id)
-  const row = Object.freeze({
-    id: identifier(data.id),
-    sessionId: actor.sessionId,
-    actorUserId: identifier(data.actor_user_id),
-    subjectUserId: identifier(data.target_id),
-    organizationId: identifier(data.organization_id),
-    mode: 'read' as const,
-    createdAt: integer(data.created_at),
-  })
+  const facts = delegationFacts(data, actor, 'read')
   identifier(data.actor_member_id)
   identifier(data.subject_member_id)
   const expiresAt = integer(data.expires_at)
   const readTime = integer(data.read_time)
   const storedReason = data.ended_reason
-  const org = organization(data, data.target_membership_role)
-  const actorMembershipRole =
-    data.actor_membership_role === null ? null : identifier(data.actor_membership_role)
-  const actorPlatformRole = role(data.actor_platform_role)
-  const targetPlatformRole = role(data.target_platform_role)
-  const targetActive = data.target_disabled !== null && !flag(data.target_disabled)
   const live = representationLive(
     enabled && integer(data.session_expiry) > readTime,
-    row,
+    facts.row,
     actor,
-    org,
-    actorMembershipRole,
-    targetActive,
+    facts.organization,
+    facts.actorMembershipRole,
+    facts.targetActive,
     data.target_platform_user_id,
   )
   const endedReason = terminalReason(storedReason, expiresAt, readTime, live)
   const eligible = endedReason === null
   const delegation: Delegation = Object.freeze({
-    actor,
-    row,
-    organization: org,
-    actorMembershipRole,
-    actorPlatformRole,
-    targetPlatformRole,
-    targetActive,
+    ...facts,
     permission: true,
     eligible,
     actorProfile: eligible

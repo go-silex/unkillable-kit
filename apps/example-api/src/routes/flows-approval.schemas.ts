@@ -19,6 +19,18 @@ const conflictErrorResponse = {
   ),
 } as const
 
+const decisionContent = {
+  'application/json': {
+    schema: z.object({
+      runId: z.string(),
+      taskId: z.string(),
+      decision: z.enum(['approved', 'rejected']),
+      woken: z.boolean(),
+      requestId: z.string(),
+    }),
+  },
+}
+
 export const decideApproval = createRoute({
   method: 'post',
   path: '/api/flows/runs/{runId}/tasks/{taskId}/approval',
@@ -41,32 +53,12 @@ export const decideApproval = createRoute({
     200: {
       description:
         'Decision already stored. A same-decision repeat for a running run with a waiting task re-sent the Workflow wake; woken is false when that wake failed.',
-      content: {
-        'application/json': {
-          schema: z.object({
-            runId: z.string(),
-            taskId: z.string(),
-            decision: z.enum(['approved', 'rejected']),
-            woken: z.boolean(),
-            requestId: z.string(),
-          }),
-        },
-      },
+      content: decisionContent,
     },
     202: {
       description:
         'Decision stored. woken is false when the Workflow wake failed; the row still stands.',
-      content: {
-        'application/json': {
-          schema: z.object({
-            runId: z.string(),
-            taskId: z.string(),
-            decision: z.enum(['approved', 'rejected']),
-            woken: z.boolean(),
-            requestId: z.string(),
-          }),
-        },
-      },
+      content: decisionContent,
     },
     ...validationErrorResponse,
     ...authErrorResponses,

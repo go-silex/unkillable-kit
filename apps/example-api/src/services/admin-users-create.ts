@@ -2,14 +2,11 @@ import { isInvitableOrgRole, isPlatformRole, normalizeEmail, type PlatformRole }
 import { findLoginAddressHolder } from '@kit/auth/repos/login-addresses'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import { AppError } from '@kit/core'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import * as usersRepo from '../repos/users'
 import type { CreateAdminUserInput } from './admin-users'
 import * as orgRolesService from './org-roles'
 import { sendWelcomeEmail } from './welcome-email'
-
-type Db = DrizzleD1Database<typeof schema>
 
 export async function assertAdminCreateActor(input: CreateAdminUserInput): Promise<string> {
   if (input.actorPlatformRole !== 'super_admin' && input.actorPlatformRole !== 'staff') {

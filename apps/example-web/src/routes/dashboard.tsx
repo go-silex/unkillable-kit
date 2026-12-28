@@ -16,6 +16,7 @@ import { PageHeader } from '../components/app-shell'
 import { apiErrorToMessage, apiFetch } from '../lib/api'
 import { useMe } from '../lib/auth'
 import { useLocale } from '../lib/locale'
+import { useNotes } from '../lib/notes'
 
 export function DashboardPage() {
   const { m } = useLocale()
@@ -26,10 +27,7 @@ export function DashboardPage() {
     queryFn: () => apiFetch<{ ok: boolean; service?: string; requestId: string }>('/health'),
   })
 
-  const notes = useQuery({
-    queryKey: ['notes'],
-    queryFn: () => apiFetch<{ notes: { id: string }[] }>('/api/notes'),
-  })
+  const notes = useNotes()
 
   const sendEmail = useMutation({
     mutationFn: () => apiFetch('/api/demo/email', { method: 'POST', body: '{}' }),

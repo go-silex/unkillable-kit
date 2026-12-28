@@ -15,9 +15,7 @@
 cf_account_id = "REPLACE_WITH_ACCOUNT_ID"
 cf_account_label = "REPLACE_WITH_LABEL"   # e.g. "Acme / production"
 
-# Optional path to a credentials file if you do not use interactive OAuth.
-# Prefer: env CLOUDFLARE_API_TOKEN (never commit the token).
-# cloudflare_api_token_env = "CLOUDFLARE_API_TOKEN"
+# Without interactive OAuth, set env CLOUDFLARE_API_TOKEN (never commit the token).
 
 # ── Target environment ─────────────────────────────────────────────
 # staging | production

@@ -34,6 +34,12 @@ export const kitInstructionRevisions = sqliteTable(
   ],
 )
 
+const revisionScope = [
+  kitInstructionRevisions.orgId,
+  kitInstructionRevisions.automationKey,
+  kitInstructionRevisions.id,
+] as const
+
 /**
  * Module `instruction_trials`: one row per reserved trial, the Organization's daily charge. A row
  * starts unfinished and records its outcome once; it holds no content and is never deleted.
@@ -84,20 +90,10 @@ export const kitInstructionTrials = sqliteTable(
     ),
     foreignKey({
       columns: [table.orgId, table.automationKey, table.revisionId],
-      foreignColumns: [
-        kitInstructionRevisions.orgId,
-        kitInstructionRevisions.automationKey,
-        kitInstructionRevisions.id,
-      ],
+      foreignColumns: [...revisionScope],
     }),
   ],
 )
-
-const revisionScope = [
-  kitInstructionRevisions.orgId,
-  kitInstructionRevisions.automationKey,
-  kitInstructionRevisions.id,
-] as const
 
 /**
  * Module `instruction_selection`: the Active revision per Organization and Automation, under a

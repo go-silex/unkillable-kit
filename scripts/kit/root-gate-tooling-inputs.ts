@@ -4,7 +4,7 @@ import { join, posix, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { parsePackageManifest } from './lib/jsonc-strict'
 import { OMISSION_FILE } from './lib/kit-apps.ts'
-import { hasAppManifestAt, keepsFullSelection, productOwnedPath } from './root-gate-ci-context'
+import { keepsFullSelection, productAppLookup, productOwnedPath } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
 
 export const root = resolve(import.meta.dirname, '../..')
@@ -253,14 +253,7 @@ export function productPullRequestReason(
   if (exception !== undefined) return exception
   const kitApps = kitAppPrefixes(root)
   const exceptions = exceptionsFile()
-  const apps = new Map<string, boolean>()
-  const isProductApp = (workspace: string) => {
-    const owned =
-      apps.get(workspace) ??
-      (hasAppManifestAt(root, head, workspace) || hasAppManifestAt(root, base, workspace))
-    apps.set(workspace, owned)
-    return owned
-  }
+  const isProductApp = productAppLookup(root, [head, base])
   for (const path of paths) {
     if (!productOwnedPath(path, kitApps, isProductApp))
       return `not Product-owned: ${quoteReasonValue(path)}`

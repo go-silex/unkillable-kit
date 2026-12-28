@@ -67,29 +67,6 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXT.has(name.slice(dot))
 }
 
-function walkSources(dir: string, out: string[], omitted: ReadonlySet<string>): void {
-  if (!existsSync(dir)) return
-  let entries: string[]
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return
-  }
-  for (const ent of entries) {
-    if (SKIP_DIRS.has(ent)) continue
-    const abs = join(dir, ent)
-    if (omitted.has(abs)) continue
-    let st: ReturnType<typeof statSync>
-    try {
-      st = statSync(abs)
-    } catch {
-      continue
-    }
-    if (st.isDirectory()) walkSources(abs, out, omitted)
-    else if (st.isFile() && isSourceFile(ent)) out.push(abs)
-  }
-}
-
 function relPosix(abs: string): string {
   return relative(ROOT, abs).split(sep).join('/')
 }
@@ -309,20 +286,9 @@ function reportMismatch(family: CeilingFamily, hits: CeilingHit[]): boolean {
   return false
 }
 
-function reportMissingCeiling(hits: CeilingHit[]): boolean {
+function reportRequired(hits: CeilingHit[], detail: string): boolean {
   if (hits.length === 0) return false
-  console.error(
-    `\nFAIL: ${hits.length} ${REQUIRED_FAMILY} marker(s) but ${CEILING_FILE} is missing:`,
-  )
-  printHits(hits)
-  return true
-}
-
-function reportUncovered(hits: CeilingHit[]): boolean {
-  if (hits.length === 0) return false
-  console.error(
-    `\nFAIL: ${hits.length} ${REQUIRED_FAMILY} marker(s) not covered by ${CEILING_FILE}:`,
-  )
+  console.error(`\nFAIL: ${hits.length} ${REQUIRED_FAMILY} marker(s) ${detail}:`)
   printHits(hits)
   return true
 }
@@ -331,7 +297,7 @@ function reportUncovered(hits: CeilingHit[]): boolean {
 function enforceCeilings(hits: CeilingHit[]): boolean {
   const loaded = loadCeilings()
   const required = hits.filter(({ slug }) => slug.startsWith(REQUIRED_FAMILY))
-  if (loaded === 'missing') return reportMissingCeiling(required)
+  if (loaded === 'missing') return reportRequired(required, `but ${CEILING_FILE} is missing`)
   if (loaded === 'bad') {
     console.error(`\nFAIL: ${CEILING_FILE} is missing or not a families list`)
     return true
@@ -344,7 +310,7 @@ function enforceCeilings(hits: CeilingHit[]): boolean {
     if (reportMismatch(family, familyHits)) hard = true
   }
   const uncovered = required.filter((hit) => !covered.has(`${hit.file}:${hit.line}:${hit.slug}`))
-  if (reportUncovered(uncovered)) hard = true
+  if (reportRequired(uncovered, `not covered by ${CEILING_FILE}`)) hard = true
   return hard
 }
 
@@ -352,10 +318,8 @@ type DebtLine = { abs: string; rel: string; line: number; text: string }
 
 function collectScanFiles(omitted: ReadonlySet<string>): string[] {
   const files: string[] = []
-  for (const root of SCAN_ROOTS) {
-    walkSources(join(ROOT, root), files, omitted)
-  }
-  return files
+  for (const root of SCAN_ROOTS) walkCeiling(join(ROOT, root), files, omitted)
+  return files.filter(isSourceFile)
 }
 
 function scanSuppressions(files: string[]): { untagged: Finding[]; debtLines: DebtLine[] } {

@@ -1,3 +1,4 @@
+import { isApproveTask } from './approve'
 import { type AfterGraph, graphHasCycle } from './graph'
 import type { ReceiptBundle, TaskReceipt } from './receipts'
 import type { RunnerView } from './runner-view'
@@ -79,11 +80,9 @@ export function interpretRun(view: RunnerView, receipts: ReceiptBundle): Interpr
   const planTasks = view.sealedPlan.tasks
   const taskIds = Object.keys(planTasks)
 
-  const waitingOnNonApprove = Object.entries(receipts.tasks).some(([id, rec]) => {
-    if (rec.outcome !== 'waiting') return false
-    const task = planTasks[id]
-    return !(task?.approve !== undefined && task.invoke === undefined && task.infer === undefined)
-  })
+  const waitingOnNonApprove = Object.entries(receipts.tasks).some(
+    ([id, rec]) => rec.outcome === 'waiting' && !isApproveTask(view, id),
+  )
   if (waitingOnNonApprove) {
     return closed(cloneReceipts(receipts, true), 'WAITING_NOT_SUPPORTED')
   }

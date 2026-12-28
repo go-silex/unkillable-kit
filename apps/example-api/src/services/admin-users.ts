@@ -4,8 +4,7 @@ import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { AppError } from '@kit/core'
 import type { EmailPort } from '@kit/email'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import * as usersRepo from '../repos/users'
 import {
   assertAdminCreateActor,
@@ -23,8 +22,6 @@ import {
   revokeWelcomeToken,
 } from './user-shell'
 import { sendWelcomeEmail } from './welcome-email'
-
-type Db = DrizzleD1Database<typeof schema>
 
 const CREATE_LIMIT = 20
 const CREATE_WINDOW_MS = 60 * 60 * 1000

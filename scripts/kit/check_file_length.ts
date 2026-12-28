@@ -53,12 +53,8 @@ function indexedFiles(): Set<string> {
   })
   requireCommand('git ls-files (exemption targets)', result)
   const files = new Set<string>()
-  for (
-    let start = 0, end = result.stdout.indexOf(0);
-    end !== -1;
-    start = end + 1, end = result.stdout.indexOf(0, start)
-  ) {
-    const entry = result.stdout.subarray(start, end)
+  const complete = result.stdout.subarray(0, result.stdout.lastIndexOf(0) + 1)
+  for (const entry of rawRecords(complete)) {
     const separator = entry.indexOf(9)
     if (
       separator !== -1 &&

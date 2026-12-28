@@ -1,12 +1,13 @@
+import * as orgsRepo from '@kit/auth/repos/orgs'
 import * as platformModulesRepo from '@kit/auth/repos/platform-modules'
 import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
-import { baAccount, baMember, baOrganization, baUser } from '@kit/auth/schema'
+import { baMember, baOrganization, baUser } from '@kit/auth/schema'
 import { COMMENTS_MODULE_ID } from '@kit/comments'
 import { TASKS_MODULE_ID } from '@kit/tasks'
 import { hashPassword } from 'better-auth/crypto'
 import { eq } from 'drizzle-orm'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
+import * as usersRepo from '../repos/users'
 import * as orgRolesService from '../services/org-roles'
 import * as platformModulesService from '../services/platform-modules'
 import * as tasksService from '../services/tasks'
@@ -16,8 +17,6 @@ import { TENANCY_ORGS, TENANCY_PERSONAS } from './tenancy-data'
 const ACME_DOGFOOD_MODULES = new Set<string>([TASKS_MODULE_ID, COMMENTS_MODULE_ID])
 const PLATFORM_AVAILABLE_MODULES = new Set<string>([...ACME_DOGFOOD_MODULES, 'demo'])
 const DEMO_ENABLED_ORGS = new Set(['org_acme', 'org_team'])
-
-type Db = DrizzleD1Database<typeof schema>
 
 export type TenancySeedResult = {
   users: { id: string; email: string; created: boolean }[]
@@ -45,23 +44,12 @@ async function seedTenancyUsers(
       users.push({ id: p.id, email: p.email, created: false })
     } else {
       const passwordHash = await hashCredential(p.password)
-      await db.insert(baUser).values({
+      await usersRepo.insertBaUserWithCredential(db, {
         id: p.id,
-        name: p.name,
         email: p.email,
-        emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
-      })
-      await db.insert(baAccount).values({
-        id: `acc_${p.id}`,
-        accountId: p.id,
-        providerId: 'credential',
-        issuer: 'local:credential',
-        userId: p.id,
-        password: passwordHash,
-        createdAt: now,
-        updatedAt: now,
+        name: p.name,
+        passwordHash,
+        now,
       })
       users.push({ id: p.id, email: p.email, created: true })
     }
@@ -75,12 +63,8 @@ async function seedTenancyUsers(
 async function seedTenancyOrgs(db: Db, now: Date): Promise<TenancySeedResult['orgs']> {
   const orgs: TenancySeedResult['orgs'] = []
   for (const o of TENANCY_ORGS) {
-    const existing = await db
-      .select()
-      .from(baOrganization)
-      .where(eq(baOrganization.id, o.id))
-      .limit(1)
-    if (existing[0]) {
+    const existing = await orgsRepo.findOrgById(db, o.id)
+    if (existing) {
       orgs.push({ id: o.id, slug: o.slug, created: false })
     } else {
       await db.insert(baOrganization).values({

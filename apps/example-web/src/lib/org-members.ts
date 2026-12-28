@@ -100,7 +100,11 @@ export function useOrgRoles(orgId: string, enabled: boolean) {
   })
 }
 
-export function useInviteMember(orgId: string) {
+type LocalMutationError = {
+  onError?: (error: unknown) => void
+}
+
+export function useInviteMember(orgId: string, handlers?: LocalMutationError) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (input: { email: string; role: string }) =>
@@ -111,10 +115,11 @@ export function useInviteMember(orgId: string) {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: orgInvitationsQueryKey(orgId) })
     },
+    ...(handlers?.onError ? { onError: handlers.onError } : {}),
   })
 }
 
-export function useCancelInvitation(orgId: string) {
+export function useCancelInvitation(orgId: string, handlers?: LocalMutationError) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (invitationId: string) =>
@@ -122,10 +127,11 @@ export function useCancelInvitation(orgId: string) {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: orgInvitationsQueryKey(orgId) })
     },
+    ...(handlers?.onError ? { onError: handlers.onError } : {}),
   })
 }
 
-export function useCreateOrgRole(orgId: string) {
+export function useCreateOrgRole(orgId: string, handlers?: LocalMutationError) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (input: { key: string; name: string }) =>
@@ -136,6 +142,7 @@ export function useCreateOrgRole(orgId: string) {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: orgRolesQueryKey(orgId) })
     },
+    ...(handlers?.onError ? { onError: handlers.onError } : {}),
   })
 }
 
@@ -160,7 +167,7 @@ export function usePatchOrgRoleGrant(handlers?: PatchOrgRoleGrantHandlers) {
   })
 }
 
-export function useDeleteOrgRole(orgId: string) {
+export function useDeleteOrgRole(orgId: string, handlers?: LocalMutationError) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (roleId: string) =>
@@ -168,5 +175,6 @@ export function useDeleteOrgRole(orgId: string) {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: orgRolesQueryKey(orgId) })
     },
+    ...(handlers?.onError ? { onError: handlers.onError } : {}),
   })
 }

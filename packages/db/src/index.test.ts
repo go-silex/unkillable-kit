@@ -47,4 +47,15 @@ describe('mapInChunks', () => {
     expect(seen).toEqual([[1, 2], [3, 4], [5]])
     expect(out).toEqual([10, 20, 30, 40, 50])
   })
+
+  it('concatenates a chunk above the spread argument limit', async () => {
+    const n = 1_000_000
+    const rows = new Array<number>(n)
+    rows[0] = 0
+    rows[n - 1] = n - 1
+    const out = await mapInChunks([0], 1, async () => rows)
+    expect(out).toHaveLength(n)
+    expect(out[0]).toBe(0)
+    expect(out[n - 1]).toBe(n - 1)
+  })
 })

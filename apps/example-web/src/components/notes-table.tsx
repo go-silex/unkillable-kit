@@ -19,12 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from '@kit/ui'
-import {
-  type ColumnFiltersState,
-  createColumnHelper,
-  FlexRender,
-  useTable,
-} from '@tanstack/react-table'
+import { createColumnHelper, FlexRender, useTable } from '@tanstack/react-table'
 import { Plus, Trash2 } from 'lucide-react'
 import { type MouseEventHandler, useMemo, useState } from 'react'
 import { apiErrorToMessage } from '../lib/api'
@@ -63,7 +58,6 @@ export function NotesTable({
   const { m } = useLocale()
   const [globalFilter, setGlobalFilter] = useState('')
   const [bodyFilter, setBodyFilter] = useState<BodyFilter>('all')
-  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
 
   const data = notes.data?.notes ?? NO_NOTES
 
@@ -128,6 +122,10 @@ export function NotesTable({
   )
 
   // Sorting stays table-owned; the search box and body select own their filter slices.
+  const columnFilters = useMemo(
+    () => (bodyFilter === 'all' ? [] : [{ id: 'body', value: bodyFilter }]),
+    [bodyFilter],
+  )
   const table = useTable({
     features: listTableFeatures,
     data,
@@ -138,14 +136,8 @@ export function NotesTable({
       columnFilters,
     },
     onGlobalFilterChange: setGlobalFilter,
-    onColumnFiltersChange: setColumnFilters,
     globalFilterFn: 'includesString',
   })
-
-  const setBodyFilterValue = (value: BodyFilter) => {
-    setBodyFilter(value)
-    setColumnFilters(value === 'all' ? [] : [{ id: 'body', value }])
-  }
 
   const rows = table.getRowModel().rows
   const hasSourceData = data.length > 0
@@ -167,7 +159,7 @@ export function NotesTable({
               items={filterItems}
               value={bodyFilter}
               onValueChange={(v) => {
-                if (v === 'all' || v === 'with' || v === 'empty') setBodyFilterValue(v)
+                if (v === 'all' || v === 'with' || v === 'empty') setBodyFilter(v)
               }}
             >
               <SelectTrigger className="sm:w-40" aria-label={m.tableFilter}>

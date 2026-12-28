@@ -39,6 +39,7 @@ export const notificationPageQuerySchema = listQuerySchema
 export const emptyQuerySchema = z.strictObject({})
 export const emptyBodySchema = z.strictObject({})
 export const orgParamsSchema = z.strictObject({ orgId: identitySchema })
+export const ruleParamsSchema = z.strictObject({ ruleId: rowIdSchema })
 
 export const ruleDtoSchema = z
   .strictObject({

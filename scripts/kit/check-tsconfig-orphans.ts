@@ -62,6 +62,7 @@
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
+import { parseBunCheckFlags } from './lib/bun-check-flags.ts'
 import {
   type CheckoutEntry,
   checkoutInventory,
@@ -353,36 +354,13 @@ function legacyCitedProjects(commands: string[][], wsDir: string): Set<string> {
   return cited
 }
 
-function bunProjectOperand(flag: string, next: string | undefined): string | undefined {
-  if (flag === '-p' || flag === '--project') return next
-  return flag.startsWith('--project=') ? flag.slice('--project='.length) : undefined
-}
-
 /** No shell syntax, no positional inputs, and at most one project operand. */
 function strictBunProject(command: string): string | undefined {
   const tokens = command.split(/[ \t]+/)
   if (!isBunCheck(tokens)) return undefined
-  let noScript = false
-  let project: string | undefined
-  for (let i = 2; i < tokens.length; i++) {
-    const token = tokens[i] as string
-    if (token === '--no-script') {
-      noScript = true
-      continue
-    }
-    if (token === '--no-pretty') continue
-    const operand = bunProjectOperand(token, tokens[i + 1])
-    if (
-      project !== undefined ||
-      operand === undefined ||
-      !/^(?!-)[A-Za-z0-9_./-]+$/.test(operand)
-    ) {
-      return undefined
-    }
-    project = operand
-    if (!token.startsWith('--project=')) i++
-  }
-  return noScript ? (project ?? ROOT_PROJECT_REL) : undefined
+  const parsed = parseBunCheckFlags(tokens.slice(2))
+  if (!parsed?.noScript) return undefined
+  return parsed.project ?? ROOT_PROJECT_REL
 }
 
 /** A whole literal && chain proves both Bun citation and workspace coverage. */
@@ -498,20 +476,17 @@ function auditWorkspaceProjects(
   runs: Set<string>,
   tsconfigs: string[],
 ): {
-  audited: number
   runnableHere: number
   projects: string[]
   problems: { report: string; fix: string }[]
 } {
   const problems: { report: string; fix: string }[] = []
   const projects: string[] = []
-  let audited = 0
   let runnableHere = 0
   for (const rel of tsconfigs.filter((path) => path.startsWith(`${wsDir}/`))) {
     const config = parseJsonc(rel)
     if (!PROJECT_INPUT_KEYS.some((key) => config[key] !== undefined)) continue
     runnableHere++
-    audited++
     // SWALLOWED already reported for the workspace; don't pile UNCITED.
     if (swallowed) continue
     if (runs.has(rel)) {
@@ -527,7 +502,7 @@ function auditWorkspaceProjects(
       fix: `use \`bun check --no-script --no-pretty -p ${basename(rel)}\` in "${manifest}" (literal commands joined by &&; one project per checker), or delete ${rel}`,
     })
   }
-  return { audited, runnableHere, projects, problems }
+  return { runnableHere, projects, problems }
 }
 
 function auditMissingProjects(
@@ -576,9 +551,6 @@ async function auditCitations(): Promise<{
   projects: Map<string, string>
   problems: { report: string; fix: string }[]
 }> {
-  const manifests = (await gitFiles(WORKSPACE_MANIFEST_PATHSPECS, true)).filter((path) =>
-    WORKSPACE_MANIFEST.test(path),
-  )
   const tsconfigs = (await gitFiles(WORKSPACE_TSCONFIG_PATHSPECS, true)).filter((path) =>
     WORKSPACE_TSCONFIG.test(path),
   )
@@ -593,8 +565,8 @@ async function auditCitations(): Promise<{
     auditScriptCommands(manifestScript(rootManifest, name), rootManifest, name, 'root', problems)
   }
 
-  for (const manifest of manifests) {
-    const wsDir = manifest.slice(0, -'/package.json'.length)
+  for (const wsDir of await manifestWorkspaces()) {
+    const manifest = `${wsDir}/package.json`
     const script = manifestScript(manifest, 'typecheck')
     const { swallowed, eligible, runs } = scriptProjects(script, wsDir, problems)
 
@@ -606,7 +578,7 @@ async function auditCitations(): Promise<{
     }
 
     const local = auditWorkspaceProjects(wsDir, manifest, script, swallowed, runs, tsconfigs)
-    audited += local.audited
+    audited += local.runnableHere
     for (const project of local.projects) {
       if (eligible?.has(project)) projects.set(project, wsDir)
     }

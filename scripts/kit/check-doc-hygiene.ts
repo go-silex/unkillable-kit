@@ -3,7 +3,9 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { compareText, createGateIssues } from './lib/gate-issues.ts'
 import { isUnderKitApp, type KitApps, loadKitApps } from './lib/kit-apps.ts'
+import { splitComment } from './lib/workflow-sources.ts'
 
 const ROOT = realpathSync(
   resolve(process.env.DOC_HYGIENE_ROOT ?? join(import.meta.dirname, '../..')),
@@ -15,41 +17,20 @@ const REQUIRED_MARKDOWN = ['AGENTS.md', 'README.md']
 // fails when docs/kit/architecture/index.md does not list every ADR.
 const ADR_DIR = 'docs/kit/architecture/adr/'
 
-type Issue = { file: string; line: number; message: string }
 type Link = { line: number; raw: string; target: string }
 type Target = { line: number; key: string; value: string }
-const issues: Issue[] = []
+const { report, failed } = createGateIssues('check-doc-hygiene')
 
 function rel(path: string): string {
   return relative(ROOT, path).split(sep).join('/') || '.'
-}
-
-function report(file: string, line: number, message: string): void {
-  issues.push({ file: file.split(sep).join('/'), line, message })
-}
-
-function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
 }
 
 function isInside(path: string): boolean {
   return path === ROOT || path.startsWith(`${ROOT}${sep}`)
 }
 
-function stripYamlComment(value: string): string {
-  let quote = ''
-  for (let i = 0; i < value.length; i += 1) {
-    const char = value[i]
-    if (quote) {
-      if (char === quote && value[i - 1] !== '\\') quote = ''
-    } else if (char === '"' || char === "'") quote = char
-    else if (char === '#') return value.slice(0, i).trim()
-  }
-  return value.trim()
-}
-
 function scalar(value: string): string | null {
-  const clean = stripYamlComment(value)
+  const clean = splitComment(value)[0].trim()
   if (!clean) return null
   if (clean.startsWith('"') && clean.endsWith('"')) {
     try {
@@ -85,7 +66,7 @@ function ingestStackLine(
   index: number,
   state: { section: string; standards: Target[]; docsPath: Target | null },
 ): void {
-  const uncommented = stripYamlComment(raw)
+  const uncommented = splitComment(raw)[0].trim()
   if (!uncommented) return
   const indent = raw.match(/^ */)?.[0].length ?? 0
   if (indent === 0) {
@@ -305,15 +286,7 @@ function checkIndexCoverage(markdown: string[], indexed: Set<string>): void {
 }
 
 function finishDocHygiene(standards: number, markdown: number, checkedLinks: number): void {
-  issues.sort(
-    (a, b) => compareText(a.file, b.file) || a.line - b.line || compareText(a.message, b.message),
-  )
-  if (issues.length > 0) {
-    for (const issue of issues) console.error(`${issue.file}:${issue.line}: ${issue.message}`)
-    console.error(`check-doc-hygiene: FAIL (${issues.length} violation(s))`)
-    process.exitCode = 1
-    return
-  }
+  if (failed()) return
   console.log(
     `check-doc-hygiene: OK (${standards} standards, ${markdown} Markdown files, ${checkedLinks} internal links)`,
   )

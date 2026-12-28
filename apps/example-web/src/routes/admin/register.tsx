@@ -24,6 +24,15 @@ export function FlowRunNotFound() {
   )
 }
 
+/** Shared by the admin and app flow-run routes. */
+export const flowRunParams = {
+  parse: ({ runId }: { runId: string }) => {
+    if (!isFlowRunId(runId)) throw notFound()
+    return { runId }
+  },
+  stringify: ({ runId }: { runId: string }) => ({ runId }),
+}
+
 /** ADR-0005 D6 */
 export function createAdminRoute<TParent extends AnyRoute>(parent: TParent) {
   const adminLayoutRoute = createRoute({
@@ -78,13 +87,7 @@ export function createAdminRoute<TParent extends AnyRoute>(parent: TParent) {
   const adminFlowRunRoute = createRoute({
     getParentRoute: () => adminLayoutRoute,
     path: 'flows/runs/$runId',
-    params: {
-      parse: ({ runId }) => {
-        if (!isFlowRunId(runId)) throw notFound()
-        return { runId }
-      },
-      stringify: ({ runId }) => ({ runId }),
-    },
+    params: flowRunParams,
     notFoundComponent: FlowRunNotFound,
     component: function AdminFlowRunRoute() {
       const { runId } = adminFlowRunRoute.useParams()

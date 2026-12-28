@@ -62,7 +62,9 @@ export function OrgMembersInviteCard({
   const [email, setEmail] = useState('')
   const [role, setRole] = useState('member')
   const roles = useOrgRoles(orgId, true)
-  const invite = useInviteMember(orgId)
+  const invite = useInviteMember(orgId, {
+    onError: (err) => toast.error(m.error, { description: apiErrorToMessage(err, m) }),
+  })
   const inviterRole = org?.role ?? ''
   const roleItems = useMemo(
     () =>
@@ -106,7 +108,6 @@ export function OrgMembersInviteCard({
                 toast.success(m.inviteSent)
                 setEmail('')
               },
-              onError: (err) => toast.error(m.error, { description: apiErrorToMessage(err, m) }),
             })
           }}
         >

@@ -3,7 +3,7 @@ import {
   type VisualIdentityColorRole,
   type VisualIdentityLayer,
 } from '../../../packages/ui/src/visual-identity'
-import { isTokenMap } from './parse'
+import { isTokenMap, type TokenMap } from './parse'
 import {
   checkLiteral,
   type Expected,
@@ -21,7 +21,6 @@ export type DocumentDiagnostic = {
   message: string
 }
 
-type TokenMap = Record<string, unknown>
 type Colors = Partial<Record<VisualIdentityColorRole, string>>
 
 const componentProperties = {

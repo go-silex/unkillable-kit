@@ -10,7 +10,7 @@ import { slackInstallations } from '@kit/slack/schema'
 import { eq } from 'drizzle-orm'
 import type { Env } from '../env'
 import type { KitDb } from '../lib/db-type'
-import { notificationDispatch } from '../lib/notifications-dogfood'
+import { type NotificationDispatch, notificationDispatch } from '../lib/notifications-dogfood'
 import { slackFor, slackOrigin, writeSlackAudit } from '../lib/slack-app'
 import { flaggedDestinationIds } from '../lib/slack-destinations'
 import { notificationMessages } from '../messages'
@@ -20,11 +20,11 @@ import type { DeliveryAttemptResult } from './types'
 
 const skipped = (code: string): DeliveryAttemptResult => ({ status: 'skipped', code })
 
-function definitionFor(row: DeliveryRow) {
-  const { definition } = notificationDispatch(row.type)
-  if ((definition.moduleId ?? null) !== row.moduleId)
+export function dispatchFor(row: DeliveryRow): NotificationDispatch {
+  const dispatch = notificationDispatch(row.type)
+  if ((dispatch.definition.moduleId ?? null) !== row.moduleId)
     throw new Error('Invalid notification definition')
-  return definition
+  return dispatch
 }
 
 function channelId(externalId: string, installationId: string): string | null {
@@ -53,7 +53,7 @@ async function activeInstallation(db: KitDb, orgId: string) {
 }
 
 async function organizationGate(db: KitDb, row: DeliveryRow) {
-  const definition = definitionFor(row)
+  const { definition } = dispatchFor(row)
   if (!definition.organizationDestinations) return skipped('type_not_opted_in')
   const ports = createAppNotificationPersistencePorts(db)
   const rules = await ports.rules({ orgId: row.ref.orgId, userIds: [] })
@@ -76,7 +76,7 @@ async function organizationGate(db: KitDb, row: DeliveryRow) {
 }
 
 async function userGate(db: KitDb, row: DeliveryRow) {
-  const definition = definitionFor(row)
+  const { definition } = dispatchFor(row)
   if (!row.userId) return skipped('identity_unavailable')
   const ports = createAppNotificationPersistencePorts(db)
   const rules = await ports.rules({ orgId: row.ref.orgId, userIds: [row.userId] })

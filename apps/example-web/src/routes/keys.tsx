@@ -38,6 +38,10 @@ import { useOrgContext } from '../lib/org-context'
 /** Plaintext sk_ is shown once then auto-cleared. */
 const PLAINTEXT_TTL_MS = 60_000
 
+function orgHeaders(id: string | undefined): Record<string, string> {
+  return id ? { 'X-Org-Id': id } : {}
+}
+
 export function KeysPage() {
   const { m } = useLocale()
   const qc = useQueryClient()
@@ -46,16 +50,13 @@ export function KeysPage() {
   const [revokeId, setRevokeId] = useState<string | null>(null)
   const [scopes, setScopes] = useState<ApiKeyScope[]>(['read'])
 
-  const orgScope = activeOrgId ?? orgs[0]?.id ?? 'none'
-  const keysQueryKey = ['keys', orgScope] as const
+  const organizationId = activeOrgId ?? orgs[0]?.id
+  const keysQueryKey = ['keys', organizationId ?? 'none'] as const
 
   const keys = useQuery({
     queryKey: keysQueryKey,
-    queryFn: () => {
-      const headers: Record<string, string> = {}
-      if (orgScope !== 'none') headers['X-Org-Id'] = orgScope
-      return apiFetch<ListApiKeysResponse>('/api/keys', { headers })
-    },
+    queryFn: () =>
+      apiFetch<ListApiKeysResponse>('/api/keys', { headers: orgHeaders(organizationId) }),
   })
 
   useEffect(() => {
@@ -66,13 +67,10 @@ export function KeysPage() {
 
   const mint = useMutation({
     mutationFn: () => {
-      const organizationId = activeOrgId ?? orgs[0]?.id
-      const headers: Record<string, string> = {}
-      if (organizationId) headers['X-Org-Id'] = organizationId
       const body: MintApiKeyRequest = { organizationId, scopes }
       return apiFetch<MintApiKeyResponse>('/api/keys', {
         method: 'POST',
-        headers,
+        headers: orgHeaders(organizationId),
         body: JSON.stringify(body),
       })
     },

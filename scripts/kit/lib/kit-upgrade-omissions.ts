@@ -3,7 +3,7 @@ import { dirname, join, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { parseJsoncStrict, parsePackageManifest } from './jsonc-strict.ts'
 import { KitAppsError, loadKitApps, OMISSION_FILE, parseKitRoster, ZONES_FILE } from './kit-apps.ts'
-import { PATCHES, reachable, resolutionMismatch, rowIdents } from './omitted-lock-rows.ts'
+import { isRecord, PATCHES, reachable, resolutionMismatch, rowIdents } from './omitted-lock-rows.ts'
 
 type GitResult = { code: number; out: string }
 type GitCommand = (...args: string[]) => Promise<GitResult>
@@ -254,12 +254,8 @@ type Rows = Record<string, unknown>
 type Lock = Rows & { workspaces: Rows; packages: Rows }
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-function isRows(value: unknown): value is Rows {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
 function isLock(value: unknown): value is Lock {
-  return isRows(value) && isRows(value.workspaces) && isRows(value.packages)
+  return isRecord(value) && isRecord(value.workspaces) && isRecord(value.packages)
 }
 
 function parseLock(source: Uint8Array, label: string): Lock {
@@ -376,10 +372,10 @@ async function projectLockPatches(git: Git, lock: Lock, installedKeys: Set<strin
     throw new KitAppsError('cannot read merged package.json from the index; merge remains open')
   try {
     const manifest = parsePackageManifest(strictUtf8.decode(Buffer.from(blob.out, 'latin1')))
-    if (!isRows(manifest)) throw new Error('expected an object')
+    if (!isRecord(manifest)) throw new Error('expected an object')
     const declarations = rowAt(manifest, PATCHES)
     if (declarations === undefined) return
-    if (!isRows(declarations)) throw new Error(`${PATCHES} is not an object`)
+    if (!isRecord(declarations)) throw new Error(`${PATCHES} is not an object`)
     const installed = rowIdents(lock, installedKeys)
     const patches: [string, string][] = []
     for (const [spec, path] of Object.entries(declarations)) {

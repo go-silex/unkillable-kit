@@ -8,13 +8,10 @@ import {
   type MintDenyCode,
   mintCapabilityGrant,
 } from '@kit/flows'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { dogfoodToolRegistry } from '../lib/flows-dogfood'
 import { resolveModuleAccess } from './org-roles'
 import { isModuleEffective } from './platform-modules'
-
-type Db = DrizzleD1Database<typeof schema>
 
 /**
  * Resolve org module policy facts server-side, then mint. The request org id and

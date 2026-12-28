@@ -271,17 +271,6 @@ async function writeBlobEntry(
   if (entry.mode === '100755') chmodSync(dest, 0o755)
 }
 
-function failMaterialize(detail: string): never {
-  if (/lazy|partial|promisor|filter/i.test(detail)) {
-    throw new Error(
-      `cannot materialize candidate tree without fetching (partial clone); ${detail || 'set GIT_NO_LAZY_FETCH'}`,
-    )
-  }
-  throw new Error(
-    detail ? `cannot materialize candidate tree: ${detail}` : 'cannot materialize candidate tree',
-  )
-}
-
 function pathEquals(a: Buffer, b: string): boolean {
   return a.equals(Buffer.from(b, 'utf8'))
 }
@@ -313,7 +302,11 @@ export async function materializeTree(root: string, tree: string, snapshot: stri
   const exit = await new Promise<number>((resolve) =>
     batch.on('close', (code) => resolve(code ?? 1)),
   )
-  if (exit !== 0) failMaterialize(Buffer.concat(stderrChunks).toString('utf8').trim())
+  if (exit !== 0)
+    failMaterializeEarly(
+      'cannot materialize candidate tree',
+      Buffer.concat(stderrChunks).toString('utf8').trim(),
+    )
   for (const path of symlinks) assertSymlinkContained(snapshot, path)
   if (
     !(

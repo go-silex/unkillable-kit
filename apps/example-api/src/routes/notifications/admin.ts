@@ -11,6 +11,7 @@ import {
 import type { Context } from 'hono'
 import { invalidRequest } from '../../lib/openapi'
 import { validateRuleInput } from '../../services/notifications/rule-input'
+import { validateRuleCursor } from '../../services/notifications/user-rules'
 import type { AppEnv } from '../../types'
 import {
   orgDeliveriesList,
@@ -22,7 +23,6 @@ import {
   platformRulesList,
   platformRulesPut,
 } from './admin.schemas'
-import { validateAdminCursor } from './admin-validation'
 
 export const notificationsAdminRoutes = new OpenAPIHono<AppEnv>()
 function dbOf(c: Context<AppEnv>) {
@@ -60,7 +60,7 @@ const invalid = invalidRequest('Invalid request')
 notificationsAdminRoutes.openapi(
   platformRulesList,
   async (c) => {
-    validateAdminCursor(c.req.valid('query').cursor)
+    validateRuleCursor(c.req.valid('query').cursor)
     const result = await listRules(dbOf(c), deployment, c.req.valid('query'))
     return c.json({ ...result, requestId: c.get('requestId') }, 200)
   },
@@ -101,7 +101,7 @@ notificationsAdminRoutes.openapi(
 notificationsAdminRoutes.openapi(
   platformDeliveriesList,
   async (c) => {
-    validateAdminCursor(c.req.valid('query').cursor)
+    validateRuleCursor(c.req.valid('query').cursor)
     const result = await listDeploymentFailures(dbOf(c), c.req.valid('query'))
     return c.json({ ...result, requestId: c.get('requestId') }, 200)
   },
@@ -110,7 +110,7 @@ notificationsAdminRoutes.openapi(
 notificationsAdminRoutes.openapi(
   orgRulesList,
   async (c) => {
-    validateAdminCursor(c.req.valid('query').cursor)
+    validateRuleCursor(c.req.valid('query').cursor)
     const result = await listRules(dbOf(c), orgScope(c), c.req.valid('query'))
     return c.json({ ...result, requestId: c.get('requestId') }, 200)
   },
@@ -153,7 +153,7 @@ notificationsAdminRoutes.openapi(
 notificationsAdminRoutes.openapi(
   orgDeliveriesList,
   async (c) => {
-    validateAdminCursor(c.req.valid('query').cursor)
+    validateRuleCursor(c.req.valid('query').cursor)
     const scope = orgScope(c)
     const result = await listDeliveryMetadata(dbOf(c), { orgId: scope.orgId }, c.req.valid('query'))
     return c.json({ ...result, requestId: c.get('requestId') }, 200)

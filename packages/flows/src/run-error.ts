@@ -26,11 +26,6 @@ export const FLOW_RUN_ERROR_CODES = [
 
 export type FlowRunErrorCode = (typeof FLOW_RUN_ERROR_CODES)[number]
 
-const _stuckCovered = {
-  CYCLE: 'CYCLE',
-  UNKNOWN_TASK_EDGE: 'UNKNOWN_TASK_EDGE',
-  DAG_STUCK: 'DAG_STUCK',
-  WAITING_NOT_SUPPORTED: 'WAITING_NOT_SUPPORTED',
-} as const satisfies Record<InterpretStuckCode, FlowRunErrorCode>
+const _stuckCovered = (code: InterpretStuckCode): FlowRunErrorCode => code
 
 void _stuckCovered

@@ -1,3 +1,4 @@
+import type { ReceiptBundle, TaskReceipt } from '@kit/flows'
 import { apiFetch, HttpError } from './api'
 
 export type FlowPlan = {
@@ -17,26 +18,12 @@ export type FlowAllowedOperations = {
 export type FlowRunAllowedOperations = { decideApproval: boolean }
 export type FlowApprovalDecision = 'approved' | 'rejected'
 
-export type FlowTaskReceipt = {
-  taskId: string
-  outcome: 'ok' | 'skip' | 'fail' | 'waiting'
-  errorCode?: string
-  output?: string
-  approval?: { by: string; at: string }
-}
-
-export type FlowReceiptBundle = {
-  receiptVersion: 1
-  tokensUsed: number
-  tasks: Record<string, FlowTaskReceipt>
-}
-
 export type FlowRun = {
   id: string
   orgId: string
   planId: string
   status: string
-  receipts: FlowReceiptBundle | null
+  receipts: ReceiptBundle | null
   errorCode: string | null
 }
 
@@ -64,13 +51,7 @@ export type FlowRunAcceptedResponse = {
   requestId: string
 }
 
-export type TimelineStep = {
-  taskId: string
-  outcome: FlowTaskReceipt['outcome']
-  errorCode?: string
-  output?: string
-  approval?: { by: string; at: string }
-}
+export type TimelineStep = TaskReceipt
 
 /** Path segment only. The API owns minted-id shape. */
 export const FLOW_RUN_SEGMENT = /^[A-Za-z0-9_-]+$/
@@ -96,9 +77,7 @@ function orgHeaders(orgId: string) {
 }
 
 /** Receipt record order. A stamp needs both by and at. */
-export function timelineFromReceipts(
-  receipts: FlowReceiptBundle | null | undefined,
-): TimelineStep[] {
+export function timelineFromReceipts(receipts: ReceiptBundle | null | undefined): TimelineStep[] {
   if (!receipts?.tasks) return []
   return Object.values(receipts.tasks).map((task) => {
     const step: TimelineStep = { taskId: task.taskId, outcome: task.outcome }

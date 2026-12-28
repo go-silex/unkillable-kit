@@ -1,9 +1,6 @@
 import { canAdminFlows, canCreateFlowRun, canDecideFlowApproval, FLOWS_MODULE_ID } from '@kit/flows'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { resolveModuleAccess } from './org-roles'
-
-type Db = DrizzleD1Database<typeof schema>
 
 export type FlowConsoleCapabilities = {
   setPlanEnabled: boolean

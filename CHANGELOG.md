@@ -26,6 +26,23 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   concurrent edits, and item updates with a whitespace-only label. Both return 400 without
   applying the patch.
 
+### User directory and forms
+
+- Staff can search and page through the directory even when they belong to more than 100 Organizations or share them with more than 100 Users. Only Users in shared Organizations are listed.
+- If the next page fails to load, the directory keeps the current rows and lets you retry that page.
+- A failed save no longer shows duplicate error notifications. Field errors stay next to the affected fields.
+
+### Runs and integrations
+
+- Run details show `Started` rather than `Unknown` while a task is in progress.
+- A storage failure during a retried read no longer marks the tool itself as failed.
+- If an HTTP 200 inference response is interrupted, the connector reports `MALFORMED_ANSWER`. An instruction trial stops rather than retrying with unknown token usage.
+- Slack history no longer repeats a reply returned in both the channel and a thread on the same page. Long mentions preserve whole characters and escaped entities at the cutoff.
+
+### Product checks
+
+- Moving a file between protected paths no longer hides the source deletion. Local changed-App coverage also considers the original path of a moved file.
+
 ### UI
 
 - `bun run gallery` also writes `.gallery/guidance.md`: the resolved visual values and their

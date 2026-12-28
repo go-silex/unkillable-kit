@@ -25,7 +25,7 @@ export type MetricKey = keyof typeof METRICS
 const METRIC_KEYS = Object.fromEntries(
   Object.entries(METRICS).map(([key, name]) => [name, key as MetricKey]),
 ) as Record<string, MetricKey>
-const COUNTERS: readonly MetricKey[] = ['invocations', 'http5xx', 'failures']
+export const COUNTERS: readonly MetricKey[] = ['invocations', 'http5xx', 'failures']
 /**
  * Rows per read: five metrics per window over the longest lookback (2 × 180 minutes), plus
  * duplicates. The evaluated windows and the regression history before them are read separately,

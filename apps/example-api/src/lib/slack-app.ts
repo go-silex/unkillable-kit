@@ -1,3 +1,4 @@
+import { insertAuditEvent } from '@kit/auth/repos/audit'
 import { baUser } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
 import { createDb } from '@kit/db'
@@ -137,23 +138,19 @@ function slackError(failure: SlackFailure): AppError {
 }
 
 export async function writeSlackAudit(env: Env, event: SlackAuditEvent): Promise<void> {
-  await env.DB.prepare(
-    `INSERT INTO audit_events (id, created_at, actor_user_id, action, target_type, target_id, org_id, meta_json)
-     VALUES (?, ?, ?, ?, 'slack.installation', ?, ?, ?)`,
-  )
-    .bind(
-      `evt_${crypto.randomUUID()}`,
-      Date.now(),
-      event.actorUserId,
-      event.action,
-      event.installationId,
-      event.orgId,
-      JSON.stringify({
-        ...event.meta,
-        ...(event.subjectUserId === undefined ? {} : { subjectUserId: event.subjectUserId }),
-      }),
-    )
-    .run()
+  await insertAuditEvent(createDb(env.DB, { baUser }), {
+    id: `evt_${crypto.randomUUID()}`,
+    createdAt: Date.now(),
+    actorUserId: event.actorUserId,
+    action: event.action,
+    targetType: 'slack.installation',
+    targetId: event.installationId,
+    orgId: event.orgId,
+    metaJson: JSON.stringify({
+      ...event.meta,
+      ...(event.subjectUserId === undefined ? {} : { subjectUserId: event.subjectUserId }),
+    }),
+  })
 }
 
 export async function sessionUser(env: Env, userId: string) {

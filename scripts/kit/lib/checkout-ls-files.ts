@@ -4,10 +4,14 @@ import { lstatSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { checkoutGuard, inspectSubmodules } from './checkout-integrity.ts'
 
-export function stagedDiff(stdin: 'ignore' | 'inherit') {
+export function stagedDiff(
+  stdin: 'ignore' | 'inherit',
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+) {
   return spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
     stdio: [stdin, 'pipe', 'inherit'],
     maxBuffer: Infinity,
+    ...options,
   })
 }
 

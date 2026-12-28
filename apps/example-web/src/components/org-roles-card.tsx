@@ -32,6 +32,7 @@ import {
   usePatchOrgRoleGrant,
 } from '../lib/org-members'
 import { createOrgRoleSchema } from '../lib/schemas'
+import { LoadError } from './load-error'
 
 export function OrgRolesCard({ orgId, roles }: { orgId: string; roles: OrgRolesQuery }) {
   const { m } = useLocale()
@@ -70,7 +71,9 @@ export function OrgRolesCard({ orgId, roles }: { orgId: string; roles: OrgRolesQ
     [m.accessWrite, m.accessRead, m.accessDisabled],
   )
 
-  const createRole = useCreateOrgRole(orgId)
+  const createRole = useCreateOrgRole(orgId, {
+    onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),
+  })
   const patchGrant = usePatchOrgRoleGrant({
     onMutate: (input) => {
       setOptimisticAccess((prev) => mergeOptimisticGrant(prev, input))
@@ -83,7 +86,12 @@ export function OrgRolesCard({ orgId, roles }: { orgId: string; roles: OrgRolesQ
       toast.error(m.error, { description: apiErrorToMessage(e, m) })
     },
   })
-  const deleteRole = useDeleteOrgRole(orgId)
+  const deleteRole = useDeleteOrgRole(orgId, {
+    onError: (e) => {
+      if (mounted.current && currentOrg.current === orgId)
+        toast.error(m.error, { description: apiErrorToMessage(e, m) })
+    },
+  })
 
   const pendingDeleteRole = (roles.data?.roles ?? []).find((r) => r.id === pendingDeleteRoleId)
 
@@ -135,7 +143,6 @@ export function OrgRolesCard({ orgId, roles }: { orgId: string; roles: OrgRolesQ
                     setNewRoleKey('')
                     setNewRoleName('')
                   },
-                  onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),
                 })
               }}
             >
@@ -146,15 +153,7 @@ export function OrgRolesCard({ orgId, roles }: { orgId: string; roles: OrgRolesQ
           {roles.isLoading ? (
             <Skeleton className="h-16 w-full" />
           ) : roles.isError ? (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-destructive/40 py-8 text-center">
-              <p className="text-sm font-medium text-destructive">{m.loadFailed}</p>
-              <p className="max-w-sm text-xs text-muted-foreground">
-                {apiErrorToMessage(roles.error, m)}
-              </p>
-              <Button variant="secondary" size="sm" onClick={() => void roles.refetch()}>
-                {m.retry}
-              </Button>
-            </div>
+            <LoadError m={m} error={roles.error} compact onRetry={() => void roles.refetch()} />
           ) : (
             <ul className="divide-y divide-border rounded-lg border border-border">
               {(roles.data?.roles ?? []).map((r) => {
@@ -278,9 +277,8 @@ export function OrgRolesCard({ orgId, roles }: { orgId: string; roles: OrgRolesQ
           await deleteRole.mutateAsync(pendingDeleteRoleId)
           if (mounted.current && currentOrg.current === orgId) toast.success(m.roleDeleted)
         }}
-        onError={(e) => {
-          if (mounted.current && currentOrg.current === orgId)
-            toast.error(m.error, { description: apiErrorToMessage(e, m) })
+        onError={() => {
+          // useDeleteOrgRole onError already toasted, and only while this card is current.
         }}
       >
         {pendingDeleteRole ? (

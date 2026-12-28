@@ -4,13 +4,10 @@ import { findLoginAddressHolder } from '@kit/auth/repos/login-addresses'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import { AppError } from '@kit/core'
 import { buildInviteEmailText, type EmailPort } from '@kit/email'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { emailTemplateOptions } from '../lib/email-config'
 import * as orgRolesService from './org-roles'
 import { sendWelcomeEmail } from './welcome-email'
-
-type Db = DrizzleD1Database<typeof schema>
 
 export async function assertInvitationCreateable(
   db: Db,

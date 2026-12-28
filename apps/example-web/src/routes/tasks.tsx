@@ -4,11 +4,12 @@ import { ListTodo, Plus } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { PageHeader } from '../components/app-shell'
+import { LoadError } from '../components/load-error'
 import { apiErrorToMessage, apiFetch } from '../lib/api'
 import { useLocale } from '../lib/locale'
 import { useOrgContext } from '../lib/org-context'
 import { TaskCommentsPanel } from './tasks-comments-panel'
-import { TaskCreateDialog } from './tasks-create-dialog'
+import { TaskCreateDialog, type TaskCreateInput } from './tasks-create-dialog'
 import { TaskList, type TaskRow } from './tasks-list'
 
 type StageRow = {
@@ -69,12 +70,7 @@ export function TasksPage() {
   }, [stages.data?.stages])
 
   const createTask = useMutation({
-    mutationFn: (input: {
-      title: string
-      description?: string
-      visibility: 'internal' | 'shared'
-      boardKey: string
-    }) =>
+    mutationFn: (input: TaskCreateInput) =>
       apiFetch('/api/tasks', {
         method: 'POST',
         headers: orgHeaders,
@@ -142,25 +138,7 @@ export function TasksPage() {
       {tasks.isLoading ? (
         <Skeleton className="h-40 w-full" />
       ) : tasks.isError ? (
-        <div
-          role="alert"
-          className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-destructive/40 py-12 text-center"
-        >
-          <p className="text-sm font-medium text-destructive">{m.loadFailed}</p>
-          <p className="max-w-sm text-xs text-muted-foreground">
-            {apiErrorToMessage(tasks.error, m)}
-          </p>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              void tasks.refetch()
-            }}
-          >
-            {m.retry}
-          </Button>
-        </div>
+        <LoadError m={m} error={tasks.error} alert onRetry={() => void tasks.refetch()} />
       ) : (tasks.data?.tasks.length ?? 0) === 0 ? (
         <Empty>
           <EmptyHeader>

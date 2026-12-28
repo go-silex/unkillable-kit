@@ -84,10 +84,7 @@ function makeStatement(sqlite: Database, sql: string): KitD1Statement {
       return { results: sqlite.prepare(sql).all(...binds), success: true }
     },
     async raw<T = unknown>() {
-      const rows = sqlite.prepare(sql).all(...binds) as Record<string, T>[]
-      if (rows.length === 0) return []
-      const keys = Object.keys(rows[0]!)
-      return rows.map((row) => keys.map((k) => row[k]!))
+      return sqlite.prepare(sql).values(...binds) as T[][]
     },
   }
   return stmt

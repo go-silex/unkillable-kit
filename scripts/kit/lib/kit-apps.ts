@@ -165,13 +165,7 @@ export function parseKitRoster(text: string, source = ZONES_FILE): KitRoster {
 
 /** The full Kit App roster, in `protected_prefixes` order. */
 export function kitAppNames(zonesFile: string): string[] {
-  let text: string
-  try {
-    text = utf8.decode(readFileSync(zonesFile))
-  } catch (error) {
-    if (error instanceof TypeError) throw new Error('invalid UTF-8 in zero-edit zones')
-    throw error
-  }
+  const text = decode(readFileSync(zonesFile), 'zero-edit zones')
   try {
     return rosterApps(readZones(text, 'zero-edit zones'), 'zero-edit zones')
   } catch (error) {

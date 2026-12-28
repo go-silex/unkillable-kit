@@ -3,6 +3,7 @@ import * as z from 'zod'
 import {
   authErrorResponses,
   errorResponse,
+  jsonResponse as json,
   notFoundErrorResponse,
   sessionOnlySecurity,
   validationErrorResponse,
@@ -35,10 +36,6 @@ const errors = {
   ...notFoundErrorResponse,
   409: errorResponse('Workspace conflict'),
 }
-const json = <T extends z.ZodType>(schema: T, description: string) => ({
-  description,
-  content: { 'application/json': { schema } },
-})
 const admin = [
   requireAuth,
   requireSession,

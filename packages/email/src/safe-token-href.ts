@@ -16,10 +16,7 @@ export type TokenHrefPolicy = {
 
 function originOf(raw: string): string | null {
   try {
-    const u = new URL(raw)
-    if (u.username || u.password) return null
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
-    return u.origin
+    return parseHttpUrl(raw).origin
   } catch {
     return null
   }

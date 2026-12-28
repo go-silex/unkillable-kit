@@ -213,7 +213,7 @@ function resolvePartitions(
 }
 
 function changedOrder(base: string, order: string[]): string[] {
-  const diff = spawnSync('git', ['diff', '--name-only', `${base}...HEAD`], {
+  const diff = spawnSync('git', ['diff', '--no-renames', '--name-only', `${base}...HEAD`], {
     encoding: 'utf8',
     stdio: ['inherit', 'pipe', 'inherit'],
     maxBuffer: Infinity,

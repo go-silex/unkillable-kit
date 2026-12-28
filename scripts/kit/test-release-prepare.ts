@@ -714,8 +714,11 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.entries('- Refs fixture/kit#7', ...embedded)
     f.apply()
     const { body } = f.pull()
-    // jq compares missing indices (null) before numbers.
-    const index = (text: string) => body.indexOf(text)
+    const index = (text: string) => {
+      const at = body.indexOf(text)
+      assert(at >= 0, text)
+      return at
+    }
     assert(
       index('Proposed tag:') < index('### Manual publication') &&
         index('Publish the GitHub Release') < index('### Product actions') &&

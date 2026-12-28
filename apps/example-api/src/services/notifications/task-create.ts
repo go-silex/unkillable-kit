@@ -1,12 +1,10 @@
-import { listMembershipRoles } from '@kit/auth/repos/orgs'
 import { AppError } from '@kit/core'
 import { executeD1Batch, type KitD1Database, prepareD1BatchAssertion } from '@kit/db'
 import { interpretAdmitResults, planAdmitNotifications } from '@kit/notifications/repos'
-import { canViewTask } from '@kit/tasks'
 import { kitTaskAssignees, kitTasks } from '@kit/tasks/schema'
 import { sql } from 'drizzle-orm'
 import type { KitDb } from '../../lib/db-type'
-import { resolveAudience } from '../tasks-audience'
+import { taskViewers } from '../tasks-audience'
 import {
   createAppNotificationPersistencePorts,
   createAppNotificationService,
@@ -23,26 +21,10 @@ export async function insertTaskWithNotifications(
   terminal: boolean,
 ): Promise<void> {
   const client = (db as KitDb & { $client: KitD1Database }).$client
-  const recipients: string[] = []
-  if (!(row.done || terminal)) {
-    const roles = new Map(
-      (await listMembershipRoles(db, row.orgId, assignees)).map(({ userId, role }) => [
-        userId,
-        role,
-      ]),
-    )
-    for (const userId of assignees) {
-      const role = roles.get(userId)
-      if (
-        role !== undefined &&
-        canViewTask(
-          { visibility: row.visibility as 'internal' | 'shared' },
-          resolveAudience({ orgRole: role }),
-        )
-      )
-        recipients.push(userId)
-    }
-  }
+  const recipients =
+    row.done || terminal
+      ? []
+      : await taskViewers(db, row.orgId, assignees, row.visibility as 'internal' | 'shared')
   const ports = createAppNotificationPersistencePorts(db)
   const service = createAppNotificationService(db, runtime, {
     ...ports,

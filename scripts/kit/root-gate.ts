@@ -183,12 +183,20 @@ function together(tasks: string[], limit: number) {
   bindCoverage(tasks)
   return runTogether(root, tasks, limit)
 }
-function listedCoverage(): string[] {
-  const env: NodeJS.ProcessEnv = gateEnv({ ...process.env, COVERAGE_LIST_ONLY: '1' })
-  delete env.COVERAGE_LIST_PARTS
-  delete env.COVERAGE_LIST_KIT
-  delete env.COVERAGE_CHANGED_BASE
-  delete env.COVERAGE_ONLY
+function readCoverageList(
+  flag: 'COVERAGE_LIST_ONLY' | 'COVERAGE_LIST_PARTS',
+  refusal: string,
+): string {
+  const env: NodeJS.ProcessEnv = gateEnv({ ...process.env, [flag]: '1' })
+  for (const name of [
+    'COVERAGE_LIST_ONLY',
+    'COVERAGE_LIST_PARTS',
+    'COVERAGE_LIST_KIT',
+    'COVERAGE_CHANGED_BASE',
+    'COVERAGE_ONLY',
+  ]) {
+    if (name !== flag) delete env[name]
+  }
   const listed = spawnSync(
     process.execPath,
     [...gateFlags, 'run', 'scripts/kit/test-coverage.ts'],
@@ -200,9 +208,13 @@ function listedCoverage(): string[] {
   )
   if (listed.status !== 0) {
     if (listed.stderr) process.stderr.write(`${commandInert(listed.stderr)}\n`)
-    fail('cannot list coverage workspaces')
+    fail(refusal)
   }
-  const output = listed.stdout ?? ''
+  return listed.stdout ?? ''
+}
+
+function listedCoverage(): string[] {
+  const output = readCoverageList('COVERAGE_LIST_ONLY', 'cannot list coverage workspaces')
   const workspaces = (output.endsWith('\n') ? output.slice(0, -1) : output).split('\n')
   for (const workspace of workspaces) coverageReceiptName(workspace)
   if (new Set(workspaces).size !== workspaces.length) fail('duplicate coverage workspace')
@@ -210,26 +222,9 @@ function listedCoverage(): string[] {
 }
 
 function listedPartitions(): Map<string, number> {
-  const env: NodeJS.ProcessEnv = gateEnv({ ...process.env, COVERAGE_LIST_PARTS: '1' })
-  delete env.COVERAGE_LIST_ONLY
-  delete env.COVERAGE_LIST_KIT
-  delete env.COVERAGE_CHANGED_BASE
-  delete env.COVERAGE_ONLY
-  const result = spawnSync(
-    process.execPath,
-    [...gateFlags, 'run', 'scripts/kit/test-coverage.ts'],
-    {
-      cwd: root,
-      env,
-      encoding: 'utf8',
-    },
-  )
-  if (result.status !== 0) {
-    if (result.stderr) process.stderr.write(`${commandInert(result.stderr)}\n`)
-    fail('cannot list coverage partitions')
-  }
+  const output = readCoverageList('COVERAGE_LIST_PARTS', 'cannot list coverage partitions')
   const parts = new Map<string, number>()
-  for (const line of (result.stdout ?? '').trim().split('\n').filter(Boolean)) {
+  for (const line of output.trim().split('\n').filter(Boolean)) {
     const match = /^(apps\/[A-Za-z0-9._-]+) ([2-8])$/.exec(line)
     if (!match || parts.has(match[1])) fail('invalid coverage partition listing')
     coverageReceiptName(match[1])

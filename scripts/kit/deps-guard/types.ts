@@ -49,7 +49,7 @@ export type Advisory = { id: string; url: string; title: string; severity: strin
 type Provenance = { repo: string; why: undefined } | { repo: undefined; why: string }
 
 export interface Registry {
-  /** undefined = the registry has no such name/version (or the call failed after retries). */
+  /** A missing name or version returns `undefined`; registry failures reject the promise. */
   version(name: string, version: string): Promise<VersionMeta | undefined>
   /** Source repository of the version's provenance attestation. Never throws: a failure is `why`. */
   provenance(name: string, version: string): Promise<Provenance>

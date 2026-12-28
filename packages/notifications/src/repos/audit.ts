@@ -1,4 +1,5 @@
 import { AppError } from '@kit/core'
+import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import type { Selector } from '../types'
 import type { AuditRow, RuleScope } from './types'
@@ -43,6 +44,26 @@ export function ruleAudit(
     return undefined
   }
   return checkedAudit(value, scope.level === 'organization' ? scope.orgId : null, targetId, action)
+}
+
+/** Fixed audit_events projection. Callers supply the target literal, id column and metadata SQL. */
+export function auditColumns<TType, TId, TMeta>(
+  audit: AuditRow,
+  targetType: TType,
+  targetId: TId,
+  metaJson: TMeta,
+) {
+  return {
+    id: sql<string>`${audit.id}`.as('id'),
+    createdAt: sql<number>`${audit.createdAt}`.as('created_at'),
+    actorUserId: sql<string>`${audit.actorUserId}`.as('actor_user_id'),
+    action: sql<string>`${audit.action}`.as('action'),
+    targetType,
+    targetId,
+    orgId: sql<string | null>`${audit.orgId}`.as('org_id'),
+    ip: sql<string | null>`null`.as('ip'),
+    metaJson,
+  }
 }
 
 export function selectorValue(selector: Selector): string {

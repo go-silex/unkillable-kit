@@ -1,12 +1,7 @@
 /** Sequential InferPort + actual-token meter. In-step D1 RMW; return stays small. */
 
 import { DEFAULT_INFER_MAX_TOKENS } from '../constants'
-import {
-  RECEIPT_OUTPUT_MAX_CHARS,
-  type ReceiptBundle,
-  type TaskReceipt,
-  withTask,
-} from '../receipts'
+import { type ReceiptBundle, type TaskReceipt, withTask } from '../receipts'
 import type { RunnerView } from '../snapshot'
 import { DriveNonRetryableError } from './errors'
 import {
@@ -14,8 +9,10 @@ import {
   commitStarted,
   type DriveStep,
   enterEffect,
+  failTask,
   type InferPort,
   noRetry,
+  redactReceiptOutput,
   type StepReceiptCtx,
 } from './step-io'
 
@@ -46,24 +43,8 @@ function receiptFromInferOut(
   if (tokensUsed + tokens > hard) {
     return { rec: { taskId, outcome: 'fail', errorCode: 'TOKEN_CEILING' }, nextTokens: tokensUsed }
   }
-  const text = out.text
-  const output =
-    text.length > RECEIPT_OUTPUT_MAX_CHARS ? text.slice(0, RECEIPT_OUTPUT_MAX_CHARS) : text
+  const output = redactReceiptOutput(out.text, false)
   return { rec: { taskId, outcome: 'ok', output }, nextTokens: tokensUsed + tokens }
-}
-
-async function failInferReceipt(
-  io: StepReceiptCtx,
-  base: ReceiptBundle,
-  taskId: string,
-  errorCode: string,
-): Promise<StepResult> {
-  await commitReceipts(io, {
-    status: 'running',
-    bundle: withTask(base, { taskId, outcome: 'fail', errorCode }),
-    errorCode: null,
-  })
-  return { outcome: 'fail', errorCode }
 }
 
 async function invokeAndCommit(
@@ -138,7 +119,7 @@ export async function runInferStep(input: {
       const { base } = opened
       const denied = denyInferCode(infer, view.allowsInfer, base.tokensUsed, declared, hard)
       if (denied || !infer) {
-        return failInferReceipt(io, base, taskId, denied ?? 'INFER_FAILED')
+        return failTask(io, base, taskId, denied ?? 'INFER_FAILED')
       }
       return invokeAndCommit(io, infer, view, taskId, body, base, hard)
     },

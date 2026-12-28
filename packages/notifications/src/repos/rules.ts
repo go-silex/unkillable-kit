@@ -8,7 +8,7 @@ import {
   kitNotificationOrganizationRules as organization,
   kitNotificationUserRules as user,
 } from '../drizzle-schema'
-import { ruleAudit, scopeSchema, selectorFrom, selectorValue } from './audit'
+import { auditColumns, ruleAudit, scopeSchema, selectorFrom, selectorValue } from './audit'
 import { before, pageInput } from './page'
 import type { AuditRow, Db, RuleRow, RuleScope } from './types'
 import {
@@ -144,17 +144,14 @@ export async function putRule(
   })
   const insert = db.insert(auditEvents).select(
     db
-      .select({
-        id: sql<string>`${audit.id}`.as('id'),
-        createdAt: sql<number>`${audit.createdAt}`.as('created_at'),
-        actorUserId: sql<string>`${audit.actorUserId}`.as('actor_user_id'),
-        action: sql<string>`${audit.action}`.as('action'),
-        targetType: sql<string>`'notification.rule'`.as('target_type'),
-        targetId: table.id,
-        orgId: sql<string | null>`${audit.orgId}`.as('org_id'),
-        ip: sql<string | null>`null`.as('ip'),
-        metaJson: sql<string>`${meta}`.as('meta_json'),
-      })
+      .select(
+        auditColumns(
+          audit,
+          sql<string>`'notification.rule'`.as('target_type'),
+          table.id,
+          sql<string>`${meta}`.as('meta_json'),
+        ),
+      )
       .from(table)
       .where(and(natural, sql`changes() > 0`)),
   )
@@ -178,17 +175,14 @@ export async function deleteRule(
   const meta = sql<string>`json_object('selectorKind',${table.selectorKind},'selectorValue',${table.selectorValue},'channel',${table.channel},'enabled',json(CASE WHEN ${table.enabled} THEN 'true' ELSE 'false' END),'locked',json(CASE WHEN ${table.locked} THEN 'true' ELSE 'false' END))`
   const insert = db.insert(auditEvents).select(
     db
-      .select({
-        id: sql<string>`${audit.id}`.as('id'),
-        createdAt: sql<number>`${audit.createdAt}`.as('created_at'),
-        actorUserId: sql<string>`${audit.actorUserId}`.as('actor_user_id'),
-        action: sql<string>`${audit.action}`.as('action'),
-        targetType: sql<string>`'notification.rule'`.as('target_type'),
-        targetId: table.id,
-        orgId: sql<string | null>`${audit.orgId}`.as('org_id'),
-        ip: sql<string | null>`null`.as('ip'),
-        metaJson: meta.as('meta_json'),
-      })
+      .select(
+        auditColumns(
+          audit,
+          sql<string>`'notification.rule'`.as('target_type'),
+          table.id,
+          meta.as('meta_json'),
+        ),
+      )
       .from(table)
       .where(where),
   )

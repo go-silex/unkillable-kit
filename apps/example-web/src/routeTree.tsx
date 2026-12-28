@@ -1,21 +1,14 @@
 import type { QueryClient } from '@tanstack/react-query'
-import {
-  createRootRouteWithContext,
-  createRoute,
-  notFound,
-  Outlet,
-  redirect,
-} from '@tanstack/react-router'
+import { createRootRouteWithContext, createRoute, Outlet, redirect } from '@tanstack/react-router'
 import { AuthGate } from './components/auth-gates'
 import { EnvBanner } from './components/env-banner'
 import { RouteErrorComponent } from './components/route-error'
 import { RouteNotFound } from './components/route-not-found'
 import { defaultHomePath, ensureMe, isUnauthorized, type MeResponse } from './lib/auth'
-import { isFlowRunId } from './lib/flows'
 import { parseInvitationId } from './lib/invitation-id'
 import { isPublicSignupAllowed, optionalNextSearch } from './lib/public-signup-gate'
 import { AdminFlowRunPage } from './routes/admin/flow-run'
-import { createAdminRoute, FlowRunNotFound } from './routes/admin/register'
+import { createAdminRoute, FlowRunNotFound, flowRunParams } from './routes/admin/register'
 import { ChangelogPage } from './routes/changelog'
 import { DashboardPage } from './routes/dashboard'
 import { ForgotPasswordPage } from './routes/forgot-password'
@@ -179,13 +172,7 @@ const appTasksRoute = createRoute({
 const appFlowRunRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: 'flows/runs/$runId',
-  params: {
-    parse: ({ runId }) => {
-      if (!isFlowRunId(runId)) throw notFound()
-      return { runId }
-    },
-    stringify: ({ runId }) => ({ runId }),
-  },
+  params: flowRunParams,
   notFoundComponent: FlowRunNotFound,
   component: function AppFlowRunRoute() {
     const { runId } = appFlowRunRoute.useParams()

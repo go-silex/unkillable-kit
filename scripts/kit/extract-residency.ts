@@ -52,6 +52,9 @@ function walkSources(dir: string, out: string[]): void {
   }
 }
 
+const appFiles: string[] = []
+walkSources(join(ROOT, 'apps'), appFiles)
+
 function collectKitGenericTables(): Set<string> {
   const names = new Set<string>()
   const pkgDir = join(ROOT, 'packages')
@@ -68,12 +71,8 @@ function collectKitGenericTables(): Set<string> {
 }
 
 function scanAppSqliteViolations(kitTables: Set<string>): string[] {
-  const appsDir = join(ROOT, 'apps')
-  if (!existsSync(appsDir)) return []
-  const files: string[] = []
-  walkSources(appsDir, files)
   const violations: string[] = []
-  for (const file of files) {
+  for (const file of appFiles) {
     const text = readFileSync(file, 'utf8')
     for (const match of text.matchAll(SQLITE_TABLE_RE)) {
       const table = match[1]
@@ -110,12 +109,8 @@ function isThinOrgContextWrapper(body: string): boolean {
 }
 
 function scanOrgPolicyViolations(): string[] {
-  const appsDir = join(ROOT, 'apps')
-  if (!existsSync(appsDir)) return []
-  const files: string[] = []
-  walkSources(appsDir, files)
   const violations: string[] = []
-  for (const file of files) {
+  for (const file of appFiles) {
     const text = readFileSync(file, 'utf8')
     const localAuthorizationFactory =
       /\bfunction\s+(createOrgMiddleware|createRequestAuthorization)\s*[<(]/.exec(text)?.[1]

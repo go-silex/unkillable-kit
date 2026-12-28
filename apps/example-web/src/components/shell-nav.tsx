@@ -30,6 +30,7 @@ import { OrgSwitcher } from './org-switcher'
 
 type ShellMode = 'app' | 'admin'
 
+/** `/admin` and `/app` prefix every nested route, so exact match only. */
 function isNavActive(pathname: string, to: string): boolean {
   if (pathname === to) return true
   if (to === '/' || to === '/admin' || to === '/app') return false

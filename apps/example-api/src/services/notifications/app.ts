@@ -23,6 +23,14 @@ import {
   type NotificationService,
 } from './service'
 
+export async function moduleReady(
+  db: KitDb,
+  orgId: string,
+  moduleId: string | undefined,
+): Promise<boolean> {
+  return !moduleId || (isKitModuleId(moduleId) && (await isModuleEffective(db, orgId, moduleId)))
+}
+
 export function createAppNotificationPersistencePorts(db: KitDb): NotificationPersistencePorts {
   return {
     async recipientAccess({ orgId, userIds, moduleId }) {
@@ -77,8 +85,7 @@ export function createAppNotificationPersistencePorts(db: KitDb): NotificationPe
     async destinations({ orgId, moduleId }) {
       const org = await orgs.findOrgById(db, orgId)
       const active = org?.status === 'active'
-      const effective =
-        !moduleId || (isKitModuleId(moduleId) && (await isModuleEffective(db, orgId, moduleId)))
+      const effective = await moduleReady(db, orgId, moduleId)
       const rows: ConfiguredDestination[] = []
       let cursor: string | undefined
       do {

@@ -1,7 +1,5 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
-import { AppError } from '@kit/core'
 import { deleteRule, listRules, putRule } from '@kit/notifications/repos'
-import type { MiddlewareHandler } from 'hono'
 import {
   authErrorResponses,
   invalidRequest,
@@ -21,6 +19,7 @@ import {
   validateRuleCursor,
 } from '../../services/notifications/user-rules'
 import type { AppEnv } from '../../types'
+import { strictUserBody } from './admin-validation'
 import {
   effectiveRuleDtoSchema,
   emptyQuerySchema,
@@ -29,35 +28,13 @@ import {
   orgParamsSchema,
   pageResponseSchema,
   ruleDtoSchema,
+  ruleParamsSchema,
   ruleResponseSchema,
   typeDtoSchema,
   userRuleInputSchema,
 } from './shared.schemas'
-import { userRuleParamsSchema } from './user.schemas'
 
 export const notificationsUserRoutes = new OpenAPIHono<AppEnv>()
-
-const strictUserBody: MiddlewareHandler<AppEnv> = async (c, next) => {
-  let body: unknown
-  try {
-    body = await c.req.raw.clone().json()
-  } catch {
-    throw AppError.validation('Invalid notification rule')
-  }
-  if (body && typeof body === 'object' && !Array.isArray(body)) {
-    const value = body as Record<string, unknown>
-    if (Object.keys(value).some((key) => !['selector', 'channel', 'enabled'].includes(key)))
-      throw AppError.validation('Invalid notification rule')
-    if (
-      value.selector &&
-      typeof value.selector === 'object' &&
-      !Array.isArray(value.selector) &&
-      Object.keys(value.selector).some((key) => !['kind', 'value'].includes(key))
-    )
-      throw AppError.validation('Invalid notification rule')
-  }
-  await next()
-}
 
 const pageQuery = strictQuery(['limit', 'cursor'])
 const noQuery = strictQuery([])
@@ -120,7 +97,7 @@ const deleteRoute = createRoute({
   summary: 'Delete a personal notification rule',
   security: sessionOnlySecurity,
   middleware: [requireAuth, requireSession, noQuery] as const,
-  request: { params: userRuleParamsSchema, query: emptyQuerySchema },
+  request: { params: ruleParamsSchema, query: emptyQuerySchema },
   responses: {
     200: {
       description: 'Rule deleted or absent',

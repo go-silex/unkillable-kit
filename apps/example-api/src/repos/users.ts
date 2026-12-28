@@ -1,6 +1,6 @@
 import { resetPasswordIdentifier } from '@kit/auth/factory'
 import { baAccount, baMember, baUser, baVerification } from '@kit/auth/schema'
-import { and, desc, eq, inArray, like, lt, or } from 'drizzle-orm'
+import { and, desc, eq, like, lt, or, sql } from 'drizzle-orm'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import { type schema, userPlatformRoles } from '../db/schema'
 
@@ -50,7 +50,10 @@ export type ListBaUsersOpts = {
   limit?: number
   /** Opaque keyset (epoch ms + id). Scope/search predicates compose in the same WHERE. */
   cursor?: { createdAt: number; id: string }
-  /** When set (incl. empty), only these user ids — scope **before** keyset page. */
+  /**
+   * When set (including empty), only these user ids — scope before the keyset page.
+   * One JSON bind, so cardinality cannot split ORDER BY/LIMIT.
+   */
   userIds?: string[]
 }
 
@@ -67,7 +70,8 @@ export async function listBaUsers(db: Db, opts?: ListBaUsersOpts) {
 
   const filters = []
   if (userIds) {
-    filters.push(inArray(baUser.id, userIds))
+    // One bound JSON list: a per-id IN exceeds D1's param cap, and a chunked LIMIT splits the page.
+    filters.push(sql`${baUser.id} IN (SELECT value FROM json_each(${JSON.stringify(userIds)}))`)
   }
   if (q) {
     const pattern = `%${q}%`

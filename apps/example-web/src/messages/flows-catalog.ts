@@ -1,68 +1,12 @@
-import type { FlowRunErrorCode } from '@kit/flows'
-
-/** App-owned copy; stays in the app when the UI extracts. ADR-0005 D6 */
-export type FlowsMessages = {
-  navFlows: string
-  flowsDesc: string
-  flowsAuthoring: string
-  flowsAuthoringDesc: string
-  flowsYamlLabel: string
-  flowsYamlPlaceholder: string
-  flowsCheck: string
-  flowsCheckOk: string
-  flowsSavePlan: string
-  flowsPlanSaved: string
-  flowsPlans: string
-  flowsRuns: string
-  flowsEmptyPlans: string
-  flowsEmptyRuns: string
-  flowsNoSteps: string
-  flowsRun: string
-  flowsRunQueued: string
-  flowsTimeline: string
-  flowsWaiting: string
-  flowsOutcomeOk: string
-  flowsOutcomeSkip: string
-  flowsOutcomeFail: string
-  flowsApproval: string
-  flowsApprove: string
-  flowsReject: string
-  flowsDecisionRecorded: string
-  flowsBack: string
-  flowsNeedOrg: string
-  flowsOpen: string
-  flowsStatus: string
-  flowsStatusQueued: string
-  flowsStatusRunning: string
-  flowsStatusSucceeded: string
-  flowsStatusFailed: string
-  flowsStatusCancelled: string
-  flowsUnknown: string
-  flowsErrApprovalRejected: string
-  flowsErrApprovalTimeout: string
-  flowsErrApprovalUnsupported: string
-  flowsErrWorkflowCreateFailed: string
-  flowsErrInvokeFailed: string
-  flowsErrInferFailed: string
-  flowsErrTokenCeiling: string
-  flowsErrUnknownTool: string
-  flowsErrToolNotInExecution: string
-  flowsErrBindingUnresolved: string
-  flowsErrOrgMismatch: string
-  flowsErrReceiptsInvalid: string
-  flowsErrDagStuck: string
-  flowsErrWaitingNotSupported: string
-  flowsErrCycle: string
-  flowsErrUnknownTaskEdge: string
-  flowsErrRunnerViewInvalid: string
-}
+import type { FlowRunErrorCode, TaskReceiptOutcome } from '@kit/flows'
 
 const OUTCOME = {
   ok: 'flowsOutcomeOk',
   skip: 'flowsOutcomeSkip',
   fail: 'flowsOutcomeFail',
   waiting: 'flowsWaiting',
-} as const
+  started: 'flowsOutcomeStarted',
+} as const satisfies Record<TaskReceiptOutcome, keyof FlowsMessages>
 
 const STATUS = {
   queued: 'flowsStatusQueued',
@@ -130,6 +74,7 @@ export const flowsEn: FlowsMessages = {
   flowsOutcomeOk: 'Succeeded',
   flowsOutcomeSkip: 'Skipped',
   flowsOutcomeFail: 'Failed',
+  flowsOutcomeStarted: 'Started',
   flowsApproval: '{by} · {at}',
   flowsApprove: 'Approve',
   flowsReject: 'Reject',
@@ -163,7 +108,8 @@ export const flowsEn: FlowsMessages = {
   flowsErrRunnerViewInvalid: 'Run snapshot invalid',
 }
 
-export const flowsFr: FlowsMessages = {
+/** App-owned copy; stays in the app when the UI extracts. ADR-0005 D6 */
+export const flowsFr = {
   navFlows: 'Flux',
   flowsDesc: 'Plans et exécutions de l’organisation active',
 
@@ -187,6 +133,7 @@ export const flowsFr: FlowsMessages = {
   flowsOutcomeOk: 'Réussi',
   flowsOutcomeSkip: 'Ignoré',
   flowsOutcomeFail: 'Échec',
+  flowsOutcomeStarted: 'Démarré',
   flowsApproval: '{by} · {at}',
   flowsApprove: 'Approuver',
   flowsReject: 'Refuser',
@@ -219,3 +166,5 @@ export const flowsFr: FlowsMessages = {
   flowsErrUnknownTaskEdge: 'Arête d’étape inconnue',
   flowsErrRunnerViewInvalid: 'Instantané d’exécution invalide',
 }
+
+export type FlowsMessages = typeof flowsFr

@@ -1,7 +1,5 @@
 import { isCssColor } from './css-color'
-import { isTokenMap } from './parse'
-
-type TokenMap = Record<string, unknown>
+import { isTokenMap, type TokenMap } from './parse'
 
 /** Type of a literal token value in the pinned format's model. */
 type TokenKind = 'color' | 'dimension' | 'number' | 'typography' | 'motion'

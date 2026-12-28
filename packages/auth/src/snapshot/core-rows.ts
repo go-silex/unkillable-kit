@@ -143,10 +143,11 @@ export function decodeImpersonation(data: Row | null, now: number) {
   return { permissions, delegation: data.id === null ? null : decodeDelegation(data, permissions) }
 }
 
-function decodeDelegation(data: Row, permissions: ImpersonationPermissions): Delegation {
-  const actor = sessionIdentity(identifier(data.actor), data.session_id, data.actor_email)
-  const mode = text(data.mode)
-  if (mode !== 'read' && mode !== 'write') throw unavailable()
+export function delegationFacts(
+  data: Row,
+  actor: SessionIdentity,
+  mode: ImpersonationSession['mode'],
+) {
   const row = Object.freeze({
     id: identifier(data.id),
     sessionId: actor.sessionId,
@@ -156,28 +157,37 @@ function decodeDelegation(data: Row, permissions: ImpersonationPermissions): Del
     mode,
     createdAt: integer(data.created_at),
   })
-  const org = organization(data, data.target_membership_role)
-  const actorMembershipRole = nullableId(data.actor_membership_role)
-  const actorPlatformRole = role(data.actor_platform_role)
-  const targetPlatformRole = role(data.target_platform_role)
-  const targetActive = data.target_disabled !== null && !flag(data.target_disabled)
-  const permission = permissions[mode]
-  const eligible =
-    row.actorUserId === actor.subject &&
-    row.subjectUserId !== actor.subject &&
-    targetActive &&
-    org?.status === 'active' &&
-    Boolean(
-      org.role && actorMembershipRole && actorPlatformRole && !targetPlatformRole && permission,
-    )
-  return Object.freeze({
+  return {
     actor,
     row,
-    organization: org,
-    actorMembershipRole,
-    actorPlatformRole,
-    targetPlatformRole,
-    targetActive,
+    organization: organization(data, data.target_membership_role),
+    actorMembershipRole: nullableId(data.actor_membership_role),
+    actorPlatformRole: role(data.actor_platform_role),
+    targetPlatformRole: role(data.target_platform_role),
+    targetActive: data.target_disabled !== null && !flag(data.target_disabled),
+  }
+}
+
+function decodeDelegation(data: Row, permissions: ImpersonationPermissions): Delegation {
+  const actor = sessionIdentity(identifier(data.actor), data.session_id, data.actor_email)
+  const mode = text(data.mode)
+  if (mode !== 'read' && mode !== 'write') throw unavailable()
+  const facts = delegationFacts(data, actor, mode)
+  const permission = permissions[mode]
+  const eligible =
+    facts.row.actorUserId === actor.subject &&
+    facts.row.subjectUserId !== actor.subject &&
+    facts.targetActive &&
+    facts.organization?.status === 'active' &&
+    Boolean(
+      facts.organization.role &&
+        facts.actorMembershipRole &&
+        facts.actorPlatformRole &&
+        !facts.targetPlatformRole &&
+        permission,
+    )
+  return Object.freeze({
+    ...facts,
     permission,
     eligible: Boolean(eligible),
     actorProfile: eligible

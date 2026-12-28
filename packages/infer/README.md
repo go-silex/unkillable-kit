@@ -54,6 +54,8 @@ Any other case leaves `finish` absent: no reason, `null`, a non-string, or anoth
 | `MALFORMED_ANSWER`  | HTTP 200 that is not a chat completion with integer `total_tokens`. |
 | `GATEWAY_EXHAUSTED` | Any other non-success. The route ended without an answer.           |
 
+Once the gateway returns HTTP 200, an interrupted body is `MALFORMED_ANSWER`, even if the read timed out. A trial cannot safely retry when the answer's token usage is unknown.
+
 `fallback` is true only when the gateway sets `cf-aig-step` to an integer greater than 0. A provider header is not a fallback signal.
 
 Grants mint profile names as model ids. Plans only narrow them. The connector does not re-check the grant.

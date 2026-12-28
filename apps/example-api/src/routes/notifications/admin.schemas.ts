@@ -2,6 +2,7 @@ import { createRoute } from '@hono/zod-openapi'
 import * as z from 'zod'
 import {
   authErrorResponses,
+  jsonResponse as json,
   notFoundErrorResponse,
   sessionOnlySecurity,
   validationErrorResponse,
@@ -27,14 +28,11 @@ import {
   rowIdSchema,
   ruleDtoSchema,
   ruleInputSchema,
+  ruleParamsSchema,
   ruleResponseSchema,
 } from './shared.schemas'
 
 const errors = { ...validationErrorResponse, ...authErrorResponses, ...notFoundErrorResponse }
-const json = <T extends z.ZodType>(schema: T, description: string) => ({
-  description,
-  content: { 'application/json': { schema } },
-})
 const common = { tags: ['notifications-admin'], security: sessionOnlySecurity }
 const page = ['limit', 'cursor']
 const filters = [...page, 'channel', 'type', 'targetKind']
@@ -52,7 +50,6 @@ const orgWrite = [
   requireOrgContext(),
   requireOrgCapability('manage_notifications'),
 ]
-const ruleParams = z.strictObject({ ruleId: rowIdSchema })
 const orgRuleParams = orgParamsSchema.extend({ ruleId: rowIdSchema })
 const body = { required: true, content: { 'application/json': { schema: ruleInputSchema } } }
 
@@ -80,7 +77,7 @@ export const platformRulesDelete = createRoute({
   path: '/api/platform/notification-rules/{ruleId}',
   summary: 'Delete deployment notification rule',
   middleware: [...deploymentWrite, strictQuery([])] as const,
-  request: { params: ruleParams, query: emptyQuerySchema },
+  request: { params: ruleParamsSchema, query: emptyQuerySchema },
   responses: { 200: json(okResponseSchema, 'Deleted'), ...errors },
 })
 export const platformDeliveriesList = createRoute({

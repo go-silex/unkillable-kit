@@ -1,9 +1,8 @@
 import { ForgotPasswordForm } from '@kit/auth/react'
-import { buttonVariants, cn, LocaleSwitcher } from '@kit/ui'
+import { buttonVariants, cn } from '@kit/ui'
 import { Link } from '@tanstack/react-router'
-import { toast } from 'sonner'
-import { BrandMark } from '../components/brand-mark'
-import { identity } from '../identity/identity'
+import { authFormNotify } from '../components/auth-form-notify'
+import { AuthPage } from '../components/auth-page'
 import { profileErrorMessage } from '../lib/account-errors'
 import { apiFetch } from '../lib/api'
 import { useLocale } from '../lib/locale'
@@ -13,42 +12,22 @@ import { useLocale } from '../lib/locale'
  * Form lives in `@kit/auth/react`; this page owns chrome, i18n, and routing.
  */
 export function ForgotPasswordPage() {
-  const { m, locale, setLocale, locales } = useLocale()
+  const { m } = useLocale()
 
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10">
-      <LocaleSwitcher
-        className="absolute top-4 right-4"
-        locales={locales}
-        value={locale}
-        onChange={setLocale}
+    <AuthPage title={m.forgotTitle} description={m.forgotDesc} showName>
+      <ForgotPasswordForm
+        fetch={apiFetch}
+        copy={m}
+        resetRedirectTo={`${window.location.origin}/reset-password`}
+        rateLimitedDescription={(e) => profileErrorMessage(e, m)}
+        notify={authFormNotify}
+        loginLink={
+          <Link to="/login" className={cn(buttonVariants({ variant: 'ghost' }), 'w-full')}>
+            {m.backToLogin}
+          </Link>
+        }
       />
-
-      <div className={cn('flex w-full max-w-sm flex-col gap-6')}>
-        <div className="flex flex-col items-center gap-2 text-center">
-          <BrandMark />
-          <p className="text-sm font-semibold">{identity.name}</p>
-          <h1 className="text-xl font-bold">{m.forgotTitle}</h1>
-          <p className="text-sm text-muted-foreground">{m.forgotDesc}</p>
-        </div>
-
-        <ForgotPasswordForm
-          fetch={apiFetch}
-          copy={m}
-          resetRedirectTo={`${window.location.origin}/reset-password`}
-          rateLimitedDescription={(e) => profileErrorMessage(e, m)}
-          notify={{
-            success: (title, description) => toast.success(title, { description }),
-            error: (title, description) => toast.error(title, { description }),
-            message: (title, description) => toast.message(title, { description }),
-          }}
-          loginLink={
-            <Link to="/login" className={cn(buttonVariants({ variant: 'ghost' }), 'w-full')}>
-              {m.backToLogin}
-            </Link>
-          }
-        />
-      </div>
-    </div>
+    </AuthPage>
   )
 }

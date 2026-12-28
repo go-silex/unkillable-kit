@@ -92,38 +92,38 @@ try {
   })
   if (before.status === 0) {
     console.error('setup failed: lock blob already present')
-    process.exit(1)
+    process.exitCode = 1
+  } else {
+    const check = spawnSync(process.execPath, ['scripts/kit/check-lock-ranges.ts'], {
+      cwd: clone,
+      env: {
+        ...process.env,
+        HOME: join(tmp, 'home'),
+        XDG_CONFIG_HOME: join(tmp, 'home'),
+      },
+      encoding: 'utf8',
+    })
+    const after = git(['cat-file', '-e', 'HEAD:bun.lock'], clone, { GIT_NO_LAZY_FETCH: '1' })
+    const out = `${check.stdout || ''}${check.stderr || ''}`
+    const failed = check.status !== 0
+    const stillMissing = after.status !== 0
+    const mentions =
+      /partial clone|without fetching|missing candidate bun.lock|cannot read candidate bun.lock|cannot materialize/i.test(
+        out,
+      )
+    if (failed && stillMissing && mentions) {
+      console.log('PASS: partial clone fails closed without fetching lock blob')
+    } else {
+      console.error(
+        JSON.stringify({
+          status: check.status,
+          stillMissing,
+          out: out.slice(0, 500),
+        }),
+      )
+      process.exitCode = 1
+    }
   }
-
-  const check = spawnSync(process.execPath, ['scripts/kit/check-lock-ranges.ts'], {
-    cwd: clone,
-    env: {
-      ...process.env,
-      HOME: join(tmp, 'home'),
-      XDG_CONFIG_HOME: join(tmp, 'home'),
-    },
-    encoding: 'utf8',
-  })
-  const after = git(['cat-file', '-e', 'HEAD:bun.lock'], clone, { GIT_NO_LAZY_FETCH: '1' })
-  const out = `${check.stdout || ''}${check.stderr || ''}`
-  const failed = check.status !== 0
-  const stillMissing = after.status !== 0
-  const mentions =
-    /partial clone|without fetching|missing candidate bun.lock|cannot read candidate bun.lock|cannot materialize/i.test(
-      out,
-    )
-  if (failed && stillMissing && mentions) {
-    console.log('PASS: partial clone fails closed without fetching lock blob')
-    process.exit(0)
-  }
-  console.error(
-    JSON.stringify({
-      status: check.status,
-      stillMissing,
-      out: out.slice(0, 500),
-    }),
-  )
-  process.exit(1)
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

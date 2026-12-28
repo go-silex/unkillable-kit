@@ -2,8 +2,8 @@ import { kitAppPrefix, parseKitRoster, ZONES_FILE } from './lib/kit-apps.ts'
 import { type ToolingScope, toolingShardCount } from './lib/tooling-shards.ts'
 import {
   committedPaths,
-  hasAppManifestAt,
   keepsFullSelection,
+  productAppLookup,
   productOwnedPath,
   pullRequestCheckout,
   readCommittedBlob,
@@ -144,14 +144,7 @@ function firstFullBarPath(
   exceptionsFile: string,
   kitApps: Set<string>,
 ): string | undefined {
-  const apps = new Map<string, boolean>()
-  const isProductApp = (workspace: string) => {
-    const cached = apps.get(workspace)
-    if (cached !== undefined) return cached
-    const owned = revisions.some((rev) => hasAppManifestAt(root, rev, workspace))
-    apps.set(workspace, owned)
-    return owned
-  }
+  const isProductApp = productAppLookup(root, revisions)
   const exceptionsPrefix = `${exceptionsFile}/`
   for (const path of paths) {
     if (

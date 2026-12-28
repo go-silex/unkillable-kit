@@ -358,6 +358,7 @@ async function proveLocalTarget(
   d1: LocalConfig['d1_databases'][number] | undefined,
   probe: MountedProbe,
   challenge: string | undefined,
+  passwordless: boolean,
 ) {
   await worker.ready
   const local = worker.raw.runtimes[0].mf
@@ -380,13 +381,7 @@ async function proveLocalTarget(
     await proveNonIssuer(local, worker.config.name, config, probe, db)
   } else {
     assert.ok(db && challenge)
-    await proveMountedIssuer(
-      worker,
-      probe,
-      db,
-      challenge,
-      config.vars?.DISABLE_PASSWORD_AUTH === 'true',
-    )
+    await proveMountedIssuer(worker, probe, db, challenge, passwordless)
   }
 }
 
@@ -468,7 +463,7 @@ async function run(probe: MountedProbe) {
     },
   })
   try {
-    await proveLocalTarget(worker, config, wrangler, d1, probe, challenge)
+    await proveLocalTarget(worker, config, wrangler, d1, probe, challenge, passwordless)
   } finally {
     await worker.dispose()
   }

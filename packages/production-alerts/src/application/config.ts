@@ -1,4 +1,4 @@
-import { ConfigError } from '../config'
+import { ConfigError, integer } from '../config'
 import { type IncidentScope, scopeKey, validScope } from '../incident-groups'
 import { type IncidentPolicy, readIncidentPolicy } from '../incident-policy'
 import { type RegressionThresholds, regressionThresholds } from '../regression-types'
@@ -78,13 +78,6 @@ const TARGET_KEYS = [
   'environmentLabel',
   'exceptions',
 ]
-
-function integer(value: unknown, fallback: number, min: number, max: number, key: string): number {
-  if (value === undefined) return fallback
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max)
-    throw new ConfigError(`${key} must be an integer from ${min} to ${max}`)
-  return value
-}
 
 function closed(value: unknown, keys: readonly string[], key: string): Record<string, unknown> {
   const object = record(value)

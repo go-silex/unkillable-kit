@@ -32,24 +32,11 @@ import { pageTitle } from './shell-title'
 
 export type ShellMode = 'admin' | 'app'
 
-/**
- * Active state for sidebar links.
- * Shell homes (`/admin`, `/app`) are prefixes of every nested route — exact match only,
- * otherwise "Accueil" stays lit on orgs/notes/etc.
- */
-/** dashboard-01 inspired shell: brand header, grouped nav, user footer, site header. */
-function ShellChrome({ mode, children }: { mode: ShellMode; children: ReactNode }) {
-  const { m, locale, setLocale, locales } = useLocale()
-  const { theme, setTheme } = useTheme()
-  const me = useMe()
-  const { activeOrgId } = useOrgContext()
+export function useLogout(): () => Promise<void> {
+  const { m } = useLocale()
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const pathname = useRouterState({ select: (s) => s.location.pathname })
-  const showMembers =
-    mode === 'app' && Boolean(activeOrgId) && canManageMembers(me.data, activeOrgId ?? '')
-
-  const logout = async () => {
+  return async () => {
     try {
       await signOutAndClearSession(qc)
       toast.message(m.logout)
@@ -58,6 +45,19 @@ function ShellChrome({ mode, children }: { mode: ShellMode; children: ReactNode 
       toast.error(m.error, { description: m.errUnauthorized })
     }
   }
+}
+
+/** dashboard-01 inspired shell: brand header, grouped nav, user footer, site header. */
+function ShellChrome({ mode, children }: { mode: ShellMode; children: ReactNode }) {
+  const { m, locale, setLocale, locales } = useLocale()
+  const { theme, setTheme } = useTheme()
+  const me = useMe()
+  const { activeOrgId } = useOrgContext()
+  const navigate = useNavigate()
+  const logout = useLogout()
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const showMembers =
+    mode === 'app' && Boolean(activeOrgId) && canManageMembers(me.data, activeOrgId ?? '')
 
   const cycleTheme = () => {
     const order: Theme[] = ['light', 'dark', 'system']

@@ -11,6 +11,8 @@
  * - other 4xx: force 401 + UNAUTHORIZED kit body (no Set-Cookie)
  */
 
+import { kitJson } from './sign-up-anti-enum'
+
 const SIGN_IN_EMAIL = /\/api\/auth\/sign-in\/email\/?$/i
 
 export function isPasswordSignInPath(pathname: string): boolean {
@@ -32,18 +34,6 @@ export function normalizePasswordSignInResponse(
   if (!isPasswordSignInPath(pathname)) return res
   if (res.status < 400 || res.status >= 500 || res.status === 429) return res
 
-  const headers = new Headers()
-  headers.set('content-type', 'application/json; charset=utf-8')
-  headers.set('x-request-id', requestId)
   // Do not copy Set-Cookie / WWW-Authenticate — fail closed as unauthenticated.
-  return new Response(
-    JSON.stringify({
-      error: {
-        code: 'UNAUTHORIZED',
-        message: 'Invalid email or password',
-      },
-      requestId,
-    }),
-    { status: 401, headers },
-  )
+  return kitJson(401, 'UNAUTHORIZED', 'Invalid email or password', requestId)
 }

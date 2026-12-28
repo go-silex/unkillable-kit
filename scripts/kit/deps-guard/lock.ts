@@ -39,26 +39,11 @@ function toPackage(key: string, entry: unknown): LockPackage | undefined {
     name = target.slice(0, tAt)
     spec = target.slice(tAt + 1)
   }
-  if (!SEMVER.test(spec)) {
-    return {
-      key,
-      name,
-      version: spec,
-      nonRegistry: `resolved from "${spec}", not the npm registry`,
-      integrity,
-    }
-  }
   const registry = entry[1]
-  if (registry !== '') {
-    return {
-      key,
-      name,
-      version: spec,
-      nonRegistry: `non-default registry ${JSON.stringify(registry)}`,
-      integrity,
-    }
-  }
-  return { key, name, version: spec, nonRegistry: undefined, integrity }
+  let nonRegistry: string | undefined
+  if (!SEMVER.test(spec)) nonRegistry = `resolved from "${spec}", not the npm registry`
+  else if (registry !== '') nonRegistry = `non-default registry ${JSON.stringify(registry)}`
+  return { key, name, version: spec, nonRegistry, integrity }
 }
 
 export function parseLock(text: string): LockPackage[] {

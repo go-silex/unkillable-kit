@@ -286,11 +286,13 @@ for (const [name, failAt, signal, occupied, invalidUrl, mode] of cases) {
     console.error(`  FAIL: ${name}`, error)
   }
 }
+let workflow = 0
 try {
   testE2eWorkflow()
 } catch (error) {
+  workflow = 1
   failures++
   console.error('  FAIL: workflow', error)
 }
-console.log(`\ne2e-ci self-test: ${cases.length - failures} passed, ${failures} failed`)
+console.log(`\ne2e-ci self-test: ${cases.length - failures + workflow} passed, ${failures} failed`)
 if (failures) process.exitCode = 1

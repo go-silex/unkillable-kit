@@ -60,7 +60,7 @@ const address = z.discriminatedUnion('kind', [
 ])
 const opened = z.object({ channel: z.object({ id: z.string().regex(/^D[A-Z0-9]{2,63}$/) }) })
 /** A Slack conversation ID and message timestamp (`seconds.micros`, kept as a string). */
-const receipt = z.object({
+export const receipt = z.object({
   channel: z.string().regex(/^[CGD][A-Z0-9]{2,63}$/),
   ts: z.string().regex(/^[0-9]{1,16}\.[0-9]{1,16}$/),
 })

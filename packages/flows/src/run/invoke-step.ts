@@ -1,7 +1,7 @@
 /** Invoke dispatch. In-step D1 RMW; step return stays small (no tool text). */
 
 import { BindingUnresolvedError, bindingTaskIds, resolveWholeBindings } from '../bindings'
-import { type ReceiptBundle, receiptsFromRow, type TaskReceipt, withTask } from '../receipts'
+import { type ReceiptBundle, type TaskReceipt, withTask } from '../receipts'
 import type { RunnerView } from '../snapshot'
 import { DriveNonRetryableError } from './errors'
 import {
@@ -9,10 +9,12 @@ import {
   commitStarted,
   type DriveStep,
   enterEffect,
+  failTask,
   type InvokePort,
   noRetry,
   redactReceiptOutput,
   type StepReceiptCtx,
+  writeTaskReceipt,
 } from './step-io'
 
 type StepResult = { outcome: 'ok' } | { outcome: 'fail'; errorCode: string }
@@ -50,6 +52,25 @@ function resolveArgsFromBundle(
   }
 }
 
+/** Stable code stamped on a sealed-read port throw. Raw tool text must not cross step.do. */
+const PORT_RETRY_CODE = 'INVOKE_FAILED'
+
+function sealedReadPortError(): Error {
+  const error = new Error(PORT_RETRY_CODE)
+  error.name = PORT_RETRY_CODE
+  return error
+}
+
+/**
+ * step.do rethrows a plain Error. In-process, name and message stay.
+ * After Workers RPC, name is Error and message is `INVOKE_FAILED: INVOKE_FAILED`.
+ */
+function isSealedReadPortFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (error.name === PORT_RETRY_CODE && error.message === PORT_RETRY_CODE) return true
+  return error.name === 'Error' && error.message === `${PORT_RETRY_CODE}: ${PORT_RETRY_CODE}`
+}
+
 async function callTool(input: {
   invoke: InvokePort
   isSensitive?: (name: string) => boolean
@@ -65,8 +86,8 @@ async function callTool(input: {
     const raw = typeof out.output === 'string' ? out.output : undefined
     const output = redactReceiptOutput(raw, isSensitive?.(tool) === true)
     return { taskId, outcome: 'ok', output }
-  } catch (err) {
-    if (rethrowPortThrows) throw err
+  } catch {
+    if (rethrowPortThrows) throw sealedReadPortError()
     return { taskId, outcome: 'fail', errorCode: 'INVOKE_FAILED' }
   }
 }
@@ -98,23 +119,9 @@ async function invokeFresh(input: {
     alreadyStarted,
   } = input
   const denied = denyCode(view, tool, hasTool)
-  if (denied) {
-    await commitReceipts(io, {
-      status: 'running',
-      bundle: withTask(bundle, { taskId, outcome: 'fail', errorCode: denied }),
-      errorCode: null,
-    })
-    return { outcome: 'fail', errorCode: denied }
-  }
+  if (denied) return failTask(io, bundle, taskId, denied)
   const resolved = resolveArgsFromBundle(args, bundle)
-  if (!resolved.ok) {
-    await commitReceipts(io, {
-      status: 'running',
-      bundle: withTask(bundle, { taskId, outcome: 'fail', errorCode: resolved.errorCode }),
-      errorCode: null,
-    })
-    return { outcome: 'fail', errorCode: resolved.errorCode }
-  }
+  if (!resolved.ok) return failTask(io, bundle, taskId, resolved.errorCode)
   if (!alreadyStarted) await commitStarted(io, bundle, taskId)
   const rec = await callTool({
     invoke,
@@ -197,26 +204,12 @@ export async function runInvokeStep(input: {
       retries,
     )
   } catch (err) {
-    if (err instanceof DriveNonRetryableError) throw err
-    // Only convert port-retry exhaustion. Persist/other failures must surface (Roxabi/roxabi-boilerplate-cf#229).
-    if (!rethrowPortThrows) throw err
-    // Read retries exhausted — overwrite started with INVOKE_FAILED (not RECEIPT_LOST).
+    // Only a sealed-read port throw, including after step.do reconstruction. Persist/load must surface.
+    if (!isSealedReadPortFailure(err)) throw err
     await step(
       `invoke:${taskId}:failed`,
       async (): Promise<StepResult> => {
-        const row = await io.load(io.db, io.ids.runId, io.ids.orgId)
-        if (!row) throw new DriveNonRetryableError('run not found')
-        const bundle = receiptsFromRow(row.receipt_json, io.taskIds)
-        if (!bundle) throw new DriveNonRetryableError('RECEIPTS_INVALID')
-        await commitReceipts(io, {
-          status: 'running',
-          bundle: withTask(bundle, {
-            taskId,
-            outcome: 'fail',
-            errorCode: 'INVOKE_FAILED',
-          }),
-          errorCode: null,
-        })
+        await writeTaskReceipt(io, { taskId, outcome: 'fail', errorCode: 'INVOKE_FAILED' })
         return { outcome: 'fail', errorCode: 'INVOKE_FAILED' }
       },
       noRetry,

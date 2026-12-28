@@ -1,10 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-
-// Reference table identities without importing the composing Better Auth module.
-const session = sqliteTable('session', { id: text('id').primaryKey() })
-const user = sqliteTable('user', { id: text('id').primaryKey() })
-const organization = sqliteTable('organization', { id: text('id').primaryKey() })
+import { baOrganization, baSession, baUser } from './schema/better-auth-tables'
 
 export const impersonationRolePermissions = sqliteTable(
   'impersonation_role_permissions',
@@ -27,16 +23,16 @@ export const impersonationSessions = sqliteTable(
     sessionId: text('session_id')
       .notNull()
       .unique()
-      .references(() => session.id, { onDelete: 'cascade' }),
+      .references(() => baSession.id, { onDelete: 'cascade' }),
     actorUserId: text('actor_user_id')
       .notNull()
-      .references(() => user.id, { onDelete: 'cascade' }),
+      .references(() => baUser.id, { onDelete: 'cascade' }),
     subjectUserId: text('subject_user_id')
       .notNull()
-      .references(() => user.id, { onDelete: 'cascade' }),
+      .references(() => baUser.id, { onDelete: 'cascade' }),
     organizationId: text('organization_id')
       .notNull()
-      .references(() => organization.id, { onDelete: 'cascade' }),
+      .references(() => baOrganization.id, { onDelete: 'cascade' }),
     mode: text('mode', { enum: ['read', 'write'] }).notNull(),
     createdAt: integer('created_at').notNull(),
   },
@@ -74,7 +70,7 @@ export const organizationRepresentationConfirmations = sqliteTable(
     appId: text('app_id').notNull(),
     sessionId: text('session_id')
       .notNull()
-      .references(() => session.id, { onDelete: 'cascade' }),
+      .references(() => baSession.id, { onDelete: 'cascade' }),
     actorUserId: text('actor_user_id').notNull(),
     subjectUserId: text('subject_user_id').notNull(),
     organizationId: text('organization_id').notNull(),
@@ -95,7 +91,7 @@ export const organizationRepresentationSessions = sqliteTable(
     sessionId: text('session_id')
       .notNull()
       .unique()
-      .references(() => session.id, { onDelete: 'cascade' }),
+      .references(() => baSession.id, { onDelete: 'cascade' }),
     appId: text('app_id').notNull(),
     actorUserId: text('actor_user_id').notNull(),
     subjectUserId: text('subject_user_id').notNull(),

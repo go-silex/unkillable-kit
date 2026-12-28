@@ -61,6 +61,21 @@ function delegationMetadata(row: ImpersonationSession) {
   }
 }
 
+function sessionEvent(
+  action: string,
+  context: ImpersonationAuditContext,
+  row: ImpersonationSession,
+) {
+  return event(
+    action,
+    context,
+    delegationMetadata(row),
+    'user',
+    row.subjectUserId,
+    row.organizationId,
+  )
+}
+
 export async function getImpersonationPermissions(
   db: KitRepoDb,
   role: ImpersonationRole,
@@ -131,14 +146,7 @@ export async function startImpersonationSessionForApp(
   context: ImpersonationAuditContext,
   appId: string,
 ): Promise<boolean> {
-  const audit = event(
-    'impersonation.started',
-    context,
-    delegationMetadata(row),
-    'user',
-    row.subjectUserId,
-    row.organizationId,
-  )
+  const audit = sessionEvent('impersonation.started', context, row)
   const start = db
     .insert(impersonationSessions)
     .select(sql`
@@ -180,18 +188,7 @@ export async function startImpersonationSession(
 ): Promise<void> {
   await db.batch([
     db.insert(impersonationSessions).values(row),
-    db
-      .insert(auditEvents)
-      .values(
-        event(
-          'impersonation.started',
-          context,
-          delegationMetadata(row),
-          'user',
-          row.subjectUserId,
-          row.organizationId,
-        ),
-      ),
+    db.insert(auditEvents).values(sessionEvent('impersonation.started', context, row)),
   ])
 }
 
@@ -213,18 +210,7 @@ export async function stopImpersonationSession(
   const row = rows[0]
   if (!row) return false
   try {
-    await db
-      .insert(auditEvents)
-      .values(
-        event(
-          'impersonation.stopped',
-          context,
-          delegationMetadata(row),
-          'user',
-          row.subjectUserId,
-          row.organizationId,
-        ),
-      )
+    await db.insert(auditEvents).values(sessionEvent('impersonation.stopped', context, row))
   } catch {
     // Terminating delegation must not depend on audit availability.
   }

@@ -133,26 +133,22 @@ export async function upsertOrgModule(
     updatedAt: number
   },
 ) {
-  const existing = await getOrgModule(db, row.organizationId, row.moduleId)
-  const locked = row.locked !== undefined ? row.locked : (existing?.locked ?? false)
-  const configJson = row.configJson !== undefined ? row.configJson : (existing?.configJson ?? null)
-
   await db
     .insert(organizationModules)
     .values({
       organizationId: row.organizationId,
       moduleId: row.moduleId,
       enabled: row.enabled,
-      locked,
-      configJson,
+      locked: row.locked ?? false,
+      configJson: row.configJson ?? null,
       updatedAt: row.updatedAt,
     })
     .onConflictDoUpdate({
       target: [organizationModules.organizationId, organizationModules.moduleId],
       set: {
         enabled: row.enabled,
-        locked,
-        configJson,
+        locked: row.locked,
+        configJson: row.configJson,
         updatedAt: row.updatedAt,
       },
     })

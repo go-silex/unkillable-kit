@@ -30,7 +30,7 @@ function parseBlock(source: string, context: string): Record<string, unknown> {
   return value
 }
 
-type TokenMap = Record<string, unknown>
+export type TokenMap = Record<string, unknown>
 
 function mergeBlock(tokens: TokenMap, source: string, context: string) {
   for (const [key, value] of Object.entries(parseBlock(source, context))) {

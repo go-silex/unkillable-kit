@@ -4,6 +4,7 @@ import * as z from 'zod'
 import {
   authErrorResponses,
   notFoundErrorResponse,
+  okResponse,
   orgIsolationDescription,
   sessionOrKeySecurity,
   validationErrorResponse,
@@ -38,37 +39,12 @@ const createTaskBodySchema = z
   })
   .strict()
 
-const updateTaskBodySchema = z
-  .object({
-    title: z.string().min(1).max(500).optional(),
-    description: z.string().max(20_000).nullable().optional(),
-    boardKey: z
-      .string()
-      .min(1)
-      .max(64)
-      .regex(/^[a-z][a-z0-9_-]*$/, 'board_key must be lowercase slug')
-      .optional(),
-    stageId: z.string().min(1).max(256).optional(),
-    visibility: z.enum(['internal', 'shared']).optional(),
-    scopeKind: z
-      .string()
-      .min(1)
-      .max(64)
-      .regex(/^[a-z][a-z0-9_]*$/, 'scope_kind must be lowercase snake/slug')
-      .nullable()
-      .optional(),
-    scopeId: z.string().min(1).max(256).nullable().optional(),
-    priority: z.enum(['low', 'medium', 'high', 'urgent']).nullable().optional(),
-    dueAt: z.number().int().nonnegative().nullable().optional(),
-    done: z.boolean().optional(),
-    order: z.number().int().min(0).max(1_000_000).optional(),
-    externalUrl: z
-      .union([z.string().url(), z.literal('')])
-      .nullable()
-      .optional(),
-    assigneeIds: z.array(z.string().min(1).max(256)).max(50).optional(),
-  })
-  .strict()
+const updateTaskBodySchema = createTaskBodySchema.extend({
+  title: createTaskBodySchema.shape.title.optional(),
+  description: createTaskBodySchema.shape.description.unwrap().nullable().optional(),
+  boardKey: createTaskBodySchema.shape.boardKey.optional(),
+  externalUrl: createTaskBodySchema.shape.externalUrl.unwrap().nullable().optional(),
+})
 
 const taskSchema = z
   .object({
@@ -241,12 +217,7 @@ export const deleteTask = createRoute({
   middleware: [tasksWrite] as const,
   request: { params: idParamSchema },
   responses: {
-    200: {
-      description: 'Deleted',
-      content: {
-        'application/json': { schema: z.object({ ok: z.literal(true), requestId: z.string() }) },
-      },
-    },
+    200: okResponse('Deleted'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,

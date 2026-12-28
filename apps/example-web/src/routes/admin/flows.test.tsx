@@ -430,6 +430,40 @@ describe('AdminFlowRunPage', () => {
     expect(screen.queryByRole('button', { name: /approve/i })).toBeNull()
   })
 
+  it('labels an in-flight started receipt instead of unknown', async () => {
+    localStorage.setItem('kit.locale', 'fr')
+    fetchMock.mockImplementation(
+      mockFlowApi(async (path: string) => {
+        if (path.startsWith('/api/flows/runs/')) {
+          return {
+            run: {
+              id: 'run_b2d0cdbe1c23499385a2fcf6d84c5628',
+              orgId: 'org_acme',
+              planId: 'plan_1',
+              status: 'running',
+              errorCode: null,
+              receipts: {
+                receiptVersion: 1,
+                tokensUsed: 0,
+                tasks: {
+                  echo: { taskId: 'echo', outcome: 'started' },
+                },
+              },
+            },
+            requestId: 'r',
+          }
+        }
+        return failUnexpectedApiRequest(path)
+      }),
+    )
+    renderAdminFlowRun(meWith([acme]), 'run_b2d0cdbe1c23499385a2fcf6d84c5628')
+    expect(await screen.findByText(fr.flowsOutcomeStarted)).toBeTruthy()
+    expect(screen.getByText('echo').closest('li')?.getAttribute('data-outcome')).toBe('started')
+    expect(screen.getByTestId('flow-run-status').textContent).toBe(fr.flowsStatusRunning)
+    expect(screen.queryByText(fr.flowsUnknown)).toBeNull()
+    expect(screen.queryByText('started')).toBeNull()
+  })
+
   it('hides org A detail before org B resolves', async () => {
     const { promise: betaGate, resolve: releaseBeta } = deferred<void>()
     fetchMock.mockImplementation(

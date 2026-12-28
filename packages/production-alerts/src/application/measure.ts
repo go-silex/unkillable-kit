@@ -1,7 +1,7 @@
 import type { Coverage, ScopeMeasurement, SeriesMeasurement } from '../incident-policy'
 import type { ReleaseSample } from '../regression-types'
 import { type ApplicationTarget, WINDOW_MS } from './config'
-import type { MetricKey, TargetTelemetry } from './telemetry'
+import { COUNTERS, type MetricKey, type TargetTelemetry } from './telemetry'
 
 type ByRelease = Map<MetricKey, Map<string | null, number>>
 
@@ -48,8 +48,6 @@ function attribution(byRelease: ByRelease) {
   return { contradictory, covered, attributed }
 }
 
-const SIGNALS: Record<string, true> = { invocations: true, http5xx: true, failures: true }
-
 /**
  * Values of one window per metric and raw release label; `conflict` marks contradictory
  * duplicates. `seen` keeps every token release with a positive counter on any point, duplicates
@@ -62,7 +60,7 @@ function groupPoints(telemetry: TargetTelemetry, end: number) {
   const flags = { conflict: false, unnamed: false, anonymous: false }
   for (const point of telemetry.points) {
     if (point.end !== end) continue
-    if (SIGNALS[point.key] && point.value > 0) noteSignal(point, seen, flags)
+    if (COUNTERS.includes(point.key) && point.value > 0) noteSignal(point, seen, flags)
     let values = byRelease.get(point.key)
     if (!values) {
       values = new Map()

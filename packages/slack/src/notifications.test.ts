@@ -145,6 +145,32 @@ describe('slack notification channel', () => {
     expect(seen.message?.blocks.at(-1)?.text?.text).toBe(`<${href}|Open>`)
   })
 
+  it.each([
+    ['surrogate', (room: number) => `${'x'.repeat(room - 1)}\uD83D\uDE00yyyy`],
+    ['entity', (room: number) => `${'x'.repeat(room - 2)}&yyyy`],
+  ])('truncates a %s without splitting a scalar, an entity or the link', async (_label, build) => {
+    const seen: { message?: { text: string; blocks: Array<{ text?: { text: string } }> } } = {}
+    const href = `${origin}/items/1`
+    const label = 'A & B'
+    const token = `<${href}|A &amp; B>`
+    const room = 4_000 - token.length - 2
+    const result = await channel(slack({ status: 'ok', value: receipt }, seen)).send({
+      ...delivery,
+      message: { message: { text: build(room) }, link: { href, label } },
+    })
+    expect(result).toEqual({ status: 'sent' })
+    const text = seen.message?.text ?? ''
+    expect(text.endsWith(`\n${token}`)).toBe(true)
+    expect(text.length).toBeLessThanOrEqual(4_000)
+    expect(text).not.toMatch(/\p{Cs}/u)
+    const head = text.slice(0, -(token.length + 1))
+    expect(head.endsWith('…')).toBe(true)
+    expect(
+      head.replaceAll('&amp;', '').replaceAll('&lt;', '').replaceAll('&gt;', ''),
+    ).not.toContain('&')
+    expect(seen.message?.blocks.at(-1)?.text?.text).toBe(token)
+  })
+
   it('accepts the bounded block subset', async () => {
     const seen: { message?: { blocks: Array<{ type: string }> } } = {}
     const result = await channel(slack({ status: 'ok', value: receipt }, seen)).send({

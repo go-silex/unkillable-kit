@@ -37,7 +37,7 @@ export async function mapInChunks<T, R>(
   const out: R[] = []
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize) as T[]
-    out.push(...(await fn(chunk)))
+    for (const row of await fn(chunk)) out.push(row)
   }
   return out
 }

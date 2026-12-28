@@ -3,6 +3,7 @@ import * as z from 'zod'
 import {
   authErrorResponses,
   notFoundErrorResponse,
+  okResponse,
   orgIsolationDescription,
   sessionOnlySecurity,
   sessionOrKeySecurity,
@@ -153,14 +154,7 @@ export const deleteRole = createRoute({
   middleware: [orgCtx, manageMembers, requireSession] as const,
   request: { params: orgRoleParams },
   responses: {
-    200: {
-      description: 'Deleted',
-      content: {
-        'application/json': {
-          schema: z.object({ ok: z.literal(true), requestId: requestIdField }),
-        },
-      },
-    },
+    200: okResponse('Deleted'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,

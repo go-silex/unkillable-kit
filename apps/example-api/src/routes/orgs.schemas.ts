@@ -5,6 +5,7 @@ import {
   authErrorResponses,
   errorResponse,
   notFoundErrorResponse,
+  okResponse,
   orgIsolationDescription,
   rateLimitErrorResponse,
   sessionOnlySecurity,
@@ -243,14 +244,7 @@ export const cancelInvitation = createRoute({
   middleware: [orgCtx, manageMembers, requireSession] as const,
   request: { params: orgInvitationParams },
   responses: {
-    200: {
-      description: 'Canceled',
-      content: {
-        'application/json': {
-          schema: z.object({ ok: z.literal(true), requestId: requestIdField }),
-        },
-      },
-    },
+    200: okResponse('Canceled'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,

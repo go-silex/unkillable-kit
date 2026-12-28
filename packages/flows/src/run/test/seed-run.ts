@@ -23,12 +23,14 @@ export async function seedRun(
     tokensUsed?: number
     canWrite?: boolean
     orgId?: string
+    registry?: typeof registry
   },
 ): Promise<RunnerView> {
   const orgId = opts.orgId ?? SEED_ORG
+  const tools = opts.registry ?? registry
   const minted = mintCapabilityGrant({
     orgId,
-    registry,
+    registry: tools,
     facts: {
       moduleEffective: true,
       canRead: true,
@@ -40,7 +42,7 @@ export async function seedRun(
   const snap = createRunSnapshot({
     plan: loadPlanFromYaml(opts.planYaml),
     grant: minted.grant,
-    registry,
+    registry: tools,
     actorId: 'actor_1',
   })
   if (!snap.ok) throw new Error(snap.issues.map((issue) => issue.code).join(','))

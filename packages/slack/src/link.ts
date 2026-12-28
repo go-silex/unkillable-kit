@@ -8,6 +8,7 @@ import {
   slackUserLinks,
 } from './drizzle-schema'
 import { permanent } from './failures'
+import { dropEmailHint } from './identity'
 import { verifyIdentity } from './oidc'
 import { installationAt, type SlackContext } from './store'
 import type { SlackInstallationRef, SlackOutcome, SlackSessionActor } from './types'
@@ -37,16 +38,7 @@ export async function completeUserLink(
   const { subject, teamId } = identity.value
   // The explicit link takes precedence: this User's email hint goes first, so a failure after
   // the link commits cannot leave an unaudited link behind.
-  await ctx.db
-    .delete(slackEmailMatches)
-    .where(
-      and(
-        eq(slackEmailMatches.installationId, ref.installationId),
-        eq(slackEmailMatches.orgId, ref.orgId),
-        eq(slackEmailMatches.userId, actor.userId),
-        eq(slackEmailMatches.generation, ref.generation),
-      ),
-    )
+  await dropEmailHint(ctx, { ref }, actor.userId)
   const written = await ctx.db.all(sql`INSERT INTO slack_user_links
     (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at)
     SELECT ${ref.installationId}, ${ref.orgId}, ${actor.userId}, ${teamId}, ${OIDC_ISSUER},

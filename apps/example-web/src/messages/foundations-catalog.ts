@@ -1,29 +1,3 @@
-export type FoundationsMessages = {
-  dsFoundations: string
-  dsFoundationsDesc: string
-  dsForms: string
-  dsTanstackDesc: string
-  dsFormExample: string
-  dsTableExample: string
-  dsMarkdownExample: string
-  dsFormExampleHint: string
-  dsTableExampleHint: string
-  dsTabs: string
-  dsTabsDesc: string
-  dsTabsFirst: string
-  dsTabsSecond: string
-  dsTabsFirstPanel: string
-  dsTabsSecondPanel: string
-  paletteTitle: string
-  paletteClose: string
-  palettePlaceholder: string
-  paletteResults: string
-  paletteGroup: string
-  paletteEmpty: string
-  paletteOneResult: string
-  paletteManyResults: string
-}
-
 export const foundationsEn: FoundationsMessages = {
   dsFoundations: 'Foundations',
   dsFoundationsDesc: 'Color tokens, type, radius (shadcn CSS variables)',
@@ -50,7 +24,7 @@ export const foundationsEn: FoundationsMessages = {
   paletteManyResults: '{count} results',
 }
 
-export const foundationsFr: FoundationsMessages = {
+export const foundationsFr = {
   dsFoundations: 'Fondations',
   dsFoundationsDesc: 'Tokens couleur, typo, radius (CSS variables shadcn)',
   dsForms: 'Formulaires',
@@ -75,3 +49,5 @@ export const foundationsFr: FoundationsMessages = {
   paletteOneResult: '1 résultat',
   paletteManyResults: '{count} résultats',
 }
+
+export type FoundationsMessages = typeof foundationsFr

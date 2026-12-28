@@ -6,6 +6,7 @@ import { apiErrorFieldErrors, apiErrorToMessage, fieldErrorsFirstMessages } from
 import { useLocale } from '../lib/locale'
 import { useCreateNote } from '../lib/notes'
 import { createNoteSchema } from '../lib/schemas'
+import { formOverlayLabels } from '../messages/form-overlay-labels'
 
 export function NotesCreateDialog({
   open,
@@ -17,8 +18,8 @@ export function NotesCreateDialog({
   returnFocusRef: RefObject<HTMLElement | null>
 }) {
   const { m } = useLocale()
-  const createNote = useCreateNote()
   const [submitError, setSubmitError] = useState<string>()
+  const createNote = useCreateNote({ onError: reportError })
 
   const form = useForm({
     defaultValues: { title: '', body: '' },
@@ -43,32 +44,32 @@ export function NotesCreateDialog({
         toast.success(m.noteCreated)
         form.reset()
         onOpenChange(false)
-      } catch (e) {
-        const message = apiErrorToMessage(e, m)
-        // Wire fieldErrors (kit ValidationDetails) → form field state; toast if no mapped fields.
-        const fe = apiErrorFieldErrors(e)
-        if (fe) {
-          const fields = fieldErrorsFirstMessages(fe)
-          const titleMsg = fields.title
-          const bodyMsg = fields.body
-          if (titleMsg || bodyMsg) {
-            form.setErrorMap({
-              onSubmit: {
-                form: message,
-                fields: {
-                  title: titleMsg,
-                  body: bodyMsg,
-                },
-              },
-            })
-            return
-          }
-        }
-        setSubmitError(message)
-        toast.error(m.error, { description: message })
+      } catch {
+        // reportError already showed field errors or the locale toast.
       }
     },
   })
+
+  function reportError(error: unknown): void {
+    const message = apiErrorToMessage(error, m)
+    const fe = apiErrorFieldErrors(error)
+    if (fe) {
+      const fields = fieldErrorsFirstMessages(fe)
+      const titleMsg = fields.title
+      const bodyMsg = fields.body
+      if (titleMsg || bodyMsg) {
+        form.setErrorMap({
+          onSubmit: {
+            form: message,
+            fields: { title: titleMsg, body: bodyMsg },
+          },
+        })
+        return
+      }
+    }
+    setSubmitError(message)
+    toast.error(m.error, { description: message })
+  }
 
   const dirty = useStore(form.store, (state) => !state.isDefaultValue)
 
@@ -92,16 +93,7 @@ export function NotesCreateDialog({
         setSubmitError(undefined)
         return form.handleSubmit()
       }}
-      labels={{
-        submit: m.save,
-        pending: m.saving,
-        cancel: m.cancel,
-        close: m.formOverlayClose,
-        discardTitle: m.formOverlayDiscardTitle,
-        discardDescription: m.formOverlayDiscardDescription,
-        discardConfirm: m.formOverlayDiscardConfirm,
-        discardKeep: m.formOverlayDiscardKeep,
-      }}
+      labels={formOverlayLabels(m)}
       className="sm:max-w-md"
     >
       <form.Field name="title">

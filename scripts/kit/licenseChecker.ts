@@ -843,7 +843,6 @@ function main(): void {
   }
 }
 
-// Only run when executed directly, not when imported for testing
 if (import.meta.main) {
   main()
 }

@@ -1,27 +1,19 @@
 import * as platformModulesRepo from '@kit/auth/repos/platform-modules'
 import { AppError } from '@kit/core'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import {
   INTEGRATION_CONFIG_PATHS,
   isModuleConfigured,
   type ModulePublicState,
 } from '../lib/integration-config'
-import {
-  isKitModuleId,
-  KIT_MODULE_DEFAULTS,
-  KIT_MODULE_IDS,
-  type KitModuleId,
-} from '../lib/kit-modules'
-
-type Db = DrizzleD1Database<typeof schema>
+import { isKitModuleId, KIT_MODULE_IDS, type KitModuleId } from '../lib/kit-modules'
 
 /** Explicit provisioning defaults; existing settings always win. */
 export async function ensurePlatformModules(db: Db): Promise<void> {
   const now = Date.now()
   await platformModulesRepo.insertMissingPlatformModules(
     db,
-    KIT_MODULE_DEFAULTS.map(({ id }) => ({
+    KIT_MODULE_IDS.map((id) => ({
       moduleId: id,
       available: false,
       configJson: null,

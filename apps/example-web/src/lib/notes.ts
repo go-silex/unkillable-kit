@@ -9,6 +9,10 @@ export type NotesQuery = UseQueryResult<NotesResponse>
 
 const notesQueryKey = ['notes'] as const
 
+type NoteMutationHandlers = {
+  onError?: (error: unknown) => void
+}
+
 export function useNotes() {
   return useQuery({
     queryKey: notesQueryKey,
@@ -16,7 +20,7 @@ export function useNotes() {
   })
 }
 
-export function useCreateNote() {
+export function useCreateNote(handlers?: NoteMutationHandlers) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (input: { title: string; body: string }) =>
@@ -25,10 +29,11 @@ export function useCreateNote() {
       await qc.cancelQueries({ queryKey: ['notes', 'palette'] })
       await qc.invalidateQueries({ queryKey: notesQueryKey })
     },
+    ...(handlers?.onError ? { onError: handlers.onError } : {}),
   })
 }
 
-export function useDeleteNote() {
+export function useDeleteNote(handlers?: NoteMutationHandlers) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => apiFetch(`/api/notes/${id}`, { method: 'DELETE' }),
@@ -36,5 +41,6 @@ export function useDeleteNote() {
       await qc.cancelQueries({ queryKey: ['notes', 'palette'] })
       await qc.invalidateQueries({ queryKey: notesQueryKey })
     },
+    ...(handlers?.onError ? { onError: handlers.onError } : {}),
   })
 }

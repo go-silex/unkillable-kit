@@ -1,4 +1,5 @@
 import { type KitD1Database, prepareD1BatchAssertion } from '@kit/db'
+import { complete } from '@kit/infer'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { listInstructionTrials, readInstructionTrial, runInstructionTrial } from './repos'
@@ -19,6 +20,7 @@ import {
   unconfirmed,
   valid,
 } from './test/inference'
+import { activate, rows } from './test/selection'
 import {
   fixtureDefinitions,
   orgA,
@@ -26,6 +28,11 @@ import {
   stores,
   storeWithoutInstructions,
 } from './test/stores'
+
+vi.mock(import('@kit/infer'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, complete: vi.fn(actual.complete) }
+})
 
 freezeDay()
 
@@ -100,6 +107,52 @@ describe.each(stores)('trial contract on a %s store', (_, open) => {
     noMarker(result.outcome === 'failed' ? result : result.trialId, trialRows(store))
   })
 
+  it('records inference-failed after one attempt when a 200 read fails after emitting 250 tokens', async () => {
+    const store = open()
+    const revisionId = await revisionOf(store)
+    let pulls = 0
+    const cutOff = () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode(
+                JSON.stringify({
+                  choices: [{ message: { content: 'marker-output-valid' } }],
+                  usage: { total_tokens: 250 },
+                }),
+              ),
+            )
+          },
+          pull(controller) {
+            pulls += 1
+            controller.error(Object.assign(new Error('marker-read'), { name: 'AbortError' }))
+          },
+        }),
+        { status: 200 },
+      )
+    // 250 is under the 256 ceiling; the unused second reply is the accepted 10. A retry would succeed.
+    const ai = scriptedInference([{ response: cutOff }, valid()])
+    const result = await tryRevision(store, { scope: orgA, revisionId, ai })
+    expect(pulls).toBe(1)
+    expect(ai.calls).toHaveLength(1)
+    expect(result).toMatchObject({ ok: true, outcome: 'failed', failure: 'inference-failed' })
+    if (!result.ok) throw new Error('expected trial')
+    expect(await storedTrial(store, result.trialId)).toMatchObject({
+      outcome: 'failed',
+      failure: 'inference-failed',
+      attempts: 1,
+      tokens: 0,
+      ceiling: { totalTokens: 256 },
+    })
+    expect(await activate(store, orgA, revisionId, 0)).toEqual({
+      ok: false,
+      reason: 'revision-not-tested',
+    })
+    expect(rows(store, 'selections')).toEqual([])
+    noMarker(result, trialRows(store))
+  })
+
   it('never records success after an answer whose reported usage the Kit cannot read', async () => {
     const store = open()
     const revisionId = await revisionOf(store)
@@ -153,22 +206,20 @@ describe.each(stores)('trial contract on a %s store', (_, open) => {
   it('keeps an unexpected failure after reservation as a charged, unfinished trial', async () => {
     const store = open()
     const revisionId = await revisionOf(store)
-    const broken = () =>
-      new Response(
-        new ReadableStream({
-          pull(controller) {
-            controller.error(new Error('marker-stream'))
-          },
-        }),
-        { status: 200 },
-      )
-    const ai = scriptedInference([{ response: broken }])
-    const trialId = await unconfirmed(tryRevision(store, { scope: orgA, revisionId, ai }))
-    expect(await storedTrial(store, trialId)).toMatchObject({
-      outcome: 'unfinished',
-      attempts: null,
-    })
-    noMarker(trialRows(store))
+    const ai = scriptedInference([valid()])
+    const boundary = vi.mocked(complete).mockClear()
+    boundary.mockRejectedValueOnce(new Error('marker-unknown'))
+    try {
+      const trialId = await unconfirmed(tryRevision(store, { scope: orgA, revisionId, ai }))
+      expect(boundary).toHaveBeenCalledTimes(1)
+      expect(await storedTrial(store, trialId)).toMatchObject({
+        outcome: 'unfinished',
+        attempts: null,
+      })
+      noMarker(trialRows(store))
+    } finally {
+      boundary.mockReset()
+    }
     await spend(store, revisionId, 4)
     await exhausted(store, revisionId)
   })

@@ -144,10 +144,34 @@ describe('notification user HTTP routes', () => {
         JSON.stringify({ ...input, channel: 'missing' }),
         JSON.stringify({ ...input, selector: { kind: 'type', value: 'missing' } }),
       ]
-      for (const body of invalidBodies)
-        expect((await f.app.request(rules, { method: 'PUT', headers, body }, f.env)).status).toBe(
-          400,
-        )
+      for (const body of invalidBodies) {
+        const response = await f.app.request(rules, { method: 'PUT', headers, body }, f.env)
+        expect(response.status).toBe(400)
+        if (body.includes('"locked"') || body.includes('__proto__')) {
+          const payload = (await response.json()) as {
+            error: { code: string; message: string; details?: unknown }
+          }
+          expect(payload.error).toEqual({
+            code: 'VALIDATION_ERROR',
+            message: 'Invalid notification rule',
+          })
+        }
+      }
+      const nulled = await f.app.request(
+        rules,
+        {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ ...input, selector: null }),
+        },
+        f.env,
+      )
+      expect(nulled.status).toBe(400)
+      const nulledBody = (await nulled.json()) as {
+        error: { message: string; details?: { fieldErrors?: unknown } }
+      }
+      expect(nulledBody.error.message).toBe('Invalid notification rule')
+      expect(nulledBody.error.details?.fieldErrors).toEqual(expect.any(Object))
       expect(
         (await f.app.request(`${rules}/missing?x=1`, { method: 'DELETE', headers }, f.env)).status,
       ).toBe(400)

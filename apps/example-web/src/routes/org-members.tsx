@@ -3,6 +3,7 @@ import { useParams } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { toast } from 'sonner'
 import { PageHeader } from '../components/app-shell'
+import { LoadError } from '../components/load-error'
 import { OrgRolesCard } from '../components/org-roles-card'
 import { OrganizationRepresentationCard } from '../components/organization-representation-card'
 import { apiErrorToMessage } from '../lib/api'
@@ -42,15 +43,12 @@ function OrgMembersManagedBody({
           {invitations.isLoading ? (
             <Skeleton className="h-12 w-full" />
           ) : invitations.isError ? (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-destructive/40 py-8 text-center">
-              <p className="text-sm font-medium text-destructive">{m.loadFailed}</p>
-              <p className="max-w-sm text-xs text-muted-foreground">
-                {apiErrorToMessage(invitations.error, m)}
-              </p>
-              <Button variant="secondary" size="sm" onClick={() => void invitations.refetch()}>
-                {m.retry}
-              </Button>
-            </div>
+            <LoadError
+              m={m}
+              error={invitations.error}
+              compact
+              onRetry={() => void invitations.refetch()}
+            />
           ) : invitations.data?.invitations.length === 0 ? (
             <p className="text-sm text-muted-foreground">{m.inviteEmpty}</p>
           ) : (
@@ -81,8 +79,6 @@ function OrgMembersManagedBody({
                       onClick={() =>
                         cancel.mutate(inv.id, {
                           onSuccess: () => toast.success(m.inviteCanceled),
-                          onError: (err) =>
-                            toast.error(m.error, { description: apiErrorToMessage(err, m) }),
                         })
                       }
                     >
@@ -104,15 +100,7 @@ function OrgMembersManagedBody({
           {members.isLoading ? (
             <Skeleton className="h-12 w-full" />
           ) : members.isError ? (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-destructive/40 py-8 text-center">
-              <p className="text-sm font-medium text-destructive">{m.loadFailed}</p>
-              <p className="max-w-sm text-xs text-muted-foreground">
-                {apiErrorToMessage(members.error, m)}
-              </p>
-              <Button variant="secondary" size="sm" onClick={() => void members.refetch()}>
-                {m.retry}
-              </Button>
-            </div>
+            <LoadError m={m} error={members.error} compact onRetry={() => void members.refetch()} />
           ) : (members.data?.members.length ?? 0) === 0 ? (
             <p className="text-sm text-muted-foreground">{m.membersEmpty}</p>
           ) : (
@@ -153,7 +141,9 @@ export function OrgMembersPage() {
     return map
   }, [roles.data?.roles])
 
-  const cancel = useCancelInvitation(orgId)
+  const cancel = useCancelInvitation(orgId, {
+    onError: (err) => toast.error(m.error, { description: apiErrorToMessage(err, m) }),
+  })
 
   if (!canManage) {
     return (

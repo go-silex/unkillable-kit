@@ -10,7 +10,7 @@ import type { Env } from '../env'
 import type { KitDb } from '../lib/db-type'
 import { deliveryWorkflowId } from '../services/notifications/delivery-identity'
 import type { NotificationRuntimePorts } from '../services/notifications/service'
-import { createAdmissionHelpers } from './admission-helpers'
+import { createAdmissionHelpers, type Observation } from './admission-helpers'
 
 const present: Record<string, true> = {
   queued: true,
@@ -23,8 +23,6 @@ const present: Record<string, true> = {
   errored: true,
   terminated: true,
 }
-
-type Observation = { status: string; output?: unknown }
 
 // Bound the number of simultaneous native creates as well as the size of each D1 batch.
 const handoffSize = 10

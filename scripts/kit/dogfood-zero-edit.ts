@@ -130,8 +130,7 @@ async function selfSim(f: Fixture, tmp: string) {
   const head = file(inherited)
     ? String(JSON.parse(readFileSync(inherited, 'utf8')).upstreamCommit || '').trim()
     : await f.git(root, 'rev-parse', 'HEAD')
-  const { bytes } = await f.gitResult(root, ['branch', '--show-current'])
-  let branch = bytes.toString().replace(/\n+$/, '')
+  let branch = await f.git(root, 'branch', '--show-current')
   if (file(inherited)) {
     requireCase(
       /^[0-9a-fA-F]{40}$/.test(head) &&

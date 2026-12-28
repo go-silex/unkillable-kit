@@ -51,14 +51,14 @@ const cases = [
     'See [#12](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/12).',
     1,
     mdBareMarker,
-  ], // qualified-refs:ignore — fixture data
+  ],
   [
     'ts-comment-bare',
     'src/a.ts',
     '// retry once (#318)', // qualified-refs:ignore — fixture data
     1,
     'src/a.ts:1: bare issue reference #318', // qualified-refs:ignore — fixture data
-  ], // qualified-refs:ignore — fixture data
+  ],
   ['sh-message-bare', 'run.sh', 'echo "see #7"', 1, 'run.sh:1: bare issue reference #7'], // qualified-refs:ignore — fixture data
   [
     'json-bare',
@@ -66,7 +66,7 @@ const cases = [
     '{ "description": "kit apps (#318)" }', // qualified-refs:ignore — fixture data
     1,
     'config.json:1: bare issue reference #318', // qualified-refs:ignore — fixture data
-  ], // qualified-refs:ignore — fixture data
+  ],
   ['md-range', 'docs.md', 'Children #27–#36.', 1, 'docs.md:1: bare issue reference #27'], // qualified-refs:ignore — fixture data
   [
     'md-qualified',
@@ -88,7 +88,7 @@ const cases = [
     `Jump to [section](#12-steps) or [other](docs.md#3-more), repo evilmartians/lefthook#1475, \`\${#1}\`, &#123;.`,
     0,
     ok,
-  ], // qualified-refs:ignore — fixture data
+  ],
   ['ts-color', 'src/a.tsx', 'const bg = "bg-[#333] #1a2b3c #112233 #fff #ff0000"', 0, ok], // qualified-refs:ignore — fixture data
   ['sh-shebang', 'run.sh', `#!/usr/bin/env bash\n# $# args, \${#arr[@]} items`, 0, ok],
   [
@@ -97,7 +97,7 @@ const cases = [
     '// biome-ignore lint/suspicious/noExplicitAny: boundary — DEBT:zod-boundary #68',
     0,
     ok,
-  ], // qualified-refs:ignore — fixture data
+  ],
   ['ignore-marker', 'README.md', 'color #333 qualified-refs:ignore fixture data', 0, ok],
   ['migration-excluded', 'apps/api/migrations/0001_init.sql', '-- init (#12)', 0, ok], // qualified-refs:ignore — fixture data
   [
@@ -106,7 +106,7 @@ const cases = [
     '-- seed (#12)', // qualified-refs:ignore — fixture data
     1,
     'scripts/seed.sql:1: bare issue reference',
-  ], // qualified-refs:ignore — fixture data
+  ],
   ['unscanned-ext', 'notes.png.bak', 'binary-ish #12', 0, ok], // qualified-refs:ignore — fixture data
 ] as const
 

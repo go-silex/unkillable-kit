@@ -19,17 +19,7 @@ import { candidatesQuerySchema, observationInputSchema, scopeSchema } from './ad
 import type { Db } from './types'
 import { parseRepositoryInput } from './validation'
 
-type ReceiptRow = {
-  id: string
-  workflowId: string
-  admissionStatus: DeliveryAdmissionReceipt['admissionStatus']
-  admissionDeadlineAt: number
-  admittedAt: number | null
-  lastAdmissionCheckAt: number | null
-  status: DeliveryAdmissionReceipt['status']
-  createdAt: number
-  finishedAt: number | null
-}
+type ReceiptRow = Omit<DeliveryAdmissionReceipt, 'ref'> & { id: string }
 type CandidateRow = ReceiptRow & {
   kind: 'user' | 'organization'
   action: 'observe' | 'expire'

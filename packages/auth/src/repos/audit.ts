@@ -77,23 +77,17 @@ export async function listAuditEvents(
   opts: { limit: number; cursorCreatedAt?: number; cursorId?: string },
 ): Promise<AuditRow[]> {
   const { limit, cursorCreatedAt, cursorId } = opts
-  if (cursorCreatedAt != null && cursorId) {
-    const rows = await db
-      .select()
-      .from(auditEvents)
-      .where(
-        or(
+  const after =
+    cursorCreatedAt != null && cursorId
+      ? or(
           lt(auditEvents.createdAt, cursorCreatedAt),
           and(eq(auditEvents.createdAt, cursorCreatedAt), lt(auditEvents.id, cursorId)),
-        ),
-      )
-      .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
-      .limit(limit)
-    return rows
-  }
+        )
+      : undefined
   return db
     .select()
     .from(auditEvents)
+    .where(after)
     .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
     .limit(limit)
 }

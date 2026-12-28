@@ -234,14 +234,8 @@ function run(): void {
   tree = makeTree('apps/acme-api', 'apps/acme-web')
   put(tree, orderFile, 'high apps/acme-api\nlower apps/acme-web')
   const full = output(bun(tree, RUNNER, { COVERAGE_LIST_ONLY: '1' }))
-  check(
-    tree,
-    'COVERAGE_ONLY keeps one resolved workspace',
-    0,
-    'apps/acme-api',
-    undefined,
-    only('apps/acme-api'),
-  )
+  const oneApi = only('apps/acme-api')
+  check(tree, 'COVERAGE_ONLY keeps one resolved workspace', 0, 'apps/acme-api', undefined, oneApi)
   check(
     tree,
     'COVERAGE_ONLY outside the order is refused',
@@ -259,7 +253,7 @@ function run(): void {
     only('../package.json'),
   )
   check(tree, 'COVERAGE_ONLY and changed-base are exclusive', 1, undefined, 'mutually exclusive', {
-    ...only('apps/acme-api'),
+    ...oneApi,
     COVERAGE_CHANGED_BASE: 'HEAD',
   })
   git(tree, 'init', '-q')
@@ -286,6 +280,18 @@ function run(): void {
   put(tree, 'README.md', 'note')
   commit(tree, 'root')
   check(tree, 'a root change keeps the full bar', 0, full, undefined, changed(base))
+  git(tree, 'config', 'diff.renames', 'true')
+  const web = 'apps/acme-web'
+  const api = 'apps/acme-api'
+  for (const [from, to, expected] of [
+    [`${api}/src/again.txt`, `${web}/src/api.txt`, `${api}\n${web}`],
+    [`${web}/src/api.txt`, `${web}/src/again.txt`, web],
+    [`${pkg}/src/touched.txt`, `${web}/src/pkg.txt`, full],
+  ] as const) {
+    git(tree, 'mv', from, to)
+    commit(tree, `move ${from} to ${to}`)
+    check(tree, `rename ${from} to ${to}`, 0, expected, undefined, changed('HEAD^'))
+  }
   tree = makeTree('apps/acme-api')
   put(tree, orderFile, 'high apps/acme-api')
   git(tree, 'init', '-q')

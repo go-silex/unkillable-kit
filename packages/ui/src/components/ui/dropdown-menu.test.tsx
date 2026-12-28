@@ -16,7 +16,7 @@ import {
 describe('DropdownMenu (Base UI contracts)', () => {
   it('opens without Base UI context errors when Label is inside Group', async () => {
     const user = userEvent.setup()
-    const errors = captureRuntimeErrors(() => {
+    const errors = await captureRuntimeErrors(async () => {
       render(
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button>Open menu</Button>} />
@@ -33,10 +33,11 @@ describe('DropdownMenu (Base UI contracts)', () => {
           </DropdownMenuContent>
         </DropdownMenu>,
       )
+      await user.click(screen.getByRole('button', { name: 'Open menu' }))
+      await screen.findByText('Actions')
     })
     assertNoBaseUiContractErrors(errors)
 
-    await user.click(screen.getByRole('button', { name: 'Open menu' }))
     expect(await screen.findByText('Actions')).toBeInTheDocument()
     expect(screen.getByText('Copy')).toBeInTheDocument()
   })

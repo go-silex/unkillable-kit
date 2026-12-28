@@ -20,6 +20,7 @@ import {
   expectTokenAbsentFromVerification,
   resetTokenFromLink,
 } from './test/mail-capture'
+import { mintOrgKey } from './test/org-key.test-support'
 
 const ORIGIN = 'http://localhost:5173'
 
@@ -37,6 +38,18 @@ function postUser(app: ApiApp, env: ApiEnv, cookie: string, body: object) {
   return app.request(
     '/api/admin/users',
     { method: 'POST', headers: sessionHeaders(cookie), body: JSON.stringify(body) },
+    env,
+  )
+}
+
+function resetPassword(app: ApiApp, env: ApiEnv, token: string, newPassword: string) {
+  return app.request(
+    '/api/auth/reset-password',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Origin: ORIGIN },
+      body: JSON.stringify({ newPassword, token }),
+    },
     env,
   )
 }
@@ -160,26 +173,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     await expectTokenAbsentFromVerification(db, token)
 
     const newPassword = 'first-login-password-ok'
-    const reset = await app.request(
-      '/api/auth/reset-password',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ newPassword, token }),
-      },
-      env,
-    )
+    const reset = await resetPassword(app, env, token, newPassword)
     expect(reset.status).toBeLessThan(400)
 
-    const reuse = await app.request(
-      '/api/auth/reset-password',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ newPassword: 'other-password-xyz', token }),
-      },
-      env,
-    )
+    const reuse = await resetPassword(app, env, token, TENANCY_PASSWORD)
     expect(reuse.status).toBeGreaterThanOrEqual(400)
 
     await signIn(app, env, { email: 'firstlogin@kit.local', password: newPassword })
@@ -206,18 +203,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     const newToken = resetTokenFromLink(mail.link('resend@kit.local', 'Set your password'))
     expect(newToken).not.toBe(oldToken)
     await expectTokenAbsentFromVerification(db, newToken)
-    const reset = (token: string) =>
-      app.request(
-        '/api/auth/reset-password',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', Origin: ORIGIN },
-          body: JSON.stringify({ newPassword: TENANCY_PASSWORD, token }),
-        },
-        env,
-      )
-    expect((await reset(oldToken)).status).toBeGreaterThanOrEqual(400)
-    expect((await reset(newToken)).status).toBeLessThan(400)
+    expect(
+      (await resetPassword(app, env, oldToken, TENANCY_PASSWORD)).status,
+    ).toBeGreaterThanOrEqual(400)
+    expect((await resetPassword(app, env, newToken, TENANCY_PASSWORD)).status).toBeLessThan(400)
   })
 
   it('revokes a failed resend without revoking a newer token or deleting the user', async () => {
@@ -252,18 +241,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     expect(newerToken).not.toBe('')
     const users = await db.select().from(baUser).where(eq(baUser.id, user.id))
     expect(users).toHaveLength(1)
-    const reset = (token: string) =>
-      app.request(
-        '/api/auth/reset-password',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', Origin: ORIGIN },
-          body: JSON.stringify({ newPassword: TENANCY_PASSWORD, token }),
-        },
-        env,
-      )
-    expect((await reset(failedToken)).status).toBeGreaterThanOrEqual(400)
-    expect((await reset(newerToken)).status).toBeLessThan(400)
+    expect(
+      (await resetPassword(app, env, failedToken, TENANCY_PASSWORD)).status,
+    ).toBeGreaterThanOrEqual(400)
+    expect((await resetPassword(app, env, newerToken, TENANCY_PASSWORD)).status).toBeLessThan(400)
   })
 
   it('SC7: existing email → 409', async () => {
@@ -274,46 +255,30 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   })
 
   it('SC9: sk_ cannot create admin users → 403', async () => {
-    const { app, env } = await seedEnv()
-    // mint key as super via session then use sk_
-    const cookie = await businessSessionCookie(env, 'super@kit.local')
-    const keyRes = await app.request(
-      '/api/keys',
+    const { app, env, db } = await seedEnv()
+    const malformed = await app.request(
+      '/api/admin/users',
       {
         method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({ name: 'admin-test-key', scopes: ['read', 'write', 'admin'] }),
+        headers: {
+          authorization: 'Bearer invalid',
+          'content-type': 'application/json',
+          Origin: ORIGIN,
+        },
+        body: JSON.stringify({ email: 'malformed-key@kit.local' }),
       },
       env,
     )
-    // keys route may require org — skip if 404
-    if (keyRes.status >= 400) {
-      // use demo seed key path from health or skip with direct bearer invalid
-      const res = await app.request(
-        '/api/admin/users',
-        {
-          method: 'POST',
-          headers: {
-            authorization: 'Bearer sk_deadbeefdeadbeefdeadbeef',
-            'content-type': 'application/json',
-            Origin: ORIGIN,
-          },
-          body: JSON.stringify({ email: 'via-key@kit.local' }),
-        },
-        env,
-      )
-      expect([401, 403]).toContain(res.status)
-      return
-    }
-    const keyBody = (await keyRes.json()) as { key?: { plaintext?: string }; plaintext?: string }
-    const plaintext = keyBody.key?.plaintext ?? keyBody.plaintext
-    expect(plaintext).toBeTruthy()
+    expect(malformed.status).toBe(401)
+
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
+    const minted = await mintOrgKey(app, env, cookie, 'org_acme', 'admin-test-key')
     const res = await app.request(
       '/api/admin/users',
       {
         method: 'POST',
         headers: {
-          authorization: `Bearer ${plaintext}`,
+          authorization: `Bearer ${minted.key}`,
           'content-type': 'application/json',
           Origin: ORIGIN,
         },
@@ -322,6 +287,9 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
       env,
     )
     expect(res.status).toBe(403)
+    expect(await res.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
+    const created = await db.select().from(baUser).where(eq(baUser.email, 'via-key@kit.local'))
+    expect(created).toEqual([])
   })
 
   it('CP-IDOR: client-only session create → 403', async () => {

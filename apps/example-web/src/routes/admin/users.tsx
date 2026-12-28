@@ -50,6 +50,7 @@ export function AdminUsersPage() {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   })
   const userRows = users.data?.pages.flatMap((page) => page.items) ?? []
+  const nextPageFailed = users.isFetchNextPageError && userRows.length > 0
 
   const resend = useMutation({
     mutationFn: (userId: string) =>
@@ -60,6 +61,25 @@ export function AdminUsersPage() {
     onSuccess: () => toast.success(m.adminUserWelcomeResent),
     onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),
   })
+  let nextPageLabel = m.adminUserLoadMore
+  if (nextPageFailed) nextPageLabel = m.retry
+  if (users.isFetchingNextPage) nextPageLabel = m.adminUserLoadingMore
+  const nextPageError = nextPageFailed ? (
+    <p role="alert" className="text-sm text-destructive">
+      {apiErrorToMessage(users.error, m)}
+    </p>
+  ) : null
+  const nextPageAction =
+    users.hasNextPage || nextPageFailed ? (
+      <Button
+        type="button"
+        variant="outline"
+        disabled={users.isFetchingNextPage}
+        onClick={() => users.fetchNextPage()}
+      >
+        {nextPageLabel}
+      </Button>
+    ) : null
 
   return (
     <div className="space-y-6">
@@ -86,7 +106,7 @@ export function AdminUsersPage() {
         <CardContent>
           {users.isLoading ? (
             <Skeleton className="h-16 w-full" />
-          ) : users.isError ? (
+          ) : users.isError && !nextPageFailed ? (
             <p className="text-sm text-destructive">{apiErrorToMessage(users.error, m)}</p>
           ) : (
             <div className="space-y-3">
@@ -124,16 +144,8 @@ export function AdminUsersPage() {
                   </li>
                 ))}
               </ul>
-              {users.hasNextPage ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={users.isFetchingNextPage}
-                  onClick={() => users.fetchNextPage()}
-                >
-                  {users.isFetchingNextPage ? m.adminUserLoadingMore : m.adminUserLoadMore}
-                </Button>
-              ) : null}
+              {nextPageError}
+              {nextPageAction}
             </div>
           )}
         </CardContent>

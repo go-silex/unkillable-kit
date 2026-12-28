@@ -4,7 +4,7 @@ import type { ListQuery } from '@kit/types'
 import { and, desc, eq, ne, or, type SQL, sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { kitNotificationDestinations as destinations } from '../drizzle-schema'
-import { checkedAudit, selectorFrom, selectorValue } from './audit'
+import { auditColumns, checkedAudit, selectorFrom, selectorValue } from './audit'
 import { before, pageInput } from './page'
 import type { AuditRow, Db, DestinationRow } from './types'
 import {
@@ -50,17 +50,14 @@ function auditStatement(db: Db, audit: AuditRow, predicate: SQL | undefined) {
     ELSE CASE WHEN ${destinations.selectorKind} = 'all' THEN json_object('selectorKind',${destinations.selectorKind}) ELSE json_object('selectorKind',${destinations.selectorKind},'selectorValue',${destinations.selectorValue}) END END`
   return db.insert(auditEvents).select(
     db
-      .select({
-        id: sql<string>`${audit.id}`.as('id'),
-        createdAt: sql<number>`${audit.createdAt}`.as('created_at'),
-        actorUserId: sql<string>`${audit.actorUserId}`.as('actor_user_id'),
-        action: sql<string>`${audit.action}`.as('action'),
-        targetType: sql<string>`'notification.destination'`.as('target_type'),
-        targetId: destinations.id,
-        orgId: sql<string | null>`${audit.orgId}`.as('org_id'),
-        ip: sql<string | null>`null`.as('ip'),
-        metaJson: meta.as('meta_json'),
-      })
+      .select(
+        auditColumns(
+          audit,
+          sql<string>`'notification.destination'`.as('target_type'),
+          destinations.id,
+          meta.as('meta_json'),
+        ),
+      )
       .from(destinations)
       .where(predicate),
   )

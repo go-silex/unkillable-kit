@@ -1,11 +1,18 @@
-import { clampListLimit, decodeListCursor, takeListPage } from '@kit/core'
+import { clampListLimit, takeListPage } from '@kit/core'
 import type { KitD1Database } from '@kit/db'
 import type { ListPage } from '@kit/types'
 import * as z from 'zod'
-import { InstructionsError } from '../errors'
 import type { InstructionRefusal, InstructionScope, InstructionTrial } from '../types'
 import type { InstructionPageRequest } from './history'
-import { identitySchema, parseInput, parseScope, resultRows, unexpectedRows } from './rows'
+import {
+  identitySchema,
+  pageSchema,
+  parseCursor,
+  parseInput,
+  parseScope,
+  resultRows,
+  unexpectedRows,
+} from './rows'
 import { trialFromRow } from './trial-rows'
 
 export type ReadInstructionTrialInput = {
@@ -46,22 +53,9 @@ LIMIT ?`
 
 const listInputSchema = z.object({
   revisionId: identitySchema.optional(),
-  page: z
-    .object({ limit: z.number().optional(), cursor: z.string().nullable().optional() })
-    .optional(),
+  page: pageSchema,
 })
 const cursorSchema = z.strictObject({ reservedAt: z.number().int(), id: identitySchema })
-
-function pageBound(cursor: string | null | undefined): z.infer<typeof cursorSchema> | null {
-  if (cursor == null) return null
-  let keyset: unknown
-  try {
-    keyset = decodeListCursor(cursor)
-  } catch {
-    throw new InstructionsError('INPUT_INVALID')
-  }
-  return parseInput(cursorSchema, keyset)
-}
 
 /**
  * The scope's trial with that id, finished or not; another scope's reads as absent. After
@@ -89,7 +83,7 @@ export async function listInstructionTrials(
   const { organizationId: org, automationKey: key } = parseScope(input?.scope)
   const { revisionId = null, page } = parseInput(listInputSchema, input)
   const limit = clampListLimit(page?.limit)
-  const after = pageBound(page?.cursor)
+  const after = parseCursor(cursorSchema, page?.cursor)
   const at = after?.reservedAt ?? null
   const rows = resultRows(
     await db

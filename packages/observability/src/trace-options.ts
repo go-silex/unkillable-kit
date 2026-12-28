@@ -50,23 +50,15 @@ export interface TracerOptions {
 const TECHNICAL_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/
 
 export interface ResolvedOptions extends ExportSettings {
-  endpoint: string
-  ingestKey: string
-  environment: string
   service: ServiceAttribution
   browser: ServiceAttribution | undefined
   sampleRatio: number
   dbSystem: string
   origins: ReadonlySet<string>
-  fetch: typeof fetch
   now: () => number
   maxSpansPerTrace: number
-  maxExportBytes: number
-  timeoutMs: number
-  maxInFlight: number
   spansPerMinute: number
   browserSpansPerMinute: number
-  onDrop: ((reason: TraceDropReason) => void) | undefined
 }
 
 /** Throws a `TypeError` that never contains the key on any invalid setting. */
