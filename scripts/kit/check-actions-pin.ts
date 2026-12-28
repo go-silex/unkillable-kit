@@ -47,6 +47,7 @@
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { createGateIssues } from './lib/gate-issues'
 import { splitComment, workflowSources } from './lib/workflow-sources'
 
 const ROOT = realpathSync(
@@ -62,7 +63,6 @@ const CHECKOUT = 'actions/checkout'
 /** The spellings of true that `getBooleanInput`, which setup-bun uses for `no-cache`, accepts. */
 const TRUE_INPUT = /^(?:true|True|TRUE)$/
 
-type Issue = { file: string; line: number; message: string }
 type Pin = { file: string; line: number; action: string; sha: string }
 type Counts = { local: number; remote: number; fresh: number }
 type Loaded = { file: string; lines: string[]; doc: unknown }
@@ -70,19 +70,11 @@ type JobStep = { step: Record<string, unknown>; file: string; lines: string[] }
 type Walk = { steps: JobStep[]; unresolved: Set<unknown>; seen: Set<string> }
 type Located = { file: string; start: number; end: number }
 
-const issues: Issue[] = []
+const { report, failed } = createGateIssues('check-actions-pin')
 const loaded = new Map<string, Loaded | null>()
 
 function rel(path: string): string {
   return relative(ROOT, path).split(sep).join('/') || '.'
-}
-
-function report(file: string, line: number, message: string): void {
-  issues.push({ file: file.split(sep).join('/'), line, message })
-}
-
-function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
 }
 
 function isMapping(value: unknown): value is Record<string, unknown> {
@@ -506,15 +498,7 @@ function main(): void {
     // Anti-neutering: workflows that reference no action at all mean a blind scanner.
     report(WORKFLOWS, 1, 'no `uses:` reference found in any workflow — scanner is blind')
   }
-  issues.sort(
-    (a, b) => compareText(a.file, b.file) || a.line - b.line || compareText(a.message, b.message),
-  )
-  if (issues.length > 0) {
-    for (const issue of issues) console.error(`${issue.file}:${issue.line}: ${issue.message}`)
-    console.error(`check-actions-pin: FAIL (${issues.length} violation(s))`)
-    process.exitCode = 1
-    return
-  }
+  if (failed()) return
   console.log(
     `check-actions-pin: OK (${counts.remote} pinned ref(s), ${new Set(pins.map((pin) => pin.action)).size} action(s), ${counts.local} local ref(s), ${files.length} workflow file(s), ${counts.fresh} uncached Bun setup(s) in writer jobs)`,
   )

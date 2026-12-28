@@ -471,7 +471,10 @@ describe('configuration', () => {
   it.each<[string, Partial<IncidentDiagnosisOptions>]>([
     ['a logging profile', { profile: 'logged' }],
     ['an unknown profile', { profile: 'other' }],
-    ['a bad gateway id', { infer: { gatewayId: 'a/b', profiles: [] } }],
+    [
+      'a bad gateway id',
+      { infer: { gatewayId: 'a/b', profiles: [{ name: 'diagnose', collectLog: false }] } },
+    ],
     ['no binding', { binding: undefined as unknown as InferenceBinding }],
     ['a zero call bound', { maxCalls: 0 }],
     ['too many calls', { maxCalls: 101 }],

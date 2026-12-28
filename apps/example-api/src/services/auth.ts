@@ -10,11 +10,8 @@ import {
 } from '@kit/auth'
 import * as keysRepo from '@kit/auth/repos/keys'
 import { AppError } from '@kit/core'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD } from '../seed/demo-data'
-
-type Db = DrizzleD1Database<typeof schema>
 
 // The Example's default for new keys; a Product picks its own. REST-only preserves today's
 // behavior and gives no MCP access.

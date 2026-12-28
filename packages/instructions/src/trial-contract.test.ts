@@ -1,4 +1,5 @@
 import { type KitD1Database, prepareD1BatchAssertion } from '@kit/db'
+import { complete } from '@kit/infer'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { listInstructionTrials, readInstructionTrial, runInstructionTrial } from './repos'
@@ -26,6 +27,11 @@ import {
   stores,
   storeWithoutInstructions,
 } from './test/stores'
+
+vi.mock(import('@kit/infer'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, complete: vi.fn(actual.complete) }
+})
 
 freezeDay()
 
@@ -65,6 +71,17 @@ describe.each(stores)('trial contract on a %s store', (_, open) => {
 
   const timeout = Object.assign(new Error('marker-timeout'), { name: 'TimeoutError' })
   const malformed = () => new Response('marker-not-json', { status: 200 })
+  const failingStream = (name?: string) => () =>
+    new Response(
+      new ReadableStream({
+        pull(controller) {
+          const error = new Error('marker-stream')
+          if (name !== undefined) error.name = name
+          controller.error(error)
+        },
+      }),
+      { status: 200 },
+    )
   const cases: [string, Reply[], Record<string, unknown>, number][] = [
     ['two invalid outputs', [invalid(), invalid()], { failure: 'output-invalid' }, 2],
     [
@@ -84,6 +101,18 @@ describe.each(stores)('trial contract on a %s store', (_, open) => {
       'an invalid output, then a 429',
       [invalid(), { status: 429 }],
       { failure: 'budget-refused' },
+      2,
+    ],
+    [
+      'a failing stream, then a valid output',
+      [{ response: failingStream() }, valid()],
+      { outcome: 'succeeded' },
+      2,
+    ],
+    [
+      'an aborted stream, then a valid output',
+      [{ response: failingStream('AbortError') }, valid()],
+      { outcome: 'succeeded' },
       2,
     ],
   ]
@@ -153,22 +182,20 @@ describe.each(stores)('trial contract on a %s store', (_, open) => {
   it('keeps an unexpected failure after reservation as a charged, unfinished trial', async () => {
     const store = open()
     const revisionId = await revisionOf(store)
-    const broken = () =>
-      new Response(
-        new ReadableStream({
-          pull(controller) {
-            controller.error(new Error('marker-stream'))
-          },
-        }),
-        { status: 200 },
-      )
-    const ai = scriptedInference([{ response: broken }])
-    const trialId = await unconfirmed(tryRevision(store, { scope: orgA, revisionId, ai }))
-    expect(await storedTrial(store, trialId)).toMatchObject({
-      outcome: 'unfinished',
-      attempts: null,
-    })
-    noMarker(trialRows(store))
+    const ai = scriptedInference([valid()])
+    const boundary = vi.mocked(complete).mockClear()
+    boundary.mockRejectedValueOnce(new Error('marker-unknown'))
+    try {
+      const trialId = await unconfirmed(tryRevision(store, { scope: orgA, revisionId, ai }))
+      expect(boundary).toHaveBeenCalledTimes(1)
+      expect(await storedTrial(store, trialId)).toMatchObject({
+        outcome: 'unfinished',
+        attempts: null,
+      })
+      noMarker(trialRows(store))
+    } finally {
+      boundary.mockReset()
+    }
     await spend(store, revisionId, 4)
     await exhausted(store, revisionId)
   })

@@ -1,21 +1,11 @@
 import { PasswordField } from '@kit/auth/react'
-import {
-  Button,
-  cn,
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  LocaleSwitcher,
-  SegmentedControl,
-} from '@kit/ui'
+import { Button, Field, FieldError, FieldGroup, FieldLabel, Input, SegmentedControl } from '@kit/ui'
 import { useForm } from '@tanstack/react-form'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { BrandMark } from '../components/brand-mark'
+import { AuthPage } from '../components/auth-page'
 import { LoginMagicForm } from '../components/login-magic-form'
 import { identity } from '../identity/identity'
 import { loginErrorMessage, profileErrorMessage } from '../lib/account-errors'
@@ -32,7 +22,7 @@ type LoginMode = 'password' | 'magic'
 
 /** login-05 chrome: centered brand + Password | Magic link modes. */
 export function LoginPage() {
-  const { m, locale, setLocale, locales } = useLocale()
+  const { m } = useLocale()
   const navigate = useNavigate()
   const search = useSearch({ from: '/login' })
   const qc = useQueryClient()
@@ -106,144 +96,131 @@ export function LoginPage() {
   })
 
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10">
-      <LocaleSwitcher
-        className="absolute top-4 right-4"
-        locales={locales}
-        value={locale}
-        onChange={setLocale}
+    <AuthPage
+      title={m.welcomeTitle.replace('{name}', () => identity.name)}
+      description={m.loginDesc}
+      showName={false}
+    >
+      <SegmentedControl
+        label={m.loginTitle}
+        value={mode}
+        items={[
+          { value: 'password', label: m.loginModePassword },
+          { value: 'magic', label: m.loginModeMagic },
+        ]}
+        onValueChange={(value) => {
+          if (value !== 'password' && value !== 'magic') return
+          setMode(value)
+          setError(null)
+          if (value === 'magic') setMagicSent(false)
+        }}
+        onReselect={(value) => {
+          setError(null)
+          if (value === 'magic') setMagicSent(false)
+        }}
+        className="w-full [&>button]:flex-1"
       />
 
-      <div className={cn('flex w-full max-w-sm flex-col gap-6')}>
-        <div className="flex flex-col items-center gap-2 text-center">
-          <BrandMark />
-          <h1 className="text-xl font-bold">
-            {m.welcomeTitle.replace('{name}', () => identity.name)}
-          </h1>
-          <p className="text-sm text-muted-foreground">{m.loginDesc}</p>
-        </div>
-
-        <SegmentedControl
-          label={m.loginTitle}
-          value={mode}
-          items={[
-            { value: 'password', label: m.loginModePassword },
-            { value: 'magic', label: m.loginModeMagic },
-          ]}
-          onValueChange={(value) => {
-            if (value !== 'password' && value !== 'magic') return
-            setMode(value)
-            setError(null)
-            if (value === 'magic') setMagicSent(false)
+      {mode === 'password' ? (
+        <form
+          className="flex flex-col gap-6"
+          onSubmit={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            void passwordForm.handleSubmit()
           }}
-          onReselect={(value) => {
-            setError(null)
-            if (value === 'magic') setMagicSent(false)
-          }}
-          className="w-full [&>button]:flex-1"
-        />
-
-        {mode === 'password' ? (
-          <form
-            className="flex flex-col gap-6"
-            onSubmit={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              void passwordForm.handleSubmit()
+        >
+          <FieldGroup>
+            <passwordForm.Field name="email">
+              {(field) => {
+                const err = field.state.meta.errors[0]
+                const errId = `${field.name}-error`
+                const invalid = Boolean(err)
+                return (
+                  <Field>
+                    <FieldLabel htmlFor={field.name}>{m.email}</FieldLabel>
+                    <Input
+                      id={field.name}
+                      type="email"
+                      autoComplete="username"
+                      placeholder="m@example.com"
+                      value={field.state.value}
+                      onBlur={field.handleBlur}
+                      onChange={(e) => field.handleChange(e.target.value)}
+                      aria-invalid={invalid || undefined}
+                      aria-describedby={invalid ? errId : undefined}
+                    />
+                    {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
+                  </Field>
+                )
+              }}
+            </passwordForm.Field>
+            <passwordForm.Field name="password">
+              {(field) => (
+                <PasswordField
+                  name={field.name}
+                  label={
+                    <div className="flex items-center gap-2">
+                      <FieldLabel htmlFor={field.name}>{m.password}</FieldLabel>
+                      <Link
+                        to="/forgot-password"
+                        className="ml-auto text-sm underline-offset-4 hover:underline"
+                      >
+                        {m.forgotPassword}
+                      </Link>
+                    </div>
+                  }
+                  showPasswordLabel={m.showPasswordLabel}
+                  hidePasswordLabel={m.hidePasswordLabel}
+                  autoComplete="current-password"
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={field.handleChange}
+                  error={field.state.meta.errors[0]}
+                />
+              )}
+            </passwordForm.Field>
+            {error ? <FieldError>{error}</FieldError> : null}
+            <passwordForm.Subscribe selector={(s) => s.isSubmitting}>
+              {(isSubmitting) => (
+                <Button type="submit" className="w-full" disabled={isSubmitting}>
+                  {m.submit}
+                </Button>
+              )}
+            </passwordForm.Subscribe>
+          </FieldGroup>
+        </form>
+      ) : magicSent ? (
+        <div className="flex flex-col gap-4 text-center" role="status">
+          <p className="text-sm font-medium">{m.magicSentTitle}</p>
+          <p className="text-sm text-muted-foreground">{m.magicSentDesc}</p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setMagicSent(false)
             }}
           >
-            <FieldGroup>
-              <passwordForm.Field name="email">
-                {(field) => {
-                  const err = field.state.meta.errors[0]
-                  const errId = `${field.name}-error`
-                  const invalid = Boolean(err)
-                  return (
-                    <Field>
-                      <FieldLabel htmlFor={field.name}>{m.email}</FieldLabel>
-                      <Input
-                        id={field.name}
-                        type="email"
-                        autoComplete="username"
-                        placeholder="m@example.com"
-                        value={field.state.value}
-                        onBlur={field.handleBlur}
-                        onChange={(e) => field.handleChange(e.target.value)}
-                        aria-invalid={invalid || undefined}
-                        aria-describedby={invalid ? errId : undefined}
-                      />
-                      {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-                    </Field>
-                  )
-                }}
-              </passwordForm.Field>
-              <passwordForm.Field name="password">
-                {(field) => (
-                  <PasswordField
-                    name={field.name}
-                    label={
-                      <div className="flex items-center gap-2">
-                        <FieldLabel htmlFor={field.name}>{m.password}</FieldLabel>
-                        <Link
-                          to="/forgot-password"
-                          className="ml-auto text-sm underline-offset-4 hover:underline"
-                        >
-                          {m.forgotPassword}
-                        </Link>
-                      </div>
-                    }
-                    showPasswordLabel={m.showPasswordLabel}
-                    hidePasswordLabel={m.hidePasswordLabel}
-                    autoComplete="current-password"
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={field.handleChange}
-                    error={field.state.meta.errors[0]}
-                  />
-                )}
-              </passwordForm.Field>
-              {error ? <FieldError>{error}</FieldError> : null}
-              <passwordForm.Subscribe selector={(s) => s.isSubmitting}>
-                {(isSubmitting) => (
-                  <Button type="submit" className="w-full" disabled={isSubmitting}>
-                    {m.submit}
-                  </Button>
-                )}
-              </passwordForm.Subscribe>
-            </FieldGroup>
-          </form>
-        ) : magicSent ? (
-          <div className="flex flex-col gap-4 text-center" role="status">
-            <p className="text-sm font-medium">{m.magicSentTitle}</p>
-            <p className="text-sm text-muted-foreground">{m.magicSentDesc}</p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setMagicSent(false)
-              }}
-            >
-              {m.backToLogin}
-            </Button>
-          </div>
-        ) : (
-          <LoginMagicForm next={search.next} onSent={() => setMagicSent(true)} />
-        )}
+            {m.backToLogin}
+          </Button>
+        </div>
+      ) : (
+        <LoginMagicForm next={search.next} onSent={() => setMagicSent(true)} />
+      )}
 
-        {publicSignup ? (
-          <p className="text-center text-sm">
-            <Link
-              to="/sign-up"
-              search={search.next ? { next: search.next } : {}}
-              className="underline-offset-4 hover:underline"
-            >
-              {m.signUp}
-            </Link>
-          </p>
-        ) : null}
+      {publicSignup ? (
+        <p className="text-center text-sm">
+          <Link
+            to="/sign-up"
+            search={search.next ? { next: search.next } : {}}
+            className="underline-offset-4 hover:underline"
+          >
+            {m.signUp}
+          </Link>
+        </p>
+      ) : null}
 
-        <p className="text-center text-xs text-balance text-muted-foreground">{m.loginLegal}</p>
-      </div>
-    </div>
+      <p className="text-center text-xs text-balance text-muted-foreground">{m.loginLegal}</p>
+    </AuthPage>
   )
 }

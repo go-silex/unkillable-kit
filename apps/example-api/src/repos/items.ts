@@ -1,8 +1,6 @@
 import { and, eq, like, or } from 'drizzle-orm'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import { demoItems, type schema } from '../db/schema'
-
-type Db = DrizzleD1Database<typeof schema>
+import { demoItems } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 
 export type DemoItemRow = {
   id: string
@@ -16,20 +14,15 @@ export type DemoItemRow = {
 }
 
 export async function listItems(db: Db, subject: string, q?: string) {
-  if (q?.trim()) {
-    const term = `%${q.trim()}%`
-    return db
-      .select()
-      .from(demoItems)
-      .where(
-        and(
-          eq(demoItems.subject, subject),
-          or(like(demoItems.code, term), like(demoItems.label, term)),
-        ),
-      )
-      .all()
-  }
-  return db.select().from(demoItems).where(eq(demoItems.subject, subject)).all()
+  const trimmed = q?.trim()
+  const match = trimmed
+    ? or(like(demoItems.code, `%${trimmed}%`), like(demoItems.label, `%${trimmed}%`))
+    : undefined
+  return db
+    .select()
+    .from(demoItems)
+    .where(and(eq(demoItems.subject, subject), match))
+    .all()
 }
 
 export async function getItem(db: Db, id: string, subject: string) {

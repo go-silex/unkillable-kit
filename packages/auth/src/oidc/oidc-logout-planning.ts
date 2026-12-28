@@ -1,4 +1,4 @@
-import { D1_IN_ARRAY_CHUNK, type KitD1Database } from '@kit/db'
+import { D1_IN_ARRAY_CHUNK, type KitD1Database, mapInChunks } from '@kit/db'
 import type { DBAdapter } from 'better-auth'
 import { sql } from 'drizzle-orm'
 
@@ -69,15 +69,6 @@ export function logoutD1(adapter: object) {
   return bindings.get(adapter)
 }
 
-async function mapSessionChunks<T>(sessionIds: string[], fn: (chunk: string[]) => Promise<T[]>) {
-  const out: T[] = []
-  for (let i = 0; i < sessionIds.length; i += D1_IN_ARRAY_CHUNK) {
-    const rows = await fn(sessionIds.slice(i, i + D1_IN_ARRAY_CHUNK))
-    for (const row of rows) out.push(row)
-  }
-  return out
-}
-
 async function d1Rows(d1: KitD1Database, sql: string, chunk: string[]) {
   return ((
     (await d1
@@ -103,7 +94,7 @@ export async function loadDistinctSessionClients(
 ): Promise<LogoutRow[]> {
   const pairs = new Map<string, LogoutRow>()
   for (const table of ['oauth_access_token', 'oauth_refresh_token'] as const) {
-    const rows = await mapSessionChunks(sessionIds, (chunk) =>
+    const rows = await mapInChunks(sessionIds, D1_IN_ARRAY_CHUNK, (chunk) =>
       d1Rows(
         d1,
         `SELECT DISTINCT session_id, client_id FROM ${table} WHERE session_id IN (${chunk.map(() => '?').join(',')})`,
@@ -131,7 +122,7 @@ export async function loadRevocableRefreshTokens(
   d1: KitD1Database,
   sessionIds: string[],
 ): Promise<LogoutRow[]> {
-  return mapSessionChunks(sessionIds, async (chunk) => {
+  return mapInChunks(sessionIds, D1_IN_ARRAY_CHUNK, async (chunk) => {
     const ph = chunk.map(() => '?').join(',')
     // Non-revoked rows must be copied: upstream decides offline_access membership.
     const rows = await d1Rows(

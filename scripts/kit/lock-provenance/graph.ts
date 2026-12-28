@@ -1,4 +1,5 @@
 import { type Dict, isRange, nameShape, names, record, splitId, version } from './input'
+import { parentPath } from './metadata'
 import { type Policy, scopeSourceListed, sourceListed } from './policy'
 
 const rowGroups = ['dependencies', 'optionalDependencies', 'peerDependencies'] as const
@@ -16,7 +17,6 @@ const lockKeys = [
   'catalogs',
 ]
 const rowKey = /^(?:(?:@[\w.-]+\/)?[\w.-]+\/)*(?:@[\w.-]+\/)?[\w.-]+$/
-const keySegments = /(?:@[\w.-]+\/)?[\w.-]+/g
 const repair = 'regenerate bun.lock'
 const gitSpec = /^(?:github:|git\+(?:https?|ssh|file|git):)/
 const fileSpec = /^(?:file:|link:)/
@@ -90,13 +90,8 @@ function readRow(key: string, value: unknown, workspaces: Dict, policy: Policy):
 }
 
 function lookupPrefixes(key: string): string[] {
-  const parts = key.match(keySegments) ?? []
-  const prefixes = [key]
-  let end = key.length
-  for (let i = parts.length - 1; i >= 0; i--) {
-    end -= parts[i]!.length + 1
-    if (end > 0) prefixes.push(key.slice(0, end))
-  }
+  const prefixes: string[] = []
+  for (let prefix = key; prefix; prefix = parentPath(prefix)) prefixes.push(prefix)
   prefixes.push('')
   return prefixes
 }

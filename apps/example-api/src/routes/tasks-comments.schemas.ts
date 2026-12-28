@@ -5,6 +5,7 @@ import * as z from 'zod'
 import {
   authErrorResponses,
   notFoundErrorResponse,
+  okResponse,
   orgIsolationDescription,
   sessionOrKeySecurity,
   validationErrorResponse,
@@ -116,12 +117,7 @@ export const deleteComment = createRoute({
   middleware: [tasksRead, commentsWrite] as const,
   request: { params: commentIdParamSchema },
   responses: {
-    200: {
-      description: 'Deleted',
-      content: {
-        'application/json': { schema: z.object({ ok: z.literal(true), requestId: z.string() }) },
-      },
-    },
+    200: okResponse('Deleted'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,

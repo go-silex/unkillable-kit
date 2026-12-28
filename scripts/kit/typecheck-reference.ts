@@ -6,6 +6,7 @@
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { literalProjectPath, parseBunCheckFlags } from './lib/bun-check-flags'
 import { parsePackageManifest } from './lib/jsonc-strict'
 import { gitBase } from './lock-provenance/git-base'
 import { resolveTreeIdentity } from './resolve-tree-identity'
@@ -35,25 +36,10 @@ function fail(message: string): never {
   process.exit(2)
 }
 
-function literalPath(operand: string | undefined): operand is string {
-  return operand !== undefined && /^(?!-)[\w./-]+$/.test(operand)
-}
-
 function projectOperand(flags: string[], invalid: () => never): string {
-  let project: string | undefined
-  for (let i = 0; i < flags.length; i++) {
-    const flag = flags[i]
-    if (flag === '--no-script' || flag === '--no-pretty') continue
-    const operand =
-      flag === '-p' || flag === '--project'
-        ? flags[++i]
-        : flag?.startsWith('--project=')
-          ? flag.slice('--project='.length)
-          : undefined
-    if (project !== undefined || !literalPath(operand)) invalid()
-    project = operand
-  }
-  return project ?? 'tsconfig.json'
+  const parsed = parseBunCheckFlags(flags)
+  if (!parsed) invalid()
+  return parsed.project ?? 'tsconfig.json'
 }
 
 type Manifest = {
@@ -87,7 +73,7 @@ function scriptProjects(manifest: string, task: string, { scripts }: Manifest): 
       words.length === 5 &&
       words[0] === 'wrangler' &&
       words[1] === 'types' &&
-      literalPath(words[2]) &&
+      literalProjectPath(words[2]) &&
       words[3] === '--include-env=false' &&
       words[4] === '--check'
     ) {

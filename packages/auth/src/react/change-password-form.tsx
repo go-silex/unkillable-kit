@@ -81,6 +81,12 @@ export function ChangePasswordForm({
     },
   })
 
+  const passwordFields = [
+    ['currentPassword', copy.changePasswordCurrent, 'current-password'],
+    ['newPassword', copy.changePasswordNew, 'new-password'],
+    ['confirm', copy.changePasswordConfirm, 'new-password'],
+  ] as const
+
   return (
     <form
       className="space-y-3"
@@ -91,54 +97,24 @@ export function ChangePasswordForm({
       }}
     >
       <FieldGroup>
-        <form.Field name="currentPassword">
-          {(field) => (
-            <PasswordField
-              name={field.name}
-              label={<FieldLabel htmlFor={field.name}>{copy.changePasswordCurrent}</FieldLabel>}
-              showPasswordLabel={copy.showPasswordLabel}
-              hidePasswordLabel={copy.hidePasswordLabel}
-              autoComplete="current-password"
-              value={field.state.value}
-              onBlur={field.handleBlur}
-              onChange={field.handleChange}
-              error={field.state.meta.errors[0]}
-              markFieldInvalid
-            />
-          )}
-        </form.Field>
-        <form.Field name="newPassword">
-          {(field) => (
-            <PasswordField
-              name={field.name}
-              label={<FieldLabel htmlFor={field.name}>{copy.changePasswordNew}</FieldLabel>}
-              showPasswordLabel={copy.showPasswordLabel}
-              hidePasswordLabel={copy.hidePasswordLabel}
-              autoComplete="new-password"
-              value={field.state.value}
-              onBlur={field.handleBlur}
-              onChange={field.handleChange}
-              error={field.state.meta.errors[0]}
-              markFieldInvalid
-            />
-          )}
-        </form.Field>
-        <form.Field name="confirm">
-          {(field) => (
-            <PasswordField
-              name={field.name}
-              label={<FieldLabel htmlFor={field.name}>{copy.changePasswordConfirm}</FieldLabel>}
-              showPasswordLabel={copy.showPasswordLabel}
-              hidePasswordLabel={copy.hidePasswordLabel}
-              autoComplete="new-password"
-              value={field.state.value}
-              onBlur={field.handleBlur}
-              onChange={field.handleChange}
-              error={field.state.meta.errors[0]}
-              markFieldInvalid
-            />
-          )}
-        </form.Field>
+        {passwordFields.map(([name, label, autoComplete]) => (
+          <form.Field key={name} name={name}>
+            {(field) => (
+              <PasswordField
+                name={field.name}
+                label={<FieldLabel htmlFor={field.name}>{label}</FieldLabel>}
+                showPasswordLabel={copy.showPasswordLabel}
+                hidePasswordLabel={copy.hidePasswordLabel}
+                autoComplete={autoComplete}
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={field.handleChange}
+                error={field.state.meta.errors[0]}
+                markFieldInvalid
+              />
+            )}
+          </form.Field>
+        ))}
       </FieldGroup>
       <label className="flex cursor-pointer items-center gap-2 text-sm">
         <input

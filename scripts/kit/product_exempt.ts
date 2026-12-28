@@ -9,7 +9,7 @@ function isCanonical(path: string): boolean {
     .some((part) => !part || part === '.' || part === '..')
 }
 
-function isProductApp(path: string): boolean {
+export function isProductApp(path: string): boolean {
   const workspace = /^apps\/([^/]+)\//.exec(path)?.[1]
   const name = workspace && /^(.+)-(?:api|web|mcp)$/.exec(workspace)?.[1]
   return Boolean(name && name !== 'example')

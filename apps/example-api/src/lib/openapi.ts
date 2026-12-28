@@ -36,6 +36,14 @@ export function errorResponse(description: string) {
   }
 }
 
+/** JSON success entry; schema stays inline, description stays per route. */
+export function jsonResponse<T extends z.ZodType>(schema: T, description: string) {
+  return {
+    description,
+    content: { 'application/json': { schema } },
+  }
+}
+
 /** 401/403 are on every authenticated route; 400 wherever a schema validates input. */
 export const authErrorResponses = {
   401: errorResponse('Missing or invalid session / API key'),
@@ -54,6 +62,16 @@ export const notFoundErrorResponse = {
 export const rateLimitErrorResponse = {
   429: errorResponse('Rate limited — `Retry-After` is set in seconds'),
 } as const
+
+const okBodySchema = z.object({ ok: z.literal(true), requestId: z.string() })
+
+/** Unnamed `{ ok: true, requestId }` 200; no component, each route stays inline. */
+export function okResponse(description: string) {
+  return {
+    description,
+    content: { 'application/json': { schema: okBodySchema } },
+  }
+}
 
 /**
  * Org isolation is enforced by `requireOrgContext()` from the `{orgId}` path

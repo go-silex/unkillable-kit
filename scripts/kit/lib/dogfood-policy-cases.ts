@@ -25,6 +25,7 @@ import {
   writeInheritance,
   zonesFile,
 } from './dogfood-fixture'
+import { movedPathCases } from './dogfood-moved-paths'
 import { rosterPrefixCases } from './dogfood-roster-cases'
 import { OMISSION_FILE } from './kit-apps'
 import { renderProductDependabot } from './product-dependabot'
@@ -1068,4 +1069,5 @@ export async function exceptionExpiry(f: Fixture, tree: string) {
     1,
     'OVER CAP README.md',
   )
+  await movedPathCases(f, join(tree, '..', 'moved-paths'))
 }

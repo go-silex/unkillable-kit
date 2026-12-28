@@ -6,14 +6,11 @@ import {
   parseRunnerView,
 } from '@kit/flows'
 import * as flowsRepo from '@kit/flows/repos'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
 import type { Env } from '../env'
+import type { KitDb as Db } from '../lib/db-type'
 import { approvalDecisionBodySchema } from '../lib/flows-body-schemas'
 import { createAppNotificationResolver } from './notifications/app'
 import { resolveFlowApproval } from './notifications/flow-producer'
-
-type Db = DrizzleD1Database<typeof schema>
 
 const log = createLogger({ service: 'example-api', component: 'flows-approval' })
 

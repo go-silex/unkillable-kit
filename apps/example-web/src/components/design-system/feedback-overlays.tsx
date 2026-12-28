@@ -24,8 +24,9 @@ import {
 import { AlertTriangle, Check, Copy, Info, Settings, Trash2 } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { identity } from '../../identity/identity'
+import { identityInitials } from '../../identity/identity'
 import { useLocale } from '../../lib/locale'
+import { formOverlayLabels } from '../../messages/form-overlay-labels'
 import { DemoBox, Section } from './section'
 
 export function FeedbackOverlays() {
@@ -52,12 +53,7 @@ export function FeedbackOverlays() {
           <DemoBox title="Avatar + Skeleton">
             <div className="flex items-center gap-3">
               <Avatar>
-                <AvatarFallback>
-                  {identity.name
-                    .split(' ')
-                    .map((word) => word[0])
-                    .join('')}
-                </AvatarFallback>
+                <AvatarFallback>{identityInitials}</AvatarFallback>
               </Avatar>
               <Avatar className="size-10">
                 <AvatarFallback>AD</AvatarFallback>
@@ -194,16 +190,7 @@ function CreateOverlayDemo({ variant }: { variant: 'dialog' | 'sheet' }) {
           toast.success(m.itemCreated)
           close()
         }}
-        labels={{
-          submit: m.save,
-          pending: m.saving,
-          cancel: m.cancel,
-          close: m.formOverlayClose,
-          discardTitle: m.formOverlayDiscardTitle,
-          discardDescription: m.formOverlayDiscardDescription,
-          discardConfirm: m.formOverlayDiscardConfirm,
-          discardKeep: m.formOverlayDiscardKeep,
-        }}
+        labels={formOverlayLabels(m)}
       >
         <Field>
           <FieldLabel htmlFor={id}>{m.title}</FieldLabel>

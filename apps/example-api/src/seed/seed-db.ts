@@ -9,17 +9,16 @@
 
 import * as platformModulesRepo from '@kit/auth/repos/platform-modules'
 import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
-import { baAccount, baUser } from '@kit/auth/schema'
+import { baUser } from '@kit/auth/schema'
 import { hashPassword as baHashPassword } from 'better-auth/crypto'
 import { eq } from 'drizzle-orm'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import { apiKeys, demoItems, demoNotes, demoUsers, type schema } from '../db/schema'
+import { apiKeys, demoItems, demoNotes, demoUsers } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
+import * as usersRepo from '../repos/users'
 import * as modulesService from '../services/modules'
 import * as platformModulesService from '../services/platform-modules'
 import { SEED_ITEMS, SEED_NOTES, SEED_USERS } from './demo-data'
 import { seedTenancyDemo, type TenancySeedResult } from './seed-tenancy'
-
-type Db = DrizzleD1Database<typeof schema>
 
 export type SeedResult = {
   reset: boolean
@@ -54,23 +53,12 @@ async function seedBaDemoUsers(
     const existing = await db.select().from(baUser).where(eq(baUser.id, u.id)).limit(1)
     if (existing[0]) continue
     const passwordHash = await hashCredential(u.password)
-    await db.insert(baUser).values({
+    await usersRepo.insertBaUserWithCredential(db, {
       id: u.id,
-      name: u.email.split('@')[0] ?? u.id,
       email: u.email,
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    })
-    await db.insert(baAccount).values({
-      id: `acc_${u.id}`,
-      accountId: u.id,
-      providerId: 'credential',
-      issuer: 'local:credential',
-      userId: u.id,
-      password: passwordHash,
-      createdAt: now,
-      updatedAt: now,
+      name: u.email.split('@')[0] ?? u.id,
+      passwordHash,
+      now,
     })
   }
 }

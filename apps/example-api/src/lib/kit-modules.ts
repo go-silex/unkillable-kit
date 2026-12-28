@@ -15,11 +15,3 @@ export type KitModuleId = (typeof KIT_MODULE_IDS)[number]
 export function isKitModuleId(id: string): id is KitModuleId {
   return (KIT_MODULE_IDS as readonly string[]).includes(id)
 }
-
-/** Registry of optional kit modules — disabled until admin enables (except dogfood seed). */
-export const KIT_MODULE_DEFAULTS: ReadonlyArray<{ id: KitModuleId }> = [
-  { id: 'demo' },
-  { id: FLOWS_MODULE_ID },
-  { id: TASKS_MODULE_ID },
-  { id: COMMENTS_MODULE_ID },
-]

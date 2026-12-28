@@ -1,17 +1,9 @@
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  Skeleton,
-} from '@kit/ui'
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Skeleton } from '@kit/ui'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { PageHeader } from '../../components/app-shell'
-import { apiErrorToMessage, apiFetch } from '../../lib/api'
+import { LoadError } from '../../components/load-error'
+import { apiFetch } from '../../lib/api'
 import { useLocale } from '../../lib/locale'
 import { orgRoleLabel } from '../../lib/org-role'
 
@@ -47,15 +39,7 @@ export function AdminOrgsPage() {
           {orgs.isLoading ? (
             <Skeleton className="h-16 w-full" />
           ) : orgs.isError ? (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-destructive/40 py-12 text-center">
-              <p className="text-sm font-medium text-destructive">{m.loadFailed}</p>
-              <p className="max-w-sm text-xs text-muted-foreground">
-                {apiErrorToMessage(orgs.error, m)}
-              </p>
-              <Button variant="secondary" size="sm" onClick={() => void orgs.refetch()}>
-                {m.retry}
-              </Button>
-            </div>
+            <LoadError m={m} error={orgs.error} onRetry={() => void orgs.refetch()} />
           ) : orgs.data?.orgs.length === 0 ? (
             <p className="text-sm text-muted-foreground">{m.orgPickerEmpty}</p>
           ) : (

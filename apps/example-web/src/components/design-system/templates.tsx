@@ -30,7 +30,7 @@ import {
   TableRow,
 } from '@kit/ui'
 import { LayoutTemplate, Plus, Trash2 } from 'lucide-react'
-import { identity } from '../../identity/identity'
+import { identityInitials } from '../../identity/identity'
 import { useLocale } from '../../lib/locale'
 import { DemoBox, Section } from './section'
 
@@ -51,10 +51,7 @@ export function Templates() {
             <Card className="w-full max-w-sm shadow-sm">
               <CardHeader>
                 <div className="mb-2 flex size-9 items-center justify-center rounded-lg bg-primary text-xs font-bold text-primary-foreground">
-                  {identity.name
-                    .split(' ')
-                    .map((word) => word[0])
-                    .join('')}
+                  {identityInitials}
                 </div>
                 <CardTitle>{m.loginTitle}</CardTitle>
                 <CardDescription>{m.loginDesc}</CardDescription>

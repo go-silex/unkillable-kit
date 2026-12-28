@@ -30,6 +30,15 @@ export function FlowRunApproveActions(props: {
     onError: (err) => toast.error(m.error, { description: apiErrorToMessage(err, m) }),
   })
 
+  function submit(decision: FlowApprovalDecision) {
+    decide.mutate({
+      orgId: props.orgId,
+      runId: props.runId,
+      taskId: props.taskId,
+      decision,
+    })
+  }
+
   if (!props.enabled) return null
 
   return (
@@ -39,14 +48,7 @@ export function FlowRunApproveActions(props: {
         size="sm"
         disabled={decide.isPending}
         data-testid={`flow-approve-${props.taskId}`}
-        onClick={() =>
-          decide.mutate({
-            orgId: props.orgId,
-            runId: props.runId,
-            taskId: props.taskId,
-            decision: 'approved',
-          })
-        }
+        onClick={() => submit('approved')}
       >
         {m.flowsApprove}
       </Button>
@@ -56,14 +58,7 @@ export function FlowRunApproveActions(props: {
         variant="outline"
         disabled={decide.isPending}
         data-testid={`flow-reject-${props.taskId}`}
-        onClick={() =>
-          decide.mutate({
-            orgId: props.orgId,
-            runId: props.runId,
-            taskId: props.taskId,
-            decision: 'rejected',
-          })
-        }
+        onClick={() => submit('rejected')}
       >
         {m.flowsReject}
       </Button>

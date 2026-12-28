@@ -15,6 +15,7 @@ import { toast } from 'sonner'
 import { PageHeader } from '../../components/app-shell'
 import { apiErrorToMessage, apiFetch } from '../../lib/api'
 import { useLocale } from '../../lib/locale'
+import type { Messages } from '../../messages/fr'
 import { ImpersonationPermissionsCard } from './impersonation-permissions-card'
 import { ImpersonationStart } from './impersonation-start'
 import { AdminUsersCreateCard } from './users-create-card'
@@ -28,6 +29,35 @@ type AdminUser = {
 }
 
 const ADMIN_USERS_PAGE_SIZE = 50
+
+function UsersPageContinuation({
+  failed,
+  hasNextPage,
+  fetching,
+  error,
+  onFetch,
+  m,
+}: {
+  failed: boolean
+  hasNextPage: boolean
+  fetching: boolean
+  error: unknown
+  onFetch: () => void
+  m: Messages
+}) {
+  if (!hasNextPage && !failed) return null
+  let label = m.adminUserLoadMore
+  if (failed) label = m.retry
+  if (fetching) label = m.adminUserLoadingMore
+  return (
+    <>
+      {failed ? <p className="text-sm text-destructive">{apiErrorToMessage(error, m)}</p> : null}
+      <Button type="button" variant="outline" disabled={fetching} onClick={onFetch}>
+        {label}
+      </Button>
+    </>
+  )
+}
 
 export function AdminUsersPage() {
   const { m } = useLocale()
@@ -50,6 +80,7 @@ export function AdminUsersPage() {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   })
   const userRows = users.data?.pages.flatMap((page) => page.items) ?? []
+  const nextPageFailed = users.isFetchNextPageError && userRows.length > 0
 
   const resend = useMutation({
     mutationFn: (userId: string) =>
@@ -86,7 +117,7 @@ export function AdminUsersPage() {
         <CardContent>
           {users.isLoading ? (
             <Skeleton className="h-16 w-full" />
-          ) : users.isError ? (
+          ) : users.isError && !nextPageFailed ? (
             <p className="text-sm text-destructive">{apiErrorToMessage(users.error, m)}</p>
           ) : (
             <div className="space-y-3">
@@ -124,16 +155,14 @@ export function AdminUsersPage() {
                   </li>
                 ))}
               </ul>
-              {users.hasNextPage ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={users.isFetchingNextPage}
-                  onClick={() => users.fetchNextPage()}
-                >
-                  {users.isFetchingNextPage ? m.adminUserLoadingMore : m.adminUserLoadMore}
-                </Button>
-              ) : null}
+              <UsersPageContinuation
+                failed={nextPageFailed}
+                hasNextPage={users.hasNextPage}
+                fetching={users.isFetchingNextPage}
+                error={users.error}
+                onFetch={() => users.fetchNextPage()}
+                m={m}
+              />
             </div>
           )}
         </CardContent>

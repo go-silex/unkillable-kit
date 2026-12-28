@@ -53,12 +53,8 @@ export function LoginMagicForm({ next, onSent }: LoginMagicFormProps) {
         })
       } catch (e) {
         // HTTP 429 or Kit RATE_LIMITED.
-        if (isRateLimited(e)) {
-          toast.error(m.error, { description: profileErrorMessage(e, m) })
-          return
-        }
         // Empty-body HTTP 500 / status-less: fail-closed — do not claim inbox
-        if (isServerError(e)) {
+        if (isRateLimited(e) || isServerError(e)) {
           toast.error(m.error, { description: profileErrorMessage(e, m) })
           return
         }

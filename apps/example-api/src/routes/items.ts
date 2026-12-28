@@ -5,6 +5,7 @@ import {
   errorResponse,
   invalidRequest,
   notFoundErrorResponse,
+  okResponse,
   sessionOrKeySecurity,
   validationErrorResponse,
 } from '../lib/openapi'
@@ -186,12 +187,7 @@ const removeItem = createRoute({
   security: sessionOrKeySecurity,
   request: { params: idParamSchema },
   responses: {
-    200: {
-      description: 'Deleted',
-      content: {
-        'application/json': { schema: z.object({ ok: z.literal(true), requestId: z.string() }) },
-      },
-    },
+    200: okResponse('Deleted'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,

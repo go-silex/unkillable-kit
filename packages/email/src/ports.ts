@@ -61,7 +61,7 @@ export function createLogEmailPort(): EmailPort {
 
 export function createCfEmailPort(binding: SendEmailBinding, from: CfEmailAddress): EmailPort {
   // From scrubbed once at port construction; sendCf also scrubs per-send fields.
-  const safeFrom = scrubEmailAddress(from) as CfEmailAddress
+  const safeFrom = scrubEmailAddress(from)
   return {
     async send(input) {
       return sendCf(binding, {
@@ -81,7 +81,7 @@ export function createCfEmailPort(binding: SendEmailBinding, from: CfEmailAddres
  * Scrubs headers before provider call (same choke as CF/log).
  */
 export function createResendEmailPort(apiKey: string, from: CfEmailAddress): EmailPort {
-  const safeFrom = scrubEmailAddress(from) as CfEmailAddress
+  const safeFrom = scrubEmailAddress(from)
   const fromEmail = typeof safeFrom === 'string' ? safeFrom : safeFrom.email
   const fromName = typeof safeFrom === 'string' ? undefined : safeFrom.name
   return {

@@ -39,7 +39,9 @@ export function NotesPage() {
   )
   const [pendingDelete, setPendingDelete] = useState<Note | null>(null)
   const notes = useNotes()
-  const deleteNote = useDeleteNote()
+  const deleteNote = useDeleteNote({
+    onError: (error) => toast.error(m.error, { description: apiErrorToMessage(error, m) }),
+  })
 
   useHotkey(
     'Mod+Shift+N',
@@ -100,7 +102,9 @@ export function NotesPage() {
           await deleteNote.mutateAsync(pendingDelete.id)
           toast.success(m.noteDeleted)
         }}
-        onError={(e) => toast.error(m.error, { description: apiErrorToMessage(e, m) })}
+        onError={() => {
+          // useDeleteNote onError already toasted in the active locale.
+        }}
       >
         {pendingDelete ? (
           <div className="space-y-2">

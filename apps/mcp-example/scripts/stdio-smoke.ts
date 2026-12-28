@@ -109,7 +109,6 @@ async function main() {
   send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
   const listed = await waitFor((m) => m.id === 2)
   const tools = (listed.result?.tools?.map((t) => t.name) ?? []).slice().sort()
-  // SSOT: example catalogue.names — not orphan hardcode / package-only twin
   const expected = [...REGISTERED_TOOL_NAMES].slice().sort()
   if (JSON.stringify(tools) !== JSON.stringify(expected)) {
     throw new Error(

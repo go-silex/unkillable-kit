@@ -1,21 +1,6 @@
-import { AppError, decodeListCursor } from '@kit/core'
+import { AppError } from '@kit/core'
 import type { MiddlewareHandler } from 'hono'
-import * as z from 'zod'
 import type { AppEnv } from '../../types'
-import { epochMsSchema, rowIdSchema } from './shared.schemas'
-
-const cursorSchema = z.strictObject({ createdAt: epochMsSchema, id: rowIdSchema })
-export function validateAdminCursor(cursor?: string): void {
-  if (cursor === undefined) return
-  const value = decodeListCursor(cursor)
-  const keys = Object.keys(value)
-  if (
-    keys.length !== 2 ||
-    keys.some((key) => key !== 'createdAt' && key !== 'id') ||
-    !cursorSchema.safeParse(value).success
-  )
-    throw AppError.validation('Invalid cursor')
-}
 
 function hasUnknownKeys(value: unknown, allowed: readonly string[]): boolean {
   return (
@@ -25,21 +10,32 @@ function hasUnknownKeys(value: unknown, allowed: readonly string[]): boolean {
     Object.keys(value).some((key) => !allowed.includes(key))
   )
 }
-export const strictAdminBody: MiddlewareHandler<AppEnv> = async (c, next) => {
-  let body: unknown
-  try {
-    body = await c.req.raw.clone().json()
-  } catch {
-    throw AppError.validation('Invalid request body')
+
+function strictBody(keys: readonly string[], message: string): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    let body: unknown
+    try {
+      body = await c.req.raw.clone().json()
+    } catch {
+      throw AppError.validation(message)
+    }
+    if (hasUnknownKeys(body, keys)) throw AppError.validation(message)
+    if (
+      body !== null &&
+      typeof body === 'object' &&
+      'selector' in body &&
+      hasUnknownKeys(body.selector, ['kind', 'value'])
+    )
+      throw AppError.validation(message)
+    await next()
   }
-  if (hasUnknownKeys(body, ['selector', 'channel', 'enabled', 'locked']))
-    throw AppError.validation('Invalid request body')
-  if (
-    body !== null &&
-    typeof body === 'object' &&
-    'selector' in body &&
-    hasUnknownKeys(body.selector, ['kind', 'value'])
-  )
-    throw AppError.validation('Invalid request body')
-  await next()
 }
+
+export const strictAdminBody = strictBody(
+  ['selector', 'channel', 'enabled', 'locked'],
+  'Invalid request body',
+)
+export const strictUserBody = strictBody(
+  ['selector', 'channel', 'enabled'],
+  'Invalid notification rule',
+)

@@ -1,8 +1,11 @@
 /**
  * Capture synchronous throws + window errors during act.
  * Used to assert Base UI / React runtime contract errors (missing contexts, etc.).
+ * An async callback keeps the same listeners until that promise settles.
  */
-export function captureRuntimeErrors(run: () => void): Error[] {
+export function captureRuntimeErrors(run: () => Promise<void>): Promise<Error[]>
+export function captureRuntimeErrors(run: () => void): Error[]
+export function captureRuntimeErrors(run: () => void | Promise<void>): Error[] | Promise<Error[]> {
   const errors: Error[] = []
 
   const onError = (event: ErrorEvent) => {
@@ -23,16 +26,33 @@ export function captureRuntimeErrors(run: () => void): Error[] {
     prevConsoleError(...args)
   }
 
-  try {
-    run()
-  } catch (e) {
-    if (e instanceof Error) errors.push(e)
-    else errors.push(new Error(String(e)))
-  } finally {
+  const stop = () => {
     window.removeEventListener('error', onError)
     console.error = prevConsoleError
   }
+  const record = (caught: unknown) => {
+    errors.push(caught instanceof Error ? caught : new Error(String(caught)))
+  }
 
+  try {
+    const result = run()
+    if (result instanceof Promise) {
+      return result.then(
+        () => {
+          stop()
+          return errors
+        },
+        (caught: unknown) => {
+          record(caught)
+          stop()
+          return errors
+        },
+      )
+    }
+  } catch (caught) {
+    record(caught)
+  }
+  stop()
   return errors
 }
 

@@ -147,6 +147,12 @@ export function createRequestAuthorization<E extends Env>(
 
   routes.guards.set(betterAuthMount, 'identity')
 
+  function registered(app: Pick<Hono<E>, 'routes'>, register: () => void) {
+    const start = app.routes.length
+    register()
+    return app.routes.slice(start).filter((route) => !routes.guards.has(handlerOf(route)))
+  }
+
   const authorization: RequestAuthorization<E> = Object.freeze({
     requireAuth: guard(),
     requireSession: guard(
@@ -227,11 +233,7 @@ export function createRequestAuthorization<E extends Env>(
       if (activity) activity.marked = true
     },
     middleware(app: Pick<Hono<E>, 'routes'>, register: () => void) {
-      const start = app.routes.length
-      register()
-      for (const route of app.routes.slice(start)) {
-        if (!routes.guards.has(handlerOf(route))) routes.middleware.add(route)
-      }
+      for (const route of registered(app, register)) routes.middleware.add(route)
     },
     hosted(app: Pick<Hono<E>, 'routes'>, register: () => void, opts?: HostedOperationOptions) {
       const names = opts?.headers ?? []
@@ -241,13 +243,7 @@ export function createRequestAuthorization<E extends Env>(
         platformRole: opts?.platformRole === true,
         headers: new Set(names.map(declaredHeaderName)),
       })
-      const start = app.routes.length
-      register()
-      for (const route of app.routes.slice(start)) {
-        if (!routes.guards.has(handlerOf(route))) {
-          routes.declared.set(route, declaration)
-        }
-      }
+      for (const route of registered(app, register)) routes.declared.set(route, declaration)
     },
   })
   hostedRoutes.set(authorization, routes)

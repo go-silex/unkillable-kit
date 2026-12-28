@@ -24,6 +24,18 @@ function jsonResponse(status: number, body: unknown, headers?: Record<string, st
   return new Response(JSON.stringify(body), { status, headers })
 }
 
+function failingBody(reason: unknown, chunk?: Uint8Array): Response {
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        if (chunk) controller.enqueue(chunk)
+        controller.error(reason)
+      },
+    }),
+    { status: 200 },
+  )
+}
+
 function binding(response: Response | (() => Promise<Response> | Response)): InferenceBinding & {
   calls: { model: string; inputs: InferenceRunInputs; options: InferenceRunOptions }[]
 } {
@@ -253,6 +265,108 @@ describe('complete', () => {
     expect(port.calls).toHaveLength(1)
     expect(logs.lines.join('\n')).not.toContain(CANARY)
     logs.restore()
+  })
+
+  it('maps a 200 whose body fails to a code, without the body or another call', async () => {
+    const logs = silence()
+    const chunk = new TextEncoder().encode(JSON.stringify(answer(CANARY, 4)))
+    const cases: [string, unknown, Uint8Array | undefined][] = [
+      ['GATEWAY_EXHAUSTED', new Error(CANARY), undefined],
+      ['GATEWAY_EXHAUSTED', new Error(CANARY), chunk],
+      ['GATEWAY_EXHAUSTED', CANARY, chunk],
+      ['TIMEOUT', Object.assign(new Error(CANARY), { name: 'AbortError' }), chunk],
+      ['TIMEOUT', new DOMException(CANARY, 'AbortError'), undefined],
+      ['TIMEOUT', Object.assign(new Error(CANARY), { name: 'TimeoutError' }), undefined],
+    ]
+    for (const [code, reason, first] of cases) {
+      const port = binding(failingBody(reason, first))
+      const error = await complete(port, config, { profile: 'low', prompt: 'hi' }).then(
+        () => null,
+        (err: unknown) => err,
+      )
+      expect(error).toMatchObject({ name: 'InferError', code, message: code })
+      expect(String(error)).not.toContain(CANARY)
+      const cause =
+        error !== null && typeof error === 'object' && 'cause' in error ? error.cause : undefined
+      expect(cause).toBeUndefined()
+      expect(port.calls).toHaveLength(1)
+    }
+    expect(logs.lines.join('\n')).not.toContain(CANARY)
+    logs.restore()
+  })
+
+  it('keeps the decided code when its own cancel aborts', async () => {
+    const logs = silence()
+    const aborting = () => {
+      throw Object.assign(new Error(CANARY), { name: 'AbortError' })
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(answer('ok', 1)))
+    const oversized = new Response(
+      new ReadableStream({
+        pull(controller) {
+          controller.enqueue(new Uint8Array(70_000))
+          controller.close()
+        },
+        cancel: aborting,
+      }),
+      { status: 200 },
+    )
+    const declared = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes)
+          controller.close()
+        },
+        cancel: aborting,
+      }),
+      { status: 200, headers: { 'content-length': '70000' } },
+    )
+    const refused = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes)
+          controller.close()
+        },
+        cancel: aborting,
+      }),
+      { status: 429 },
+    )
+    const cases: [Response, string][] = [
+      [oversized, 'MALFORMED_ANSWER'],
+      [declared, 'MALFORMED_ANSWER'],
+      [refused, 'BUDGET_REFUSED'],
+    ]
+    for (const [response, code] of cases) {
+      const error = await complete(binding(response), config, {
+        profile: 'low',
+        prompt: 'hi',
+      }).then(
+        () => null,
+        (err: unknown) => err,
+      )
+      expect(error).toMatchObject({ code, message: code })
+      expect(String(error)).not.toContain(CANARY)
+    }
+    expect(logs.lines.join('\n')).not.toContain(CANARY)
+    logs.restore()
+  })
+
+  it('reads a character split across chunks of a 200', async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify(answer('café', 2)))
+    const cut = bytes.indexOf(0xc3)
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, cut))
+        controller.enqueue(bytes.subarray(cut))
+        controller.close()
+      },
+    })
+    await expect(
+      complete(binding(new Response(stream, { status: 200 })), config, {
+        profile: 'low',
+        prompt: 'hi',
+      }),
+    ).resolves.toEqual({ text: 'café', tokens: 2, fallback: false })
   })
 
   it('rejects a 200 that is not a chat completion with integer total_tokens', async () => {

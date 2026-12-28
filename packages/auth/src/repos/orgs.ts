@@ -109,10 +109,16 @@ export async function listMembershipRoles(db: Db, orgId: string, userIds: readon
   )
 }
 
-/** Batch members across orgs (avoids N+1 when scoping staff admin directory). */
+/**
+ * Members of these orgs (staff directory scope).
+ * Chunked for the D1 bind limit. Repeated ids are one set, so a repeat
+ * split across chunks does not duplicate rows.
+ */
 export async function listMembersInOrgs(db: Db, orgIds: string[]) {
-  if (orgIds.length === 0) return []
-  return db.select().from(baMember).where(inArray(baMember.organizationId, orgIds))
+  const unique = [...new Set(orgIds)]
+  return mapInChunks(unique, D1_IN_ARRAY_CHUNK, (chunk) =>
+    db.select().from(baMember).where(inArray(baMember.organizationId, chunk)),
+  )
 }
 
 export async function listAllOrgs(db: Db) {

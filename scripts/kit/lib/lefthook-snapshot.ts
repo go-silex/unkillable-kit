@@ -2,17 +2,12 @@ import { isUtf8 } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { lstatSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { rawRecords } from './checkout-ls-files.ts'
+import { rawRecords, stagedDiff } from './checkout-ls-files.ts'
 import { quoteGitPath } from './git-path-quote.ts'
 import { statusOf } from './hook-runtime.ts'
 
 export function materializeStaged(root: string, snapshot: string, env: NodeJS.ProcessEnv): number {
-  const paths = spawnSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
-    cwd: root,
-    env,
-    stdio: ['ignore', 'pipe', 'inherit'],
-    maxBuffer: Infinity,
-  })
+  const paths = stagedDiff('ignore', { cwd: root, env })
   if (statusOf(paths)) return statusOf(paths)
   for (const raw of rawRecords(paths.stdout)) {
     if (!isUtf8(raw)) {

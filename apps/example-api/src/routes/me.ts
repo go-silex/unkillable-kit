@@ -1,9 +1,5 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
-import {
-  impersonationInfoSchema,
-  impersonationPermissionsSchema,
-  organizationRepresentationSchema,
-} from '@kit/api-client/me'
+import { meResponseSchema } from '@kit/api-client/me'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { AppError } from '@kit/core'
 import * as z from 'zod'
@@ -11,6 +7,7 @@ import {
   authErrorResponses,
   invalidRequest,
   notFoundErrorResponse,
+  okResponse,
   orgIsolationDescription,
   rateLimitErrorResponse,
   sessionOnlySecurity,
@@ -85,17 +82,10 @@ const getMe = createRoute({
       description: 'Authenticated subject, platform role, and membership orgs',
       content: {
         'application/json': {
-          schema: z.object({
+          // Published subject has no minLength; client min(1) stays parse-on-read.
+          schema: meResponseSchema.extend({
             subject: z.string(),
-            email: z.string().optional(),
-            name: z.string().optional(),
-            authMethod: z.enum(['session', 'api_key']).optional(),
-            platformRole: z.enum(['super_admin', 'staff']).nullable(),
             orgs: z.array(meOrgSchema),
-            impersonation: impersonationInfoSchema.nullable(),
-            impersonationPermissions: impersonationPermissionsSchema,
-            organizationRepresentation: organizationRepresentationSchema.optional(),
-            requestId: z.string(),
           }),
         },
       },
@@ -110,16 +100,13 @@ meRoutes.openapi(getMe, async (c) => {
   const authMethod = c.get('authMethod')
   const view = authorization.view(c)
   const { delegation, impersonationPermissions } = view
+  const inactive = delegation?.representation?.active === false
   const impersonation =
     delegation &&
     impersonationInfo(
       { ...delegation, actorUserId: delegation.actor.subject, subjectUserId: subject },
-      delegation.representation && !delegation.representation.active
-        ? null
-        : delegation.actorProfile,
-      delegation.representation && !delegation.representation.active
-        ? null
-        : delegation.targetProfile,
+      inactive ? null : delegation.actorProfile,
+      inactive ? null : delegation.targetProfile,
     )
   const profile = await meService.getMeProfile(db, subject, {
     authMethod,
@@ -267,12 +254,7 @@ const revokeKey = createRoute({
   security: sessionOnlySecurity,
   request: { params: keyIdParamSchema },
   responses: {
-    200: {
-      description: 'Revoked',
-      content: {
-        'application/json': { schema: z.object({ ok: z.literal(true), requestId: z.string() }) },
-      },
-    },
+    200: okResponse('Revoked'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,

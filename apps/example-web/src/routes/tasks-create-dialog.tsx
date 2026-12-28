@@ -14,7 +14,15 @@ import { useForm, useStore } from '@tanstack/react-form'
 import { type RefObject, useState } from 'react'
 import { apiErrorFieldErrors, apiErrorToMessage, fieldErrorsFirstMessages } from '../lib/api'
 import { createTaskSchema } from '../lib/schemas'
+import { formOverlayLabels } from '../messages/form-overlay-labels'
 import type { Messages } from '../messages/fr'
+
+export type TaskCreateInput = {
+  title: string
+  description?: string
+  visibility: 'internal' | 'shared'
+  boardKey: string
+}
 
 type Props = {
   open: boolean
@@ -22,12 +30,7 @@ type Props = {
   returnFocusRef: RefObject<HTMLElement | null>
   m: Messages
   pending: boolean
-  onSubmit: (input: {
-    title: string
-    description?: string
-    visibility: 'internal' | 'shared'
-    boardKey: string
-  }) => Promise<void>
+  onSubmit: (input: TaskCreateInput) => Promise<void>
 }
 
 export function TaskCreateDialog({
@@ -110,16 +113,7 @@ export function TaskCreateDialog({
         setSubmitError(undefined)
         return form.handleSubmit()
       }}
-      labels={{
-        submit: m.save,
-        pending: m.saving,
-        cancel: m.cancel,
-        close: m.formOverlayClose,
-        discardTitle: m.formOverlayDiscardTitle,
-        discardDescription: m.formOverlayDiscardDescription,
-        discardConfirm: m.formOverlayDiscardConfirm,
-        discardKeep: m.formOverlayDiscardKeep,
-      }}
+      labels={formOverlayLabels(m)}
     >
       <form.Field name="title">
         {(field) => {

@@ -155,8 +155,6 @@ export function createNotificationService<const R extends Registry>(
       const params = parseNotificationParams(type, data.params) as Json
       const now = time(input.now, true)
       const userIds = [...new Set(data.userIds)].filter((id) => id !== data.actorId)
-      // The policy resolver may seed missing system roles; validate every possible
-      // generated identity before invoking it, not merely before admission.
       const ids = [checked(idSchema, input.newId())]
       const [rules, destinations] = await Promise.all([
         ports.rules({ orgId: data.orgId, userIds }),

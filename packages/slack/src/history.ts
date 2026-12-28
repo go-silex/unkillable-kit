@@ -5,7 +5,9 @@ import { CHANNEL_ID, HISTORY_SCOPES } from './config'
 import { permanent } from './failures'
 import { readMetadata } from './post'
 import { installationAt, type SlackContext } from './store'
-import type { SlackHistoryMessage, SlackInstallationRef, SlackOutcome } from './types'
+import type { Slack, SlackHistoryMessage, SlackOutcome } from './types'
+
+type HistoryInput = Parameters<Slack['readChannelHistory']>[0]
 
 /** Slack timestamps are `seconds.micros`, kept as strings so the fraction is not rounded. */
 const TS = /^[0-9]{1,16}\.[0-9]{1,16}$/
@@ -94,16 +96,7 @@ function toMessage(raw: unknown): SlackHistoryMessage | null {
   }
 }
 
-function validate(
-  input: SlackInstallationRef &
-    Readonly<{
-      slackChannelId: string
-      oldest: string
-      latest: string
-      limit?: number
-      cursor?: string
-    }>,
-): SlackOutcome<Bounds & Readonly<{ channel: string; cursor?: string }>> {
+function validate(input: HistoryInput): SlackOutcome<Bounds> {
   if (typeof input.slackChannelId !== 'string' || !CHANNEL_ID.test(input.slackChannelId))
     return permanent('destination_invalid')
   if (typeof input.oldest !== 'string' || !TS.test(input.oldest))
@@ -188,14 +181,7 @@ function parsePage(
 }
 async function openHistory(
   ctx: SlackContext,
-  input: SlackInstallationRef &
-    Readonly<{
-      slackChannelId: string
-      oldest: string
-      latest: string
-      cursor?: string
-      limit?: number
-    }>,
+  input: HistoryInput,
 ): Promise<
   SlackOutcome<Readonly<{ access: BotAccess; bounds: Bounds; cursor: string | undefined }>>
 > {
@@ -222,43 +208,58 @@ async function openHistory(
   }
 }
 
+function listOnce(
+  history: readonly SlackHistoryMessage[],
+  repliesByParent: ReadonlyMap<string, readonly SlackHistoryMessage[]>,
+): readonly SlackHistoryMessage[] {
+  const messages: SlackHistoryMessage[] = []
+  const inReplies = (ts: string): boolean => {
+    for (const page of repliesByParent.values()) {
+      if (page.some((reply) => compareTs(reply.ts, ts) === 0)) return true
+    }
+    return false
+  }
+  for (const message of history) {
+    const listed = messages.some((item) => compareTs(item.ts, message.ts) === 0)
+    if (!inReplies(message.ts) && !listed) messages.push(message)
+    for (const reply of repliesByParent.get(message.ts) ?? []) {
+      if (!messages.some((item) => compareTs(item.ts, reply.ts) === 0)) messages.push(reply)
+    }
+  }
+  return messages
+}
+
 async function appendThreads(
   ctx: SlackContext,
   access: BotAccess,
   bounds: Bounds,
-  parents: readonly SlackHistoryMessage[],
+  history: readonly SlackHistoryMessage[],
 ): Promise<SlackOutcome<readonly SlackHistoryMessage[]>> {
-  const messages: SlackHistoryMessage[] = []
-  for (const parent of parents) {
-    messages.push(parent)
-    if (parent.replyCount <= 0) continue
+  const repliesByParent = new Map<string, readonly SlackHistoryMessage[]>()
+  for (const message of history) {
+    if (message.replyCount <= 0) continue
     const replies = settle(
       await botCall(ctx, access, 'conversations.replies', {
-        form: providerForm(bounds, { ts: parent.ts }),
+        form: providerForm(bounds, { ts: message.ts }),
       }),
     )
     if (replies.status !== 'ok') return replies
-    const thread = parsePage(replies.value, bounds, parent.ts)
+    const thread = parsePage(replies.value, bounds, message.ts)
     if (thread.status !== 'ok') return thread
-    messages.push(...thread.value.messages)
+    repliesByParent.set(message.ts, thread.value.messages)
   }
-  return { status: 'ok', value: messages }
+  return { status: 'ok', value: listOnce(history, repliesByParent) }
 }
 
 /**
  * One bounded page of a Slack channel the Organization's installation can already use.
  * The window is `[oldest, latest)`. Replies are one bounded page per thread on this page.
+ * A ts returned by both this page's history and its replies is listed once, as the replies object.
+ * A row whose parent is on another page stays here; this call does not read that page.
  */
 export async function readChannelHistory(
   ctx: SlackContext,
-  input: SlackInstallationRef &
-    Readonly<{
-      slackChannelId: string
-      oldest: string
-      latest: string
-      cursor?: string
-      limit?: number
-    }>,
+  input: HistoryInput,
 ): Promise<
   SlackOutcome<Readonly<{ messages: readonly SlackHistoryMessage[]; nextCursor: string | null }>>
 > {

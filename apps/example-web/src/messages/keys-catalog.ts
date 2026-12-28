@@ -1,17 +1,3 @@
-export type KeysMessages = {
-  keys: string
-  keysDesc: string
-  mintKey: string
-  mintKeyDesc: string
-  keyScopes: string
-  keyScopesHelp: string
-  keyScopeRead: string
-  keyScopeWrite: string
-  keyScopeAdmin: string
-  copyKey: string
-  keyOnce: string
-}
-
 export const keysEn: KeysMessages = {
   keys: 'API keys',
   keysDesc: 'Connect your tools with a personal API key.',
@@ -26,7 +12,7 @@ export const keysEn: KeysMessages = {
   keyOnce: 'Copy it now — it will not be shown again.',
 }
 
-export const keysFr: KeysMessages = {
+export const keysFr = {
   keys: 'Clés API',
   keysDesc: 'Connectez vos outils avec une clé API personnelle.',
   mintKey: 'Générer une clé',
@@ -39,3 +25,5 @@ export const keysFr: KeysMessages = {
   copyKey: 'Copier',
   keyOnce: 'Copiez-la maintenant — elle ne sera plus visible.',
 }
+
+export type KeysMessages = typeof keysFr

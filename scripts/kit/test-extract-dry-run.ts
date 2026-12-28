@@ -1105,8 +1105,11 @@ function checkBanlistReplacements(
   suite: SelfTestSuite,
 ) {
   for (const [tool, path] of scanners) {
-    if (!path) continue
-    suite.test(`banlist (${tool}) skips an ignored replacement link but scans live files`, () => {
+    const test = (name: string, fn: (bin: string) => void) => {
+      if (path) suite.test(name, () => fn(path))
+      else suite.skip(`${name} (requires ${tool})`)
+    }
+    test(`banlist (${tool}) skips an ignored replacement link but scans live files`, (bin) => {
       const dir = join(tmp, `ban-ignored-link-${tool}`)
       seedAppScopes(dir)
       git(dir, 'init', '-q')
@@ -1119,34 +1122,31 @@ function checkBanlistReplacements(
       rmSync(join(dir, 'packages/ignored.ts'))
       symlinkSync('target.txt', join(dir, 'packages/ignored.ts'))
       write(dir, 'packages/live.ts', 'share-mcp\n')
-      const result = runBan(dir, { PATH: path, RIPGREP_CONFIG_PATH: undefined })
+      const result = runBan(dir, { PATH: bin, RIPGREP_CONFIG_PATH: undefined })
       assert.equal(result.code, 1, result.stdout)
       assert.match(result.stdout, /BANLIST HIT: pattern \/share-mcp\/ under packages/)
       assert.doesNotMatch(result.stdout, /not a regular file/)
     })
     for (const staged of [false, true]) {
       for (const direction of ['file-to-directory', 'directory-to-file']) {
-        suite.test(
-          `banlist (${tool}) accepts ${direction}, staged=${staged}, and scans live files`,
-          () => {
-            const dir = join(tmp, `ban-replace-${tool}-${direction}-${staged}`)
-            seedAppScopes(dir)
-            git(dir, 'init', '-q')
-            const old = direction === 'file-to-directory' ? 'packages/swap' : 'packages/swap/old.ts'
-            write(dir, old, 'clean\n')
-            git(dir, 'add', '--', old)
-            git(dir, 'commit', '-qm', 'seed')
-            rmSync(join(dir, 'packages/swap'), { recursive: true })
-            const replacement =
-              direction === 'file-to-directory' ? 'packages/swap/new.ts' : 'packages/swap'
-            write(dir, replacement, 'share-mcp\n')
-            if (staged) git(dir, 'add', '-A')
-            const result = runBan(dir, { PATH: path, RIPGREP_CONFIG_PATH: undefined })
-            assert.equal(result.code, 1, result.stdout)
-            assert.match(result.stdout, /BANLIST HIT: pattern \/share-mcp\/ under packages/)
-            assert.doesNotMatch(result.stdout, /not a regular file|not a directory/)
-          },
-        )
+        test(`banlist (${tool}) accepts ${direction}, staged=${staged}, and scans live files`, (bin) => {
+          const dir = join(tmp, `ban-replace-${tool}-${direction}-${staged}`)
+          seedAppScopes(dir)
+          git(dir, 'init', '-q')
+          const old = direction === 'file-to-directory' ? 'packages/swap' : 'packages/swap/old.ts'
+          write(dir, old, 'clean\n')
+          git(dir, 'add', '--', old)
+          git(dir, 'commit', '-qm', 'seed')
+          rmSync(join(dir, 'packages/swap'), { recursive: true })
+          const replacement =
+            direction === 'file-to-directory' ? 'packages/swap/new.ts' : 'packages/swap'
+          write(dir, replacement, 'share-mcp\n')
+          if (staged) git(dir, 'add', '-A')
+          const result = runBan(dir, { PATH: bin, RIPGREP_CONFIG_PATH: undefined })
+          assert.equal(result.code, 1, result.stdout)
+          assert.match(result.stdout, /BANLIST HIT: pattern \/share-mcp\/ under packages/)
+          assert.doesNotMatch(result.stdout, /not a regular file|not a directory/)
+        })
       }
     }
   }

@@ -38,8 +38,12 @@ export function validateRuleCursor(cursor?: string) {
   cursorValue(cursor, ruleCursor, ['createdAt', 'id'])
 }
 
+function compare(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
 const entries = () =>
-  Object.entries(notificationsDogfoodRegistry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  Object.entries(notificationsDogfoodRegistry).sort(([left], [right]) => compare(left, right))
 
 export function listNotificationTypes(query: ListQuery) {
   const cursor = cursorValue(query.cursor, typeCursor, ['type'])
@@ -81,17 +85,7 @@ export async function listEffectiveRules(db: KitDb, scope: InboxScope, query: Li
       const available = !definition.moduleId || readable.has(definition.moduleId)
       return resolved.external.map((decision) => ({ type, ...decision, available }))
     })
-    .sort((a, b) =>
-      a.type < b.type
-        ? -1
-        : a.type > b.type
-          ? 1
-          : a.channel < b.channel
-            ? -1
-            : a.channel > b.channel
-              ? 1
-              : 0,
-    )
+    .sort((a, b) => compare(a.type, b.type) || compare(a.channel, b.channel))
     .filter(
       (row) =>
         !cursor ||

@@ -103,6 +103,7 @@ export function ItemsPage() {
       await qc.invalidateQueries({ queryKey: itemsQueryKey })
       toast.success(m.itemDeleted)
     },
+    onError: (e) => toast.error(m.error, { description: apiErrorToMessage(e, m) }),
   })
 
   const createForm = useForm({
@@ -236,7 +237,9 @@ export function ItemsPage() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault()
-              void createForm.handleSubmit()
+              void createForm.handleSubmit().catch(() => {
+                // createItem onError toasted; keep the dialog and the draft.
+              })
             }}
           >
             <createForm.Field name="code">
@@ -288,7 +291,9 @@ export function ItemsPage() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault()
-              void editForm.handleSubmit()
+              void editForm.handleSubmit().catch(() => {
+                // updateItem onError toasted; keep the dialog and the draft.
+              })
             }}
           >
             <editForm.Field name="label">
@@ -346,7 +351,9 @@ export function ItemsPage() {
         onConfirm={async () => {
           if (pendingDelete) await deleteItem.mutateAsync(pendingDelete.id)
         }}
-        onError={(e) => toast.error(m.error, { description: apiErrorToMessage(e, m) })}
+        onError={() => {
+          // deleteItem onError already toasted in the active locale.
+        }}
       />
     </div>
   )

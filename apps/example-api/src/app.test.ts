@@ -758,10 +758,14 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
       env,
     )
     expect(logout.status).toBeLessThan(500)
-    const clear = logout.headers.get('set-cookie') ?? ''
-    // BA clears session cookie (Max-Age=0 or empty token)
-    expect(clear.length + cookie.length).toBeGreaterThan(0)
-    // After sign-out, re-using the old cookie must not authenticate
+    const name = cookie.slice(0, cookie.indexOf('='))
+    const expired = logout.headers.getSetCookie().filter((header) => {
+      const [pair, ...attrs] = header.split(';')
+      const cleared = pair.trim() === `${name}=`
+      const maxAge = attrs.some((attr) => attr.trim().toLowerCase() === 'max-age=0')
+      return cleared && maxAge
+    })
+    expect(expired).toHaveLength(1)
     const me = await app.request('/api/me', { headers: { cookie } }, env)
     expect(me.status).toBe(401)
   })

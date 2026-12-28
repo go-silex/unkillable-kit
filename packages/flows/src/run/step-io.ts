@@ -56,12 +56,14 @@ export type StepReceiptCtx = {
 }
 
 /** Missing run and corrupt receipts fail closed before any write. Empty raw is an empty bundle. */
-async function loadStepReceipts(ctx: StepReceiptCtx): Promise<ReceiptBundle> {
+async function loadStepReceipts(
+  ctx: StepReceiptCtx,
+): Promise<{ bundle: ReceiptBundle; status: string }> {
   const row = await ctx.load(ctx.db, ctx.ids.runId, ctx.ids.orgId)
   if (!row) throw new DriveNonRetryableError('run not found')
-  const base = receiptsFromRow(row.receipt_json, ctx.taskIds)
-  if (!base) throw new DriveNonRetryableError('RECEIPTS_INVALID')
-  return base
+  const bundle = receiptsFromRow(row.receipt_json, ctx.taskIds)
+  if (!bundle) throw new DriveNonRetryableError('RECEIPTS_INVALID')
+  return { bundle, status: row.status }
 }
 
 /** The only `changes !== 1` check. Callers choose status, bundle, and errorCode. */
@@ -104,8 +106,23 @@ export async function failClosed(
 
 /** Load, merge one task, persist status running with errorCode cleared. Always reloads. */
 export async function writeTaskReceipt(io: StepReceiptCtx, rec: TaskReceipt): Promise<void> {
-  const base = await loadStepReceipts(io)
-  await commitReceipts(io, { status: 'running', bundle: withTask(base, rec), errorCode: null })
+  const { bundle } = await loadStepReceipts(io)
+  await commitReceipts(io, { status: 'running', bundle: withTask(bundle, rec), errorCode: null })
+}
+
+/** Fail a task on the bundle already loaded. Does not reload. */
+export async function failTask(
+  io: StepReceiptCtx,
+  base: ReceiptBundle,
+  taskId: string,
+  errorCode: string,
+): Promise<{ outcome: 'fail'; errorCode: string }> {
+  await commitReceipts(io, {
+    status: 'running',
+    bundle: withTask(base, { taskId, outcome: 'fail', errorCode }),
+    errorCode: null,
+  })
+  return { outcome: 'fail', errorCode }
 }
 
 export type EffectEntry =
@@ -146,16 +163,13 @@ export async function enterEffect(
   taskId: string,
   opts?: EnterEffectOpts,
 ): Promise<EffectEntry> {
-  const row = await io.load(io.db, io.ids.runId, io.ids.orgId)
-  if (!row) throw new DriveNonRetryableError('run not found')
-  const bundle = receiptsFromRow(row.receipt_json, io.taskIds)
-  if (!bundle) throw new DriveNonRetryableError('RECEIPTS_INVALID')
+  const { bundle, status } = await loadStepReceipts(io)
   const existing = bundle.tasks[taskId]
   if (!existing) return { kind: 'fresh', bundle }
   if (existing.outcome === 'started') {
     if (opts?.resumeStarted) return { kind: 'fresh', bundle, alreadyStarted: true }
     const closed = withTask(bundle, { taskId, outcome: 'fail', errorCode: 'RECEIPT_LOST' })
-    const open = row.status === 'queued' || row.status === 'running'
+    const open = status === 'queued' || status === 'running'
     if (open) {
       await commitReceipts(io, { status: 'running', bundle: closed, errorCode: null })
       return { kind: 'lost' }

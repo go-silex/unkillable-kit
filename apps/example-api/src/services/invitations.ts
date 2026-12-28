@@ -4,14 +4,11 @@ import * as orgsRepo from '@kit/auth/repos/orgs'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { AppError } from '@kit/core'
 import { createLogEmailPort, type EmailPort } from '@kit/email'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import * as usersRepo from '../repos/users'
 import * as auditService from './audit'
 import { assertInvitationCreateable, sendInvitationMail } from './invitations-create'
-import { provisionUserShell } from './user-shell'
-
-type Db = DrizzleD1Database<typeof schema>
+import { newMemberId, provisionUserShell } from './user-shell'
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const CREATE_PER_ORG_LIMIT = 20
@@ -22,10 +19,6 @@ const ACCEPT_WINDOW_MS = 60 * 60 * 1000
 
 function newInviteId(): string {
   return `inv_${crypto.randomUUID().replace(/-/g, '')}`
-}
-
-function newMemberId(): string {
-  return `mem_${crypto.randomUUID().replace(/-/g, '')}`
 }
 
 function publicInvitation(row: {

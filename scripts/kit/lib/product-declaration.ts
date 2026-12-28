@@ -57,10 +57,7 @@ function parseWorkflows(workflows: unknown[]): Declaration {
 }
 
 /** Parses one Product declaration without reading the filesystem. */
-function parseDeclaration(
-  text: string | null,
-  productMode: boolean,
-): { product: string[]; findings: Array<{ finding: string; refusal: string }> } {
+function parseDeclaration(text: string | null, productMode: boolean): Declaration {
   if (text === null) return missingDeclaration(productMode)
 
   const parsed = parseConfig(text)

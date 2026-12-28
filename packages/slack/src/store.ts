@@ -126,35 +126,19 @@ export async function purgeInstallation(
   const { db } = ctx
   const owned = (table: typeof slackUserLinks | typeof slackEmailMatches) =>
     and(eq(table.installationId, ref.installationId), eq(table.orgId, ref.orgId))
-  const fence = exists(
-    db
-      .select({ one: sql`1` })
-      .from(t)
-      .where(
-        and(
-          eq(t.id, ref.installationId),
-          eq(t.orgId, ref.orgId),
-          eq(t.generation, ref.generation),
-          ne(t.status, 'active'),
-        ),
-      ),
+  const dead = and(
+    eq(t.id, ref.installationId),
+    eq(t.orgId, ref.orgId),
+    eq(t.generation, ref.generation),
+    ne(t.status, 'active'),
   )
+  const fence = exists(db.select({ one: sql`1` }).from(t).where(dead))
   const tx = slackOAuthTransactions
   const [, , , removed] = await db.batch([
     db.delete(tx).where(and(eq(tx.orgId, ref.orgId), fence)),
     db.delete(slackEmailMatches).where(and(owned(slackEmailMatches), fence)),
     db.delete(slackUserLinks).where(and(owned(slackUserLinks), fence)),
-    db
-      .delete(t)
-      .where(
-        and(
-          eq(t.id, ref.installationId),
-          eq(t.orgId, ref.orgId),
-          eq(t.generation, ref.generation),
-          ne(t.status, 'active'),
-        ),
-      )
-      .returning({ id: t.id }),
+    db.delete(t).where(dead).returning({ id: t.id }),
   ])
   return removed.length === 1
 }

@@ -83,23 +83,17 @@ const contexts = [
   { id: 'handout', label: 'Synthetic Product · handout' },
 ] as const
 
+function visualInput(context: string): VisualIdentityInput | undefined {
+  if (context === 'neutral') return undefined
+  return { document: SYNTHETIC_IDENTITY, ...(context === 'handout' ? { context } : {}) }
+}
+
 function identityFor(context: string) {
-  if (context === 'neutral') return resolveVisualIdentity()
-  return resolveVisualIdentity({
-    document: SYNTHETIC_IDENTITY,
-    ...(context === 'handout' ? { context } : {}),
-  })
+  return resolveVisualIdentity(visualInput(context))
 }
 
 function consentPresentation({ locale, context }: PreviewSelection) {
-  if (context === 'neutral') return snapshotPresentation({ locale })
-  return snapshotPresentation({
-    locale,
-    visualIdentity: {
-      document: SYNTHETIC_IDENTITY,
-      ...(context === 'handout' ? { context } : {}),
-    },
-  })
+  return snapshotPresentation({ locale, visualIdentity: visualInput(context) })
 }
 
 // Reserved `.test` names (RFC 2606): a followed link cannot reach a real host.

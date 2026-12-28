@@ -15,12 +15,9 @@ import * as orgRolesRepo from '@kit/auth/repos/org-roles'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import { AppError } from '@kit/core'
 import { FLOWS_MODULE_ID } from '@kit/flows'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { isKitModuleId, KIT_MODULE_IDS } from '../lib/kit-modules'
 import * as platformModulesService from './platform-modules'
-
-type Db = DrizzleD1Database<typeof schema>
 
 export const systemRoleDefaults = {
   names: {
@@ -197,12 +194,7 @@ export async function setRoleGrant(
   }
 
   const actorMap = await grantsMapForRoleKey(db, input.organizationId, input.actorRoleKey)
-  const current = await orgRolesRepo.listGrantsForRole(db, role.id)
-  const targetMap = new Map(
-    current
-      .filter((g) => isModuleAccess(g.access))
-      .map((g) => [g.moduleId, g.access as ModuleAccess]),
-  )
+  const targetMap = await grantsMapForRole(db, role.id)
   targetMap.set(input.moduleId, input.access)
   if (!grantsDominate(actorMap, targetMap, KIT_MODULE_IDS)) {
     throw AppError.forbidden('Cannot set grant beyond your own capabilities')
@@ -234,19 +226,23 @@ export async function deleteCustomRole(db: Db, organizationId: string, roleId: s
   }
 }
 
+async function grantsMapForRole(db: Db, roleId: string): Promise<Map<string, ModuleAccess>> {
+  const grants = await orgRolesRepo.listGrantsForRole(db, roleId)
+  const map = new Map<string, ModuleAccess>()
+  for (const g of grants) {
+    if (isModuleAccess(g.access)) map.set(g.moduleId, g.access)
+  }
+  return map
+}
+
 async function grantsMapForRoleKey(
   db: Db,
   organizationId: string,
   roleKey: string,
 ): Promise<Map<string, ModuleAccess>> {
   const role = await orgRolesRepo.findRoleByKey(db, organizationId, roleKey)
-  const map = new Map<string, ModuleAccess>()
-  if (!role) return map
-  const grants = await orgRolesRepo.listGrantsForRole(db, role.id)
-  for (const g of grants) {
-    if (isModuleAccess(g.access)) map.set(g.moduleId, g.access)
-  }
-  return map
+  if (!role) return new Map()
+  return grantsMapForRole(db, role.id)
 }
 
 /** Standalone Module policy check for callers outside a Kit request guard. */
@@ -271,10 +267,8 @@ export async function resolveModuleAccess(
 
   const role = await orgRolesRepo.findRoleByKey(db, input.organizationId, input.roleKey)
   if (!role) return false
-  const grants = await orgRolesRepo.listGrantsForRole(db, role.id)
-  const row = grants.find((g) => g.moduleId === input.moduleId)
-  if (!(row && isModuleAccess(row.access))) return false
-  return accessAllows(row.access, input.op)
+  const access = (await grantsMapForRole(db, role.id)).get(input.moduleId)
+  return accessAllows(access, input.op)
 }
 
 /**

@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 import {
   type BindingPattern,
-  type BindingRestElement,
   type ImportDeclaration,
   type ParamPattern,
   type Program,
@@ -12,6 +11,7 @@ import {
 import { wranglerConfigs } from './lib/wrangler-d1'
 import { bundleWorker } from './root-gate-better-auth-build.ts'
 import { inspectStagedModules, inspectWranglerInputs } from './root-gate-better-auth-inventory'
+import { bindingNames } from './root-gate-better-auth-namespace.ts'
 import {
   adapterName,
   isWithin,
@@ -225,30 +225,8 @@ function unshadowedFactoryCall(program: Program, factories: Set<string>) {
   const calls = new Set<string>()
   // Reject an ambiguous local name even if the alternate binding is in a different lexical block.
   // The adapter import can be aliased to an unshadowed name instead of guessing at its binding.
-  function exclude(pattern: BindingPattern | BindingRestElement | ParamPattern | null) {
-    if (!pattern) return
-    switch (pattern.type) {
-      case 'Identifier':
-        factories.delete(pattern.name)
-        break
-      case 'ObjectPattern':
-        for (const item of pattern.properties)
-          exclude(item.type === 'RestElement' ? item : item.value)
-        break
-      case 'ArrayPattern':
-        for (const item of pattern.elements) exclude(item)
-        break
-      case 'AssignmentPattern':
-        exclude(pattern.left)
-        break
-      case 'RestElement':
-        exclude(pattern.argument)
-        break
-      case 'TSParameterProperty':
-        exclude(pattern.parameter)
-        break
-    }
-  }
+  const exclude = (pattern: BindingPattern | ParamPattern | null) =>
+    bindingNames(pattern, (name) => factories.delete(name))
   function excludeFunction(node: { id: BindingPattern | null; params: ParamPattern[] }) {
     exclude(node.id)
     for (const item of node.params) exclude(item)

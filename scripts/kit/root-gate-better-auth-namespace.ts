@@ -55,7 +55,10 @@ function childrenSome(node: Node, visit: (child: Node, field: string) => boolean
 type Scope = { parent?: Scope; shadows: Set<string>; vars: Set<string> }
 type FactoryLookup = (name: string) => string | undefined
 
-function bindingNames(pattern: BindingPattern | ParamPattern | null, bind: (name: string) => void) {
+export function bindingNames(
+  pattern: BindingPattern | ParamPattern | null,
+  bind: (name: string) => void,
+) {
   switch (pattern?.type) {
     case 'Identifier':
       bind(pattern.name)

@@ -4,6 +4,23 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### User directory and forms
+
+- Staff can search and page through the directory even when they belong to more than 100 Organizations or share them with more than 100 Users. Only Users in shared Organizations are listed.
+- If the next page fails to load, the directory keeps the current rows and lets you retry that page.
+- A failed save no longer shows duplicate error notifications. Field errors stay next to the affected fields.
+
+### Runs and integrations
+
+- Run details show `Started` rather than `Unknown` while a task is in progress.
+- A storage failure during a retried read no longer marks the tool itself as failed.
+- If an inference response is interrupted, the connector reports `TIMEOUT` for an abort or timeout and `GATEWAY_EXHAUSTED` for other stream failures.
+- Slack history no longer repeats a reply returned in both the channel and a thread on the same page. Long mentions preserve whole characters and escaped entities at the cutoff.
+
+### Product checks
+
+- Moving a file between protected paths no longer hides the source deletion. Local changed-App coverage also considers the original path of a moved file.
+
 ### Tasks and items
 
 - **Product action:** `@kit/tasks` no longer defaults an omitted `CreateTaskInput.done` to `false`.

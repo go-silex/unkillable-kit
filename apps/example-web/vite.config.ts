@@ -46,10 +46,7 @@ export default defineConfig(({ mode }) => {
           join(output.dir, '_headers'),
           [
             '/*',
-            `  Content-Security-Policy: ${csp.header}`,
-            '  X-Frame-Options: DENY',
-            '  X-Content-Type-Options: nosniff',
-            '  Referrer-Policy: strict-origin-when-cross-origin',
+            ...Object.entries(securityHeaders).map(([name, value]) => `  ${name}: ${value}`),
             '',
           ].join('\n'),
         )

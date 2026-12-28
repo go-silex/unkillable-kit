@@ -46,6 +46,16 @@ function refineScopePair(
   }
 }
 
+function refineNotReflexive(value: { fromTaskId: string; toTaskId: string }, ctx: z.RefinementCtx) {
+  if (value.fromTaskId === value.toTaskId) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'task link cannot be reflexive',
+      path: ['toTaskId'],
+    })
+  }
+}
+
 /** Stage row (kanban column) — product seeds labels; kit owns position/terminal rules. */
 export const taskStageSchema = z
   .object({
@@ -143,15 +153,7 @@ export const taskLinkSchema = z
     kind: z.enum(TASK_LINK_KINDS),
   })
   .strict()
-  .superRefine((value, ctx) => {
-    if (value.fromTaskId === value.toTaskId) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'task link cannot be reflexive',
-        path: ['toTaskId'],
-      })
-    }
-  })
+  .superRefine(refineNotReflexive)
 
 export type TaskLink = z.infer<typeof taskLinkSchema>
 
@@ -163,15 +165,7 @@ export const createTaskLinkInputSchema = z
     kind: z.enum(TASK_LINK_KINDS),
   })
   .strict()
-  .superRefine((value, ctx) => {
-    if (value.fromTaskId === value.toTaskId) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'task link cannot be reflexive',
-        path: ['toTaskId'],
-      })
-    }
-  })
+  .superRefine(refineNotReflexive)
 
 export type CreateTaskLinkInput = z.infer<typeof createTaskLinkInputSchema>
 

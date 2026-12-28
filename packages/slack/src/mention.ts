@@ -5,6 +5,7 @@ import { proveMentionChannel } from './channels'
 import { CHANNEL_ID, SLACK_ID } from './config'
 import { permanent } from './failures'
 import { resolveMentionIdentity } from './identity'
+import { receipt } from './post'
 import type { SlackContext } from './store'
 import type {
   SlackAppUser,
@@ -19,10 +20,6 @@ const SECTION_MAX = 3_000
 const FALLBACK_MAX = 4_000
 const DM_ID = /^D[A-Z0-9]{2,63}$/
 const USER_ID = /^[UW][A-Z0-9]{2,63}$/
-const receipt = z.object({
-  channel: z.string().regex(/^[CGD][A-Z0-9]{2,63}$/),
-  ts: z.string().regex(/^[0-9]{1,16}\.[0-9]{1,16}$/),
-})
 
 /** An App user id. A Slack user, channel or DM id is not an address. */
 function isAppUserId(id: string): boolean {
@@ -65,8 +62,18 @@ export function parseOrganizationMention(input: unknown): SlackOrganizationMenti
   return parsed.success ? parsed.data : null
 }
 
-function escaped(text: string): string {
+/** Escapes `&`, `<` and `>` so caller text cannot become a Slack token. */
+export function escapeSlackText(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+/** Cuts escaped text to `max` UTF-16 units. Mentions and links are appended after the cut. */
+export function clipSlackText(text: string, max: number): string {
+  if (text.length <= max) return text
+  let end = Math.max(0, max)
+  const cut = end > 0 ? text.charCodeAt(end - 1) : 0
+  if (cut >= 0xd800 && cut <= 0xdbff) end -= 1
+  return text.slice(0, end).replace(/&[a-z]*$/, '')
 }
 
 function decoded(value: string): string | null {
@@ -117,7 +124,7 @@ function serializedHref(href: string, origins: readonly string[]): string | null
 }
 
 function safeLabel(label: string): string {
-  return escaped(label.replaceAll('|', ' ').replaceAll('\n', ' ').replaceAll('\r', ' '))
+  return escapeSlackText(label.replaceAll('|', ' ').replaceAll('\n', ' ').replaceAll('\r', ' '))
 }
 
 const BROADCAST = /(?:^|\s)@(?:channel|here|everyone)(?![A-Za-z0-9_])/i
@@ -126,18 +133,17 @@ function visibleName(name: string | null, email: string | null): string | null {
   if (!name || name.trim() === '') return null
   const trimmed = name.trim().replaceAll('|', ' ').replaceAll('\n', ' ').replaceAll('\r', ' ')
   if (BROADCAST.test(trimmed) || (email !== null && leaks(email, trimmed))) return null
-  return escaped(trimmed)
+  return escapeSlackText(trimmed)
 }
 
-function withinSection(escaped: string, tail: string | null): string | null {
-  if (!tail)
-    return escaped.length <= SECTION_MAX ? escaped : `${escaped.slice(0, SECTION_MAX - 1)}…`
+function withinSection(text: string, tail: string | null): string | null {
+  if (!tail) return text.length <= SECTION_MAX ? text : `${clipSlackText(text, SECTION_MAX - 1)}…`
   const room = SECTION_MAX - tail.length - 1
   if (room < 0) return null
-  if (escaped.length === 0) return tail
-  if (escaped.length <= room) return `${escaped} ${tail}`
+  if (text.length === 0) return tail
+  if (text.length <= room) return `${text} ${tail}`
   if (room < 1) return tail
-  return `${escaped.slice(0, room - 1)}… ${tail}`
+  return `${clipSlackText(text, room - 1)}… ${tail}`
 }
 
 function render(
@@ -149,13 +155,13 @@ function render(
   const email = user.email
   const name = visibleName(user.name, email)
   const token = slackUserId && USER_ID.test(slackUserId) ? `<@${slackUserId}>` : null
-  const body = withinSection(escaped(input.text), token ?? name)
+  const body = withinSection(escapeSlackText(input.text), token ?? name)
   const label = safeLabel(input.link.label)
   const link = `<${href}|${label}>`
   if (body === null || link.length > SECTION_MAX) return null
-  const fallback = (body.includes('<@') ? escaped(input.text) : body) || label
+  const fallback = (body.includes('<@') ? escapeSlackText(input.text) : body) || label
   const message: SlackMessage = {
-    text: fallback.slice(0, FALLBACK_MAX),
+    text: clipSlackText(fallback, FALLBACK_MAX),
     blocks: [
       ...(body.length > 0
         ? [

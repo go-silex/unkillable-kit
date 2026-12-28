@@ -25,6 +25,11 @@ export const identity: Identity = {
   storageKeys: { theme: 'kit.theme', locale: 'kit.locale' },
 }
 
+export const identityInitials = identity.name
+  .split(' ')
+  .map((word) => word[0])
+  .join('')
+
 export function identityAssetUrl(path: string, base = import.meta.env.BASE_URL): string {
   return base + path.replace(/^(?:\.\/|\/)/, '')
 }

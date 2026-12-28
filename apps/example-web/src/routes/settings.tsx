@@ -11,14 +11,11 @@ import {
   type Theme,
   useTheme,
 } from '@kit/ui'
-import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
-import { toast } from 'sonner'
 import { AccountPasswordForm } from '../components/account-password-form'
 import { AccountProfileForm } from '../components/account-profile-form'
-import { PageHeader } from '../components/app-shell'
+import { PageHeader, useLogout } from '../components/app-shell'
 import { RepresentationJournal } from '../components/representation-journal'
-import { signOutAndClearSession, useMe } from '../lib/auth'
+import { useMe } from '../lib/auth'
 import { localeLabels } from '../lib/i18n'
 import { useLocale } from '../lib/locale'
 
@@ -26,24 +23,13 @@ export function SettingsPage() {
   const { m, locale, setLocale, locales, showSwitcher } = useLocale()
   const { theme, setTheme } = useTheme()
   const me = useMe()
-  const navigate = useNavigate()
-  const qc = useQueryClient()
+  const logout = useLogout()
 
   const themes: { id: Theme; label: string }[] = [
     { id: 'light', label: m.themeLight },
     { id: 'dark', label: m.themeDark },
     { id: 'system', label: m.themeSystem },
   ]
-
-  const logout = async () => {
-    try {
-      await signOutAndClearSession(qc)
-      toast.message(m.logout)
-      await navigate({ to: '/login' })
-    } catch {
-      toast.error(m.error, { description: m.errUnauthorized })
-    }
-  }
 
   return (
     <div>

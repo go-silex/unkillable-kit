@@ -39,7 +39,7 @@ const LINK = '\0link'
 const DIFFERS =
   'differs from the inherited Kit lock; a Product never edits the rows of an omitted Kit App (bun install prunes them)'
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 

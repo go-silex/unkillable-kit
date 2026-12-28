@@ -1,18 +1,6 @@
 import { changelogMessages } from '@kit/i18n'
 
-export type ChangelogCatalogMessages = {
-  changelogTitle: string
-  changelogDesc: string
-  changelogEmpty: string
-  changelogVersions: string
-  changelogLatest: string
-  changelogNew: string
-  changelogImproved: string
-  changelogFixed: string
-  changelogMediaUnavailable: string
-}
-
-export const changelogFr: ChangelogCatalogMessages = {
+export const changelogFr = {
   changelogTitle: 'Nouveautés',
   changelogDesc: 'Découvrez les dernières améliorations et corrections du kit.',
   changelogEmpty: 'Aucune note de version pour le moment.',
@@ -23,6 +11,8 @@ export const changelogFr: ChangelogCatalogMessages = {
   changelogFixed: 'Correction',
   changelogMediaUnavailable: 'Média indisponible',
 }
+
+export type ChangelogCatalogMessages = typeof changelogFr
 
 export const changelogEn: ChangelogCatalogMessages = {
   changelogTitle: "What's new",

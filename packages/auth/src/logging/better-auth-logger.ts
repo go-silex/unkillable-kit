@@ -2,9 +2,6 @@
 // Preserve severity, but never inspect or forward library-controlled data.
 export function logBetterAuthEvent(level: 'debug' | 'info' | 'warn' | 'error'): void {
   switch (level) {
-    case 'error':
-      console.error('[Better Auth] library_event')
-      break
     case 'warn':
       console.warn('[Better Auth] library_event')
       break

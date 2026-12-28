@@ -103,7 +103,6 @@ const groupChangeSchema = z.discriminatedUnion('status', [
   groupSchema.extend({ status: z.literal('active') }),
   groupSchema.extend({
     status: z.literal('archived'),
-    slugHint: z.string().optional(),
     members: z.array(z.string()),
   }),
 ])

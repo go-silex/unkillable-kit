@@ -60,11 +60,7 @@ try {
 } catch (error) {
   die(`cannot resolve cwd: ${errorMessage(error)}`)
 }
-try {
-  assertEntryPath()
-} catch (error) {
-  die(errorMessage(error))
-}
+checked(assertEntryPath)
 const rootOverride = checkedEnvPath('ZERO_EDIT_ROOT', process.env.ZERO_EDIT_ROOT, die)
 const root = enterRoot(rootOverride)
 
@@ -175,15 +171,13 @@ function checkPolicyPath(value: unknown, label: string): void {
 }
 
 function selectGit(): string {
-  try {
+  return checked(() => {
     assertGitEnv()
     const selected = resolveTool('git')
     if (!selected) die('git not found')
     assertChildPath()
     return selected
-  } catch (error) {
-    die(errorMessage(error))
-  }
+  })
 }
 
 function loadJson<T>(path: string, label: string): T | null {
@@ -226,25 +220,9 @@ function pathKey(path: unknown): string | undefined {
   return bytes.toString('utf8') === path ? bytes.toString('latin1') : undefined
 }
 
-function refExists(ref: string): boolean {
+function gitSucceeds(args: string[]): boolean {
   try {
-    execFileSync(gitTool, ['rev-parse', '--verify', `${ref}^{commit}`], {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    return true
-  } catch {
-    return false
-  }
-}
-
-function isAncestor(anc: string, head = 'HEAD'): boolean {
-  try {
-    execFileSync(gitTool, ['merge-base', '--is-ancestor', anc, head], {
-      cwd: root,
-      stdio: 'ignore',
-    })
+    execFileSync(gitTool, args, { cwd: root, stdio: 'ignore' })
     return true
   } catch {
     return false
@@ -519,14 +497,14 @@ if ((process.env.ZERO_EDIT_BASE_REF || '').trim()) {
   )
 }
 
-if (!refExists(baseRef)) {
+if (!gitSucceeds(['rev-parse', '--verify', `${baseRef}^{commit}`])) {
   die(
     `base commit ${baseRef} not in local history (from ${inheritanceFile}).\n` +
       `  Deepen checkout / re-merge upstream — checker never auto-fetches.`,
   )
 }
 
-if (!isAncestor(baseRef, 'HEAD')) {
+if (!gitSucceeds(['merge-base', '--is-ancestor', baseRef, 'HEAD'])) {
   die(`base ${baseRef} is not an ancestor of HEAD — marker must be an inherited tip`)
 }
 
@@ -654,9 +632,18 @@ function exceptionsOverCap(cap: NonNullable<Zones['exception_expiry']>) {
 const overCap = exceptionsOverCap(expiryCap)
 const protectedPaths = [...zones.protected_prefixes, ...zones.protected_files]
 const changed = new Set([
-  ...gitPaths(['diff', '--name-only', '-z', baseRef, 'HEAD', '--', ...protectedPaths]),
-  ...gitPaths(['diff', '--name-only', '-z', 'HEAD', '--', ...protectedPaths]),
-  ...gitPaths(['diff', '--cached', '--name-only', '-z', '--', ...protectedPaths]),
+  ...gitPaths([
+    'diff',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    baseRef,
+    'HEAD',
+    '--',
+    ...protectedPaths,
+  ]),
+  ...gitPaths(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', ...protectedPaths]),
+  ...gitPaths(['diff', '--no-renames', '--cached', '--name-only', '-z', '--', ...protectedPaths]),
   ...gitPaths(['ls-files', '--others', '--exclude-standard', '-z', '--', ...protectedPaths]),
 ])
 const violations = []
@@ -850,27 +837,19 @@ if (dependabotChanged && !dependabotPreflight) {
       throw new Error('content differs from canonical Product configuration')
     }
     const literalPath = `:(literal)${dependabotPath}`
-    if (
-      gitPaths(['diff', '--no-renames', '--name-only', '-z', baseRef, 'HEAD', '--', literalPath])
-        .length
-    ) {
-      const committed = execFileSync(gitTool, ['show', `HEAD:${dependabotPath}`], {
-        cwd: root,
-        encoding: 'utf8',
-      })
-      if (committed !== expected) {
-        throw new Error('committed content differs from canonical Product configuration')
-      }
-    }
-    if (
-      gitPaths(['diff', '--cached', '--no-renames', '--name-only', '-z', '--', literalPath]).length
-    ) {
-      const staged = execFileSync(gitTool, ['show', `:${dependabotPath}`], {
-        cwd: root,
-        encoding: 'utf8',
-      })
-      if (staged !== expected) {
-        throw new Error('staged content differs from canonical Product configuration')
+    const revisions: [string[], string, string][] = [
+      [
+        ['--no-renames', '--name-only', '-z', baseRef, 'HEAD'],
+        `HEAD:${dependabotPath}`,
+        'committed',
+      ],
+      [['--cached', '--no-renames', '--name-only', '-z'], `:${dependabotPath}`, 'staged'],
+    ]
+    for (const [range, rev, label] of revisions) {
+      if (!gitPaths(['diff', ...range, '--', literalPath]).length) continue
+      const recorded = execFileSync(gitTool, ['show', rev], { cwd: root, encoding: 'utf8' })
+      if (recorded !== expected) {
+        throw new Error(`${label} content differs from canonical Product configuration`)
       }
     }
   } catch (error) {

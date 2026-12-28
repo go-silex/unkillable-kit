@@ -172,13 +172,6 @@ export function prefixStagingSubject(subject: string): string {
   return scrubHeaderLine(`${STAGING_SUBJECT_PREFIX} ${s}`)
 }
 
-/**
- * Worker-safe email port factory (ADR-0004).
- * - development|test: default callers usually pass transport=log
- * - staging|production: log rejected; cf requires binding; resend requires key
- * - staging + cf|resend: EMAIL_ALLOW_DOMAINS required; From @example.com; subject `[TEST STAGING]` (D6)
- */
-
 function buildTransportPort(opts: CreateEmailPortOpts): EmailPort {
   if (opts.transport === 'log') {
     return createLogEmailPort()
@@ -204,6 +197,10 @@ function buildTransportPort(opts: CreateEmailPortOpts): EmailPort {
   throw new Error(`Unsupported EMAIL_TRANSPORT: ${opts.transport}`)
 }
 
+/**
+ * Apply the deployment's email policy (ADR-0004). Staging requires a recipient
+ * allowlist and a matching sender domain, and prefixes subjects with `[TEST STAGING]`.
+ */
 export function createEmailPort(opts: CreateEmailPortOpts): EmailPort {
   assertEmailTransportAllowed(opts.transport, opts.environment)
   assertStagingEmailPolicy(opts)

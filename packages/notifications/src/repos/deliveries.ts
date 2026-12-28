@@ -20,22 +20,7 @@ const outcomeSchema = z.strictObject({
   code: codeSchema.optional(),
 })
 
-type Receipt = {
-  status: string
-  workflowId: string
-  admissionStatus: string
-  admissionDeadlineAt: number
-  admittedAt: number | null
-  lastAdmissionCheckAt: number | null
-  attemptCount: number
-  lastAttemptAt: number | null
-  retryNotBefore: number | null
-  errorCode: string | null
-  createdAt: number
-  finishedAt: number | null
-  channel: string
-}
-function receipt(row: Receipt) {
+function receipt<R extends { status: string; admissionStatus: string }>(row: R) {
   return {
     ...row,
     status: row.status as DeliveryState,

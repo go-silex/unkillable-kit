@@ -9,7 +9,7 @@ import type { Env } from '../env'
 import type { KitDb } from '../lib/db-type'
 import { deliveryOutcomeSchema } from './types'
 
-type Observation = { status: string; output?: unknown }
+export type Observation = { status: string; output?: unknown }
 type Mark = (
   ref: DeliveryRef,
   workflowId: string,

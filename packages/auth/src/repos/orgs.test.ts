@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { D1_IN_ARRAY_CHUNK } from '@kit/db'
+import { createMigratedSqliteD1 } from '@kit/db/testing'
+import Database from 'better-sqlite3'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { createMemoryD1 } from './memory-d1'
 import {
   filterMemberUserIds,
@@ -125,5 +128,68 @@ describe('auth orgs repo', () => {
     expect(await listMembershipRoles(db, 'org-b', ['user-1', 'user-2'])).toEqual([
       { userId: 'user-2', role: 'member' },
     ])
+  })
+
+  it('listMembersInOrgs chunks past the D1 bind limit and keeps IN set semantics', async () => {
+    const sqlite = new Database(':memory:')
+    const boundParams: number[] = []
+    const { d1, close } = createMigratedSqliteD1(sqlite, onTestFinished, {
+      onBind(parameterCount) {
+        if (parameterCount > 100) {
+          throw new Error(`D1 bound parameter limit exceeded: ${parameterCount}`)
+        }
+        boundParams.push(parameterCount)
+      },
+    })
+    sqlite.pragma('foreign_keys = OFF')
+    const db = createMemoryD1(Object.assign(d1, { close }) as never)
+    const orgIds = Array.from({ length: 101 }, (_, i) => `org-${i}`)
+    for (const [i, orgId] of orgIds.entries()) {
+      await insertOrganization(db, {
+        id: orgId,
+        name: orgId,
+        slug: orgId,
+        kind: 'internal',
+        status: 'active',
+        createdAt,
+      })
+      await insertMember(db, {
+        id: `m-${i}`,
+        organizationId: orgId,
+        userId: `user-${i}`,
+        role: 'member',
+        createdAt,
+      })
+    }
+    await insertOrganization(db, {
+      id: 'org-hidden',
+      name: 'Hidden',
+      slug: 'hidden',
+      kind: 'internal',
+      status: 'active',
+      createdAt,
+    })
+    await insertMember(db, {
+      id: 'm-hidden',
+      organizationId: 'org-hidden',
+      userId: 'user-hidden',
+      role: 'member',
+      createdAt,
+    })
+
+    boundParams.length = 0
+    expect(await listMembersInOrgs(db, [])).toEqual([])
+    expect(boundParams).toEqual([])
+    expect((await listMembersInOrgs(db, ['org-0', 'org-0'])).map((row) => row.userId)).toEqual([
+      'user-0',
+    ])
+
+    boundParams.length = 0
+    const rows = await listMembersInOrgs(db, [...orgIds, orgIds[0]!, orgIds[80]!])
+    expect(rows.map((row) => row.userId).sort()).toEqual(orgIds.map((_, i) => `user-${i}`).sort())
+    expect(rows.some((row) => row.userId === 'user-hidden')).toBe(false)
+    expect(boundParams.reduce((sum, count) => sum + count, 0)).toBe(orgIds.length)
+    expect(Math.max(...boundParams)).toBeLessThanOrEqual(D1_IN_ARRAY_CHUNK)
+    expect(boundParams.length).toBeGreaterThan(1)
   })
 })

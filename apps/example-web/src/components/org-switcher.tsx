@@ -34,6 +34,15 @@ import { useOrgContext } from '../lib/org-context'
 import { orgRoleLabel } from '../lib/org-role'
 import { createOrgResponseSchema, createOrgSchema } from '../lib/schemas'
 
+function orgInitials(name: string) {
+  return name
+    .split(/\s+/)
+    .map((word) => word[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
+}
+
 /**
  * Sidebar org switcher — same structure as sidebar-07 `TeamSwitcher`
  * (`SidebarHeader` → `SidebarMenu` → dropdown + « Add team » create footer).
@@ -104,14 +113,7 @@ export function OrgSwitcher() {
   }
 
   const current = activeOrg ?? orgs[0]
-  const initials = current
-    ? current.name
-        .split(/\s+/)
-        .map((w) => w[0])
-        .join('')
-        .slice(0, 2)
-        .toUpperCase()
-    : ''
+  const initials = current ? orgInitials(current.name) : ''
 
   return (
     <>
@@ -165,12 +167,7 @@ export function OrgSwitcher() {
                   </DropdownMenuItem>
                 ) : (
                   orgs.map((org, index) => {
-                    const tile = org.name
-                      .split(/\s+/)
-                      .map((w) => w[0])
-                      .join('')
-                      .slice(0, 2)
-                      .toUpperCase()
+                    const tile = orgInitials(org.name)
                     return (
                       <DropdownMenuItem
                         key={org.id}

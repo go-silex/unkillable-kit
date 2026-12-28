@@ -1,15 +1,15 @@
 import { AppError, createLogger, parseOrThrow } from '@kit/core'
-import { canCancelFlowRun, isApproveTask, parseRunnerView, readRunRollup } from '@kit/flows'
+import { canCancelFlowRun, isApproveTask, parseRunnerView } from '@kit/flows'
 import * as flowsRepo from '@kit/flows/repos'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { flowRuns } from '../db/schema'
 import type { Env } from '../env'
+import type { KitDb as Db } from '../lib/db-type'
 import { cancelRunBodySchema } from '../lib/flows-body-schemas'
+import { toPublicRun } from './flows'
 import { createAppNotificationResolver } from './notifications/app'
 import { resolveFlowApproval } from './notifications/flow-producer'
 
-type Db = DrizzleD1Database<typeof schema>
-type RunRow = typeof import('../db/schema').flowRuns.$inferSelect
+type RunRow = typeof flowRuns.$inferSelect
 
 const log = createLogger({ service: 'example-api', component: 'flows-cancel' })
 
@@ -41,22 +41,6 @@ async function repairCancelledApprovals(db: Db, row: RunRow): Promise<void> {
         code: 'APPROVAL_NOTIFICATION_FAILED',
       })
     }
-  }
-}
-
-function toPublicRun(row: RunRow) {
-  const rollup = readRunRollup({
-    status: row.status,
-    receiptJson: row.receiptJson,
-    errorCode: row.errorCode,
-  })
-  return {
-    id: row.id,
-    orgId: row.orgId,
-    planId: row.planId,
-    status: rollup.status,
-    receipts: rollup.receipts,
-    errorCode: rollup.errorCode ?? null,
   }
 }
 

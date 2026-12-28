@@ -365,7 +365,7 @@ async function main(args: string[]) {
     await gitInherit(
       'add',
       '--',
-      appPaths[0],
+      ...appPaths,
       'scripts/product/validate.sh',
       '.github/workflows/product-ci.yml',
       '.github/dependabot.yml',
@@ -375,7 +375,6 @@ async function main(args: string[]) {
       'config/product/coverage-order.txt',
       'bun.lock',
     )
-    for (const app of appPaths.slice(1)) await gitInherit('add', '--', app)
     await gitInherit('commit', '-m', `chore(product): bootstrap ${name} apps`)
     await commands.checked('bun', ['run', 'validate:full'])
     await commands.checked('bash', ['scripts/product/validate.sh'])

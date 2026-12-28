@@ -24,7 +24,6 @@ type Copy = {
   inviteIntro: (org: string, product: string) => string
   invitedBy: (inviter: string) => string
   accept: string
-  acceptLink: (href: string) => string
   expires: (expiry: string) => string
   magicSubject: (product: string) => string
   magicIntro: (product: string) => string
@@ -42,7 +41,6 @@ type Copy = {
   greeting: (name: string) => string
   welcomeIntro: (product: string) => string
   welcomeAction: string
-  welcomeLink: (href: string) => string
   fallbackName: string
   fiveMinutes: string
   oneHour: string
@@ -59,7 +57,6 @@ export const copy: Record<EmailLocale, Copy> = {
     inviteIntro: (org, product) => `You have been invited to join ${org} on ${product}.`,
     invitedBy: (inviter) => `Invited by: ${inviter}`,
     accept: 'Accept invitation',
-    acceptLink: (href) => `Accept invitation: ${href}`,
     expires: (expiry) => `Expires: ${expiry}`,
     magicSubject: (product) => `Sign in — ${product}`,
     magicIntro: (product) => `You requested a sign-in link for ${product}.`,
@@ -78,7 +75,6 @@ export const copy: Record<EmailLocale, Copy> = {
     greeting: (name) => `Hi ${name},`,
     welcomeIntro: (product) => `An account was created for you on ${product}.`,
     welcomeAction: 'Set your password',
-    welcomeLink: (href) => `Set your password: ${href}`,
     fallbackName: 'there',
     fiveMinutes: 'about 5 minutes',
     oneHour: 'about 1 hour',
@@ -93,7 +89,6 @@ export const copy: Record<EmailLocale, Copy> = {
     inviteIntro: (org, product) => `Vous avez été invité à rejoindre ${org} sur ${product}.`,
     invitedBy: (inviter) => `Invitation envoyée par : ${inviter}`,
     accept: 'Accepter l’invitation',
-    acceptLink: (href) => `Accepter l’invitation : ${href}`,
     expires: (expiry) => `Expire le : ${expiry}`,
     magicSubject: (product) => `Connexion — ${product}`,
     magicIntro: (product) => `Vous avez demandé un lien de connexion pour ${product}.`,
@@ -113,7 +108,6 @@ export const copy: Record<EmailLocale, Copy> = {
     greeting: (name) => `Bonjour ${name},`,
     welcomeIntro: (product) => `Un compte a été créé pour vous sur ${product}.`,
     welcomeAction: 'Créer votre mot de passe',
-    welcomeLink: (href) => `Créer votre mot de passe : ${href}`,
     fallbackName: 'à vous',
     fiveMinutes: 'environ 5 minutes',
     oneHour: 'environ 1 heure',

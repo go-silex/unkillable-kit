@@ -1,10 +1,9 @@
-import { listMembershipRoles } from '@kit/auth/repos/orgs'
 import { AppError } from '@kit/core'
-import { canViewTask, isTerminalStage, type TaskMutationEvent } from '@kit/tasks'
+import { isTerminalStage, type TaskMutationEvent } from '@kit/tasks'
 import * as tasksRepo from '@kit/tasks/repos'
 import type { KitDb } from '../../lib/db-type'
 import type { notificationsDogfoodRegistry } from '../../lib/notifications-dogfood'
-import { resolveAudience } from '../tasks-audience'
+import { taskViewers } from '../tasks-audience'
 import type { NotificationService } from './service'
 
 type Notifications = NotificationService<typeof notificationsDogfoodRegistry>
@@ -44,21 +43,12 @@ export async function notifyTaskMutation(
     const added = [...new Set(event.assignees?.added ?? [])].filter((id) =>
       current.assigned.has(id),
     )
-    const roles = new Map(
-      (await listMembershipRoles(db, orgId, added)).map(({ userId, role }) => [userId, role]),
+    const recipients = await taskViewers(
+      db,
+      orgId,
+      added,
+      current.task.visibility as 'internal' | 'shared',
     )
-    const recipients: string[] = []
-    for (const userId of added) {
-      const role = roles.get(userId)
-      if (
-        role !== undefined &&
-        canViewTask(
-          { visibility: current.task.visibility as 'internal' | 'shared' },
-          resolveAudience({ orgRole: role }),
-        )
-      )
-        recipients.push(userId)
-    }
     if (!recipients.length) return
     await notifications.notify({
       orgId,

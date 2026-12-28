@@ -1,38 +1,4 @@
-export type ImpersonationMessages = {
-  impersonationBanner: string
-  impersonationActor: string
-  impersonationSubject: string
-  impersonationOrganization: string
-  impersonationReadMode: string
-  impersonationWriteMode: string
-  impersonationInactive: string
-  impersonationStop: string
-  impersonationStopping: string
-  impersonationStopError: string
-  impersonationRestricted: string
-  impersonationStart: string
-  impersonationSelectOrganization: string
-  impersonationMode: string
-  impersonationRead: string
-  impersonationWrite: string
-  impersonationPermissionsTitle: string
-  impersonationPermissionsDescription: string
-  impersonationSave: string
-  impersonationSaved: string
-  impersonationConflict: string
-  impersonationReload: string
-  representationTitle: string
-  representationConfirm: string
-  representationCancel: string
-  representationApp: string
-  representationSubjectId: string
-  representationJournal: string
-  representationJournalEmpty: string
-  representationJournalNext: string
-  representationJournalPrevious: string
-}
-
-export const impersonationFr: ImpersonationMessages = {
+export const impersonationFr = {
   impersonationBanner: 'Session de représentation',
   impersonationActor: 'Opérateur',
   impersonationSubject: 'Utilisateur représenté',
@@ -67,6 +33,8 @@ export const impersonationFr: ImpersonationMessages = {
   representationJournalNext: 'Suivant',
   representationJournalPrevious: 'Précédent',
 }
+
+export type ImpersonationMessages = typeof impersonationFr
 
 export const impersonationEn: ImpersonationMessages = {
   impersonationBanner: 'Impersonation session',

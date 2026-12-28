@@ -1,6 +1,5 @@
 /**
  * React Email-style demo template (string-rendered for local kit).
- * Swap to @react-email/components when wiring Resend/CF Email Service.
  * Subject header scrub is at EmailPort boundary (scrubHeaderLine).
  */
 import { escapeHtml } from '../escape-html'

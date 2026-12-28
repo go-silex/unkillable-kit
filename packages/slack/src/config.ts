@@ -71,11 +71,11 @@ function requireKey(entry: SlackKeyring['current'] | undefined, field: string): 
   if (!usable) invalid(`${field}.key`)
 }
 
-/** Construction refuses incomplete OAuth configuration, non-HTTPS redirects and an invalid keyring. */
 function assertHistoryOption(history: unknown): void {
   if (history !== undefined && typeof history !== 'boolean') invalid('history')
 }
 
+/** Construction refuses incomplete OAuth configuration, non-HTTPS redirects and an invalid keyring. */
 export function assertSlackOptions(options: SlackOptions): void {
   if (!options || typeof options !== 'object') invalid('options')
   if (!options.database || typeof options.database.prepare !== 'function') invalid('database')

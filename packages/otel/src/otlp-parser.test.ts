@@ -337,10 +337,12 @@ describe('OTLP/HTTP JSON log parser', () => {
 
   it('bounds resource attributes repeated in every row', () => {
     const resource = Array.from({ length: 40 }, (_, i) => str(`res.${i}`, 'v'.repeat(100)))
-    const { events } = parseOtlpLogsRequest(logsRequest([{}, {}], resource), {
+    const { events, rejectedCount } = parseOtlpLogsRequest(logsRequest([{}, {}], resource), {
       ...base,
       captureContent: false,
     })
+    expect(rejectedCount).toBe(0)
+    expect(events).toHaveLength(2)
     for (const event of events) {
       expect(event.attributesJson.length).toBeLessThanOrEqual(2048 + 32)
     }

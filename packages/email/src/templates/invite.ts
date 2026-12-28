@@ -24,7 +24,7 @@ export function buildInviteEmailText(
   return renderTransactionalEmail(props, {
     subject: c.inviteSubject(org, product),
     before: by ? [intro, by] : [intro],
-    action: { href, label: c.accept, text: c.acceptLink(href) },
+    action: { href, label: c.accept, text: c.linkLine(c.accept, href) },
     after: [expiry],
   })
 }

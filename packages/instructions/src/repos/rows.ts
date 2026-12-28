@@ -1,3 +1,4 @@
+import { decodeListCursor } from '@kit/core'
 import * as z from 'zod'
 import { isAutomationKey } from '../definitions'
 import { InstructionsError } from '../errors'
@@ -20,6 +21,23 @@ export function parseInput<T>(schema: z.ZodType<T>, input: unknown): T {
   const parsed = schema.safeParse(input)
   if (!parsed.success) throw new InstructionsError('INPUT_INVALID')
   return parsed.data
+}
+
+/** ADR-0010 page field: optional limit and opaque cursor. */
+export const pageSchema = z
+  .object({ limit: z.number().optional(), cursor: z.string().nullable().optional() })
+  .optional()
+
+/** A missing cursor is null. A malformed cursor or keyset is `INPUT_INVALID`. */
+export function parseCursor<T>(schema: z.ZodType<T>, cursor: string | null | undefined): T | null {
+  if (cursor == null) return null
+  let keyset: unknown
+  try {
+    keyset = decodeListCursor(cursor)
+  } catch {
+    throw new InstructionsError('INPUT_INVALID')
+  }
+  return parseInput(schema, keyset)
 }
 
 export function parseScope(scope: unknown): InstructionScope {
@@ -57,7 +75,7 @@ export function summaryFromRow(row: unknown): InstructionRevisionSummary | null 
   return parsed.success ? parsed.data : null
 }
 
-const contentRowSchema = z.object({ content: z.string() })
+export const contentRowSchema = z.object({ content: z.string() })
 
 /** A stored revision with its content; a row of another shape throws. */
 export function revisionFromRow(row: unknown): InstructionRevision {

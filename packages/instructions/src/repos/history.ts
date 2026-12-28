@@ -1,8 +1,7 @@
-import { clampListLimit, decodeListCursor, takeListPage } from '@kit/core'
+import { clampListLimit, takeListPage } from '@kit/core'
 import type { KitD1Database } from '@kit/db'
 import type { ListPage } from '@kit/types'
 import * as z from 'zod'
-import { InstructionsError } from '../errors'
 import type {
   InstructionRefusal,
   InstructionRevision,
@@ -11,6 +10,8 @@ import type {
 } from '../types'
 import {
   identitySchema,
+  pageSchema,
+  parseCursor,
   parseInput,
   parseScope,
   resultRows,
@@ -51,9 +52,7 @@ export type ReadInstructionRevisionResult =
 const FIRST_PAGE = Number.MAX_SAFE_INTEGER
 
 const listInputSchema = z.object({
-  page: z
-    .object({ limit: z.number().optional(), cursor: z.string().nullable().optional() })
-    .optional(),
+  page: pageSchema,
 })
 const cursorSchema = z.strictObject({ sequence: z.number().int().positive() })
 /** Every listed row carries the head; a page row's `id` is `null` when the page is empty. */
@@ -79,17 +78,6 @@ const READ_SQL = `SELECT id, sequence, parent_id, origin, default_version, actor
 FROM kit_instruction_revisions
 WHERE id = ? AND org_id = ? AND automation_key = ?`
 
-function pageBound(cursor: string | null | undefined): number {
-  if (cursor == null) return FIRST_PAGE
-  let keyset: unknown
-  try {
-    keyset = decodeListCursor(cursor)
-  } catch {
-    throw new InstructionsError('INPUT_INVALID')
-  }
-  return parseInput(cursorSchema, keyset).sequence
-}
-
 /** One page of the scope's revisions, newest first, and the head id, from one read. */
 export async function listInstructionRevisions(
   db: KitD1Database,
@@ -98,7 +86,7 @@ export async function listInstructionRevisions(
   const { organizationId: org, automationKey: key } = parseScope(input?.scope)
   const { page } = parseInput(listInputSchema, input)
   const limit = clampListLimit(page?.limit)
-  const before = pageBound(page?.cursor)
+  const before = parseCursor(cursorSchema, page?.cursor)?.sequence ?? FIRST_PAGE
   const rows = resultRows(
     await db
       .prepare(LIST_SQL)

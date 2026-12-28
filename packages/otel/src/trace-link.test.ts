@@ -143,20 +143,21 @@ describe('persisted trace link of log records', () => {
   })
 
   it.each([
-    ['zero trace id', { traceId: '0'.repeat(32), spanId: SPAN }],
-    ['short trace id', { traceId: TRACE.slice(2), spanId: SPAN }],
-    ['non hex trace id', { traceId: 'z'.repeat(32), spanId: SPAN }],
-    ['non string trace id', { traceId: 12, spanId: SPAN }],
-  ])('stores no trace link for a %s', async (_name, ids) => {
+    ['zero trace id', { traceId: '0'.repeat(32), spanId: SPAN }, 200, 1],
+    ['short trace id', { traceId: TRACE.slice(2), spanId: SPAN }, 200, 1],
+    ['non hex trace id', { traceId: 'z'.repeat(32), spanId: SPAN }, 200, 1],
+    ['non string trace id', { traceId: 12, spanId: SPAN }, 400, 0],
+  ])('stores no trace link for a %s', async (_name, ids, status, saved) => {
     const { d1, post, exception } = await createTestEnv()
-    // A non-string id is rejected by the schema, the others are ingested without a link.
     const res = await post(ORG_A, JSON.stringify(logsRequest([exception(ids)])))
+    expect(res.status).toBe(status)
     const { items } = await listOtelEvents(d1, { orgId: ORG_A })
+    expect(items).toHaveLength(saved)
     for (const item of items) {
+      expect(item.eventName).toBe('kit.exception')
       expect(item.attributes).not.toHaveProperty('trace_id')
       expect(item.attributes).not.toHaveProperty('span_id')
     }
-    if (res.status === 200) expect(items).toHaveLength(1)
   })
 
   it('keeps the trace id but not a zero or malformed span id', async () => {

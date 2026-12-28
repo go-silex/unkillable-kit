@@ -7,7 +7,6 @@
 
 html {
   color-scheme: light;
-  font-family: var(--font-sans, var(--identity-font-sans));
 }
 
 html.dark {

@@ -1,7 +1,7 @@
 import { ChangePasswordForm } from '@kit/auth/react'
-import { toast } from 'sonner'
 import { apiErrorToMessage, apiFetch } from '../lib/api'
 import { useLocale } from '../lib/locale'
+import { authFormNotify } from './auth-form-notify'
 
 export function AccountPasswordForm() {
   const { m } = useLocale()
@@ -10,11 +10,7 @@ export function AccountPasswordForm() {
       fetch={apiFetch}
       copy={m}
       fallbackError={(err) => apiErrorToMessage(err, m)}
-      notify={{
-        success: (title, description) => toast.success(title, { description }),
-        error: (title, description) => toast.error(title, { description }),
-        message: (title, description) => toast.message(title, { description }),
-      }}
+      notify={authFormNotify}
     />
   )
 }

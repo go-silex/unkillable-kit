@@ -2,10 +2,7 @@ import { AppError } from '@kit/core'
 import { digestPlan, type PlanDocument, sha256Hex } from '@kit/flows'
 import type { FlowPlanRow } from '@kit/flows/repos'
 import * as flowsRepo from '@kit/flows/repos'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
-
-type Db = DrizzleD1Database<typeof schema>
+import type { KitDb as Db } from '../lib/db-type'
 
 const yamlEncoder = new TextEncoder()
 

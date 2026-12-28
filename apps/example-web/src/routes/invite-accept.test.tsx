@@ -1,12 +1,15 @@
+import type { QueryClient } from '@tanstack/react-query'
 import { createRootRoute, createRoute, Outlet, RouterProvider } from '@tanstack/react-router'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
 import type { MeOrg } from '../lib/auth'
 import { ensureMe, fetchMe, meQueryKey } from '../lib/auth'
 import { configureImpersonation, refreshImpersonation } from '../lib/impersonation'
 import { en } from '../messages/en'
+import { deferred } from '../test/deferred'
 import { createMe, createMeOrg } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
@@ -16,14 +19,46 @@ vi.mock('../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api')
   return { ...actual, apiFetch: vi.fn() }
 })
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() },
+}))
 const api = vi.mocked(apiFetch)
 const a = createMeOrg({ id: 'a', name: 'Alpha', slug: 'alpha' })
 const b = createMeOrg({ id: 'b', name: 'Beta', slug: 'beta' })
 
-beforeEach(() => localStorage.setItem('kit.locale', 'en'))
+beforeEach(() => {
+  localStorage.setItem('kit.locale', 'en')
+  vi.mocked(toast.success).mockClear()
+  vi.mocked(toast.error).mockClear()
+  vi.mocked(toast.message).mockClear()
+})
 afterEach(() => {
   api.mockReset()
 })
+
+/** Success is dispatched only after onSuccess returns, so this is the accept completion seam. */
+async function whenAcceptanceSettles(qc: QueryClient): Promise<void> {
+  const pending = qc
+    .getMutationCache()
+    .getAll()
+    .filter((mutation) => mutation.state.status === 'pending')
+  if (pending.length !== 1) {
+    throw new Error(`expected one pending acceptance, saw ${pending.length}`)
+  }
+  const acceptance = pending[0]
+  if (!acceptance) throw new Error('expected one pending acceptance')
+  for (let turn = 0; turn < 64; turn += 1) {
+    if (acceptance.state.status === 'pending') {
+      await Promise.resolve()
+      continue
+    }
+    if (acceptance.state.status !== 'success') {
+      throw new Error(`acceptance settled as ${acceptance.state.status}`)
+    }
+    return
+  }
+  throw new Error('acceptance did not settle')
+}
 
 function setup(orgs = [a]) {
   const qc = createTestQueryClient()
@@ -125,38 +160,34 @@ describe('invitation acceptance', () => {
   })
 
   it('does not navigate after unmount while POST is pending', async () => {
-    let resolvePost!: (value: unknown) => void
-    api.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolvePost = resolve
-        }),
+    const post = deferred<unknown>()
+    api.mockImplementation(async (path) =>
+      path === '/api/me' ? createMe({ orgs: [a, b] }) : post.promise,
     )
-    const { router, unmount } = setup()
+    const { qc, router, unmount } = setup()
     await userEvent.click(await screen.findByRole('button', { name: en.inviteAcceptSubmit }))
     unmount()
-    resolvePost({ org: b, membership: { role: 'member' } })
-    await Promise.resolve()
+    post.resolve({ org: b, membership: { role: 'member' } })
+    await whenAcceptanceSettles(qc)
     expect(router.state.location.pathname).toBe('/invite/accept')
     expect(api.mock.calls.filter(([path]) => path === '/api/me')).toHaveLength(0)
+    expect(toast.success).not.toHaveBeenCalled()
   })
   it('does not apply an old acceptance after the invitation changes', async () => {
-    let resolvePost!: (value: unknown) => void
-    api.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolvePost = resolve
-        }),
+    const post = deferred<unknown>()
+    api.mockImplementation(async (path) =>
+      path === '/api/me' ? createMe({ orgs: [a, b] }) : post.promise,
     )
-    const { router } = setup()
+    const { qc, router } = setup()
     await userEvent.click(await screen.findByRole('button', { name: en.inviteAcceptSubmit }))
     router.history.push('/invite/accept?invitationId=inv_ffffffffffffffffffffffffffffffff')
     await waitFor(() => expect(router.state.location.searchStr).toContain('ffffffff'))
     expect(await screen.findByRole('button', { name: en.inviteAcceptSubmit })).toBeEnabled()
-    resolvePost({ org: b, membership: { role: 'member' } })
-    await Promise.resolve()
+    post.resolve({ org: b, membership: { role: 'member' } })
+    await whenAcceptanceSettles(qc)
     expect(router.state.location.pathname).toBe('/invite/accept')
     expect(api.mock.calls.filter(([path]) => path === '/api/me')).toHaveLength(0)
+    expect(toast.success).not.toHaveBeenCalled()
   })
   it('keeps accepted recovery when focus cancels the post-accept read', async () => {
     let resolveOld!: (value: unknown) => void

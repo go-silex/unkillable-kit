@@ -236,6 +236,275 @@ describe('readChannelHistory', () => {
     })
   })
 
+  it('lists one thread broadcast from the replies object', async () => {
+    const h = await opted()
+    const parentTs = OLDEST
+    const broadcastTs = '1700000001.000100'
+    const otherTs = '1700000001.000050'
+    const replyTs = '1700000001.000200'
+    const parent = message(parentTs, { reply_count: 2, thread_ts: parentTs, text: 'parent-text' })
+    h.fake.on('conversations.info', channelBody())
+    h.fake.on('conversations.history', {
+      body: {
+        ok: true,
+        messages: [
+          message(otherTs, { text: 'other-text' }),
+          message(broadcastTs, {
+            thread_ts: parentTs,
+            subtype: 'thread_broadcast',
+            text: 'channel-copy',
+          }),
+          parent,
+        ],
+      },
+    })
+    h.fake.on('conversations.replies', {
+      body: {
+        ok: true,
+        messages: [
+          parent,
+          message(broadcastTs, {
+            thread_ts: parentTs,
+            subtype: 'thread_broadcast',
+            text: 'thread-copy',
+            files: [{ id: 'F9AB', url_private: FILE_MARKER }],
+          }),
+          message(replyTs, { thread_ts: parentTs, text: 'plain-reply' }),
+          message(LATEST, { thread_ts: parentTs, text: OUTSIDE }),
+        ],
+        has_more: true,
+        response_metadata: { next_cursor: 'more-replies' },
+      },
+    })
+    const logs = captureLogs()
+    const page = await h.slack.readChannelHistory({ ...h.input, limit: 20 })
+    expect(page).toEqual({
+      status: 'ok',
+      value: {
+        messages: [
+          expect.objectContaining({ ts: otherTs, text: 'other-text', threadTs: null }),
+          expect.objectContaining({
+            ts: parentTs,
+            text: 'parent-text',
+            replyCount: 2,
+            threadTs: parentTs,
+          }),
+          expect.objectContaining({
+            ts: broadcastTs,
+            text: 'thread-copy',
+            threadTs: parentTs,
+            subtype: 'thread_broadcast',
+            fileIds: ['F9AB'],
+          }),
+          expect.objectContaining({ ts: replyTs, text: 'plain-reply', threadTs: parentTs }),
+        ],
+        nextCursor: null,
+      },
+    })
+    expect(JSON.stringify(page)).not.toContain('channel-copy')
+    expect(JSON.stringify(page)).not.toContain(OUTSIDE)
+    expect(JSON.stringify(page)).not.toContain(FILE_MARKER)
+    expect(logs.text()).not.toContain('thread-copy')
+    expect(logs.text()).not.toContain('channel-copy')
+    logs.restore()
+    expect(h.fake.of('conversations.history')[0]?.form?.limit).toBe('20')
+    expect(h.fake.of('conversations.replies')).toHaveLength(1)
+    expect(h.fake.of('conversations.replies')[0]?.form).toEqual({
+      channel: CHANNEL,
+      oldest: OLDEST,
+      latest: LATEST,
+      inclusive: 'true',
+      include_all_metadata: 'true',
+      limit: '20',
+      ts: parentTs,
+    })
+  })
+
+  it('keeps a broadcast on this page when its parent is not on this page', async () => {
+    const h = await opted()
+    const parentTs = '1700000000.000100'
+    const broadcastTs = '1700000001.000100'
+    const loneTs = '1700000001.000300'
+    const loneParent = '1699999999.000001'
+    h.fake.on('conversations.info', channelBody())
+    h.fake.on('conversations.history', {
+      body: {
+        ok: true,
+        has_more: true,
+        messages: [
+          message(loneTs, {
+            thread_ts: loneParent,
+            subtype: 'thread_broadcast',
+            text: 'lone-copy',
+          }),
+          message(broadcastTs, {
+            thread_ts: parentTs,
+            subtype: 'thread_broadcast',
+            text: 'channel-copy',
+          }),
+          message('1700000001.000050', { text: 'other-text' }),
+        ],
+        response_metadata: { next_cursor: 'page-2' },
+      },
+    })
+    const first = await h.slack.readChannelHistory(h.input)
+    expect(first).toEqual({
+      status: 'ok',
+      value: {
+        messages: [
+          expect.objectContaining({
+            ts: loneTs,
+            text: 'lone-copy',
+            threadTs: loneParent,
+            subtype: 'thread_broadcast',
+          }),
+          expect.objectContaining({
+            ts: broadcastTs,
+            text: 'channel-copy',
+            threadTs: parentTs,
+            subtype: 'thread_broadcast',
+          }),
+          expect.objectContaining({ ts: '1700000001.000050', text: 'other-text' }),
+        ],
+        nextCursor: expect.any(String),
+      },
+    })
+    expect(h.fake.of('conversations.replies')).toHaveLength(0)
+    if (first.status !== 'ok' || first.value.nextCursor === null) throw new Error('expected cursor')
+
+    const parent = message(parentTs, { reply_count: 2, thread_ts: parentTs, text: 'parent-text' })
+    h.fake.on('conversations.info', channelBody())
+    h.fake.on('conversations.history', { body: { ok: true, messages: [parent] } })
+    h.fake.on('conversations.replies', {
+      body: {
+        ok: true,
+        messages: [
+          parent,
+          message('1700000000.000200', { thread_ts: parentTs, text: 'plain-reply' }),
+        ],
+        has_more: true,
+        response_metadata: { next_cursor: 'more-replies' },
+      },
+    })
+    const second = await h.slack.readChannelHistory({
+      ...h.input,
+      cursor: first.value.nextCursor,
+    })
+    expect(second).toEqual({
+      status: 'ok',
+      value: {
+        messages: [
+          expect.objectContaining({ ts: parentTs, text: 'parent-text', replyCount: 2 }),
+          expect.objectContaining({
+            ts: '1700000000.000200',
+            text: 'plain-reply',
+            threadTs: parentTs,
+          }),
+        ],
+        nextCursor: null,
+      },
+    })
+    expect(JSON.stringify(second)).not.toContain(broadcastTs)
+    expect(JSON.stringify(first)).toContain('channel-copy')
+    expect(h.fake.of('conversations.history').at(-1)?.form?.cursor).toBe('page-2')
+    expect(h.fake.of('conversations.replies')).toHaveLength(1)
+    expect(h.fake.of('conversations.replies')[0]?.form?.ts).toBe(parentTs)
+    expect(h.fake.of('conversations.replies')[0]?.form?.cursor).toBeUndefined()
+  })
+
+  it('keeps a broadcast missing from the single replies page', async () => {
+    const h = await opted()
+    const parentTs = OLDEST
+    const broadcastTs = '1700000001.000100'
+    const replyTs = '1700000000.000200'
+    const parent = message(parentTs, { reply_count: 3, thread_ts: parentTs, text: 'parent-text' })
+    h.fake.on('conversations.info', channelBody())
+    h.fake.on('conversations.history', {
+      body: {
+        ok: true,
+        messages: [
+          message(broadcastTs, {
+            thread_ts: parentTs,
+            subtype: 'thread_broadcast',
+            text: 'channel-copy',
+          }),
+          parent,
+        ],
+      },
+    })
+    h.fake.on('conversations.replies', {
+      body: {
+        ok: true,
+        messages: [parent, message(replyTs, { thread_ts: parentTs, text: 'plain-reply' })],
+        has_more: true,
+        response_metadata: { next_cursor: 'more-replies' },
+      },
+    })
+    const page = await h.slack.readChannelHistory({ ...h.input, limit: 1 })
+    expect(page).toEqual({
+      status: 'ok',
+      value: {
+        messages: [
+          expect.objectContaining({
+            ts: broadcastTs,
+            text: 'channel-copy',
+            subtype: 'thread_broadcast',
+            threadTs: parentTs,
+          }),
+          expect.objectContaining({ ts: parentTs, text: 'parent-text', replyCount: 3 }),
+          expect.objectContaining({ ts: replyTs, text: 'plain-reply', threadTs: parentTs }),
+        ],
+        nextCursor: null,
+      },
+    })
+    expect(h.fake.of('conversations.history')[0]?.form?.limit).toBe('1')
+    expect(h.fake.of('conversations.replies')).toHaveLength(1)
+    expect(h.fake.of('conversations.replies')[0]?.form?.limit).toBe('1')
+    expect(h.fake.of('conversations.replies')[0]?.form?.cursor).toBeUndefined()
+    expect(h.fake.of('conversations.replies')[0]?.form?.ts).toBe(parentTs)
+  })
+
+  it('returns the replies error instead of a partial broadcast page', async () => {
+    const h = await opted()
+    const parent = message(OLDEST, { reply_count: 1, thread_ts: OLDEST, text: 'parent-text' })
+    h.fake.on('conversations.info', channelBody())
+    h.fake.on('conversations.history', {
+      body: {
+        ok: true,
+        messages: [
+          parent,
+          message('1700000001.000100', {
+            thread_ts: OLDEST,
+            subtype: 'thread_broadcast',
+            text: 'channel-copy',
+          }),
+        ],
+        response_metadata: { next_cursor: 'page-2' },
+      },
+    })
+    h.fake.on('conversations.replies', {
+      status: 429,
+      headers: { 'retry-after': '17' },
+      body: { ok: false, error: 'ratelimited', text: 'channel-copy' },
+    })
+    const limited = await h.slack.readChannelHistory(h.input)
+    expect(limited).toEqual({
+      status: 'retryable',
+      code: 'rate_limited',
+      providerCode: 'ratelimited',
+      retryAfterSeconds: 17,
+    })
+    expect(JSON.stringify(limited)).not.toContain('channel-copy')
+    expect(h.fake.of('conversations.replies')).toHaveLength(1)
+
+    h.fake.on('conversations.info', channelBody())
+    h.fake.on('conversations.history', { body: { ok: true, messages: [parent] } })
+    h.fake.on('conversations.replies', { body: { ok: true, messages: [{ text: 'channel-copy' }] } })
+    const invalid = await h.slack.readChannelHistory(h.input)
+    expect(invalid).toEqual({ status: 'retryable', code: 'invalid_response' })
+    expect(JSON.stringify(invalid)).not.toContain('channel-copy')
+  })
+
   it('refuses another Organization before any history call', async () => {
     const h = await opted()
     expect(await h.slack.readChannelHistory({ ...h.input, orgId: 'org-b' })).toEqual(unavailable)

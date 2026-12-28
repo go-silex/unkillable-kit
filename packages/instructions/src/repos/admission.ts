@@ -3,7 +3,7 @@ import * as z from 'zod'
 import { declaredAutomation, type InstructionAutomations } from '../definitions'
 import { InstructionsError } from '../errors'
 import type { InstructionPin, InstructionRefusal, InstructionScope } from '../types'
-import { parseInput, parseScope, resultRows, unexpectedRows } from './rows'
+import { contentRowSchema, parseInput, parseScope, resultRows, unexpectedRows } from './rows'
 
 export type AdmitInstructionPinInput = {
   readonly scope: InstructionScope
@@ -106,8 +106,6 @@ const pinRowSchema = z
         ? { source: 'revision', revisionId: row.revision_id }
         : { source: 'default', defaultVersion: row.default_version },
   )
-const contentRowSchema = z.object({ content: z.string() })
-
 function pinFromRow(row: unknown): InstructionPin | null {
   const parsed = pinRowSchema.safeParse(row)
   return parsed.success ? parsed.data : null

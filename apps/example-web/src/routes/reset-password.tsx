@@ -1,11 +1,10 @@
 import { ResetPasswordForm } from '@kit/auth/react'
-import { Button, cn, LocaleSwitcher } from '@kit/ui'
+import { Button } from '@kit/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { BrandMark } from '../components/brand-mark'
-import { identity } from '../identity/identity'
+import { authFormNotify } from '../components/auth-form-notify'
+import { AuthPage } from '../components/auth-page'
 import { apiErrorToMessage, apiFetch, HttpError } from '../lib/api'
 import { defaultHomePath, fetchMe, meQueryKey } from '../lib/auth'
 import { useLocale } from '../lib/locale'
@@ -17,7 +16,7 @@ import { safePostAuthPath } from '../lib/safe-return-path'
  * Form lives in `@kit/auth/react`; post-success navigation stays in the app.
  */
 export function ResetPasswordPage() {
-  const { m, locale, setLocale, locales } = useLocale()
+  const { m } = useLocale()
   const navigate = useNavigate()
   const search = useSearch({ from: '/reset-password' })
   const client = useQueryClient()
@@ -60,69 +59,49 @@ export function ResetPasswordPage() {
   }
 
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10">
-      <LocaleSwitcher
-        className="absolute top-4 right-4"
-        locales={locales}
-        value={locale}
-        onChange={setLocale}
-      />
-
-      <div className={cn('flex w-full max-w-sm flex-col gap-6')}>
-        <div className="flex flex-col items-center gap-2 text-center">
-          <BrandMark />
-          <p className="text-sm font-semibold">{identity.name}</p>
-          <h1 className="text-xl font-bold">{m.resetPasswordTitle}</h1>
-          <p className="text-sm text-muted-foreground">{m.resetPasswordDesc}</p>
+    <AuthPage title={m.resetPasswordTitle} description={m.resetPasswordDesc} showName>
+      {linkError || !token ? (
+        <div className="flex flex-col gap-4 text-center">
+          <p className="text-sm text-muted-foreground">
+            {linkError ? m.resetPasswordInvalidLink : m.resetPasswordMissingToken}
+          </p>
+          <Button variant="outline" nativeButton={false} render={<Link to="/forgot-password" />}>
+            {m.forgotPassword}
+          </Button>
+          <Button variant="ghost" nativeButton={false} render={<Link to="/login" />}>
+            {m.backToLogin}
+          </Button>
         </div>
-
-        {linkError || !token ? (
-          <div className="flex flex-col gap-4 text-center">
-            <p className="text-sm text-muted-foreground">
-              {linkError ? m.resetPasswordInvalidLink : m.resetPasswordMissingToken}
-            </p>
-            <Button variant="outline" nativeButton={false} render={<Link to="/forgot-password" />}>
-              {m.forgotPassword}
-            </Button>
-            <Button variant="ghost" nativeButton={false} render={<Link to="/login" />}>
+      ) : (
+        <ResetPasswordForm
+          fetch={apiFetch}
+          copy={m}
+          token={token}
+          fallbackError={(error) => {
+            if (
+              error instanceof HttpError &&
+              error.status === 400 &&
+              error.upstreamCode === 'INVALID_TOKEN'
+            ) {
+              setLinkError(error.upstreamCode)
+              return m.resetPasswordInvalidLink
+            }
+            return apiErrorToMessage(error, m)
+          }}
+          notify={authFormNotify}
+          onSuccess={() => void afterReset()}
+          loginLink={
+            <Button
+              variant="ghost"
+              className="w-full"
+              nativeButton={false}
+              render={<Link to="/login" />}
+            >
               {m.backToLogin}
             </Button>
-          </div>
-        ) : (
-          <ResetPasswordForm
-            fetch={apiFetch}
-            copy={m}
-            token={token}
-            fallbackError={(error) => {
-              if (
-                error instanceof HttpError &&
-                error.status === 400 &&
-                error.upstreamCode === 'INVALID_TOKEN'
-              ) {
-                setLinkError(error.upstreamCode)
-                return m.resetPasswordInvalidLink
-              }
-              return apiErrorToMessage(error, m)
-            }}
-            notify={{
-              success: (title, description) => toast.success(title, { description }),
-              error: (title, description) => toast.error(title, { description }),
-              message: (title, description) => toast.message(title, { description }),
-            }}
-            onSuccess={() => void afterReset()}
-            loginLink={
-              <Button
-                variant="ghost"
-                className="w-full"
-                nativeButton={false}
-                render={<Link to="/login" />}
-              >
-                {m.backToLogin}
-              </Button>
-            }
-          />
-        )}
-      </div>
-    </div>
+          }
+        />
+      )}
+    </AuthPage>
   )
 }

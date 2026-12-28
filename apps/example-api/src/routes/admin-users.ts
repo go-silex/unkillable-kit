@@ -8,6 +8,7 @@ import {
   errorResponse,
   invalidRequest,
   notFoundErrorResponse,
+  okResponse,
   rateLimitErrorResponse,
   sessionOnlySecurity,
   validationErrorResponse,
@@ -206,12 +207,7 @@ const resendWelcome = createRoute({
   middleware: [platformStaff] as const,
   request: { params: idParamSchema },
   responses: {
-    200: {
-      description: 'Welcome email re-sent',
-      content: {
-        'application/json': { schema: z.object({ ok: z.literal(true), requestId: z.string() }) },
-      },
-    },
+    200: okResponse('Welcome email re-sent'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,

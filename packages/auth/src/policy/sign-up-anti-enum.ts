@@ -19,7 +19,12 @@ export function isEmailSignUpPath(pathname: string): boolean {
   return SIGN_UP_EMAIL.test(pathname)
 }
 
-function kitJson(status: number, code: string, message: string, requestId: string): Response {
+export function kitJson(
+  status: number,
+  code: string,
+  message: string,
+  requestId: string,
+): Response {
   const headers = new Headers()
   headers.set('content-type', 'application/json; charset=utf-8')
   headers.set('x-request-id', requestId)

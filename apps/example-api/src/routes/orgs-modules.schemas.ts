@@ -45,6 +45,15 @@ const platformModuleStateSchema = z
   })
   .openapi('PlatformModuleState')
 
+const orgModuleMapSchema = z.object({
+  modules: z.record(z.string(), orgModuleStateSchema),
+  requestId: requestIdField,
+})
+const platformModuleMapSchema = z.object({
+  modules: z.record(z.string(), platformModuleStateSchema),
+  requestId: requestIdField,
+})
+
 const orgModuleParams = z.object({
   orgId: z.string().min(1),
   moduleId: z.string().min(1),
@@ -63,14 +72,7 @@ export const listOrgModules = createRoute({
   responses: {
     200: {
       description: 'Per-module available/enabled/locked/effective flags (or super_admin bypass)',
-      content: {
-        'application/json': {
-          schema: z.object({
-            modules: z.record(z.string(), orgModuleStateSchema),
-            requestId: requestIdField,
-          }),
-        },
-      },
+      content: { 'application/json': { schema: orgModuleMapSchema } },
     },
     ...validationErrorResponse,
     ...authErrorResponses,
@@ -93,14 +95,7 @@ export const patchOrgModule = createRoute({
   responses: {
     200: {
       description: 'Updated org module map',
-      content: {
-        'application/json': {
-          schema: z.object({
-            modules: z.record(z.string(), orgModuleStateSchema),
-            requestId: requestIdField,
-          }),
-        },
-      },
+      content: { 'application/json': { schema: orgModuleMapSchema } },
     },
     ...validationErrorResponse,
     ...authErrorResponses,
@@ -118,14 +113,7 @@ export const listPlatformModules = createRoute({
   responses: {
     200: {
       description: 'Platform-level available/configured/configPath per module',
-      content: {
-        'application/json': {
-          schema: z.object({
-            modules: z.record(z.string(), platformModuleStateSchema),
-            requestId: requestIdField,
-          }),
-        },
-      },
+      content: { 'application/json': { schema: platformModuleMapSchema } },
     },
     ...authErrorResponses,
   },
@@ -148,14 +136,7 @@ export const patchPlatformModule = createRoute({
   responses: {
     200: {
       description: 'Updated platform module map',
-      content: {
-        'application/json': {
-          schema: z.object({
-            modules: z.record(z.string(), platformModuleStateSchema),
-            requestId: requestIdField,
-          }),
-        },
-      },
+      content: { 'application/json': { schema: platformModuleMapSchema } },
     },
     ...validationErrorResponse,
     ...authErrorResponses,

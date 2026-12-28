@@ -1,21 +1,11 @@
 import { PasswordField } from '@kit/auth/react'
-import {
-  Button,
-  cn,
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  LocaleSwitcher,
-} from '@kit/ui'
+import { Button, Field, FieldError, FieldGroup, FieldLabel, Input } from '@kit/ui'
 import { useForm } from '@tanstack/react-form'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { BrandMark } from '../components/brand-mark'
-import { identity } from '../identity/identity'
+import { AuthPage } from '../components/auth-page'
 import { profileErrorMessage, signupErrorMessage } from '../lib/account-errors'
 import { apiFetch } from '../lib/api'
 import {
@@ -35,7 +25,7 @@ import { signupSchema } from '../lib/schemas'
  * (`ALLOW_PUBLIC_SIGNUP=true`). Route `beforeLoad` redirects to `/login` otherwise.
  */
 export function SignupPage() {
-  const { m, locale, setLocale, locales } = useLocale()
+  const { m } = useLocale()
   const navigate = useNavigate()
   const search = useSearch({ from: '/sign-up' })
   const qc = useQueryClient()
@@ -119,131 +109,115 @@ export function SignupPage() {
   })
 
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10">
-      <LocaleSwitcher
-        className="absolute top-4 right-4"
-        locales={locales}
-        value={locale}
-        onChange={setLocale}
-      />
+    <AuthPage title={m.signUpTitle} description={m.signUpDesc} showName>
+      <form
+        className="flex flex-col gap-6"
+        onSubmit={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          void form.handleSubmit()
+        }}
+      >
+        <FieldGroup>
+          <form.Field name="name">
+            {(field) => {
+              const err = field.state.meta.errors[0]
+              const errId = `${field.name}-error`
+              const invalid = Boolean(err)
+              return (
+                <Field>
+                  <FieldLabel htmlFor={field.name}>{m.signUpName}</FieldLabel>
+                  <Input
+                    id={field.name}
+                    type="text"
+                    autoComplete="name"
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(e) => field.handleChange(e.target.value)}
+                    aria-invalid={invalid || undefined}
+                    aria-describedby={invalid ? errId : undefined}
+                  />
+                  {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
+                </Field>
+              )
+            }}
+          </form.Field>
+          <form.Field name="email">
+            {(field) => {
+              const err = field.state.meta.errors[0]
+              const errId = `${field.name}-error`
+              const invalid = Boolean(err)
+              return (
+                <Field>
+                  <FieldLabel htmlFor={field.name}>{m.email}</FieldLabel>
+                  <Input
+                    id={field.name}
+                    type="email"
+                    autoComplete="email"
+                    placeholder="m@example.com"
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(e) => field.handleChange(e.target.value)}
+                    aria-invalid={invalid || undefined}
+                    aria-describedby={invalid ? errId : undefined}
+                  />
+                  {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
+                </Field>
+              )
+            }}
+          </form.Field>
+          <form.Field name="password">
+            {(field) => (
+              <PasswordField
+                name={field.name}
+                label={<FieldLabel htmlFor={field.name}>{m.password}</FieldLabel>}
+                showPasswordLabel={m.showPasswordLabel}
+                hidePasswordLabel={m.hidePasswordLabel}
+                autoComplete="new-password"
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={field.handleChange}
+                error={field.state.meta.errors[0]}
+              />
+            )}
+          </form.Field>
+          <form.Field name="confirm">
+            {(field) => (
+              <PasswordField
+                name={field.name}
+                label={<FieldLabel htmlFor={field.name}>{m.resetPasswordConfirm}</FieldLabel>}
+                showPasswordLabel={m.showPasswordLabel}
+                hidePasswordLabel={m.hidePasswordLabel}
+                autoComplete="new-password"
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={field.handleChange}
+                error={field.state.meta.errors[0]}
+              />
+            )}
+          </form.Field>
+          {error ? <FieldError>{error}</FieldError> : null}
+          <form.Subscribe selector={(s) => s.isSubmitting}>
+            {(isSubmitting) => (
+              <Button type="submit" className="w-full" disabled={isSubmitting}>
+                {m.signUpSubmit}
+              </Button>
+            )}
+          </form.Subscribe>
+        </FieldGroup>
+      </form>
 
-      <div className={cn('flex w-full max-w-sm flex-col gap-6')}>
-        <div className="flex flex-col items-center gap-2 text-center">
-          <BrandMark />
-          <p className="text-sm font-semibold">{identity.name}</p>
-          <h1 className="text-xl font-bold">{m.signUpTitle}</h1>
-          <p className="text-sm text-muted-foreground">{m.signUpDesc}</p>
-        </div>
-
-        <form
-          className="flex flex-col gap-6"
-          onSubmit={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            void form.handleSubmit()
-          }}
+      <p className="text-center text-sm">
+        <Link
+          to="/login"
+          search={search.next ? { next: search.next } : {}}
+          className="underline-offset-4 hover:underline"
         >
-          <FieldGroup>
-            <form.Field name="name">
-              {(field) => {
-                const err = field.state.meta.errors[0]
-                const errId = `${field.name}-error`
-                const invalid = Boolean(err)
-                return (
-                  <Field>
-                    <FieldLabel htmlFor={field.name}>{m.signUpName}</FieldLabel>
-                    <Input
-                      id={field.name}
-                      type="text"
-                      autoComplete="name"
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      aria-invalid={invalid || undefined}
-                      aria-describedby={invalid ? errId : undefined}
-                    />
-                    {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-                  </Field>
-                )
-              }}
-            </form.Field>
-            <form.Field name="email">
-              {(field) => {
-                const err = field.state.meta.errors[0]
-                const errId = `${field.name}-error`
-                const invalid = Boolean(err)
-                return (
-                  <Field>
-                    <FieldLabel htmlFor={field.name}>{m.email}</FieldLabel>
-                    <Input
-                      id={field.name}
-                      type="email"
-                      autoComplete="email"
-                      placeholder="m@example.com"
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      aria-invalid={invalid || undefined}
-                      aria-describedby={invalid ? errId : undefined}
-                    />
-                    {invalid ? <FieldError id={errId}>{String(err)}</FieldError> : null}
-                  </Field>
-                )
-              }}
-            </form.Field>
-            <form.Field name="password">
-              {(field) => (
-                <PasswordField
-                  name={field.name}
-                  label={<FieldLabel htmlFor={field.name}>{m.password}</FieldLabel>}
-                  showPasswordLabel={m.showPasswordLabel}
-                  hidePasswordLabel={m.hidePasswordLabel}
-                  autoComplete="new-password"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={field.handleChange}
-                  error={field.state.meta.errors[0]}
-                />
-              )}
-            </form.Field>
-            <form.Field name="confirm">
-              {(field) => (
-                <PasswordField
-                  name={field.name}
-                  label={<FieldLabel htmlFor={field.name}>{m.resetPasswordConfirm}</FieldLabel>}
-                  showPasswordLabel={m.showPasswordLabel}
-                  hidePasswordLabel={m.hidePasswordLabel}
-                  autoComplete="new-password"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={field.handleChange}
-                  error={field.state.meta.errors[0]}
-                />
-              )}
-            </form.Field>
-            {error ? <FieldError>{error}</FieldError> : null}
-            <form.Subscribe selector={(s) => s.isSubmitting}>
-              {(isSubmitting) => (
-                <Button type="submit" className="w-full" disabled={isSubmitting}>
-                  {m.signUpSubmit}
-                </Button>
-              )}
-            </form.Subscribe>
-          </FieldGroup>
-        </form>
+          {m.signUpHasAccount}
+        </Link>
+      </p>
 
-        <p className="text-center text-sm">
-          <Link
-            to="/login"
-            search={search.next ? { next: search.next } : {}}
-            className="underline-offset-4 hover:underline"
-          >
-            {m.signUpHasAccount}
-          </Link>
-        </p>
-
-        <p className="text-center text-xs text-balance text-muted-foreground">{m.loginLegal}</p>
-      </div>
-    </div>
+      <p className="text-center text-xs text-balance text-muted-foreground">{m.loginLegal}</p>
+    </AuthPage>
   )
 }

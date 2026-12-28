@@ -6,6 +6,15 @@ import { parseCreatedAtIdKeyset } from './list-cursor'
 const DENY_KEY = /token|password|secret|authorization|cookie|rawbody/i
 const URL_TOKEN_QUERY = /[?&](token|code|key|secret)=/i
 
+/** Allowlisted notification-rule meta (ADR 0019 D7): one shape for set and delete. */
+const RULE_META: Record<string, true> = {
+  selectorKind: true,
+  selectorValue: true,
+  channel: true,
+  enabled: true,
+  locked: true,
+}
+
 /** Per-action allowlisted meta keys (no free-form dump). */
 const META_ALLOW: Record<string, Record<string, true>> = {
   'user.created': { emailDomain: true },
@@ -19,20 +28,8 @@ const META_ALLOW: Record<string, Record<string, true>> = {
   'task.delete': {},
   'task.link_create': { linkKind: true },
   'task.link_delete': { linkKind: true },
-  'notification.rule.set': {
-    selectorKind: true,
-    selectorValue: true,
-    channel: true,
-    enabled: true,
-    locked: true,
-  },
-  'notification.rule.delete': {
-    selectorKind: true,
-    selectorValue: true,
-    channel: true,
-    enabled: true,
-    locked: true,
-  },
+  'notification.rule.set': RULE_META,
+  'notification.rule.delete': RULE_META,
 }
 
 function newAuditId(): string {
@@ -121,6 +118,17 @@ export async function emitAdminUserProvisioned(
   }
 }
 
+function logAuditAppendFailed(action: string, requestId?: string | null): void {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      msg: 'audit_append_failed',
+      action,
+      requestId: requestId ?? 'unknown',
+    }),
+  )
+}
+
 /**
  * Best-effort audit append. Domain callers must not roll back on failure.
  * Failures log `action` + `requestId` (when provided) and return false.
@@ -141,15 +149,7 @@ export async function appendAudit(db: KitDb, input: AppendAuditInput): Promise<b
     })
     return true
   } catch {
-    const rid = input.requestId ?? 'unknown'
-    console.error(
-      JSON.stringify({
-        level: 'error',
-        msg: 'audit_append_failed',
-        action: input.action,
-        requestId: rid,
-      }),
-    )
+    logAuditAppendFailed(input.action, input.requestId)
     return false
   }
 }
@@ -176,15 +176,7 @@ export async function tryFirstLogin(
       metaJson: meta ? JSON.stringify(meta) : null,
     })
   } catch {
-    const rid = opts.requestId ?? 'unknown'
-    console.error(
-      JSON.stringify({
-        level: 'error',
-        msg: 'audit_append_failed',
-        action: 'first_login',
-        requestId: rid,
-      }),
-    )
+    logAuditAppendFailed('first_login', opts.requestId)
   }
 }
 

@@ -71,15 +71,14 @@ describe('ItemsPage write chrome', () => {
     expect(screen.getAllByRole('button', { name: en.itemCreate }).length).toBeGreaterThan(0)
   })
 
-  it('still GETs /api/items without an org header', async () => {
-    renderWithAppProviders(<ItemsPage />, { me: meWith([]) })
+  it('still GETs /api/items without an org header when an org is active', async () => {
+    renderWithAppProviders(<ItemsPage />, { me: meWith([adminOrg]) })
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalled()
     })
     const listCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith('/api/items'))
-    expect(listCall).toBeTruthy()
-    const init = listCall?.[1] as { headers?: Record<string, string> } | undefined
-    expect(init?.headers?.['X-Org-Id']).toBeUndefined()
+    expect(listCall).toBeDefined()
+    expect(new Headers(listCall?.[1]?.headers).has('X-Org-Id')).toBe(false)
   })
 
   it('does not send X-Org-Id on create (personal kennel)', async () => {

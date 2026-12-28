@@ -20,6 +20,7 @@ type AssertReference = (
 export function typecheckPinFixture(tree: string, scratch: string, env: NodeJS.ProcessEnv) {
   for (const file of [
     'typecheck-reference.ts',
+    'lib/bun-check-flags.ts',
     'resolve-tree-identity.ts',
     'lock-provenance/git-base.ts',
     'lib/jsonc-strict.ts',

@@ -11,9 +11,9 @@ import {
   readRunRollup,
 } from '@kit/flows'
 import * as flowsRepo from '@kit/flows/repos'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { flowPlans, flowRuns } from '../db/schema'
 import type { Env } from '../env'
+import type { KitDb as Db } from '../lib/db-type'
 import {
   createPlanBodySchema,
   createRunBodySchema,
@@ -23,9 +23,8 @@ import { dogfoodToolRegistry } from '../lib/flows-dogfood'
 import { allowedModelsForPlan, mintGrantForOrg } from './flows-grant'
 import { insertOrMatchPlanVersion } from './flows-plan-version'
 
-type Db = DrizzleD1Database<typeof schema>
-type PlanRow = typeof import('../db/schema').flowPlans.$inferSelect
-type RunRow = typeof import('../db/schema').flowRuns.$inferSelect
+type PlanRow = typeof flowPlans.$inferSelect
+type RunRow = typeof flowRuns.$inferSelect
 
 const log = createLogger({ service: 'example-api', component: 'flows' })
 
@@ -40,7 +39,7 @@ function toPublicPlan(row: PlanRow) {
   }
 }
 
-function toPublicRun(row: RunRow) {
+export function toPublicRun(row: RunRow) {
   const rollup = readRunRollup({
     status: row.status,
     receiptJson: row.receiptJson,

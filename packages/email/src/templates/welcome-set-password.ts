@@ -21,7 +21,7 @@ export function buildWelcomeSetPasswordEmailText(
   return renderTransactionalEmail(props, {
     subject: c.welcomeSubject(product),
     before: [greeting, intro],
-    action: { href, label: c.welcomeAction, text: c.welcomeLink(href) },
+    action: { href, label: c.welcomeAction, text: c.linkLine(c.welcomeAction, href) },
     after: [expiry, c.ignoreWelcome],
   })
 }

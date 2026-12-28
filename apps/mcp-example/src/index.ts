@@ -49,7 +49,6 @@ const server = new FastMCP({
 // Sole registration path — no ad-hoc server.addTool outside registerAll.
 catalogue.registerAll(server)
 
-// stdio when run as CLI
 if (import.meta.main) {
   await server.start({ transportType: 'stdio' })
 }

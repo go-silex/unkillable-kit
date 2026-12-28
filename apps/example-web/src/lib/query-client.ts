@@ -23,9 +23,9 @@ export function createAppQueryClient(): QueryClient {
     mutationCache: new MutationCache({
       onError: (error, _vars, _ctx, mutation) => {
         onSessionUnauthorized(queryClient, error)
-        // Skip toast when mutation already defines onError (avoids double toasts).
+        // Local onError wins (one toast, active locale). mutate() callbacks are not this option.
         if (mutation.options.onError) return
-        // Catalog map for ErrorCode (default locale; local mutation onError usually wins).
+        // Unhandled fallback only, in the default locale.
         toast.error(apiErrorToMessage(error, t(defaultLocale)))
       },
     }),

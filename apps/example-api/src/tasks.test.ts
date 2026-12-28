@@ -81,8 +81,6 @@ describe('tasks dogfood API', () => {
       seed: { notes: true, environment: 'test' },
     })
     const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
-    // add reader to acme for external audience test
-    // team-reader is only on org_solo in seed — use member create internal/shared as staff
 
     const shared = await postTask(app, env, sessionHeaders(staffCookie, ORG, ORIGIN), {
       title: 'Shared task',

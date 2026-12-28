@@ -42,8 +42,7 @@ export function filterForAudience<T extends VisibilitySubject>(
   rows: readonly T[],
   audience: Audience,
 ): T[] {
-  if (audience === 'staff') return [...rows]
-  return rows.filter((row) => row.visibility === 'shared')
+  return rows.filter((row) => canViewByAudience(row, audience))
 }
 
 /** External principals must not create or flip rows to `internal`. */

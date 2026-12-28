@@ -1,16 +1,3 @@
-export type FormOverlayMessages = {
-  saving: string
-  formOverlayClose: string
-  formOverlayDiscardTitle: string
-  formOverlayDiscardDescription: string
-  formOverlayDiscardConfirm: string
-  formOverlayDiscardKeep: string
-  dsCreateDialogDescription: string
-  dsCreateSheetDescription: string
-  dsCreateRefuse: string
-  dsCreateRefusal: string
-}
-
 export const formOverlayEn: FormOverlayMessages = {
   saving: 'Saving…',
   formOverlayClose: 'Close',
@@ -24,7 +11,7 @@ export const formOverlayEn: FormOverlayMessages = {
   dsCreateRefusal: 'Save rejected: this title is already in use.',
 }
 
-export const formOverlayFr: FormOverlayMessages = {
+export const formOverlayFr = {
   saving: 'Enregistrement…',
   formOverlayClose: 'Fermer',
   formOverlayDiscardTitle: 'Abandonner le brouillon ?',
@@ -36,3 +23,5 @@ export const formOverlayFr: FormOverlayMessages = {
   dsCreateRefuse: 'Saisissez « Demo » comme titre pour simuler un refus.',
   dsCreateRefusal: 'Enregistrement refusé : ce titre est déjà utilisé.',
 }
+
+export type FormOverlayMessages = typeof formOverlayFr

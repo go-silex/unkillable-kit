@@ -10,12 +10,12 @@ import { type DeliveryRow, loadDelivery, recordAttempt } from '@kit/notification
 import type { Env } from '../env'
 import type { KitDb } from '../lib/db-type'
 import { resolveEmailPort } from '../lib/email-port'
-import { type NotificationDispatch, notificationDispatch } from '../lib/notifications-dogfood'
+import type { NotificationDispatch } from '../lib/notifications-dogfood'
 import { notificationMessages } from '../messages'
 import { findBaUserById } from '../repos/users'
 import { createAppNotificationPersistencePorts } from '../services/notifications/app'
 import { createNotificationEmailChannel } from './email-channel'
-import { sendSlackAttempt } from './slack-attempt'
+import { dispatchFor, sendSlackAttempt } from './slack-attempt'
 import { type DeliveryAttemptResult, deliveryOutcomeSchema } from './types'
 
 const missing: DeliveryAttemptResult = { status: 'skipped', code: 'delivery_missing' }
@@ -52,14 +52,6 @@ function links(env: Env, row: DeliveryRow, dispatch: NotificationDispatch) {
     },
   )
   return { href, manageRulesHref }
-}
-
-function dispatchFor(row: DeliveryRow): NotificationDispatch {
-  const dispatch = notificationDispatch(row.type)
-  if ((dispatch.definition.moduleId ?? null) !== row.moduleId)
-    throw new Error('Invalid notification definition')
-  dispatch.parseParams(row.params)
-  return dispatch
 }
 
 async function emailAllowed(
@@ -145,6 +137,7 @@ async function sendEmailAttempt(
   if (ref.kind !== 'user' || row.channel !== 'email' || !row.userId)
     throw new Error('Delivery channel not enabled')
   const dispatch = dispatchFor(row)
+  dispatch.parseParams(row.params)
   if (row.resolvedAt !== null) return { status: 'skipped', code: 'notification_resolved' }
   if (!(await emailAllowed(db, row, row.userId, dispatch.definition)))
     return { status: 'skipped', code: 'notification_access_denied' }

@@ -1,14 +1,9 @@
-import type { PlatformRole } from '@kit/auth'
 import { eq, inArray } from 'drizzle-orm'
+import { isPlatformRole, type PlatformRole } from '../org-roles'
 import { userPlatformRoles } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
 type Db = KitRepoDb
-
-function asPlatformRole(role: string | null | undefined): PlatformRole | null {
-  if (role === 'super_admin' || role === 'staff') return role
-  return null
-}
 
 export async function getPlatformRole(db: Db, userId: string): Promise<PlatformRole | null> {
   const rows = await db
@@ -16,7 +11,8 @@ export async function getPlatformRole(db: Db, userId: string): Promise<PlatformR
     .from(userPlatformRoles)
     .where(eq(userPlatformRoles.userId, userId))
     .limit(1)
-  return asPlatformRole(rows[0]?.role)
+  const role = rows[0]?.role ?? ''
+  return isPlatformRole(role) ? role : null
 }
 
 /** Batch platform roles for a set of user ids (avoids N+1 on admin directory). */
@@ -31,8 +27,7 @@ export async function getPlatformRolesForUsers(
     .from(userPlatformRoles)
     .where(inArray(userPlatformRoles.userId, userIds))
   for (const row of rows) {
-    const role = asPlatformRole(row.role)
-    if (role) out.set(row.userId, role)
+    if (isPlatformRole(row.role)) out.set(row.userId, row.role)
   }
   return out
 }

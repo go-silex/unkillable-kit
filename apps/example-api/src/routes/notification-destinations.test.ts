@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createSeededTenancyApi } from '../test/api-fixture'
 import { businessSessionCookie } from '../test/business-session.test-support'
+import { enableFlowsForOrgs } from '../test/flows-fixture.test-support'
+import { slackTestEnv } from '../test/slack/fixture.test-support'
 
 const ORIGIN = 'http://localhost:5173'
 
@@ -10,7 +12,17 @@ async function started() {
 
 describe('notification destinations', () => {
   it('refuses a member, a foreign organization, and a channel name', async () => {
-    const { app, env } = await started()
+    const { app, env, db } = await createSeededTenancyApi(slackTestEnv())
+    await enableFlowsForOrgs(db, ['org_acme'])
+    const now = Date.now()
+    await env.DB.prepare(
+      `INSERT INTO slack_installations (
+        id, org_id, team_id, team_name, app_id, bot_user_id, granted_scopes_json,
+        status, generation, token_ciphertext_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, ?)`,
+    )
+      .bind('inst', 'org_acme', 'TINST', 'Fixture', 'A0123456789', 'UBOT', '[]', '{}', now, now)
+      .run()
     const member = await businessSessionCookie(env, 'team-owner@kit.local')
     const admin = await businessSessionCookie(env, 'staff@kit.local')
     const headers = { cookie: member, origin: ORIGIN }
@@ -34,23 +46,30 @@ describe('notification destinations', () => {
       called = true
       return Promise.reject(new Error('fetch must not run'))
     }
-    const named = await app.request(
-      '/api/orgs/org_acme/notification-destinations',
-      {
-        method: 'POST',
-        headers: { cookie: admin, origin: ORIGIN },
-        body: JSON.stringify({
-          channel: 'slack',
-          externalId: JSON.stringify(['slack', 'inst', 'https://evil.example/channel']),
-          selector: { kind: 'all' },
-        }),
-      },
-      env,
-    )
-    globalThis.fetch = original
+    let named: Response
+    try {
+      named = await app.request(
+        '/api/orgs/org_acme/notification-destinations',
+        {
+          method: 'POST',
+          headers: { cookie: admin, origin: ORIGIN, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            channel: 'slack',
+            externalId: JSON.stringify(['slack', 'inst', 'https://evil.example/channel']),
+            selector: { kind: 'all' },
+          }),
+        },
+        env,
+      )
+    } finally {
+      globalThis.fetch = original
+    }
     expect(memberResponse.status).toBe(403)
     expect(foreign.status).toBe(404)
     expect(named.status).toBe(400)
+    expect(await named.json()).toMatchObject({
+      error: { code: 'VALIDATION_ERROR', message: 'Invalid destination address' },
+    })
     expect(called).toBe(false)
   })
 

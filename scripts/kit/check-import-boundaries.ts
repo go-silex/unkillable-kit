@@ -43,6 +43,7 @@ import {
 import { basename, dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
 import { checkoutInventory, gitOutput, isOverlayLive } from './lib/checkout-ls-files.ts'
 import { kitAppNames, LEFTOVER_DIRECTORIES } from './lib/kit-apps'
+import { isProductApp } from './product_exempt'
 
 const NOT_SOURCE_DIRS = new Set(['.git', ...LEFTOVER_DIRECTORIES])
 
@@ -381,16 +382,6 @@ function productPathCanonical(p: string): boolean {
   return p.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
 }
 
-function productAppOk(p: string): boolean {
-  if (!productPathCanonical(p)) return false
-  const m = /^apps\/([^/]+)-(api|web|mcp)\//.exec(p)
-  if (!m) return false
-  const name = m[1]
-  const suffix = m[2]
-  if (!name || name === 'example') return false
-  if (`${name}-${suffix}` === 'mcp-example') return false
-  return true
-}
 function productExemptionError(
   rel: string,
   lineNo: number,
@@ -400,7 +391,7 @@ function productExemptionError(
 ): string | null {
   if (/[*?[]/.test(norm)) return `${rel}:${lineNo}: ${norm} — wildcard product exemption`
   if (!productPathCanonical(norm)) return `${rel}:${lineNo}: ${norm} — non-canonical`
-  if (!productAppOk(norm)) return `${rel}:${lineNo}: ${norm} — not a product-app path`
+  if (!isProductApp(norm)) return `${rel}:${lineNo}: ${norm} — not a product-app path`
   if (opts.kitPaths.has(norm)) return `${rel}:${lineNo}: ${norm} — duplicate vs kit`
   if (paths.has(norm)) return `${rel}:${lineNo}: ${norm} — duplicate`
   return null

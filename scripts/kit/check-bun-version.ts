@@ -2,24 +2,16 @@
 /** Enforce package.json as the only Bun-version SSoT. No network access. */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { createGateIssues } from './lib/gate-issues'
 import { splitComment, workflowSources } from './lib/workflow-sources'
 
 const ROOT = realpathSync(
   resolve(process.env.BUN_VERSION_ROOT ?? join(import.meta.dirname, '../..')),
 )
-type Issue = { file: string; line: number; message: string }
-const issues: Issue[] = []
+const { report, failed } = createGateIssues('check-bun-version')
 
 function rel(path: string): string {
   return relative(ROOT, path).split(sep).join('/') || '.'
-}
-
-function report(file: string, line: number, message: string): void {
-  issues.push({ file: file.split(sep).join('/'), line, message })
-}
-
-function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
 }
 
 function lineOf(source: string, pattern: RegExp): number {
@@ -143,15 +135,7 @@ function main(): void {
   const yaml = workflowSources(ROOT, ['.github/workflows', 'docs/kit/templates'])
   let setupCount = 0
   for (const path of yaml) setupCount += checkSetupBun(path)
-  issues.sort(
-    (a, b) => compareText(a.file, b.file) || a.line - b.line || compareText(a.message, b.message),
-  )
-  if (issues.length > 0) {
-    for (const issue of issues) console.error(`${issue.file}:${issue.line}: ${issue.message}`)
-    console.error(`check-bun-version: FAIL (${issues.length} violation(s))`)
-    process.exitCode = 1
-    return
-  }
+  if (failed()) return
   console.log(
     `check-bun-version: OK (bun@${version}, ${setupCount} setup-bun step(s), ${yaml.length} YAML file(s))`,
   )

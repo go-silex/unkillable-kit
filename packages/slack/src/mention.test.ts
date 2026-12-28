@@ -181,6 +181,75 @@ describe('mentionOnChannel', () => {
     })
     expect(h.fake.of('chat.postMessage')).toHaveLength(0)
   })
+
+  function intact(value: string, max: number) {
+    expect(value.length).toBeGreaterThan(0)
+    expect(value.length).toBeLessThanOrEqual(max)
+    expect(value).not.toMatch(/\p{Cs}/u)
+    expect(
+      value.replaceAll('&amp;', '').replaceAll('&lt;', '').replaceAll('&gt;', ''),
+    ).not.toContain('&')
+  }
+
+  it.each([
+    ['section surrogate', `${'x'.repeat(2989)}\uD83D\uDE00yyyyy`],
+    ['section entity', `${'x'.repeat(2988)}&${'y'.repeat(10)}`],
+    ['fallback entity', `a${'&'.repeat(900)}`],
+    ['fallback surrogate', `${'x'.repeat(3999)}\uD83D\uDE00y`],
+  ])('bounds a %s without splitting a scalar, an entity or the mention', async (_label, text) => {
+    const h = await ready()
+    link(h)
+    h.fake.on('users.info', slackUser('UOIDC', email))
+    h.fake.on('chat.postMessage', delivered)
+    expect((await mention(h, member, { text })).status).toBe('ok')
+    const message = wire(h)
+    intact(message.blocks[0]?.text.text ?? '', 3_000)
+    intact(message.text, 4_000)
+    expect(message.blocks[0]?.text.text.endsWith('<@UOIDC>')).toBe(true)
+    expect(message.blocks.at(-1)?.text.text).toBe(`<${origin}/items/1|Open>`)
+  })
+
+  it('bounds a section with no mention on a scalar boundary', async () => {
+    const h = await ready()
+    h.fake.on('chat.postMessage', delivered)
+    const text = `${'x'.repeat(2998)}\uD83D\uDE00y`
+    const user = { ...member, emailVerified: false, name: null }
+    expect((await mention(h, user, { text })).status).toBe('ok')
+    const section = wire(h).blocks[0]?.text.text ?? ''
+    intact(section, 3_000)
+    expect(section.endsWith('…')).toBe(true)
+    expect(section).not.toContain('<@')
+  })
+
+  it('keeps an escaped name whole when the section is cut', async () => {
+    const h = await ready()
+    h.fake.on('chat.postMessage', delivered)
+    expect(
+      (
+        await mention(
+          h,
+          { ...member, emailVerified: false, name: 'A & B' },
+          {
+            text: `${'x'.repeat(2987)}&yyyy`,
+          },
+        )
+      ).status,
+    ).toBe('ok')
+    const section = wire(h).blocks[0]?.text.text ?? ''
+    intact(section, 3_000)
+    expect(section.endsWith('… A &amp; B')).toBe(true)
+    expect(section).not.toContain('<@')
+  })
+
+  it('keeps a fitting emoji and ampersand intact beside the mention', async () => {
+    const h = await ready()
+    link(h)
+    h.fake.on('users.info', slackUser('UOIDC', email))
+    h.fake.on('chat.postMessage', delivered)
+    expect((await mention(h, member, { text: 'Hi \uD83D\uDE00 &' })).status).toBe('ok')
+    expect(wire(h).blocks[0]?.text.text).toBe('Hi \uD83D\uDE00 &amp; <@UOIDC>')
+    expect(wire(h).text).toBe('Hi \uD83D\uDE00 &amp;')
+  })
 })
 
 describe('organization mention channel', () => {

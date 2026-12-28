@@ -1,4 +1,4 @@
-import { ConfigError } from './config'
+import { ConfigError, integer } from './config'
 import { type IncidentScope, instant, validScope } from './incident-groups'
 import { record } from './types'
 
@@ -92,13 +92,6 @@ const LIMITS = {
   maxReleases: [2, 20],
 } as const
 
-function integer(value: unknown, fallback: number, min: number, max: number, key: string): number {
-  if (value === undefined) return fallback
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max)
-    throw new ConfigError(`incidents.${key} must be an integer from ${min} to ${max}`)
-  return value
-}
-
 function fields(value: unknown, keys: readonly string[], key: string): Record<string, unknown> {
   const object = record(value)
   if (!object || Object.keys(object).some((name) => !keys.includes(name)))
@@ -108,19 +101,20 @@ function fields(value: unknown, keys: readonly string[], key: string): Record<st
 
 function readRule(value: unknown, key: string): RateRule {
   // Each signal gets its own copy, so changing one rule never changes the other.
+  const name = `incidents.${key}`
   if (value === undefined) return { ...DEFAULT_RULE }
   const rule = fields(value, ['count', 'rateBps', 'minInvocations'], key)
-  const count = rule.count === null ? null : integer(rule.count, 0, 1, 1e9, `${key}.count`) || null
+  const count = rule.count === null ? null : integer(rule.count, 0, 1, 1e9, `${name}.count`) || null
   const rateBps =
-    rule.rateBps === null ? null : integer(rule.rateBps, 0, 1, 10_000, `${key}.rateBps`) || null
+    rule.rateBps === null ? null : integer(rule.rateBps, 0, 1, 10_000, `${name}.rateBps`) || null
   if (count === null && rateBps === null)
-    throw new ConfigError(`incidents.${key} needs a count or a rateBps`)
+    throw new ConfigError(`${name} needs a count or a rateBps`)
   const minInvocations = integer(
     rule.minInvocations,
     DEFAULT_RULE.minInvocations,
     1,
     1e9,
-    `${key}.minInvocations`,
+    `${name}.minInvocations`,
   )
   return { count, rateBps, minInvocations }
 }
@@ -140,11 +134,13 @@ export function readIncidentPolicy(value: unknown = {}): IncidentPolicy {
             DEFAULT_INCIDENT_POLICY.exceptions.minOccurrences,
             1,
             1e9,
-            'exceptions.minOccurrences',
+            'incidents.exceptions.minOccurrences',
           ),
         }
-  const limit = (key: keyof typeof LIMITS) =>
-    integer(input[key], DEFAULT_INCIDENT_POLICY[key], LIMITS[key][0], LIMITS[key][1], key)
+  const limit = (key: keyof typeof LIMITS) => {
+    const [min, max] = LIMITS[key]
+    return integer(input[key], DEFAULT_INCIDENT_POLICY[key], min, max, `incidents.${key}`)
+  }
   const policy: IncidentPolicy = {
     http5xx: readRule(input.http5xx, 'http5xx'),
     failures: readRule(input.failures, 'failures'),

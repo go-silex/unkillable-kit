@@ -4,6 +4,7 @@ import {
   authErrorResponses,
   invalidRequest,
   notFoundErrorResponse,
+  okResponse,
   sessionOrKeySecurity,
   validationErrorResponse,
 } from '../lib/openapi'
@@ -29,11 +30,7 @@ const noteSchema = z
 
 const noteWithAttachmentSchema = z
   .object({
-    id: z.string(),
-    subject: z.string(),
-    title: z.string(),
-    body: z.string(),
-    createdAt: z.number(),
+    ...noteSchema.shape,
     attachment: z.string().nullable(),
   })
   .openapi('NoteWithAttachment')
@@ -145,12 +142,7 @@ const removeNote = createRoute({
   security: sessionOrKeySecurity,
   request: { params: idParamSchema },
   responses: {
-    200: {
-      description: 'Deleted',
-      content: {
-        'application/json': { schema: z.object({ ok: z.literal(true), requestId: z.string() }) },
-      },
-    },
+    200: okResponse('Deleted'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,

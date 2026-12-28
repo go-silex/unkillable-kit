@@ -46,16 +46,16 @@ function readTargets<Key extends 'name' | 'id'>(
   })
 }
 
-function threshold(
+export function integer(
   value: unknown,
   fallback: number,
   min: number,
   max: number,
-  key: string,
+  name: string,
 ): number {
   if (value === undefined) return fallback
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max)
-    throw new ConfigError(`thresholds.${key} must be an integer from ${min} to ${max}`)
+    throw new ConfigError(`${name} must be an integer from ${min} to ${max}`)
   return value
 }
 
@@ -97,27 +97,27 @@ function validateConfig(value: unknown): Config {
     workers: readTargets(targets.workers, 'name', WORKER_NAME, 'targets.workers'),
     databases: readTargets(targets.databases, 'id', DATABASE_ID, 'targets.databases'),
     thresholds: {
-      http5xx: threshold(limits.http5xx, defaults.http5xx, 1, 1_000_000, 'http5xx'),
-      d1RowsRead: threshold(
+      http5xx: integer(limits.http5xx, defaults.http5xx, 1, 1_000_000, 'thresholds.http5xx'),
+      d1RowsRead: integer(
         limits.d1RowsRead,
         defaults.d1RowsRead,
         1,
         Number.MAX_SAFE_INTEGER,
-        'd1RowsRead',
+        'thresholds.d1RowsRead',
       ),
-      d1DurationMs: threshold(
+      d1DurationMs: integer(
         limits.d1DurationMs,
         defaults.d1DurationMs,
         1,
         60_000,
-        'd1DurationMs',
+        'thresholds.d1DurationMs',
       ),
-      windowMinutes: threshold(
+      windowMinutes: integer(
         limits.windowMinutes,
         defaults.windowMinutes,
         20,
         60,
-        'windowMinutes',
+        'thresholds.windowMinutes',
       ),
     },
   }

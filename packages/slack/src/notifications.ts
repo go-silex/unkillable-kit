@@ -1,5 +1,10 @@
 import type { Channel, ChannelResult } from '@kit/notifications'
-import { parseOrganizationMention, type SlackOrganizationMention } from './mention'
+import {
+  clipSlackText,
+  escapeSlackText,
+  parseOrganizationMention,
+  type SlackOrganizationMention,
+} from './mention'
 import type {
   Slack,
   SlackAddress,
@@ -11,6 +16,7 @@ import type {
 } from './types'
 
 export type { SlackOrganizationMention }
+export { escapeSlackText }
 
 const BUDGET_SECONDS = 86_400
 const SECTION_MAX = 3_000
@@ -35,11 +41,6 @@ export type SlackNotificationDelivery = Readonly<{
 }>
 
 const permanent = (code: string): ChannelResult => ({ status: 'permanent', code })
-
-/** Escapes `&`, `<` and `>` so caller text cannot become a Slack token. */
-export function escapeSlackText(text: string): string {
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-}
 
 function allowedLink(href: string, origins: readonly string[]): boolean {
   let url: URL
@@ -147,13 +148,6 @@ function oneBlock(block: SlackBlock, seen: Set<string>): SlackBlock | null {
 
 const ELLIPSIS = '…'
 
-function cutFallback(text: string, room: number): string {
-  let end = Math.min(text.length, room)
-  const cut = end > 0 ? text.charCodeAt(end - 1) : 0
-  if (cut >= 0xd800 && cut <= 0xdbff) end -= 1
-  return text.slice(0, end).replace(/&[a-z]*$/, '')
-}
-
 /** Keeps the deeplink whole. A link that cannot fit is refused, never cut. */
 function withLink(message: SlackMessage, href: string, label: string): SlackMessage | null {
   const incoming = message.blocks ?? []
@@ -170,19 +164,12 @@ function withLink(message: SlackMessage, href: string, label: string): SlackMess
   const separator = message.text.length === 0 ? '' : '\n'
   const escaped = escapeSlackText(message.text)
   const overhead = separator.length + token.length
-  if (escaped.length + overhead <= FALLBACK_MAX) {
-    return {
-      text: `${escaped}${separator}${token}`,
-      blocks: [
-        ...blocks,
-        { type: 'section', text: { type: 'mrkdwn', text: token, verbatim: true } },
-      ],
-    }
-  }
-  const room = FALLBACK_MAX - overhead - ELLIPSIS.length
-  if (room < 0) return null
+  const body =
+    escaped.length + overhead <= FALLBACK_MAX
+      ? escaped
+      : `${clipSlackText(escaped, FALLBACK_MAX - overhead - ELLIPSIS.length)}${ELLIPSIS}`
   return {
-    text: `${cutFallback(escaped, room)}${ELLIPSIS}${separator}${token}`,
+    text: `${body}${separator}${token}`,
     blocks: [...blocks, { type: 'section', text: { type: 'mrkdwn', text: token, verbatim: true } }],
   }
 }

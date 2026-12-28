@@ -33,6 +33,8 @@ const copied = [
   'config/kit/bunfig.gates.toml',
   'scripts/kit/kit-only.ts',
   'scripts/kit/check-doc-hygiene.ts',
+  'scripts/kit/lib/gate-issues.ts',
+  'scripts/kit/lib/workflow-sources.ts',
   'scripts/kit/lib/bare-issue-ref.ts',
   'scripts/kit/lib/kit-schema-input.ts',
   ...probed,

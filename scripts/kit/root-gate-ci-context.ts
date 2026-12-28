@@ -73,6 +73,20 @@ export function hasAppManifestAt(root: string, revision: string, workspace: stri
   return typeof readCommittedBlob(root, revision, `${workspace}/package.json`) === 'string'
 }
 
+export function productAppLookup(
+  root: string,
+  revisions: readonly string[],
+): (workspace: string) => boolean {
+  const apps = new Map<string, boolean>()
+  return (workspace: string) => {
+    const cached = apps.get(workspace)
+    if (cached !== undefined) return cached
+    const owned = revisions.some((revision) => hasAppManifestAt(root, revision, workspace))
+    apps.set(workspace, owned)
+    return owned
+  }
+}
+
 // ADR-0024 D4 lists the Product-owned paths: Product Apps, the `product` trees under config/,
 // docs/ and scripts/, and Product workflows. Kit Apps are protected `apps/<name>/` prefixes.
 export function productOwnedPath(

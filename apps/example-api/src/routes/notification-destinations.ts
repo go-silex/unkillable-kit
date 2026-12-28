@@ -12,6 +12,7 @@ import {
   authErrorResponses,
   errorResponse,
   invalidRequest,
+  jsonResponse as json,
   notFoundErrorResponse,
   sessionOnlySecurity,
   validationErrorResponse,
@@ -27,8 +28,8 @@ import { authorization } from '../middleware/authorization'
 import { requireOrgCapability, requireOrgContext } from '../middleware/org-context'
 import { requireAuth } from '../middleware/require-auth'
 import { requireSession } from '../middleware/require-session'
+import { validateRuleCursor } from '../services/notifications/user-rules'
 import type { AppEnv } from '../types'
-import { validateAdminCursor } from './notifications/admin-validation'
 import { identitySchema, rowIdSchema } from './notifications/shared.schemas'
 
 const CHANNEL_ID = /^[CGD][A-Z0-9]{2,63}$/
@@ -64,10 +65,6 @@ const errors = {
   ...notFoundErrorResponse,
   409: errorResponse('Destination already exists'),
 }
-const json = <T extends z.ZodType>(schema: T, description: string) => ({
-  description,
-  content: { 'application/json': { schema } },
-})
 const admin = [
   requireAuth,
   requireSession,
@@ -190,7 +187,7 @@ notificationDestinationRoutes.openapi(
     const { orgId } = c.req.valid('param')
     actor(c, orgId)
     const query = c.req.valid('query')
-    validateAdminCursor(query.cursor)
+    validateRuleCursor(query.cursor)
     const db = c.get('db')!
     const page = await listDestinations(db, orgId, query)
     const flagged = await flaggedDestinationIds(

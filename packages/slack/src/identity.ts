@@ -40,7 +40,7 @@ function judge(user: SlackUserBody, teamId: string, email: string) {
 
 function owned(
   table: typeof slackUserLinks | typeof slackEmailMatches,
-  a: BotAccess,
+  a: Pick<BotAccess, 'ref'>,
   userId: string,
 ) {
   return and(
@@ -79,7 +79,11 @@ async function prepareSubject(ctx: SlackContext, access: BotAccess, user: SlackU
 }
 
 /** Drops this generation's hint only: an older attempt never removes a newer generation's hint. */
-export async function dropEmailHint(ctx: SlackContext, access: BotAccess, userId: string) {
+export async function dropEmailHint(
+  ctx: SlackContext,
+  access: Pick<BotAccess, 'ref'>,
+  userId: string,
+) {
   await ctx.db
     .delete(slackEmailMatches)
     .where(
@@ -170,13 +174,9 @@ async function revalidateHint(
     const confirmed = await confirmHint(ctx, access, subject, hint.slackUserId, policy)
     if (confirmed.status !== 'ok') return confirmed
     if (confirmed.value) return { status: 'ok', value: hint.slackUserId }
-    if (policy === 'mention') {
-      await dropEmailHint(ctx, access, subject.userId)
-      return 'absent'
-    }
   }
   await dropEmailHint(ctx, access, subject.userId)
-  return null
+  return fresh && policy === 'mention' ? 'absent' : null
 }
 
 /** At most one fresh `users.lookupByEmail`; `users_not_found` is an answer, not an outage. */

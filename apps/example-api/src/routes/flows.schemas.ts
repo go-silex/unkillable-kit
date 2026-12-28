@@ -12,6 +12,7 @@ import {
   authErrorResponses,
   errorResponse,
   notFoundErrorResponse,
+  okResponse,
   orgIsolationDescription,
   sessionOnlySecurity,
   validationErrorResponse,
@@ -164,14 +165,7 @@ export const checkPlan = createRoute({
     body: { content: { 'application/json': { schema: createPlanBodySchema } }, required: true },
   },
   responses: {
-    200: {
-      description: 'Plan is valid against the org grant',
-      content: {
-        'application/json': {
-          schema: z.object({ ok: z.literal(true), requestId: z.string() }),
-        },
-      },
-    },
+    200: okResponse('Plan is valid against the org grant'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,
@@ -188,14 +182,7 @@ export const getPlan = createRoute({
   middleware: [flowsRead] as const,
   request: { params: planIdParamSchema },
   responses: {
-    200: {
-      description: 'The plan',
-      content: {
-        'application/json': {
-          schema: z.object({ plan: flowPlanSchema, requestId: z.string() }),
-        },
-      },
-    },
+    200: planResponse('The plan'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,
@@ -215,14 +202,7 @@ export const setPlanEnabled = createRoute({
     body: { content: { 'application/json': { schema: setEnabledBodySchema } }, required: true },
   },
   responses: {
-    200: {
-      description: 'Updated plan',
-      content: {
-        'application/json': {
-          schema: z.object({ plan: flowPlanSchema, requestId: z.string() }),
-        },
-      },
-    },
+    200: planResponse('Updated plan'),
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,

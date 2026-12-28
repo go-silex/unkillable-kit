@@ -76,15 +76,7 @@ export async function claimRun(
 /** Atomically close an open run or scrub a terminal receipt, fenced to its owner. */
 export async function closeOwnedRun(
   db: D1Database,
-  input: {
-    runId: string
-    orgId: string
-    instanceId: string
-    beforeReceiptJson: string | null
-    receiptJson: string | null
-    errorCode: string | null
-    now?: number
-  },
+  input: Parameters<typeof closeOwnedRunRepo>[1],
 ): Promise<number> {
   return closeOwnedRunRepo(dbFromD1(db), input)
 }
@@ -92,14 +84,7 @@ export async function closeOwnedRun(
 /** Writes receipts + rollup. Returns meta.changes (1 = wrote). */
 export async function persistBundle(
   db: D1Database,
-  input: {
-    runId: string
-    orgId: string
-    status: string
-    receiptJson: string
-    errorCode?: string | null
-    now?: number
-  },
+  input: Parameters<typeof persistRunBundleRepo>[1],
 ): Promise<number> {
   return persistRunBundleRepo(dbFromD1(db), input)
 }
@@ -134,14 +119,7 @@ export async function loadRunApproval(
 /** Conditional decision insert. See repos.recordRunApproval. */
 export async function recordRunApproval(
   db: D1Database,
-  input: {
-    orgId: string
-    runId: string
-    taskId: string
-    decision: 'approved' | 'rejected' | 'expired'
-    decidedBy: string
-    now?: number
-  },
+  input: Parameters<typeof recordRunApprovalRepo>[1],
 ) {
   return recordRunApprovalRepo(dbFromD1(db), input)
 }

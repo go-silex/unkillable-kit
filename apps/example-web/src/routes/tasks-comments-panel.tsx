@@ -1,5 +1,5 @@
 import { Button, Card, CardContent, CardHeader, CardTitle, Textarea } from '@kit/ui'
-import { apiErrorToMessage } from '../lib/api'
+import { LoadError } from '../components/load-error'
 import type { Messages } from '../messages/fr'
 
 type CommentRow = { id: string; body: string; visibility: string; createdAt: number }
@@ -40,18 +40,7 @@ export function TaskCommentsPanel({
         {!selectedId ? (
           <p className="text-sm text-muted-foreground">{m.taskSelectForComments}</p>
         ) : isError ? (
-          <div
-            role="alert"
-            className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-destructive/40 py-8 text-center"
-          >
-            <p className="text-sm font-medium text-destructive">{m.loadFailed}</p>
-            <p className="max-w-sm text-xs text-muted-foreground">{apiErrorToMessage(error, m)}</p>
-            {onRetry ? (
-              <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
-                {m.retry}
-              </Button>
-            ) : null}
-          </div>
+          <LoadError m={m} error={error} compact alert onRetry={onRetry} />
         ) : (
           <>
             <ul className="space-y-2 text-sm">

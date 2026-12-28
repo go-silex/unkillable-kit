@@ -231,12 +231,10 @@ describe('org invitations (B3 S2)', () => {
     expect(res.status).toBe(400)
   })
 
-  it('admin cannot invite admin (ceiling) → 400', async () => {
+  it('an Acme admin cannot invite another admin → 403', async () => {
     const { app, env } = await seedEnv()
-    // staff is admin on acme
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
     const res = await requestInvite(app, env, cookie, 'solo@kit.local', 'admin', 'org_acme')
-    // Phase B assertAssignableRole uses 403 for ceiling (forbidden), not validation 400
     expect(res.status).toBe(403)
   })
 

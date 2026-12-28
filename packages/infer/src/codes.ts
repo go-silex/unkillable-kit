@@ -20,6 +20,13 @@ export class InferError extends Error {
   }
 }
 
+/** Transport failure. Only the error name selects the code; the message never leaves. */
+export function thrownFailureCode(err: unknown): 'TIMEOUT' | 'GATEWAY_EXHAUSTED' {
+  return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+    ? 'TIMEOUT'
+    : 'GATEWAY_EXHAUSTED'
+}
+
 /** One server-configured name. The route is `dynamic/<name>`. */
 export type InferProfile = {
   readonly name: string

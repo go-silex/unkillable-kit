@@ -1,5 +1,11 @@
 import * as z from 'zod'
-import type { InferFailureCode, InferFinish, InferResult } from './codes'
+import {
+  InferError,
+  type InferFailureCode,
+  type InferFinish,
+  type InferResult,
+  thrownFailureCode,
+} from './codes'
 
 const MAX_BODY_BYTES = 65_536
 
@@ -16,48 +22,54 @@ const answerSchema = z.object({
   usage: z.object({ total_tokens: z.number().int().nonnegative() }),
 })
 
+/** Our cancel is cleanup. Its rejection must not replace the code already chosen. */
+async function discard(stream: { cancel(): Promise<void> } | null | undefined): Promise<void> {
+  if (!stream) return
+  await stream.cancel().catch(() => undefined)
+}
+
 async function readBounded(response: Response): Promise<string | null> {
   const declared = response.headers.get('content-length')
   if (declared !== null && /^[0-9]+$/.test(declared) && Number(declared) > MAX_BODY_BYTES) {
-    await response.body?.cancel()
+    await discard(response.body)
     return null
   }
   const reader = response.body?.getReader()
   if (!reader) return ''
-  const chunks: Uint8Array[] = []
+  const decoder = new TextDecoder()
+  let text = ''
   let total = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (!value) continue
-    total += value.byteLength
-    if (total > MAX_BODY_BYTES) {
-      await reader.cancel()
-      return null
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > MAX_BODY_BYTES) {
+        await discard(reader)
+        return null
+      }
+      text += decoder.decode(value, { stream: true })
     }
-    chunks.push(value)
+  } catch (err) {
+    await discard(reader)
+    throw new InferError(thrownFailureCode(err))
   }
-  const bytes = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return new TextDecoder().decode(bytes)
+  return text + decoder.decode()
 }
 
 /** Status and the step header only. A failed parse is not stringified. */
 export async function classify(response: Response): Promise<InferResult | InferFailureCode> {
   if (response.status === 429) {
-    await response.body?.cancel()
+    await discard(response.body)
     return 'BUDGET_REFUSED'
   }
   if (response.status === 408 || response.status === 504) {
-    await response.body?.cancel()
+    await discard(response.body)
     return 'TIMEOUT'
   }
   if (response.status !== 200) {
-    await response.body?.cancel()
+    await discard(response.body)
     return 'GATEWAY_EXHAUSTED'
   }
   const raw = await readBounded(response)

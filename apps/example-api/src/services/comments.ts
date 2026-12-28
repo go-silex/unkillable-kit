@@ -9,11 +9,8 @@ import * as commentsRepo from '@kit/comments/repos'
 import { AppError, parseOrThrow } from '@kit/core'
 import { canViewTask } from '@kit/tasks'
 import * as tasksRepo from '@kit/tasks/repos'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { insertTaskComment } from '../repos/task-comments'
-
-type Db = DrizzleD1Database<typeof schema>
 
 async function requireViewableTask(db: Db, orgId: string, taskId: string, audience: Audience) {
   const task = await tasksRepo.getTask(db, orgId, taskId)

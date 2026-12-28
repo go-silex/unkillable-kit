@@ -6,10 +6,8 @@ import {
   kitNotificationDestinations,
 } from '@kit/notifications/schema'
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import { createAppNotificationPersistencePorts } from '../services/notifications/app'
-import { isModuleEffective } from '../services/platform-modules'
+import { createAppNotificationPersistencePorts, moduleReady } from '../services/notifications/app'
 import type { KitDb } from './db-type'
-import { isKitModuleId } from './kit-modules'
 import { notificationsDogfoodRegistry as registry } from './notifications-dogfood'
 
 /** A destination is flagged once a send recorded `destination_invalid` for it. */
@@ -48,14 +46,6 @@ export async function destinationAddress(
     )
     .limit(1)
   return row ?? null
-}
-
-async function moduleReady(
-  db: KitDb,
-  orgId: string,
-  moduleId: string | undefined,
-): Promise<boolean> {
-  return !moduleId || (isKitModuleId(moduleId) && (await isModuleEffective(db, orgId, moduleId)))
 }
 
 /** Accepts only a selector that can reach an opted-in type under the Deployment ceiling. */

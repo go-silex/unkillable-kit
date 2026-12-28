@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { flowErrorLabel, flowOutcomeLabel, flowsEn } from '../messages/flows-catalog'
+import { flowErrorLabel, flowOutcomeLabel, flowsEn, flowsFr } from '../messages/flows-catalog'
 import { createApiDispatcher } from '../test/api-mock'
 import { ApiError, apiFetch, HttpError } from './api'
 import {
@@ -124,6 +124,9 @@ describe('timelineFromReceipts', () => {
 describe('catalog labels', () => {
   it('does not echo raw wire enums', () => {
     expect(flowOutcomeLabel('waiting', flowsEn)).toBe('Waiting')
+    expect(flowOutcomeLabel('started', flowsEn)).toBe('Started')
+    expect(flowOutcomeLabel('started', flowsFr)).toBe('Démarré')
+    expect(flowOutcomeLabel('NOT_AN_OUTCOME', flowsEn)).toBe('Unknown')
     expect(flowErrorLabel('APPROVAL_REJECTED', flowsEn)).toBe('Approval rejected')
     expect(flowErrorLabel('NOT_A_CODE', flowsEn)).toBe('Unknown')
   })
