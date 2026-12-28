@@ -34,7 +34,7 @@ references; declare indirect inputs in the selector.
 Product pre-push runs Tooling for exceptions or Product config, manifest or `bun.lock` changes
 unless a verified PR narrows it under [ADR-0024 D5](../architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023);
 only relevant Product App manifest keys run the lane.
-Hosted plans use 3 Kit shards or 2 Product shards (2 tasks/VM; empty shards fail). The Product
+Hosted plans use 4 Kit shards or 2 Product shards (2 tasks/VM; empty shards fail). The Product
 shards run the live probes, plus `test:merge-gate` and `test:dependabot-alert-slack` unless the PR is
 eligible for `product-compat`. Product `main`/`staging` skip Tooling; invalid plans fail `ci`.
 Receipts bind recipe, checkout, run, attempt and runner.
@@ -140,8 +140,10 @@ Kit pushes, dispatch and ordinary local runs keep the full bar; Product push pla
 Local Product pre-push covers touched Apps and dependents (else all Product Apps) at full floors
 ([ADR-0024 D7](../architecture/adr/0024-root-single-quality-gate.md#d7--local-pre-push-product-coverage-narrowing)); uncertainty runs the full bar. Hosted CI stays authoritative.
 
-Unpartitioned Kit workspaces and Product Apps share ~90 s coverage groups; unmeasured
-Product Apps default to 30 s. Each runs native Vitest sequentially with its isolation, floors and
+Hosted Kit coverage groups target 75 s. To reproduce them locally, run
+`TREE_ROLE=kit bun run validate:full -- --coverage-plan`. Product and standalone plans
+target 90 s; unmeasured Product Apps default to 30 s.
+Each runs native Vitest sequentially with its isolation, floors and
 workers. Each selected partitioned App gets weighted or natively sharded parts, merge and
 receipt. Local monolithic coverage is the reference
 ([ADR-0023](../architecture/adr/0023-ci-coverage-partitions.md)).

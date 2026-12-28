@@ -34,7 +34,7 @@ const coverageSeconds: ReadonlyMap<string, number> = new Map([
   ['packages/types', 1],
 ])
 
-export function packCoverage(workspaces: string[], productApps: string[]) {
+export function packCoverage(workspaces: string[], productApps: string[], hostedKit = false) {
   if (workspaces.length === 0) return []
   const product = new Set(productApps)
   let total = 0
@@ -44,7 +44,8 @@ export function packCoverage(workspaces: string[], productApps: string[]) {
     return { workspace, seconds, bin: 0 }
   })
 
-  const budget = 90
+  // Only hosted Kit packing changes. Standalone discovery needs no tree identity.
+  const budget = hostedKit ? 75 : 90
   const count = Math.min(entries.length, Math.ceil(total / budget))
   const loads = Array<number>(count).fill(0)
   // Stable sorting breaks equal-weight ties in bar order; a strict comparison keeps the first bin.

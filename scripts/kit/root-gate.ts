@@ -304,7 +304,7 @@ function partsPlan(productApps: string[]) {
 function coveragePlan(productApps: string[]) {
   const { workspaces: bar, partitions } = coverageSelection(productApps)
   const unpartitioned = bar.filter((workspace) => !partitions.has(workspace))
-  return packCoverage(unpartitioned, productApps)
+  return packCoverage(unpartitioned, productApps, process.env.TREE_ROLE === 'kit')
 }
 
 function partitionRun(workspace: string, runnerHash: string, proof: boolean) {
