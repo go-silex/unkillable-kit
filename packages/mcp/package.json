@@ -46,7 +46,7 @@
     "@kit/db": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",
     "better-sqlite3": "^13.2.0",
-    "fastmcp": "^4.30.39",
+    "fastmcp": "^4.30.43",
     "hono": "^5.0.5",
     "vitest": "^5.1.2"
   }
