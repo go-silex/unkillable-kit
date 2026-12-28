@@ -2,7 +2,7 @@
 /** Enforce package.json as the only Bun-version SSoT. No network access. */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
-import { parseDocument } from 'yaml'
+import { LineCounter, parseDocument } from 'yaml'
 import { createGateIssues } from './lib/gate-issues'
 import { bunVersionKeyPaths } from './lib/stack-bun-keys'
 import { splitComment, workflowSources } from './lib/workflow-sources'
@@ -53,12 +53,19 @@ function checkStack(): void {
     return
   }
   const text = readFileSync(path, 'utf8')
-  for (const keyPath of bunVersionKeyPaths(parseDocument(text, { uniqueKeys: true }).toJS())) {
-    const key = keyPath.slice(keyPath.lastIndexOf('.') + 1)
+  const lines = new LineCounter()
+  const document = parseDocument(text, { uniqueKeys: true, lineCounter: lines })
+  for (const hit of bunVersionKeyPaths(document.toJS())) {
+    const node = document.getIn(hit.at, true)
+    const offset =
+      node && typeof node === 'object' && 'range' in node && Array.isArray(node.range)
+        ? node.range[0]
+        : undefined
+    const line = typeof offset === 'number' ? lines.linePos(offset).line || 1 : 1
     report(
       file,
-      lineOf(text, new RegExp(key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))),
-      `bun_version is forbidden at ${keyPath}; package.json packageManager is the SSoT`,
+      line,
+      `bun_version is forbidden at ${hit.path}; package.json packageManager is the SSoT`,
     )
   }
 }

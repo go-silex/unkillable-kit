@@ -30,6 +30,8 @@ describe('NavUser initials', () => {
     [{ name: '', email: '' }, 'U'],
     [{ name: 'Émile', email: 'mile@example.com', fallback: 'zz' }, 'zz'],
     [{ name: 'John Doe', email: 'ada@example.com', fallback: '' }, ''],
+    [{ name: 'E\u0301mile', email: 'mile@example.com' }, 'ÉM'],
+    [{ name: 'Aßmann', email: 'asmann@example.com' }, 'ASS'],
   ] satisfies Array<[NavUserData, string]>)('derives %j as %j', (user, initials) => {
     renderUser(user)
 

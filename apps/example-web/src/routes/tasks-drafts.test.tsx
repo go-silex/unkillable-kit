@@ -209,3 +209,53 @@ it('does not open a reused task id when switching organizations and back', async
   )
   expect(apiFetch).not.toHaveBeenCalledWith('/api/tasks/b/comments', expect.anything())
 })
+
+it('keeps a submitted comment pending across organization switches', async () => {
+  let resolve!: (value: unknown) => void
+  const promise = new Promise<unknown>((done) => {
+    resolve = done
+  })
+  const { user, queryClient } = setup(() => promise)
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+  await user.click(await screen.findByText('Task a'))
+  fireEvent.change(commentBox(), { target: { value: 'draft a' } })
+  await user.click(screen.getByRole('button', { name: en.taskCommentAdd }))
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith('/api/tasks/a/comments', {
+      method: 'POST',
+      headers: { 'X-Org-Id': 'org-a' },
+      body: JSON.stringify({ body: 'draft a', visibility: 'shared' }),
+    }),
+  )
+  await user.click(screen.getByText('Task b'))
+  fireEvent.change(commentBox(), { target: { value: 'draft b' } })
+
+  await user.click(screen.getByRole('button', { name: 'Switch organization' }))
+  await screen.findByText('Task a')
+  await user.click(screen.getByRole('button', { name: 'Return organization' }))
+  await user.click(await screen.findByText('Task a'))
+  expect(commentBox()).toHaveValue('draft a')
+  expect(screen.getByRole('button', { name: en.taskCommentAdd })).toBeDisabled()
+  await user.click(screen.getByText('Task b'))
+  expect(commentBox()).toHaveValue('draft b')
+  expect(screen.getByRole('button', { name: en.taskCommentAdd })).toBeEnabled()
+  expect(
+    vi.mocked(apiFetch).mock.calls.filter(([path, init]) => {
+      return String(path).includes('/comments') && init?.method === 'POST'
+    }),
+  ).toHaveLength(1)
+
+  await act(async () => {
+    resolve({})
+  })
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ['task-comments', 'org-a', 'a', { 'X-Org-Id': 'org-a' }],
+      exact: true,
+    }),
+  )
+  await user.click(screen.getByText('Task a'))
+  await waitFor(() => expect(commentBox()).toHaveValue(''))
+  await user.click(screen.getByText('Task b'))
+  expect(commentBox()).toHaveValue('draft b')
+})

@@ -181,8 +181,8 @@ function checkWorktreeSetupPin(doc: unknown): void {
 function shape(doc: unknown): void {
   checkLanding(doc)
   checkAgentOverrides(doc)
-  for (const keyPath of bunVersionKeyPaths(doc)) {
-    report(`bun version key is forbidden: ${keyPath}`)
+  for (const hit of bunVersionKeyPaths(doc)) {
+    report(`bun version key is forbidden: ${hit.path}`)
   }
   checkWorktreeSetupPin(doc)
 }

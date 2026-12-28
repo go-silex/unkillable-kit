@@ -107,26 +107,37 @@ function bodyImplementsOrgPolicy(body: Node): boolean {
   return policy
 }
 
+function reportNamedFunction(
+  relFile: string,
+  node: { id: { name: string } | null; body: Node | null },
+  violations: string[],
+): void {
+  const name = node.id?.name
+  if (name === 'createOrgMiddleware' || name === 'createRequestAuthorization') {
+    violations.push(
+      `${relFile}: apps/ must not define ${name} — compose createRequestAuthorization from @kit/auth/hono`,
+    )
+    return
+  }
+  if (name === 'requireOrgContext' && node.body && bodyImplementsOrgPolicy(node.body)) {
+    violations.push(
+      `${relFile}: requireOrgContext must delegate to @kit/auth/hono, not implement org policy locally`,
+    )
+  }
+}
+
 function scanOrgPolicyViolations(): string[] {
   const violations: string[] = []
   for (const file of appFiles) {
     const relFile = rel(file)
     const text = readFileSync(file, 'utf8')
     const { program } = parseSync(relFile, text)
+    const report = (node: { id: { name: string } | null; body: Node | null }) => {
+      reportNamedFunction(relFile, node, violations)
+    }
     new Visitor({
-      FunctionDeclaration(node) {
-        const name = node.id?.name
-        if (name === 'createOrgMiddleware' || name === 'createRequestAuthorization') {
-          violations.push(
-            `${relFile}: apps/ must not define ${name} — compose createRequestAuthorization from @kit/auth/hono`,
-          )
-        }
-        if (name === 'requireOrgContext' && node.body && bodyImplementsOrgPolicy(node.body)) {
-          violations.push(
-            `${relFile}: requireOrgContext must delegate to @kit/auth/hono, not implement org policy locally`,
-          )
-        }
-      },
+      FunctionDeclaration: report,
+      FunctionExpression: report,
     }).visit(program)
   }
   return violations

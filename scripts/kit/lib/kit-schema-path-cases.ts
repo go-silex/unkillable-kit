@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   expectedSql,
   getManifest,
+  manifestName,
   type SchemaFixtures,
   sha,
   writeJson,
@@ -74,6 +75,35 @@ export function testSchemaPathDigest(suite: SelfTestSuite, fx: SchemaFixtures) {
     assert.equal(readFileSync(existing, 'utf8'), bytes)
     assert.ok(!existsSync(join(dir, 'migrations/0001_kit_pin.sql')))
     assert.ok(!existsSync(join(dir, 'migrations/0002_kit_pin.sql')))
+    const check = invoke(dir, ['--modules', 'core', '--check'], { catalog })
+    assert.equal(check.code, 0, check.stdout)
+    assert.match(check.stdout, /check ok/)
+  })
+
+  suite.test('a backslash in an adopted basename is refused before any manifest write', () => {
+    const sourceRoot = '.kit-schema-sync-test-src/adopt-bad-name'
+    const path = join(fixtureRoot, sourceRoot, file)
+    mkdirSync(join(fixtureRoot, sourceRoot), { recursive: true })
+    writeFileSync(path, bytes)
+    const digest = sha(path)
+    const catalog = join(fixtureRoot, 'bs-adopt-bad-name.json')
+    writeJson(catalog, {
+      version: 1,
+      source_root: sourceRoot,
+      modules: [{ id: 'pin', file, set: 'core', kitSha256: digest }],
+    })
+    const dir = app('bs-bad-basename')
+    const name = '0001_old\\name.sql'
+    const existing = join(dir, 'migrations', name)
+    writeFileSync(existing, bytes)
+    assert.equal(sha(existing), digest)
+    assert.ok(name.includes('\\') && !dir.includes('\\'))
+    const result = invoke(dir, ['--modules', 'core'], { catalog })
+    assert.equal(result.code, 1, result.stdout)
+    assert.match(result.stdout, /invalid manifest productFile: pin/)
+    assert.equal(existsSync(join(dir, manifestName)), false)
+    assert.deepEqual(readdirSync(join(dir, 'migrations')), [name])
+    assert.equal(readFileSync(existing, 'utf8'), bytes)
   })
 }
 

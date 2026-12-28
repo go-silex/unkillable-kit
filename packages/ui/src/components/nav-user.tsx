@@ -23,12 +23,21 @@ export type NavUserData = {
   fallback?: string
 }
 
+const INITIAL_CHAR = /^[\p{L}\p{N}]$/u
+
 function defaultInitials(name: string, email: string): string {
-  const source = name || email || 'U'
-  const kept = Array.from(source.replace(/[^\p{L}\p{N}]/gu, '').toUpperCase())
-    .slice(0, 2)
-    .join('')
-  return kept || 'U'
+  const source = (name || email || 'U').normalize('NFC')
+  let first = ''
+  let second = ''
+  for (const char of source) {
+    if (!INITIAL_CHAR.test(char)) continue
+    if (first === '') first = char
+    else {
+      second = char
+      break
+    }
+  }
+  return (first + second).toUpperCase() || 'U'
 }
 
 /**

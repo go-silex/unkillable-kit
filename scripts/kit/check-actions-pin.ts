@@ -416,7 +416,7 @@ function jobRange(lines: string[], id: string): [number, number] {
   return [start, end < 0 ? lines.length : end]
 }
 
-/** 1-based line of the next `uses` spelling, searched forward in its file and within the job; else the job's first line. Repeated refs advance the cursor, so a later copy is not read from the first hit. */
+/** 1-based line of the next `uses` field for this spelling, forward in its file and within the job; else the job's first line. A name or run that mentions the spelling is not the field. Repeated refs advance the cursor, so a later copy is not read from the first hit. */
 function locate(
   file: string,
   lines: string[],
@@ -427,8 +427,14 @@ function locate(
   const own = file === job.file
   const first = own ? job.start : 0
   const end = own ? job.end : lines.length
+  const key = /(?:^\s*(?:-\s+)?|[{,]\s*)["']?uses["']?\s*:/
+  const bare = /^(?:-\s+)?["']?uses["']?\s*:\s*(?:[|>][+-]?)?\s*$/
   for (let index = cursor.get(file) ?? first; index < end; index += 1) {
-    if (!lines[index].includes(uses)) continue
+    const code = splitComment(lines[index])[0]
+    if (!code.includes(uses)) continue
+    const above = splitComment(lines[index - 1] ?? '')[0]
+    const wrapped = bare.test(above.trim()) && code.search(/\S/) > above.search(/\S/)
+    if (!(key.test(code) || wrapped)) continue
     cursor.set(file, index + 1)
     return index + 1
   }

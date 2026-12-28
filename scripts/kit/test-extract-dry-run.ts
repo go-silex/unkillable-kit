@@ -206,6 +206,31 @@ function identityCases(tmp: string, expect: Expect) {
     0,
   )
   rmSync(join(residency, 'apps/example-api/src/thin-org-policy.ts'))
+  write(
+    residency,
+    'apps/example-api/src/named-fn-expr.ts',
+    `export const requireOrgContext = function requireOrgContext(id: string) {
+  return orgsRepo.findOrgById(db, id)
+}
+`,
+  )
+  expect(
+    'residency rejects a named function expression that implements org policy',
+    runResidency,
+    1,
+    /named-fn-expr\.ts: requireOrgContext must delegate/,
+  )
+  rmSync(join(residency, 'apps/example-api/src/named-fn-expr.ts'))
+  write(
+    residency,
+    'apps/example-api/src/named-fn-delegate.ts',
+    `export const requireOrgContext = function requireOrgContext(id: string) {
+  return authorization.requireOrgContext()
+}
+`,
+  )
+  expect('residency ignores a named function expression that only delegates', runResidency, 0)
+  rmSync(join(residency, 'apps/example-api/src/named-fn-delegate.ts'))
 
   const live = existsSync(join(root, 'config/product/inheritance.json')) ? 'product' : 'kit'
   expect(`live tree classifies ${live}`, () => mode(root), 0, new RegExp(`^mode=${live}`))

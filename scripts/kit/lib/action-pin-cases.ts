@@ -54,5 +54,47 @@ export function pinRepeats(checkout: string): [string, string, string, string, n
       expected,
     ])
   }
+  out.push(
+    [
+      'repeat-name-decoy',
+      'step name with the pin and a version comment is not the missing uses',
+      `jobs:
+  verify:
+    steps:
+      - uses: ${pin} # v7.0.1
+      - name: ${pin} # v7.0.1
+      - uses: ${pin}
+`,
+      `.github/workflows/pin-case.yml:7: ${fault}`,
+      1,
+    ],
+    [
+      'repeat-run-decoy',
+      'run command with the pin and a version comment is not the missing uses',
+      `jobs:
+  verify:
+    steps:
+      - uses: ${pin} # v7.0.1
+      - run: echo ${pin} # v7.0.1
+      - uses: ${pin}
+`,
+      `.github/workflows/pin-case.yml:7: ${fault}`,
+      1,
+    ],
+    [
+      'repeat-between',
+      'name and run citing the pin without a comment sit between two annotated uses',
+      `jobs:
+  verify:
+    steps:
+      - uses: ${pin} # v7.0.1
+      - name: ${pin}
+      - run: echo ${pin}
+      - uses: ${pin} # v7.0.2
+`,
+      'check-actions-pin: OK (4 pinned ref(s), 2 action(s), 1 local ref(s), 2 workflow file(s), 0 uncached Bun setup(s) in writer jobs)',
+      0,
+    ],
+  )
   return out
 }

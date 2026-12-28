@@ -71,13 +71,6 @@ export function createGateLaunch(root: string, scanner: string) {
             mkdirSync(dirname(target), { recursive: true })
             cpSync(source, target, { verbatimSymlinks: true })
           }
-          // Untracked share of the stack walker: the copied scanner imports it.
-          const stackKeys = join(root, 'scripts/kit/lib/stack-bun-keys.ts')
-          if (existsSync(stackKeys)) {
-            const target = join(fixture, 'scripts/kit/lib/stack-bun-keys.ts')
-            mkdirSync(dirname(target), { recursive: true })
-            cpSync(stackKeys, target)
-          }
           test(fixture)
         } finally {
           rmSync(fixture, { recursive: true, force: true })

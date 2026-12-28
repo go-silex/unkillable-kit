@@ -41,7 +41,7 @@ import {
   statSync,
 } from 'node:fs'
 import { basename, dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
-import { parseSync, Visitor } from 'oxc-parser'
+import { type Node, parseSync, Visitor } from 'oxc-parser'
 import { checkoutInventory, gitOutput, isOverlayLive } from './lib/checkout-ls-files.ts'
 import { kitAppNames, LEFTOVER_DIRECTORIES } from './lib/kit-apps'
 import { isProductApp } from './product_exempt'
@@ -231,47 +231,61 @@ function lineAt(content: string, offset: number): number {
   return line
 }
 
+/** Quoted string, or a template with no interpolation. Prose and `${…}` are not specifiers. */
+function staticSpecifier(node: Node): string | null {
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value
+  if (node.type !== 'TemplateLiteral' || node.expressions.length > 0) return null
+  const value = node.quasis[0]?.value
+  return value ? (value.cooked ?? value.raw) : null
+}
+
+function isRequireCallee(callee: Node): boolean {
+  if (callee.type === 'Identifier') return callee.name === 'require'
+  return (
+    callee.type === 'MemberExpression' &&
+    !callee.computed &&
+    callee.object.type === 'Identifier' &&
+    callee.object.name === 'module' &&
+    callee.property.type === 'Identifier' &&
+    callee.property.name === 'require'
+  )
+}
+
 /**
- * String-literal import, export-from, require() and import() edges.
- * The parser owns this: a `/*` inside a template is not a comment, and a
- * specifier built by interpolation is not an edge.
+ * Import, export-from, require() and import() edges, including `typeof import()` and
+ * `module.require`. The parser owns this: a `/*` in a template is not a comment, and an
+ * interpolated specifier is not an edge.
  */
 function extractImports(content: string, file: string): ImportHit[] {
   const { program } = parseSync(file, content)
   const hits: ImportHit[] = []
-  const push = (specifier: string, offset: number) => {
-    hits.push({ file, line: lineAt(content, offset), specifier })
+  const push = (node: Node) => {
+    const specifier = staticSpecifier(node)
+    if (specifier !== null) hits.push({ file, line: lineAt(content, node.start), specifier })
   }
   new Visitor({
     ImportDeclaration(node) {
-      push(node.source.value, node.source.start)
+      push(node.source)
     },
     ExportNamedDeclaration(node) {
-      if (node.source) push(node.source.value, node.source.start)
+      if (node.source) push(node.source)
     },
     ExportAllDeclaration(node) {
-      push(node.source.value, node.source.start)
+      push(node.source)
     },
     ImportExpression(node) {
-      if (node.source.type === 'Literal' && typeof node.source.value === 'string')
-        push(node.source.value, node.source.start)
+      push(node.source)
     },
     CallExpression(node) {
       const arg = node.arguments[0]
-      if (
-        node.callee.type === 'Identifier' &&
-        node.callee.name === 'require' &&
-        arg?.type === 'Literal' &&
-        typeof arg.value === 'string'
-      )
-        push(arg.value, arg.start)
+      if (arg && isRequireCallee(node.callee)) push(arg)
     },
     TSImportEqualsDeclaration(node) {
       const ref = node.moduleReference
-      if (ref.type !== 'TSExternalModuleReference') return
-      const expression = ref.expression
-      if (expression.type === 'Literal' && typeof expression.value === 'string')
-        push(expression.value, expression.start)
+      if (ref.type === 'TSExternalModuleReference') push(ref.expression)
+    },
+    TSImportType(node) {
+      push(node.source)
     },
   }).visit(program)
   return hits

@@ -105,6 +105,25 @@ pins:
     '.dev/stack.yml:4: bun_version is forbidden at pins[0].bun_version',
   )
 
+  const earlier = join(tmp, 'earlier-mention')
+  cpSync(base, earlier, { recursive: true })
+  writeFileSync(
+    join(earlier, '.dev/stack.yml'),
+    `schema_version: "1.0"
+runtime: bun
+note: bun_version appears here
+# bun_version: "9.9.9"
+pins:
+  - bun_version: "1.3.14"
+`,
+  )
+  check(
+    'sequence key line, not an earlier scalar or comment',
+    1,
+    earlier,
+    '.dev/stack.yml:6: bun_version is forbidden at pins[0].bun_version',
+  )
+
   const decoy = join(tmp, 'string-decoy')
   cpSync(base, decoy, { recursive: true })
   writeFileSync(

@@ -88,7 +88,7 @@ function validateSourceRoot(sourceRoot: unknown): string {
   return sourceRoot
 }
 
-function validateRecord(id: string, v: unknown) {
+export function validateRecord(id: string, v: unknown) {
   if (!idPattern.test(id)) throw new Error(`invalid manifest id: ${id}`)
   if (!isObject(v) || typeof v.kitSha256 !== 'string' || typeof v.productFile !== 'string') {
     throw new Error(`invalid manifest entry: ${id}`)

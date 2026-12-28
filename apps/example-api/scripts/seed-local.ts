@@ -14,7 +14,7 @@ import { Database, type SQLQueryBindings } from 'bun:sqlite'
  * refused. Login hashes are Better Auth scrypt (`seedBaDemoUsers`).
  */
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, statSync } from 'node:fs'
+import { mkdirSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { organizationRepresentationApps } from '@kit/auth/schema'
@@ -93,7 +93,7 @@ function tableNames(path: string): string[] {
   const sqlite = new Database(path, { readonly: true })
   try {
     return sqlite
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'")
       .all()
       .map((row) => {
         if (!row || typeof row !== 'object' || !('name' in row) || typeof row.name !== 'string') {
@@ -111,20 +111,26 @@ function sqliteFiles(): string[] {
   return readdirSync(D1_DIR)
     .filter((name) => name.endsWith('.sqlite') && name !== 'metadata.sqlite')
     .map((name) => join(D1_DIR, name))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
 }
 
 function journaledFile(files: string[]): string | undefined {
+  const journaled: string[] = []
   for (const file of files) {
     const names = tableNames(file)
-    if (names.includes('d1_migrations')) return file
+    if (names.includes('d1_migrations')) {
+      journaled.push(file)
+      continue
+    }
     if (names.length > 0) {
       throw new Error(
         `seed-local: ${file} has tables but no d1_migrations ledger; refusing to replay, skip, or reset`,
       )
     }
   }
-  return undefined
+  if (journaled.length > 1) {
+    throw new Error('seed-local: more than one d1_migrations ledger; refusing to choose')
+  }
+  return journaled[0]
 }
 
 function migrateEmptyStore(): void {

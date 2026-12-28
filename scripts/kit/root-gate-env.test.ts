@@ -898,6 +898,37 @@ async function workspaceScannerParity(fixture: string, env: NodeJS.ProcessEnv, e
   ])
 }
 
+async function missingParsersStayOffline(fixture: string, env: NodeJS.ProcessEnv) {
+  const requests: string[] = []
+  const registry = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      requests.push(new URL(request.url).pathname)
+      return new Response(null, { status: 404 })
+    },
+  })
+  try {
+    const endpoint = registry.url.href
+    for (const [task, parser] of [
+      ['bun-version:check', 'yaml'],
+      ['import-boundary', 'oxc-parser'],
+    ] as const) {
+      writeTaskRecipe(fixture, task)
+      const result = await runTask(
+        fixture,
+        { ...env, BUN_CONFIG_REGISTRY: endpoint, HTTP_PROXY: endpoint, HTTPS_PROXY: endpoint },
+        task,
+      )
+      assert.deepEqual(requests, [], `${task} attempted to install a missing parser`)
+      assert.notEqual(result.status, 0)
+      assert.ok(result.stderr.includes(parser), result.stderr)
+    }
+  } finally {
+    registry.stop(true)
+  }
+}
+
 async function scannerOverridesDoNotReachTasks() {
   const fixture = mkdtempSync(join(tmpdir(), 'kit-root-gate-env-'))
   try {
@@ -909,7 +940,8 @@ async function scannerOverridesDoNotReachTasks() {
       { ZERO_EDIT_MODE: 'kit', ZERO_EDIT_HARNESS_SENTINEL: empty },
     ])
     await zeroEditIdentityParity(fixture, env)
-    // Resolve both parsers locally before the first scanner that uses them.
+    await missingParsersStayOffline(fixture, env)
+    // Run the same scanners with their dependencies installed.
     mkdirSync(join(fixture, 'node_modules'))
     const local = createRequire(join(kitRoot, 'package.json'))
     for (const name of ['oxc-parser', 'yaml']) {

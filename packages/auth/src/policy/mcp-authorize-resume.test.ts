@@ -2,6 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { parseMcpAuthorizeResumeUrl } from './mcp-authorize-resume'
 
 describe('parseMcpAuthorizeResumeUrl', () => {
+  it('parses a valid resume and refuses an invalid one without static URL.parse', () => {
+    const parse = URL.parse
+    Reflect.deleteProperty(URL, 'parse')
+    try {
+      expect(typeof URL.parse).toBe('undefined')
+      const resume = parseMcpAuthorizeResumeUrl('http://[::1]:8788/authorize?client_id=c1&state=s1')
+      expect(resume?.href).toBe('http://[::1]:8788/authorize?client_id=c1&state=s1')
+      expect(parseMcpAuthorizeResumeUrl('http://::1/authorize')).toBeNull()
+    } finally {
+      URL.parse = parse
+    }
+    expect(typeof URL.parse).toBe('function')
+  })
+
   it('accepts bracketed IPv6 loopback and keeps protocol, origin, port and query', () => {
     const resume = parseMcpAuthorizeResumeUrl('http://[::1]:8788/authorize?client_id=c1&state=s1')
     expect(resume?.protocol).toBe('http:')
