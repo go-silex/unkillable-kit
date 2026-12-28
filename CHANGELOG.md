@@ -4,6 +4,19 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Tasks and items
+
+- **Product action:** `@kit/tasks` no longer defaults an omitted `CreateTaskInput.done` to `false`.
+  Apply the selected stage's completion hint when `done` is absent, or pass `false` explicitly to
+  keep a task open. To clear a task's scope, send both `scopeKind` and `scopeId` as `null`.
+  Clearing just one now fails validation.
+- **Product action:** Check the result of `updateTask` from `@kit/tasks/repos` before applying
+  side effects. It returns the stored board and stage, or `null` if the task was not found in
+  the Organization or the resulting stage does not belong to the board.
+- The example API rejects task moves that leave the stage on another board, even during
+  concurrent edits, and item updates with a whitespace-only label. Both return 400 without
+  applying the patch.
+
 ### UI
 
 - `bun run gallery` also writes `.gallery/guidance.md`: the resolved visual values and their
@@ -57,6 +70,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Tooling
 
+- PR merges and release preparation no longer interpret a closing keyword inside a word
+  such as `unresolved`, `hotfix` or `préfixes` as an instruction to close an issue.
 - `kit-upgrade --ref <tag|commit>` upgrades a Product to a published release, or to any commit
   reachable from `upstream/main`, instead of the latest `upstream/main`. It reads local refs only:
   run `git fetch upstream` first. It also works with `--check`. Without `--ref`, the script still

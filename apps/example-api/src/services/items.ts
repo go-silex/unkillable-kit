@@ -54,7 +54,13 @@ export async function updateItem(
   const current = await itemsRepo.getItem(db, id, subject)
   if (!current) throw AppError.notFound('Item not found')
   const patch: Parameters<typeof itemsRepo.updateItem>[3] = { updatedAt: Date.now() }
-  if (input.label !== undefined) patch.label = input.label.trim()
+  if (input.label !== undefined) {
+    const label = input.label.trim()
+    if (!label) {
+      throw AppError.fieldErrors('label is required', { label: ['label is required'] })
+    }
+    patch.label = label
+  }
   if (input.description !== undefined) patch.description = input.description.trim()
   if (input.active !== undefined) patch.active = input.active
   const updated = await itemsRepo.updateItem(db, id, subject, patch)

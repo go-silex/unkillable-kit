@@ -11,9 +11,9 @@ const inheritancePath = 'config/product/inheritance.json'
 const shaPattern = /^[a-f0-9]{40}$/
 const requiredWorkflows = ['.github/workflows/ci.yml', '.github/workflows/secret-scan.yml']
 const workflowPath = /^\.github\/workflows\/[\w.-]+\.yml(?![\s\S])/
-// Cover the repository's close-linked-issues workflow as well as GitHub's URL references.
+// As in close-linked-issues, use Unicode word boundaries but ASCII verbs (`/iu` folds ſ to s).
 const issueClosing =
-  /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:(?:[\w.-]+\/[\w.-]+)?#\d+|(?:\[[^\]\n]*\]\()?https?:\/\/[^\s/]+\/[\w.-]+\/[\w.-]+\/(?:issues|pulls?)\/\d+)/i
+  /(?<![\p{L}\p{M}\p{N}\p{Pc}])(?:[Cc][Ll][Oo][Ss][Ee][SsDd]?|[Ff][Ii][Xx](?:[Ee][SsDd])?|[Rr][Ee][Ss][Oo][Ll][Vv][Ee][SsDd]?):?\s+(?:(?:[\w.-]+\/[\w.-]+)?#\d+|(?:\[[^\]\n]*\]\()?[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s/]+\/[\w.-]+\/[\w.-]+\/(?:[Ii][Ss][Ss][Uu][Ee][Ss]|[Pp][Uu][Ll][Ll][Ss]?)\/\d+)/u
 const actionMarker = '- **Product action:**'
 const actionPrefix = `${actionMarker} `
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

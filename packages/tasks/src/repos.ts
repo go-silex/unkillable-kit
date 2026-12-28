@@ -57,6 +57,7 @@ export async function insertTask(
 /** Fields a patch may never carry: identity and the tenant of record (ADR-0007 D2). */
 const IMMUTABLE_TASK_FIELDS = ['id', 'orgId', 'createdBy', 'createdAt'] as const
 
+/** Returns the stored board and stage, or null if the task or resulting pair did not match. */
 export async function updateTask(
   db: Db,
   orgId: string,
@@ -67,11 +68,22 @@ export async function updateTask(
   for (const field of IMMUTABLE_TASK_FIELDS) {
     if (field in patch) throw new Error(`updateTask: ${field} is immutable`)
   }
-  await db
+  // A concurrent move can change the half omitted by a PATCH. Resolve it in the UPDATE.
+  const validStage =
+    patch.boardKey === undefined && patch.stageId === undefined
+      ? undefined
+      : sql`exists (
+          select 1 from ${kitTaskStages}
+          where ${kitTaskStages.orgId} = ${orgId}
+            and ${kitTaskStages.id} = ${patch.stageId ?? kitTasks.stageId}
+            and ${kitTaskStages.boardKey} = ${patch.boardKey ?? kitTasks.boardKey}
+        )`
+  const [stored] = await db
     .update(kitTasks)
     .set(patch)
-    .where(and(eq(kitTasks.orgId, orgId), eq(kitTasks.id, id)))
-    .run()
+    .where(and(eq(kitTasks.orgId, orgId), eq(kitTasks.id, id), validStage))
+    .returning({ boardKey: kitTasks.boardKey, stageId: kitTasks.stageId })
+  return stored ?? null
 }
 
 /** Deletes the task and its children in `orgId`. A task of another org is left untouched. */

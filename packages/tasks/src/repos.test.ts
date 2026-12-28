@@ -89,11 +89,32 @@ describe('tasks repos org predicates', () => {
     expect(await getTask(db, 'org-a', 't1')).toMatchObject({ id: 't1', orgId: 'org-a' })
     expect(await getTask(db, 'org-b', 't1')).toBeNull()
 
-    await updateTask(db, 'org-b', 't1', { title: 'x' })
+    expect(await updateTask(db, 'org-b', 't1', { title: 'x' })).toBeNull()
     expect(await getTask(db, 'org-a', 't1')).toMatchObject({ title: 't1' })
 
-    await updateTask(db, 'org-a', 't1', { title: 'renamed' })
+    expect(await updateTask(db, 'org-a', 't1', { title: 'renamed' })).toEqual({
+      boardKey: 'b',
+      stageId: 's-a',
+    })
     expect(await getTask(db, 'org-a', 't1')).toMatchObject({ title: 'renamed' })
+  })
+
+  it('only writes a move when the resulting stage belongs to the task board and org', async () => {
+    const { db } = await seedTwoOrgs()
+    const target = { boardKey: 'next', stageId: 's-next' }
+    await insertStage(db, { ...stage('org-a', target.stageId), boardKey: target.boardKey })
+    const before = await getTask(db, 'org-a', 't1')
+    for (const move of [
+      { boardKey: 'next' },
+      { stageId: 's-next' },
+      { boardKey: 'next', stageId: 's-a' },
+      { boardKey: 'b', stageId: 's-b' },
+    ]) {
+      expect(await updateTask(db, 'org-a', 't1', { ...move, title: 'lost' })).toBeNull()
+      expect(await getTask(db, 'org-a', 't1')).toEqual(before)
+    }
+    expect(await updateTask(db, 'org-a', 't1', target)).toEqual(target)
+    expect(await getTask(db, 'org-a', 't1')).toMatchObject(target)
   })
 
   it('updateTask refuses to move the tenant of record or rewrite identity', async () => {

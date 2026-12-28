@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { closeLinkedIssuesCases } from './close-linked-issues.test-support'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 import { releaseSection } from './release-prepare'
@@ -692,6 +693,7 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
       'FiXeD: [issue](https://github.com/fixture/kit/issues/7)',
       'resolve: [pull request](https://github.com/fixture/kit/pull/7)',
       'Resolves\n  fixture/kit#7',
+      'CLOSE: [pull request](HTTPS://github.com/fixture/kit/PULLS/7)',
     ]) {
       const f = fixture(`closing-${closing.split(/[ :]/)[0]}`)
       f.entries(`- ${closing}`)
@@ -701,7 +703,14 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
   test('neutral references stay verbatim; metadata and checklist precede generated Markdown', () => {
     const f = fixture('neutral-reference')
     write(f.state('old'), '')
-    f.entries('- Refs fixture/kit#7')
+    const embedded = [
+      '- Leaves unresolved fixture/kit#12',
+      '- Ships a hotfix fixture/kit#13',
+      '- Renames pr\u00e9fixes fixture/kit#14',
+      '- Renames pre\u0301fixes fixture/kit#15',
+      '- Keeps clo\u017fes fixture/kit#16',
+    ]
+    f.entries('- Refs fixture/kit#7', ...embedded)
     f.apply()
     const { body } = f.pull()
     // jq compares missing indices (null) before numbers.
@@ -711,6 +720,7 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
         index('Publish the GitHub Release') < index('### Product actions') &&
         index('### Product actions') < index('- Refs fixture/kit#7'),
     )
+    for (const note of embedded) assert(body.includes(note), note)
   })
   for (const [invalid, line, rule, ...notes] of grammarCases)
     test(`invalid ${invalid} fails changelog grammar`, () => {
@@ -2509,6 +2519,7 @@ async function main() {
     runKitCases(tmp, kitEligibility)
     runProductCases(tmp, kitEligibility)
     runMutations(tmp)
+    for (const [name, runCase] of closeLinkedIssuesCases(kitRoot)) suite.test(name, runCase)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
     await suite.finish()
