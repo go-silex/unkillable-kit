@@ -35,20 +35,7 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
     `== dogfood chain (${label}): source=${await f.git(source, 'rev-parse', '--short', 'HEAD')} ==`,
   )
   const wantHead = await f.git(source, 'rev-parse', 'HEAD')
-  // The source outlives both chains. Borrow its objects, but check out its HEAD even if detached.
-  await f.git(
-    '.',
-    'clone',
-    '--shared',
-    '--no-checkout',
-    '--single-branch',
-    '--no-tags',
-    '--origin',
-    'kit-seed',
-    source,
-    kit,
-  )
-  await f.git(kit, 'checkout', '-q', '-B', 'main', 'HEAD')
+  await f.cloneKitHead(source, kit)
   const kitTip = await f.git(kit, 'rev-parse', 'HEAD')
   requireCase(kitTip === wantHead, `kit seed HEAD mismatch (want ${wantHead}, got ${kitTip})`)
 
