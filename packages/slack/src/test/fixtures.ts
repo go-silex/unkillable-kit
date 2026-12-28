@@ -85,12 +85,17 @@ export async function begin(h: Harness, actor: SlackSessionActor = ACTOR) {
   return flowParams(begun.value.authorizationUrl).state
 }
 
-/** Completes an installation flow with the fixed install code. */
-export function complete(h: Harness, state: string, actor: SlackSessionActor = ACTOR) {
+/** Completes an installation flow; pass `code` to tell its exchange apart from another's. */
+export function complete(
+  h: Harness,
+  state: string,
+  actor: SlackSessionActor = ACTOR,
+  code = 'install-code',
+) {
   return h.slack.completeAuthorization({
     actor,
     purpose: 'installation',
-    callback: { state, code: 'install-code' },
+    callback: { state, code },
   })
 }
 

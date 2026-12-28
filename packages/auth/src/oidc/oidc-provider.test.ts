@@ -691,7 +691,7 @@ describe('opt-in OpenID Provider', () => {
     }
   })
 
-  it.each(['openid', 'openid email profile'])(
+  it.each(['openid', 'openid email profile', 'email profile'])(
     'refuses disabled-account exchange for %s before writing tokens',
     async (scope) => {
       const { auth, sqlite } = setup(true)
