@@ -2697,6 +2697,8 @@ function partialRerunRaw() {
 
 function partitionVitest() {
   withFixture(`bun ${gateFlags.join(' ')} run scripts/kit/test-coverage.ts`, (fixture, env) => {
+    // Keep compiled dependencies outside the tracked tree and the linked node_modules.
+    env.NODE_COMPILE_CACHE = join(fixture, '.git', 'node-compile-cache')
     const kit = command(
       join(kitScripts, '../..'),
       { ...env, COVERAGE_LIST_KIT: '1' },
