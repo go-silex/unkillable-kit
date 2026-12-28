@@ -99,7 +99,10 @@ export type CreateBetterAuthOpts = {
   allowKitPlaceholderSecret?: boolean
   /** Opt-in provider composition, created by the separate @kit/auth/oidc-provider entry. */
   oidcProvider?: OidcProviderConfig
-  /** Lets server code open a session for a bound OpenID subject (ADR-0036). Default false. */
+  /**
+   * Lets server code open a session for a bound OpenID subject (ADR-0036). Default false.
+   * Requires the `oidc_subjects` schema set.
+   */
   oidcSignIn?: boolean
   /**
    * Verified login addresses (ADR-0031), on only with `enabled: true`: the whole lifecycle at once.
@@ -147,6 +150,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
     publicSignup,
     googleAdmission,
     loginAddresses !== undefined,
+    opts.oidcSignIn === true,
   )
   const auth = onFirstUse((): KitBetterAuth => {
     const db = store()

@@ -30,8 +30,8 @@ function insertUsers(db: KitRepoDb, ...ids: string[]) {
   )
 }
 
-const accounts = (db: KitRepoDb) =>
-  db.all(sql`SELECT issuer, account_id AS subject, user_id AS userId FROM account ORDER BY subject`)
+const bindings = (db: KitRepoDb) =>
+  db.all(sql`SELECT issuer, subject, user_id AS userId FROM oidc_subject ORDER BY subject`)
 
 /** One App: its own origin, cookie name, secret and store. */
 async function app(name: string, ...userIds: string[]) {
@@ -83,7 +83,7 @@ describe('subject bindings', () => {
     await db.run(sql`UPDATE user SET email = 'renamed@example.test', name = 'Renamed'`)
     expect(await findOidcUser(db, ada)).toEqual({ status: 'active', userId: 'u-ada' })
     expect(await bindOidcSubject(db, { ...ada, userId: 'u-ada' })).toBe('bound')
-    expect(await accounts(db)).toEqual([{ ...ada, userId: 'u-ada' }])
+    expect(await bindings(db)).toEqual([{ ...ada, userId: 'u-ada' }])
   })
 
   it('refuses to move a subject, or to give a User a second subject of the issuer', async () => {
@@ -92,7 +92,7 @@ describe('subject bindings', () => {
     expect(await bindOidcSubject(db, { ...ada, userId: 'u-bob' })).toBe('conflict')
     expect(await bindOidcSubject(db, { ...twin, userId: 'u-ada' })).toBe('conflict')
     expect(await findOidcUser(db, twin)).toEqual({ status: 'missing' })
-    expect(await accounts(db)).toEqual([{ ...ada, userId: 'u-ada' }])
+    expect(await bindings(db)).toEqual([{ ...ada, userId: 'u-ada' }])
 
     // The same subject at another issuer is another person.
     const elsewhere = { ...ada, issuer: 'https://other.example.test' }
@@ -118,7 +118,7 @@ describe('subject bindings', () => {
     expect(await bindOidcSubject(db, { ...ada, userId: 'u-none' })).toBe('ineligible')
     await db.run(sql`UPDATE user SET disabled = 1`)
     expect(await bindOidcSubject(db, { ...ada, userId: 'u-ada' })).toBe('ineligible')
-    expect(await accounts(db)).toEqual([])
+    expect(await bindings(db)).toEqual([])
     await db.run(sql`UPDATE user SET disabled = 0`)
     await bindOidcSubject(db, { ...ada, userId: 'u-ada' })
     await db.run(sql`UPDATE user SET disabled = 1`)
@@ -146,7 +146,19 @@ describe('subject bindings', () => {
       ['s-1', 's-2'].map((subject) => bindOidcSubject(db, { issuer, subject, userId: 'u-cy' })),
     )
     expect(subjects.sort()).toEqual(['bound', 'conflict'])
-    expect(await accounts(db)).toHaveLength(2)
+    expect(await bindings(db)).toHaveLength(2)
+  })
+
+  it('fails without the schema set, and leaves nothing after its User is deleted', async () => {
+    const { db } = await app('one', 'u-ada')
+    await bindOidcSubject(db, { ...ada, userId: 'u-ada' })
+    await db.run(sql`PRAGMA foreign_keys = ON`)
+    await db.run(sql`DELETE FROM user`)
+    expect(await findOidcUser(db, ada)).toEqual({ status: 'missing' })
+    expect(await bindings(db)).toEqual([])
+    await db.run(sql`DROP TABLE oidc_subject`)
+    await expect(findOidcUser(db, ada)).rejects.toThrow()
+    await expect(bindOidcSubject(db, { ...ada, userId: 'u-ada' })).rejects.toThrow()
   })
 })
 

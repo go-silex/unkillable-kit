@@ -34,7 +34,7 @@ async function bundle(entry: URL) {
 
 async function migrate(worker: string, oidc: boolean) {
   const db = await miniflare.getD1Database('DB', worker)
-  for (const migration of oidcMigrations(oidc)) {
+  for (const migration of [...oidcMigrations(oidc), ...(oidc ? [] : ['0044_oidc_subjects.sql'])]) {
     const statements = unstable_splitSqlQuery(readKitSchemaSql(migration))
     await db.batch(statements.map((sql) => db.prepare(sql)))
   }
@@ -107,7 +107,7 @@ beforeAll(async () => {
     ],
   })
   await migrate('issuer', true)
-  // The App has no OIDC schema: the client stores nothing.
+  // The App has no provider schema, only its subject bindings: the client stores nothing.
   await migrate('app', false)
   const signup = await post('issuer', 'sign-up/email', { name: 'Example User', ...CREDENTIALS })
   expect(signup.status).toBe(200)

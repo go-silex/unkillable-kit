@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { getManifest, type SchemaFixtures, sqlNames } from './kit-schema-self-test'
 import type { SelfTestSuite } from './self-test'
 
-/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`, `otel_metric_losses`. */
+/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`, `otel_metric_losses`, `oidc_subjects`. */
 export function testOptInSets(
   suite: SelfTestSuite,
   fx: SchemaFixtures,
@@ -128,6 +128,27 @@ export function testOptInSets(
         { dflt_value: '0' },
       )
       inventory(losses, defaultSeed, 'core,audit,otel,otel_metric_losses')
+    } finally {
+      db.close()
+    }
+  })
+
+  const subjects = copy(defaultApp, 'case2-oidc-subjects')
+  suite.test('2s oidc_subjects opt-in appends only the binding table', () => {
+    const db = new Database(':memory:')
+    try {
+      seed(subjects)
+      assert.equal(getManifest(subjects).modules.oidc_subjects, undefined)
+      const applied = sqlNames(join(subjects, 'migrations'))
+      for (const file of applied) db.exec(readFileSync(join(subjects, 'migrations', file), 'utf8'))
+      seed(subjects, '--modules', 'core,audit,oidc_subjects')
+      const added = sqlNames(join(subjects, 'migrations')).filter((file) => !applied.includes(file))
+      assert.equal(added.length, 1)
+      const { modules } = getManifest(subjects)
+      assert.equal(modules.oidc_subjects?.productFile, join('migrations', added[0]!))
+      db.exec(readFileSync(join(subjects, 'migrations', added[0]!), 'utf8'))
+      assert.deepEqual(db.query('SELECT count(*) AS n FROM oidc_subject').get(), { n: 0 })
+      inventory(subjects, defaultSeed, 'core,audit,oidc_subjects')
     } finally {
       db.close()
     }

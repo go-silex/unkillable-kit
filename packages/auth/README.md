@@ -703,8 +703,10 @@ async function applyAppPolicy(c, identity, returnTo) {
   [credential generation](#session-credential-generation) like any other.
 
 `bindOidcSubject(db, { issuer, subject, userId })` creates the binding. The App first proves that
-the same person controls both the subject and the User, for example by signing in to the existing
-account during the same visit or by an administrator's assignment. A matching email is not proof.
+the same person controls both the subject and the User: by an administrator's assignment, or by a
+sign-in to the existing account during the same visit when its email is verified. A matching email is
+not proof. Nor is a session of a User with an unverified email: anyone could have registered that
+address, and the binding would remain after its owner proves it.
 
 | Outcome      | Meaning                                                                               |
 | ------------ | ------------------------------------------------------------------------------------- |
@@ -713,19 +715,26 @@ account during the same visit or by an administrator's assignment. A matching em
 | `ineligible` | The User is missing or disabled                                                       |
 
 Each App keeps its own Users, bindings, cookies and Organization memberships. A binding grants none
-of them.
+of them. Apps on one hostname also need a different `cookieName` each, or signing in to one replaces
+the browser's session cookie for the other.
 
-**Adoption.** Bindings use the core `account` table, so there is no schema set to add. Before
-enabling the option, apply the core modules through `better_auth_1_7_additive` (unique issuer and
-subject), `account_state` and both credential generation modules, following
-[schema sync](../../docs/kit/kit-schema-sync.md). An App with its own identity table calls
-`bindOidcSubject` for each reviewed pair of subject and User, resolves every `conflict` and
-`ineligible` by hand, then stops reading its table. Turning the option off leaves the rows unused
-and other sign-in methods unchanged.
+Other sign-in methods neither create nor remove a binding, and `unlink-account` does not count it as
+a way to sign in. The Kit has no call to remove one; to end access, disable the User.
 
-A User with another sign-in method can remove their binding through Better Auth's
-`unlink-account`, and a magic link to a User whose email is unverified removes their Accounts. The
-subject is then `missing` until the App binds it again.
+#### Adopt the bindings
+
+1. Sync the `oidc_subjects` set with the sets the App already uses
+   ([schema sync](../../docs/kit/kit-schema-sync.md)). It adds one empty table and changes no
+   existing row. It refers to the canonical `user` table, so an App with its own cannot use it.
+2. Apply the migration, then deploy with `oidcSignIn: true`. Without the table, lookups and bindings
+   throw and native Google sign-in refuses existing Users.
+3. To move from the App's own identity table, call `bindOidcSubject` for each reviewed pair of subject
+   and User. Resolve every `conflict` and `ineligible` by hand, then switch reads. Accounts linked by
+   native Google are not bindings and are not copied.
+
+To roll back, deploy without the option and keep the table: bindings are then unused and other
+sign-in methods work as before. Sessions already open last until they expire or are revoked. An App
+returning to its own table first copies back the bindings made since the switch.
 
 ## Google sign-in (opt-in)
 
