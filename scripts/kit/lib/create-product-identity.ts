@@ -20,8 +20,9 @@ import { CommandFailure, gateFlags, type ProductCommands } from './create-produc
 
 type Target = { name: string; webStarter?: WebStarter }
 
-// Repository-wide checks that read arbitrary Product files and need no generated App.
-const sourceGates = ['lint', 'typecheck:tooling', 'tsconfig-orphans:check', 'doc:check', 'knip']
+// After the staged checks, reject mistyped adapters and orphaned Skin sources before linting
+// the whole checkout. All five checks still run before accepting the identity.
+const sourceGates = ['typecheck:tooling', 'tsconfig-orphans:check', 'lint', 'doc:check', 'knip']
 
 const destinations = ({ name, webStarter }: Target, { skin }: IdentityOptions) =>
   identityDestinations(name, webStarter, skin !== undefined)
