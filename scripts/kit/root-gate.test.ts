@@ -1986,7 +1986,7 @@ function coveragePlan() {
     assert.equal(existsSync(join(fixture, 'effects.txt')), false, 'planning must not execute tasks')
 
     assert.deepEqual(plan([]), [], 'a partitioned App alone produces no ordinary group')
-    // Unknown Kit workspaces weigh 10 s; nine fit exactly, but the tenth needs another VM.
+    // Even without any Product Apps, a Product can fit nine 10 s workspaces on one VM.
     const ninetySeconds = inventory.slice(0, 9)
     assert.deepEqual(plan(ninetySeconds), [{ id: 'coverage-1', workspaces: ninetySeconds }])
     assert.deepEqual(
@@ -2019,6 +2019,19 @@ function coveragePlan() {
         `${label} listing accepted\n${result.stdout}\n${result.stderr}`,
       )
     }
+    // The identical inventory in a Kit checkout must fan out sooner. The declared
+    // partition still stays out of the ordinary groups.
+    rmSync(join(fixture, 'config/product/inheritance.json'))
+    env.GITHUB_REPOSITORY = 'go-silex/unkillable-kit'
+    const seventySeconds = inventory.slice(0, 7)
+    assert.deepEqual(plan(seventySeconds), [{ id: 'coverage-1', workspaces: seventySeconds }])
+    assert.deepEqual(
+      plan(ninetySeconds),
+      expected.map(({ id, workspaces }) => ({
+        id,
+        workspaces: workspaces.filter((workspace) => ninetySeconds.includes(workspace)),
+      })),
+    )
     assert.equal(existsSync(join(fixture, 'effects.txt')), false)
   })
 }

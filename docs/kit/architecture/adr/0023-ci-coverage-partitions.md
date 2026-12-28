@@ -63,7 +63,8 @@ When a run includes `test:coverage`, Root validates the declarations before its 
 Declarations never change local execution.
 
 CI is the second topology for the same bar.
-`--coverage-plan` packs selected unpartitioned Kit workspaces and Product Apps together into jobs under the same approximately 90-second estimated budget. An unmeasured Product App has a 30-second default estimate; the estimate does not change the Coverage bar.
+`--coverage-plan` packs selected unpartitioned workspaces under an estimated budget of 75 seconds per job in a Kit checkout.
+In a Product checkout, Kit workspaces and Product Apps share the same 90-second budget per job. An unmeasured Product App has a 30-second default estimate; the estimate does not change the Coverage bar.
 `--coverage-parts-plan` emits one descriptor per selected partitioned App: `id` equal to `apps__<name>`, `workspace`, `count` and `indices`, the part indices 1 to `count`. The selected partition list may be empty.
 The plans validate the full bar before selection and together cover the selected bar exactly once. A pull request that [ADR-0024](./0024-root-single-quality-gate.md) D4 narrows selects only Product workspaces; full-event plans select the full bar. Product pushes execute only the light proof in ADR-0024 D5.
 When the topologies disagree, the local monolithic run is the reference.

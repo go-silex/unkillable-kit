@@ -187,7 +187,7 @@ for (const [count, expectedGroups] of [
   [4, 2],
 ] as const) {
   const inventory = Array.from({ length: count }, (_, index) => `apps/product-${index + 1}`)
-  const groups = packCoverage(inventory, inventory)
+  const groups = packCoverage(inventory, inventory, 'product')
   assert.equal(groups.length, expectedGroups)
   const packed = groups.flatMap(({ workspaces }) => workspaces)
   assert.deepEqual([...packed].sort(), [...inventory].sort())

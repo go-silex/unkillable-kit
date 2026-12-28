@@ -34,7 +34,7 @@ const coverageSeconds: ReadonlyMap<string, number> = new Map([
   ['packages/types', 1],
 ])
 
-export function packCoverage(workspaces: string[], productApps: string[]) {
+export function packCoverage(workspaces: string[], productApps: string[], mode: 'kit' | 'product') {
   if (workspaces.length === 0) return []
   const product = new Set(productApps)
   let total = 0
@@ -44,7 +44,9 @@ export function packCoverage(workspaces: string[], productApps: string[]) {
     return { workspace, seconds, bin: 0 }
   })
 
-  const budget = 90
+  // Leave the slowest Kit workspace room to run alone. Product plans share their
+  // runner budget with App partitions and still fit three unmeasured Apps per VM.
+  const budget = mode === 'kit' ? 75 : 90
   const count = Math.min(entries.length, Math.ceil(total / budget))
   const loads = Array<number>(count).fill(0)
   // Stable sorting breaks equal-weight ties in bar order; a strict comparison keeps the first bin.
