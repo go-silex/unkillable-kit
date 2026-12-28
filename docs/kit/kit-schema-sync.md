@@ -30,7 +30,7 @@ without changing V1 storage.
 
 The opt-in `oidc_provider` set adds OAuth/JWT tables; the migration stores bytes without encrypting them. See [encryption](../../packages/auth/README.md#oidc-private-jwk-encryption).
 
-The opt-in `oidc_subjects` set (0044) adds the empty table that binds OpenID subjects to existing Users. See [adoption](../../packages/auth/README.md#adopt-the-bindings).
+The opt-in `oidc_subjects` set (0044) adds the empty table that binds OpenID subjects to existing Users, and a trigger that refuses new provider links conflicting with a binding. See [adoption](../../packages/auth/README.md#adopt-the-bindings).
 
 The opt-in `login_addresses` set has two modules: 0036 fails on a normalized collision or non-ASCII address, so run its [adoption check](../../packages/auth/README.md#adopt-the-set) first; 0037 creates the empty request table.
 

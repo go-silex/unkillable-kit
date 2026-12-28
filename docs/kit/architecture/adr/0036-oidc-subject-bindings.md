@@ -24,15 +24,17 @@ summary: 'A verified OpenID subject signs in one existing User; the App decides 
 
 1. `@kit/auth` owns the link and the session. [ADR-0001](./0001-primary-axis-packages-compose-apps.md) promotes a capability with two call sites or an ADR; this record is that ADR and claims no deployed consumer.
 2. A binding is a row of the opt-in `oidc_subjects` schema set ([ADR-0008](./0008-kit-schema-identity-product-compose.md)). Its keys give a subject at most one User, and a User at most one subject per issuer, whatever the writer. It refers to the canonical `user` table and is not a second user store.
-3. Binding requires an active User and never moves an existing binding. Better Auth neither reads nor deletes bindings, so another sign-in method cannot create, block or remove one.
-4. The App decides which User to bind and which proof it accepts. The Kit creates no User, membership or grant, and never reads an email to find a User.
-5. `createBetterAuth({ oidcSignIn: true })` adds a server-only call without an HTTP route. The App passes the User it admitted; the call opens a session only if the subject is bound to that active User. Session hooks, credential generation and cookies are those of any other sign-in.
-6. Without the option, sign-in is unchanged. With it, native Google sign-in treats a binding as prior access when it decides whether to link a User with an unverified email.
-7. The session does not count as a fresh password sign-in for an App that is also an OpenID provider.
+3. Binding requires an active User and never moves an existing binding. Better Auth neither reads nor deletes bindings, so another sign-in method cannot create or remove one.
+4. A subject has one User across bindings and provider links. Binding refuses, in its single statement, a subject linked to another User. A trigger of the set refuses a new provider link for a subject bound to another User, and for a bound User with an unverified email unless the link is the bound subject itself. Credential rows are exempt, so password reset is unchanged.
+5. The App decides which User to bind and which proof it accepts. The Kit creates no User, membership or grant, and never reads an email to find a User.
+6. `createBetterAuth({ oidcSignIn: true })` adds a server-only call without an HTTP route. The App passes the User it admitted; the call opens a session only if the subject is bound to that active User. Session hooks, credential generation and cookies are those of any other sign-in.
+7. Without the set, sign-in is unchanged. The trigger belongs to the set, not to the option: turning the option off stops sessions from bindings and keeps the guard, because the bindings remain.
+8. The session does not count as a fresh password sign-in for an App that is also an OpenID provider.
 
 ## Alternatives rejected
 
 - Better Auth's `account` table already has a unique issuer and subject, but native Google sign-in writes the same pairs from an email match, a first magic link deletes the rows of an unverified User, and `unlink-account` counts every row as a usable sign-in method.
+- A check in the Google sign-in code would depend on the option and could not stop a concurrent write.
 - Better Auth's generic OAuth sign-in links by email and creates Users in the callback.
 - An HTTP sign-in route would accept an issuer and subject from the browser.
 
@@ -40,4 +42,5 @@ summary: 'A verified OpenID subject signs in one existing User; the App decides 
 
 - The Kit does not remove or move a binding. Disabling the User ends its access.
 - A binding outlives a first email verification, which removes the User's other earlier sign-in methods. The App must not take a session of a User with an unverified email as proof for a binding.
+- A Google link the trigger refuses ends with the generic `unable_to_link_account` error. The App resolves the conflict by hand.
 - An App that passes its own `user` table to the factory cannot use the set.

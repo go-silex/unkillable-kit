@@ -3,7 +3,6 @@ import { APIError, createAuthMiddleware } from 'better-auth/api'
 import type { GoogleProfile } from 'better-auth/social-providers'
 import { eq, exists, or } from 'drizzle-orm'
 import type { BetterAuthTables } from '../better-auth-schema'
-import { oidcSubject } from '../oidc/oidc-subject-schema'
 import { isAccountActive } from '../repos/account-state'
 import type { KitRepoDb } from '../repos/db-type'
 import { GOOGLE_ISSUER, type GoogleAdmission, type GoogleAdmissionHook } from './admission'
@@ -153,12 +152,7 @@ export const googleAccountHooks: NonNullable<BetterAuthOptions['databaseHooks']>
   },
 }
 
-async function findExistingGoogleUser(
-  db: KitRepoDb,
-  tables: BetterAuthTables,
-  id: string,
-  oidcSignIn: boolean,
-) {
+async function findExistingGoogleUser(db: KitRepoDb, tables: BetterAuthTables, id: string) {
   const { user, account, session } = tables
   const [existing] = await db
     .select({
@@ -167,14 +161,6 @@ async function findExistingGoogleUser(
       hasPriorAccess: or(
         exists(db.select({ id: account.id }).from(account).where(eq(account.userId, user.id))),
         exists(db.select({ id: session.id }).from(session).where(eq(session.userId, user.id))),
-        oidcSignIn
-          ? exists(
-              db
-                .select({ id: oidcSubject.userId })
-                .from(oidcSubject)
-                .where(eq(oidcSubject.userId, user.id)),
-            )
-          : undefined,
       )!,
     })
     .from(user)
@@ -190,7 +176,6 @@ function googleUserPolicy(
   tables: BetterAuthTables,
   admission: GoogleAdmission | undefined,
   loginAddresses: boolean,
-  oidcSignIn: boolean,
 ): NonNullable<BetterAuthOptions['user']> {
   /**
    * With the login address opt-in, a linked Account whose verified Google email missed the stored
@@ -207,7 +192,7 @@ function googleUserPolicy(
     email: string | undefined,
     linking: boolean,
   ) {
-    const existing = id ? await findExistingGoogleUser(store(), tables, id, oidcSignIn) : undefined
+    const existing = id ? await findExistingGoogleUser(store(), tables, id) : undefined
     if (!(id && existing?.active)) return { error: 'account_inactive' }
     if (
       existing.email.toLowerCase() !== email?.toLowerCase() &&
@@ -240,12 +225,11 @@ export function googleConfiguration(
   publicSignup: boolean,
   admission: GoogleAdmission | undefined,
   loginAddresses: boolean,
-  oidcSignIn: boolean,
 ) {
   if (options === undefined) return {}
   return {
     socialProviders: { google: createGoogleSignIn(options, admission !== undefined) },
-    user: googleUserPolicy(store, tables, admission, loginAddresses, oidcSignIn),
+    user: googleUserPolicy(store, tables, admission, loginAddresses),
     account: {
       accountLinking: {
         enabled: true,

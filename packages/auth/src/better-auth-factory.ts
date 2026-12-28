@@ -150,7 +150,6 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
     publicSignup,
     googleAdmission,
     loginAddresses !== undefined,
-    opts.oidcSignIn === true,
   )
   const auth = onFirstUse((): KitBetterAuth => {
     const db = store()
