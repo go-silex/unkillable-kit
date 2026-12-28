@@ -25,11 +25,6 @@ export const localTogether = 4
 // 51801767878, 51794274057, 51780385011, 51767026804. Use the regular Tooling jobs,
 // not proof jobs or Product samples. Each duration includes contention with its neighbours:
 // the sum divided by `together` is a lower bound for that run, not a predicted finish time.
-// `test:create-product-identity` is measured separately: its median `root-gate:task` duration
-// is 128 s (128.032) in 14 passing Kit CI runs from 2026-12-25 to 2026-12-27: 52126928588,
-// 52094844541, 52094211419, 51997257979, 51814032068, 51801767878, 51800904326, 51794274057,
-// 51794212564, 51793365925, 51780385011, 51779730967, 51767026804, 51765547413. A median is
-// not a bound on the task.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:root-gate', 112],
   ['test:release-prepare', 44],

@@ -393,20 +393,7 @@ try {
   console.log()
   console.log('-- citation: every runnable workspace project is run by its own script --')
 
-  // --- both workspace programs cited by `typecheck` → 0 (the shape of
-  //     apps/example-web: browser project + Node test project) ---
-  const cited = join(tmp, 'cited')
-  seedTree(cited)
-  seedWorkspace(
-    cited,
-    'apps/web',
-    'tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json',
-  )
-  writeProject(join(cited, 'apps/web/tsconfig.test.json'), '"src/**/*.test.ts"')
-  stage(cited)
-  assertCase('both workspace projects cited → 0', 0, cited, 'project(s) all cited')
-
-  // --- the attack: drop the second half of the `typecheck` script → 1 ---
+  // Drop the test project from the workspace command, then restore both citations.
   const uncited = join(tmp, 'uncited')
   seedTree(uncited)
   seedWorkspace(uncited, 'apps/web', 'tsc --noEmit -p tsconfig.json')
