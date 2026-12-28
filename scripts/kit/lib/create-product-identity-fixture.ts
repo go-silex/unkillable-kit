@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { snapshotProductFixture } from './create-product-preflight-snapshot'
 import { readUtf8 } from './create-product-process'
 import { createGateLaunch } from './gate-launch'
@@ -60,6 +60,13 @@ export function identityGenerator(
 ) {
   // The parent installs its own locked dependencies: a Product checkout lacks those of omitted Apps.
   // Later copies reuse its Bun cache and pinned scanner. A failing gh is the next boundary.
+  // Seed the private HOME once, before either lane starts. The hook still checks the pin.
+  assert.ok(fixtureEnv.HOME)
+  for (const file of new Bun.Glob('.cache/trufflehog/*/*/trufflehog').scanSync(root)) {
+    const target = join(fixtureEnv.HOME, file)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(join(root, file), target)
+  }
   const bin = join(tmp, 'bin')
   mkdirSync(bin)
   writeFileSync(
@@ -68,10 +75,8 @@ export function identityGenerator(
 set -euo pipefail
 if [[ "$*" == 'install --frozen-lockfile --ignore-scripts' ]]; then
   "$REAL_BUN" "$@"
-  scanner=$KIT_ROOT/.cache/trufflehog
-  [[ -d $scanner ]] || scanner=$HOME/trufflehog
-  mkdir -p .cache "$HOME/trufflehog"
-  ln -s "$scanner" .cache/trufflehog
+  mkdir -p .cache "$HOME/.cache/trufflehog"
+  ln -s "$HOME/.cache/trufflehog" .cache/trufflehog
   exit
 fi
 exec "$REAL_BUN" "$@"
@@ -83,7 +88,6 @@ exec "$REAL_BUN" "$@"
   })
   const env: NodeJS.ProcessEnv = {
     ...fixtureEnv,
-    KIT_ROOT: root,
     REAL_BUN: process.execPath,
     PATH: `${bin}:${process.env.PATH}`,
   }
