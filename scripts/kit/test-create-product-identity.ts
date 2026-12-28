@@ -222,7 +222,6 @@ await lifecycleFixtures(
     })
 
     // The parent installs its own locked dependencies: a Product checkout lacks those of omitted Apps.
-    // Later copies reuse its Bun cache and pinned scanner. A failing gh is the next boundary.
     const bin = join(tmp, 'bin')
     mkdirSync(bin)
     writeFileSync(
@@ -270,11 +269,12 @@ exec "$REAL_BUN" "$@"
     git(tree, 'update-ref', 'refs/remotes/origin/main', source)
     const generator = [
       ...createGateLaunch(root, import.meta.path).flags,
-      // Its own copy: like a fresh clone, this one has no dependencies.
       join(tree, 'scripts/kit/create-product.ts'),
       ...['sample', '--origin', 'example/sample', '--accept-parent-origin', '--commit'],
     ]
-    const generate = (options: string[]) =>
+    // Refusals reuse this worker's disposable package store, not another clone's node_modules.
+    const refusalEnv = { ...env, BUN_INSTALL_GLOBAL_STORE: '1' }
+    const generate = (options: string[], env: NodeJS.ProcessEnv) =>
       run(process.execPath, [...generator, ...options], { cwd: tree, env, mergeOutput: true })
 
     const copies = () =>
@@ -282,7 +282,7 @@ exec "$REAL_BUN" "$@"
     const pristine = snapshotProductFixture(tree, git)
     function refuse(label: string, expected: string, options: string[]) {
       suite.test(`refused without a write: ${label}`, () => {
-        const result = generate(options)
+        const result = generate(options, refusalEnv)
         assert.notEqual(result.code, 0, `accepted ${label}`)
         assert.ok(result.stdout.includes(expected), result.stdout)
         assert.ok(!result.stdout.includes('0'.repeat(48)), 'printed the rejected value')
@@ -363,7 +363,7 @@ exec "$REAL_BUN" "$@"
     suite.test('accepted input reaches the remote rewrite and leaves no copy behind', () => {
       const head = git(tree, 'rev-parse', 'HEAD')
       const supplies = ['--design', document, ...nested('accepted', 'guidance')]
-      const result = generate(['--web-shell', ...supplies])
+      const result = generate(['--web-shell', ...supplies], env)
       assert.ok(result.stdout.includes('fixture-gh-boundary'), result.stdout)
       assert.equal(git(tree, 'rev-parse', 'HEAD'), head)
       assert.ok(!existsSync(join(tree, identityDirectory)))
