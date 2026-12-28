@@ -1539,7 +1539,7 @@ function toolingShardOverlap() {
     )
     assert.deepEqual(
       readFileSync(effects, 'utf8').trimEnd().split('\n').sort(),
-      [first, second],
+      [first, second].sort(),
       'no task starts after a failure',
     )
     assertTimings(readFileSync(output, 'utf8'), [
@@ -1569,7 +1569,7 @@ function toolingShardOverlap() {
     )
     assert.deepEqual(
       readFileSync(effects, 'utf8').trimEnd().split('\n').sort(),
-      [first, second, third],
+      [first, second, third].sort(),
       'no task starts after a later task failed',
     )
     assertTimings(readFileSync(output, 'utf8'), [
