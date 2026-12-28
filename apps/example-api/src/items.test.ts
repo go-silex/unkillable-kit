@@ -146,6 +146,50 @@ describe('MasterData demo_items API', () => {
     const gone = await app.request(`/api/items/${id}`, { headers: { cookie: staffCookie } }, env)
     expect(gone.status).toBe(404)
   })
+
+  it('PATCH rejects a whitespace-only label without persisting any of the update', async () => {
+    const { app, env } = await createSeededDemoApi({
+      seed: { notes: true, environment: 'test' },
+    })
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
+    const headers = sessionHeaders(cookie, 'org_acme', ORIGIN)
+    const create = await app.request(
+      '/api/items',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ code: 'sku-blank', label: 'Kept', description: 'original' }),
+      },
+      env,
+    )
+    expect(create.status).toBe(201)
+    const { item } = (await create.json()) as { item: { id: string } }
+    const patch = (id: string, body: object) =>
+      app.request(`/api/items/${id}`, { method: 'PATCH', headers, body: JSON.stringify(body) }, env)
+
+    const blank = await patch(item.id, { label: ' \t\n ', description: 'changed', active: false })
+    expect(blank.status).toBe(400)
+    const blankBody = (await blank.json()) as {
+      error: { code: string; details: { fieldErrors: Record<string, string[]> } }
+    }
+    expect(blankBody.error.code).toBe('VALIDATION_ERROR')
+    expect(blankBody.error.details.fieldErrors).toEqual({ label: ['label is required'] })
+    const stored = await app.request(`/api/items/${item.id}`, { headers: { cookie } }, env)
+    expect(await stored.json()).toMatchObject({ item })
+
+    const renamed = await patch(item.id, { label: '  Renamed  ' })
+    expect(renamed.status).toBe(200)
+    expect(await renamed.json()).toMatchObject({ item: { label: 'Renamed' } })
+
+    const omitted = await patch(item.id, { description: 'changed' })
+    expect(omitted.status).toBe(200)
+    expect(await omitted.json()).toMatchObject({
+      item: { label: 'Renamed', description: 'changed' },
+    })
+
+    const missing = await patch('item_missing', { label: '   ' })
+    expect(missing.status).toBe(404)
+  })
 })
 
 describe('demo_items personal kennel (M-10)', () => {

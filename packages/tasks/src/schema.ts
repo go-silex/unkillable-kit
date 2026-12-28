@@ -31,16 +31,17 @@ const optionalUrl = z
   .transform((v) => (v === '' || v === undefined ? null : v))
 
 function refineScopePair(
-  value: { scopeKind?: string | null; scopeId?: string | null },
+  { scopeKind, scopeId }: { scopeKind?: string | null; scopeId?: string | null },
   ctx: z.RefinementCtx,
+  mode: 'record' | 'patch' = 'record',
 ) {
-  const hasKind = value.scopeKind != null && value.scopeKind !== ''
-  const hasId = value.scopeId != null && value.scopeId !== ''
-  if (hasKind !== hasId) {
+  // On PATCH, null clears a column while omission leaves its previous value intact.
+  const partialPatch = mode === 'patch' && (scopeKind === undefined) !== (scopeId === undefined)
+  if (partialPatch || (scopeKind == null) !== (scopeId == null)) {
     ctx.addIssue({
       code: 'custom',
       message: 'scopeKind and scopeId must both be set or both null',
-      path: hasKind ? ['scopeId'] : ['scopeKind'],
+      path: scopeKind != null || scopeId === undefined ? ['scopeId'] : ['scopeKind'],
     })
   }
 }
@@ -101,7 +102,7 @@ export const createTaskInputSchema = z
     scopeId: z.string().min(1).max(MAX_SCOPE_ID_LEN).nullable().optional(),
     priority: z.enum(TASK_PRIORITIES).nullable().optional(),
     dueAt: z.number().int().nonnegative().nullable().optional(),
-    done: z.boolean().optional().default(false),
+    done: z.boolean().optional(),
     order: z.number().int().min(0).max(1_000_000).optional(),
     externalUrl: optionalUrl.optional(),
     createdBy: idSchema,
@@ -129,7 +130,7 @@ export const updateTaskInputSchema = z
     assigneeIds: z.array(idSchema).max(MAX_ASSIGNEES).optional(),
   })
   .strict()
-  .superRefine(refineScopePair)
+  .superRefine((value, ctx) => refineScopePair(value, ctx, 'patch'))
 
 export type UpdateTaskInput = z.infer<typeof updateTaskInputSchema>
 

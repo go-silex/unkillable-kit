@@ -13,7 +13,7 @@ const requiredWorkflows = ['.github/workflows/ci.yml', '.github/workflows/secret
 const workflowPath = /^\.github\/workflows\/[\w.-]+\.yml(?![\s\S])/
 // Cover the repository's close-linked-issues workflow as well as GitHub's URL references.
 const issueClosing =
-  /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:(?:[\w.-]+\/[\w.-]+)?#\d+|(?:\[[^\]\n]*\]\()?https?:\/\/[^\s/]+\/[\w.-]+\/[\w.-]+\/(?:issues|pulls?)\/\d+)/i
+  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:(?:[\w.-]+\/[\w.-]+)?#\d+|(?:\[[^\]\n]*\]\()?https?:\/\/[^\s/]+\/[\w.-]+\/[\w.-]+\/(?:issues|pulls?)\/\d+)/i
 const actionMarker = '- **Product action:**'
 const actionPrefix = `${actionMarker} `
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

@@ -6,9 +6,6 @@ import {
   createTaskInputSchema,
   filterTasksForAudience,
   findDefaultStage,
-  isStageOnBoard,
-  isTerminalStage,
-  suggestedDoneForStage,
   updateTaskInputSchema,
 } from '@kit/tasks'
 import * as tasksRepo from '@kit/tasks/repos'
@@ -85,6 +82,18 @@ export async function getTaskForOrg(db: Db, orgId: string, id: string, audience:
   )
 }
 
+async function resolveBoardStage(db: Db, orgId: string, boardKey: string, stageId?: string) {
+  const stages = await tasksRepo.listStages(db, orgId, boardKey)
+  if (stageId === undefined) {
+    const stage = findDefaultStage(stages, orgId, boardKey)
+    if (!stage) throw AppError.validation('No default stage for board')
+    return stage
+  }
+  const stage = stages.find((s) => s.id === stageId)
+  if (!stage) throw AppError.validation('Stage not on board')
+  return stage
+}
+
 export async function createTaskForOrg(
   db: Db,
   runtime: NotificationRuntimePorts,
@@ -104,16 +113,12 @@ export async function createTaskForOrg(
   if (!canSetVisibility(audience, visibility)) {
     throw AppError.forbidden('Cannot set this visibility')
   }
-  const stages = await tasksRepo.listStages(db, orgId, input.boardKey)
-  let stageId = input.stageId
-  if (!stageId) {
-    const def = findDefaultStage(stages, orgId, input.boardKey)
-    if (!def) throw AppError.validation('No default stage for board')
-    stageId = def.id
-  } else if (!isStageOnBoard(stages, orgId, input.boardKey, stageId)) {
-    throw AppError.validation('Stage not on board')
-  }
-  const doneHint = suggestedDoneForStage(stages, stageId)
+  const { id: stageId, isTerminal: terminal } = await resolveBoardStage(
+    db,
+    orgId,
+    input.boardKey,
+    input.stageId,
+  )
   const now = Date.now()
   const id = crypto.randomUUID()
   const assignees = [...new Set(input.assigneeIds ?? [])]
@@ -132,7 +137,7 @@ export async function createTaskForOrg(
       scopeId: input.scopeId ?? null,
       priority: input.priority ?? null,
       dueAt: input.dueAt ?? null,
-      done: input.done ?? doneHint ?? false,
+      done: input.done ?? terminal,
       orderIndex: input.order ?? 0,
       externalUrl: input.externalUrl ?? null,
       createdBy: actorId,
@@ -140,7 +145,7 @@ export async function createTaskForOrg(
       updatedAt: now,
     },
     assignees,
-    isTerminalStage(stages, stageId),
+    terminal,
   )
   await recordTaskCreationAudit(db, {
     kind: 'create',
@@ -154,7 +159,6 @@ export async function createTaskForOrg(
 }
 function buildTaskPatch(
   input: UpdateTaskInput,
-  stageId: string | undefined,
   done: boolean | undefined,
   now: number,
 ): Parameters<typeof tasksRepo.updateTask>[3] {
@@ -162,7 +166,7 @@ function buildTaskPatch(
   if (input.title !== undefined) patch.title = input.title
   if (input.description !== undefined) patch.description = input.description
   if (input.boardKey !== undefined) patch.boardKey = input.boardKey
-  if (stageId !== undefined) patch.stageId = stageId
+  if (input.stageId !== undefined) patch.stageId = input.stageId
   if (input.visibility !== undefined) patch.visibility = input.visibility
   if (input.scopeKind !== undefined) patch.scopeKind = input.scopeKind
   if (input.scopeId !== undefined) patch.scopeId = input.scopeId
@@ -198,18 +202,14 @@ export async function updateTaskForOrg(
     throw AppError.forbidden('Cannot set this visibility')
   }
   const boardKey = input.boardKey ?? existing.boardKey
-  const stages = await tasksRepo.listStages(db, orgId, boardKey)
-  const stageId = input.stageId
-  if (stageId && !isStageOnBoard(stages, orgId, boardKey, stageId)) {
-    throw AppError.validation('Stage not on board')
-  }
-  const nextStage = stageId ?? existing.stageId
+  const nextStage = input.stageId ?? existing.stageId
   let done = input.done
-  if (stageId && done === undefined) {
-    done = suggestedDoneForStage(stages, nextStage)
+  if (input.boardKey !== undefined || input.stageId !== undefined) {
+    const stage = await resolveBoardStage(db, orgId, boardKey, nextStage)
+    if (input.stageId !== undefined) done ??= stage.isTerminal
   }
   const now = Date.now()
-  await tasksRepo.updateTask(db, orgId, id, buildTaskPatch(input, stageId, done, now))
+  await tasksRepo.updateTask(db, orgId, id, buildTaskPatch(input, done, now))
   const assignees =
     input.assigneeIds !== undefined
       ? await replaceAssigneesOrThrow(db, orgId, id, input.assigneeIds, now)

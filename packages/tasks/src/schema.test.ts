@@ -45,7 +45,7 @@ describe('parseTask / create', () => {
     expect(r.success).toBe(false)
   })
 
-  it('defaults visibility shared', () => {
+  it('defaults visibility but leaves completion to the selected stage', () => {
     const r = parseCreateTaskInput({
       orgId: 'o1',
       title: 'x',
@@ -53,7 +53,10 @@ describe('parseTask / create', () => {
       createdBy: 'u1',
     })
     expect(r.success).toBe(true)
-    if (r.success) expect(r.data.visibility).toBe('shared')
+    if (r.success) {
+      expect(r.data.visibility).toBe('shared')
+      expect(r.data.done).toBeUndefined()
+    }
   })
 })
 
@@ -66,6 +69,20 @@ describe('parseUpdateTaskInput', () => {
   it('requires scope pair on update', () => {
     const r = parseUpdateTaskInput({ scopeKind: 'project' })
     expect(r.success).toBe(false)
+  })
+
+  it.each([
+    [{ scopeKind: null }, 'scopeId'],
+    [{ scopeId: null }, 'scopeKind'],
+  ] as const)('rejects a partial scope clear %j', (patch, missing) => {
+    const result = parseUpdateTaskInput(patch)
+    expect(result.success).toBe(false)
+    if (!result.success) expect(result.error.issues[0]?.path).toEqual([missing])
+  })
+
+  it('preserves both nulls when clearing a scope', () => {
+    const clear = { scopeKind: null, scopeId: null }
+    expect(parseUpdateTaskInput(clear)).toMatchObject({ success: true, data: clear })
   })
 
   it('accepts scope pair on update', () => {
