@@ -165,13 +165,13 @@ first two (go-silex/unkillable-kit#938):
   invalid/duplicate/out-of-scope carried exceptions, Kit path edits, empty diffs, or
   missing/unprovable context. `workflow_dispatch` runs it; pushes to `main` and `staging` plan it
   without running it.
-- **`full` (four shards, Kit and Product):** the whole `validate:tooling` recipe. Kit mode
+- **`full` (five shards, Kit and Product):** the whole `validate:tooling` recipe. Kit mode
   always runs it. In Product mode it remains the recipe of an explicit local `validate:tooling` and
   of the synthetic all-omitted outer proof; the Product pre-push hook runs `product-contract` plus
   the five opt-in capability suites instead (go-silex/unkillable-kit#939). An event that `ci.yml` does not declare also resolves to it, and the
   hosted Product plan and shard guard refuse it.
 
-The 29 Kit-only suites and the five opt-in capability suites therefore run in Kit CI and in the
+The Kit-only suites and the five opt-in capability suites therefore run in Kit CI and in the
 outer proof, not in hosted Product CI. A Product that uses a capability runs its suites from its
 own validation script ([testing operations](../../testing/ops-model.md#opt-in-capability-suites)).
 
@@ -204,7 +204,7 @@ Any other Kit pull request that changes more than `docs/kit/` and the root `READ
 proof's Core shard, as a step of Root core: a Product can inherit a file whose only users are Apps it
 omits, and Core rejects it there (go-silex/unkillable-kit#974). The step adds no job and 25 to 39 s
 to Root core. When Tooling is not selected, Root core can then become the longest job, by about 20 s.
-The whole proof adds six jobs and 426 to 560 s of runner time.
+The whole proof adds seven jobs: Core, partitions and the five full Tooling shards.
 This replaces the trigger and coverage rules of [ADR-0027 D10](./0027-product-omits-kit-apps.md#d10--kit-self-proof)
 for the outer proof (go-silex/unkillable-kit#634).
 The outer proof validates coverage discovery and planning, runs Core, Product coverage partitions and Tooling,

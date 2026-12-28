@@ -256,7 +256,7 @@ function testSameCheckoutScopeRefusal(
   const inventory = /tooling receipt task inventory mismatch/
   refuse(contractEnv, compatReceipts, inventory, 'compat receipts must not satisfy the contract')
   refuse(compatEnv, contractReceipts, inventory, 'contract receipts belong to another scope')
-  // Another event of the same checkout keeps the whole recipe and its four shards.
+  // Another event of the same checkout keeps the whole recipe and its five shards.
   const undeclared = { ...compatEnv, GITHUB_EVENT_NAME: 'push' }
   refuse(undeclared, contractReceipts, /tooling receipt inventory mismatch/, 'whole recipe')
 
@@ -1348,6 +1348,7 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/extract-dry-run.ts',
   'scripts/kit/extract-residency.ts',
   'scripts/kit/kit-schema-sync.ts',
+  'scripts/kit/lib/create-product-identity-fixture.ts',
   'scripts/kit/lib/create-product-preflight-snapshot.ts',
   'scripts/kit/lib/fixture-modules.ts',
   'scripts/kit/lib/gate-launch.ts',
@@ -1376,7 +1377,6 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/skin/skin-sync-guards.test.ts',
   'scripts/kit/skin/skin-tree.ts',
   'scripts/kit/test-coverage.ts',
-  'scripts/kit/test-create-product-identity.ts',
   'scripts/kit/test-create-product-templates.ts',
   'scripts/kit/test-dogfood-zero-edit.ts',
   'scripts/kit/test-hermetic-git.ts',

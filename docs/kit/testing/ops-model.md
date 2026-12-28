@@ -34,10 +34,14 @@ references; declare indirect inputs in the selector.
 Product pre-push runs Tooling for exceptions or Product config, manifest or `bun.lock` changes
 unless a verified PR narrows it under [ADR-0024 D5](../architecture/adr/0024-root-single-quality-gate.md#d5--producers-join-and-adr-0023);
 only relevant Product App manifest keys run the lane.
-Hosted plans use 4 Kit shards or 2 Product shards (2 tasks/VM; empty shards fail). The Product
+Hosted plans use 5 Kit shards or 2 Product shards (2 tasks/VM; empty shards fail). The Product
 shards run the live probes, plus `test:merge-gate` and `test:dependabot-alert-slack` unless the PR is
 eligible for `product-compat`. Product `main`/`staging` skip Tooling; invalid plans fail `ci`.
 Receipts bind recipe, checkout, run, attempt and runner.
+
+For Product creation, run `bun run test:create-product-identity` for projection and input
+validation and `bun run test:create-product-identity-commit` for hooks, exclusions and accepted
+input. Each suite owns its checkout, install cache and temporary files.
 
 Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5).
 Documentation-only Kit changes skip both; `doc:check` still runs in Root core. Other pull requests

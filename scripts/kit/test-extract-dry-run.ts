@@ -1924,6 +1924,7 @@ await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, su
       'kit-upgrade',
       'smoke-create-product',
       'test-create-product-identity',
+      'test-create-product-identity-commit',
       'test-create-product-preflight',
       'test-create-product-templates',
       'test-dogfood-zero-edit',
@@ -1941,5 +1942,4 @@ await lifecycleFixtures(import.meta.path, root, 'CP-EXTRACT self-test', (tmp, su
   mixedOmissionCases(tmp, suite)
   composeProofCases(tmp, suite)
   banlistCases(tmp, check, suite)
-  console.log('')
 })

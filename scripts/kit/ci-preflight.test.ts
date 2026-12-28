@@ -418,7 +418,7 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   }
   const toolingStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
   assert.ok(toolingStep?.if, 'tooling execution must be conditional')
-  const matrix = { shard: { id: 'tooling-1', index: '1', count: '4' } }
+  const matrix = { shard: { id: 'tooling-1', index: '1', count: '5' } }
   assert.equal(
     evaluate(toolingStep.if, { ...context(event, results, 'true'), matrix }, true),
     'true',
@@ -470,14 +470,14 @@ function toolingLaneCommands(event: 'push' | 'pull_request', results: Record<str
     const receipts = join(runnerTemp, 'tooling-receipts')
     const shard = {
       ...context(event, results, 'true'),
-      matrix: { shard: { index: '2', count: '4' } },
+      matrix: { shard: { index: '2', count: '5' } },
     }
     assert.deepEqual(replayRun(shardStep.run, shard, runnerTemp), [
       'run',
       'validate:tooling',
       '--',
       '--ci-tooling-shard',
-      '2/4',
+      '2/5',
       '--receipt',
       join(receipts, 'tooling-2.json'),
     ])
@@ -521,14 +521,22 @@ function replayRun(
 
 const hostedScope = (role: string): ToolingScope => (role === 'kit' ? 'full' : 'product-contract')
 const toolingShards = (role: string) => {
-  const count = role === 'kit' ? 4 : 2
+  const count = role === 'kit' ? 5 : 2
   return Array.from({ length: count }, (_, offset) => ({
     index: offset + 1,
     count,
     id: `tooling-${offset + 1}`,
   }))
 }
-const proofShards = ['core', 'parts', 'tooling-1', 'tooling-2', 'tooling-3', 'tooling-4']
+const proofShards = [
+  'core',
+  'parts',
+  'tooling-1',
+  'tooling-2',
+  'tooling-3',
+  'tooling-4',
+  'tooling-5',
+]
 
 function runPlanStep(
   selection: string,
@@ -752,7 +760,7 @@ function kitJobBudget() {
     shard: `\${{ fromJson(needs.coverage-plan.outputs.tooling-matrix) }}`,
   })
 
-  // Synthetic boundary: four groups and a two-part App fill the 20-job Kit budget exactly.
+  // Synthetic boundary: two groups and a two-part App fill the 20-job Kit budget exactly.
   const groups = (count: number) =>
     Array.from({ length: count }, (_, index) => ({
       id: `coverage-${index + 1}`,
@@ -761,25 +769,29 @@ function kitJobBudget() {
   const parts = [
     { id: 'apps__example-api', workspace: 'apps/example-api', count: 2, indices: [1, 2] },
   ]
-  const full = runPlanStep('true', 'kit', { groups: groups(4), parts }).result
+  const full = runPlanStep('true', 'kit', { groups: groups(2), parts }).result
   assert.equal(full.status, 0, full.stderr)
   const dispatch = runPlanStep('true', 'kit', {
     event: 'workflow_dispatch',
-    groups: groups(4),
+    groups: groups(2),
     parts,
   })
   assert.equal(dispatch.result.status, 0, dispatch.result.stderr)
   assert.equal(dispatch.outputs['outer-proof'], 'true')
   assert.equal(full.stdout.trim(), 'CI job budget: 20 jobs')
-  const overLimit = runPlanStep('true', 'kit', { groups: groups(5), parts }).result
+  // The Kit's own shape, without partitions: 4 coverage + 5 tooling + 7 proof + 3 fixed jobs.
+  const unpartitioned = runPlanStep('true', 'kit', { groups: groups(4) }).result
+  assert.equal(unpartitioned.status, 0, unpartitioned.stderr)
+  assert.equal(unpartitioned.stdout.trim(), 'CI job budget: 19 jobs')
+  const overLimit = runPlanStep('true', 'kit', { groups: groups(3), parts }).result
   assert.equal(overLimit.status, 1, overLimit.stderr)
   assert.match(overLimit.stderr, /21 jobs.*limit of 20/)
   for (const kind of [
     'coverage-plan=1',
     'quality=1',
-    'coverage=5',
+    'coverage=3',
     'coverage-partitions=3',
-    'tooling=10',
+    'tooling=12',
     'ci=1',
   ]) {
     assert.ok(overLimit.stderr.includes(kind), overLimit.stderr)
@@ -831,9 +843,9 @@ function kitJobBudget() {
     assert.equal(pr.status, 0, pr.stderr)
     assert.equal(pr.stdout.trim(), 'CI job budget: 3 jobs', `${outerProof} adds no job`)
   }
-  const push = runPlanStep('false', 'kit', { groups: groups(3), parts }).result
+  const push = runPlanStep('false', 'kit', { groups: groups(2), parts }).result
   assert.equal(push.status, 0, push.stderr)
-  assert.equal(push.stdout.trim(), 'CI job budget: 19 jobs')
+  assert.equal(push.stdout.trim(), 'CI job budget: 20 jobs')
 }
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
@@ -935,18 +947,22 @@ function proofSelectionGuard() {
   for (const [selection, role, id, index, count, proof, expected] of [
     ['true', 'kit', 'proof-core', '', '', 'core', 0],
     ['true', 'kit', 'proof-unexpected', '', '', 'unexpected', 1],
-    ['true', 'kit', 'proof-core', '1', '4', 'core', 1],
+    ['true', 'kit', 'proof-core', '1', '5', 'core', 1],
     ['true', 'kit', 'proof-parts', '', '', 'core', 1],
     ['true', 'product', 'proof-core', '', '', 'core', 1],
     ['false', 'kit', 'proof-core', '', '', 'core', 1],
     ['true', 'kit', 'proof-coverage', '', '', 'coverage', 1],
-    ['false', 'kit', 'tooling-1', '1', '4', '', 0],
-    ['true', 'kit', 'tooling-4', '4', '4', '', 0],
+    ['false', 'kit', 'tooling-1', '1', '5', '', 0],
+    ['true', 'kit', 'tooling-5', '5', '5', '', 0],
+    ['true', 'kit', 'tooling-1', '1', '4', '', 1],
+    ['true', 'kit', 'tooling-4', '4', '4', '', 1],
+    ['true', 'kit', 'tooling-6', '6', '5', '', 1],
     ['true', 'product', 'tooling-1', '1', '2', '', 0],
     ['true', 'product', 'tooling-2', '2', '2', '', 0],
-    ['true', 'product', 'tooling-1', '1', '4', '', 1],
-    ['true', 'product', 'tooling-4', '4', '4', '', 1],
-    ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 0],
+    ['true', 'product', 'tooling-1', '1', '5', '', 1],
+    ['true', 'product', 'tooling-5', '5', '5', '', 1],
+    ['true', 'kit', 'proof-tooling-5', '', '', 'tooling-5', 0],
+    ['true', 'kit', 'proof-tooling-6', '', '', 'tooling-6', 1],
     ['true', 'kit', 'proof-tooling-3-4', '', '', 'tooling-3-4', 1],
     ['true', 'kit', 'tooling-1', '1', '2', '', 1],
     ['true', 'kit', 'tooling-1', '1', '3', '', 1],
