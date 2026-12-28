@@ -668,12 +668,84 @@ the outcome is `failed`. An abandoned attempt's cookie expires after an hour.
 
 - Resolve the local User from `identity.issuer` and `identity.subject` together. Email, name and
   other claims can change and never prove that two accounts belong to the same person.
-- Decide admission, then open any session through the App's supported sign-in path. The client
-  creates no User, session, membership or grant.
+- Decide admission, then open any session through a supported sign-in path, such as
+  [a bound User](#sign-in-an-existing-user). The client creates no User, session, membership or
+  grant.
 - Return only what the browser needs from the policy. Provider tokens are never returned to it.
 - Limit request rates on the start and callback routes; both make requests to the issuer.
 - Check `identity.claims.auth_time` where sign-in freshness matters. The client does not request
   `prompt` or `max_age`, and does not refresh tokens, call UserInfo or handle logout.
+
+### Sign in an existing User
+
+An App can bind a verified subject to one of its Users, then open its own session for that User
+([ADR-0036](../../docs/kit/architecture/adr/0036-oidc-subject-bindings.md)). Pass
+`oidcSignIn: true` to `createBetterAuth`; it adds a server-only call, no HTTP route.
+
+```ts
+import { openOidcSession } from '@kit/auth/oidc-sign-in'
+import { findOidcUser } from '@kit/auth/repos/oidc-bindings'
+
+async function applyAppPolicy(c, identity, returnTo) {
+  const user = await findOidcUser(db, identity)
+  if (user.status !== 'active' || !(await mayEnter(user.userId))) return c.redirect('/no-access')
+  const headers = await openOidcSession(auth, c.req.raw, { ...identity, userId: user.userId })
+  if (!headers) return c.redirect('/no-access')
+  headers.set('location', returnTo)
+  return new Response(null, { status: 302, headers })
+}
+```
+
+- `findOidcUser` returns `active` or `disabled` with the `userId`, or `missing`. Profile changes at
+  the issuer or in the App do not affect it.
+- `openOidcSession` returns the headers that set the session cookie. It returns `null` when the
+  subject is no longer bound to the admitted User or the User is inactive. The session follows the
+  [credential generation](#session-credential-generation) like any other.
+
+`bindOidcSubject(db, { issuer, subject, userId })` creates the binding. The App first proves that
+the same person controls both the subject and the User: by an administrator's assignment, or by a
+sign-in to the existing account during the same visit when its email is verified. A matching email is
+not proof. Nor is a session of a User with an unverified email: anyone could have registered that
+address, and the binding would remain after its owner proves it.
+
+| Outcome      | Meaning                                                                               |
+| ------------ | ------------------------------------------------------------------------------------- |
+| `bound`      | The subject belongs to this User; repeating the call is safe                          |
+| `conflict`   | The subject belongs to another User, or this User has another subject from the issuer |
+| `ineligible` | The User is missing or disabled                                                       |
+
+Subjects issued by Google itself (`https://accounts.google.com`) cannot be bound: the call throws
+and names the `oidc_subject_google_uses_native_sign_in` constraint. To sign in with Google directly,
+use [Google sign-in](#google-sign-in-opt-in). Another issuer is accepted even if the person signs in
+there with Google.
+
+Each App keeps its own Users, bindings, cookies and Organization memberships. A binding grants none
+of them. Apps on one hostname also need a different `cookieName` each, or signing in to one replaces
+the browser's session cookie for the other.
+
+Other sign-in methods neither create nor remove a binding, and `unlink-account` does not count it as
+a way to sign in. The Kit has no call to remove one; to end access, disable the User.
+
+Once the set is applied, a trigger refuses a new Google link to a bound User while its email is
+unverified, with the option on or off: an email match does not claim that User. Existing links,
+passwords and password reset are not affected.
+
+#### Adopt the bindings
+
+1. Sync the `oidc_subjects` set with the sets the App already uses
+   ([schema sync](../../docs/kit/kit-schema-sync.md)). It adds one empty table and a trigger on
+   `account`, and changes no existing row. It refers to the canonical `user` table, so an App with
+   its own cannot use it.
+2. Apply the migration, then deploy with `oidcSignIn: true`. Without the table, lookups and bindings
+   throw.
+3. To move from the App's own identity table, pause its changes and call `bindOidcSubject` for each
+   reviewed pair of subject and User. Resolve every `conflict` and `ineligible` by hand, then switch
+   reads. Leave out pairs issued by Google; those people use native Google sign-in.
+
+To roll back, deploy without the option and keep the set. Bindings no longer open sessions, but the
+trigger remains, so an email match still cannot claim a bound User whose email is unverified. Other
+sign-in methods work as before. Sessions already open last until they expire or are revoked. An App
+returning to its own table first copies back the bindings made since the switch.
 
 ## Google sign-in (opt-in)
 

@@ -84,11 +84,15 @@ export function loginAddressMount(
     port,
     loginAddresses = { enabled: true },
     googleOptions,
+    oidcSignIn,
+    allowPublicSignup = true,
     beforeExecute,
   }: {
     port?: AuthEmailPort
     /** The opt-in as an App passes it; `null` mounts without it. */
     loginAddresses?: LoginAddressesOption | null
+    oidcSignIn?: boolean
+    allowPublicSignup?: boolean
     googleOptions?: GoogleSignInOptions
     /** Completes before each single D1 statement executes; batches run without it. */
     beforeExecute?: (query: string) => Promise<void>
@@ -112,7 +116,7 @@ export function loginAddressMount(
     baseURL: origin,
     trustedOrigins: [origin],
     useSecureCookies: false,
-    allowPublicSignup: true,
+    allowPublicSignup,
     emailPort: port ?? recording,
     emailConfig: {
       productName: 'Example',
@@ -121,6 +125,7 @@ export function loginAddressMount(
     },
     ...(loginAddresses ? { loginAddresses } : {}),
     ...(googleOptions ? { google: googleOptions } : {}),
+    oidcSignIn,
   })
   const app = authApp(auth, db)
   // Each request gets its own platform address unless a test sets one: the address bucket is
@@ -236,6 +241,7 @@ export function loginAddressMount(
   const list = (cookie: string) => call('GET', '/login-addresses', { cookie })
 
   return {
+    auth,
     db,
     sent,
     call,

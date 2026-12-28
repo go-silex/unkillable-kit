@@ -12,6 +12,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   `openid-client` peer; Apps that do not import it are unchanged
   ([OpenID client](packages/auth/README.md#openid-client-opt-in),
   go-silex/unkillable-kit#1042).
+- An App can bind a verified OpenID subject to one existing User with
+  `@kit/auth/repos/oidc-bindings`, and open its own session for that User with
+  `@kit/auth/oidc-sign-in` and `createBetterAuth({ oidcSignIn: true })`. A subject never links by
+  email, moves between Users or signs in a disabled User. Opt-in: Apps that use it sync and apply
+  the `oidc_subjects` schema set (`0044_oidc_subjects.sql`) first; others are unchanged.
+  Subjects issued by Google are refused; use native Google sign-in for them
+  ([sign in an existing User](packages/auth/README.md#sign-in-an-existing-user),
+  go-silex/unkillable-kit#1043).
 
 ### Tasks and items
 

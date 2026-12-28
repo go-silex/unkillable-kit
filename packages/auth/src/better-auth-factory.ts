@@ -44,6 +44,7 @@ import {
 } from './login-addresses/composition'
 import { type OidcProviderConfig, providerComposition } from './oidc/oidc-config'
 import { registerLogoutD1 } from './oidc/oidc-logout-planning'
+import { oidcSignInPlugin } from './oidc/oidc-sign-in'
 import { createKitOrganizationPlugin } from './org-plugin'
 import { createSessionAccountGuard, InactiveSessionError } from './policy/better-auth-session-guard'
 import { disablePasswordRoutes, isDisabledPasswordRoute } from './policy/password-routes'
@@ -98,6 +99,11 @@ export type CreateBetterAuthOpts = {
   allowKitPlaceholderSecret?: boolean
   /** Opt-in provider composition, created by the separate @kit/auth/oidc-provider entry. */
   oidcProvider?: OidcProviderConfig
+  /**
+   * Lets server code open a session for a bound OpenID subject (ADR-0036). Default false.
+   * Requires the `oidc_subjects` schema set.
+   */
+  oidcSignIn?: boolean
   /**
    * Verified login addresses (ADR-0031), on only with `enabled: true`: the whole lifecycle at once.
    * Requires `emailPort`, `emailConfig` and the `login_addresses` schema set.
@@ -217,6 +223,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         ...provider.plugins,
         ...(google ? [googleRedirectOnlyPlugin()] : []),
         ...(addresses?.plugins ?? []),
+        ...(opts.oidcSignIn === true ? [oidcSignInPlugin(db)] : []),
         ...(emailPort && emailConfig
           ? [
               magicLink({
