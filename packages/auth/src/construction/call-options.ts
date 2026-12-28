@@ -29,6 +29,7 @@ export function readCallOptions(input: CreateBetterAuthOpts): CreateBetterAuthOp
     resetPasswordTokenExpiresIn: input.resetPasswordTokenExpiresIn,
     allowKitPlaceholderSecret: input.allowKitPlaceholderSecret,
     oidcProvider: pinProvider(input.oidcProvider),
+    oidcSignIn: input.oidcSignIn,
     loginAddresses: pinLoginAddresses(input.loginAddresses),
     emailPort: input.emailPort,
     emailConfig: input.emailConfig,

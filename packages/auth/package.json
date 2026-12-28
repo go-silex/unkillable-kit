@@ -30,6 +30,11 @@
       "import": "./src/oidc/oidc-provider.ts",
       "default": "./src/oidc/oidc-provider.ts"
     },
+    "./oidc-sign-in": {
+      "types": "./src/oidc/oidc-sign-in.ts",
+      "import": "./src/oidc/oidc-sign-in.ts",
+      "default": "./src/oidc/oidc-sign-in.ts"
+    },
     "./react": {
       "types": "./src/react/index.ts",
       "import": "./src/react/index.ts",

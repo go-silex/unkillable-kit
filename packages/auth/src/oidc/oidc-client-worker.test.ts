@@ -257,6 +257,40 @@ it('reports a cancelled flow and a refused client without any App write or crede
   expect(await appRows()).toEqual(before)
 })
 
+it('signs a bound subject in to the existing App User, never by matching email', async () => {
+  const signIn = async (bind?: string) => {
+    const attempt = await start('/app/a')
+    const callback = await authorize(attempt.authorize)
+    const response = await call('app', callback.href, {
+      headers: {
+        ...appHeaders(attempt.cookie),
+        'x-test-sign-in': '1',
+        ...(bind ? { 'x-test-bind': bind } : {}),
+      },
+    })
+    return { response, attempt }
+  }
+  const local = { ...CREDENTIALS, name: 'Local' }
+  const signup = await post('app', 'sign-up/email', local)
+  const localId = ((await signup.json()) as { user: { id: string } }).user.id
+  expect(localId).not.toBe(userId)
+  expect((await signIn()).response.status).toBe(403)
+
+  for (const bind of [localId, undefined]) {
+    const { response, attempt } = await signIn(bind)
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe('/app/a')
+    const [attemptName] = attempt.cookie.split('=', 1)
+    expect(response.headers.getSetCookie()).toContainEqual(
+      expect.stringMatching(new RegExp(`^${attemptName}=; Max-Age=0`)),
+    )
+    const session = await call('app', `${APP_ORIGIN}/api/auth/get-session`, {
+      headers: { cookie: cookies(response) },
+    })
+    expect(await session.json()).toMatchObject({ user: { id: localId, name: 'Local' } })
+  }
+})
+
 it('keeps standalone password sign-in working without client configuration', async () => {
   const account = { email: 'standalone@example.test', password: crypto.randomUUID() }
   expect((await post('app', 'sign-up/email', { name: 'Standalone', ...account })).status).toBe(200)

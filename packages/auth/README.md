@@ -668,12 +668,64 @@ the outcome is `failed`. An abandoned attempt's cookie expires after an hour.
 
 - Resolve the local User from `identity.issuer` and `identity.subject` together. Email, name and
   other claims can change and never prove that two accounts belong to the same person.
-- Decide admission, then open any session through the App's supported sign-in path. The client
-  creates no User, session, membership or grant.
+- Decide admission, then open any session through a supported sign-in path, such as
+  [a bound User](#sign-in-an-existing-user). The client creates no User, session, membership or
+  grant.
 - Return only what the browser needs from the policy. Provider tokens are never returned to it.
 - Limit request rates on the start and callback routes; both make requests to the issuer.
 - Check `identity.claims.auth_time` where sign-in freshness matters. The client does not request
   `prompt` or `max_age`, and does not refresh tokens, call UserInfo or handle logout.
+
+### Sign in an existing User
+
+An App can bind a verified subject to one of its Users, then open its own session for that User
+([ADR-0036](../../docs/kit/architecture/adr/0036-oidc-subject-bindings.md)). Pass
+`oidcSignIn: true` to `createBetterAuth`; it adds a server-only call, no HTTP route.
+
+```ts
+import { openOidcSession } from '@kit/auth/oidc-sign-in'
+import { findOidcUser } from '@kit/auth/repos/oidc-bindings'
+
+async function applyAppPolicy(c, identity, returnTo) {
+  const user = await findOidcUser(db, identity)
+  if (user.status !== 'active' || !(await mayEnter(user.userId))) return c.redirect('/no-access')
+  const headers = await openOidcSession(auth, c.req.raw, { ...identity, userId: user.userId })
+  if (!headers) return c.redirect('/no-access')
+  headers.set('location', returnTo)
+  return new Response(null, { status: 302, headers })
+}
+```
+
+- `findOidcUser` returns `active` or `disabled` with the `userId`, or `missing`. Profile changes at
+  the issuer or in the App do not affect it.
+- `openOidcSession` returns the headers that set the session cookie. It returns `null` when the
+  subject is no longer bound to the admitted User or the User is inactive. The session follows the
+  [credential generation](#session-credential-generation) like any other.
+
+`bindOidcSubject(db, { issuer, subject, userId })` creates the binding. The App first proves that
+the same person controls both the subject and the User, for example by signing in to the existing
+account during the same visit or by an administrator's assignment. A matching email is not proof.
+
+| Outcome      | Meaning                                                                               |
+| ------------ | ------------------------------------------------------------------------------------- |
+| `bound`      | The subject belongs to this User; repeating the call is safe                          |
+| `conflict`   | The subject belongs to another User, or this User has another subject from the issuer |
+| `ineligible` | The User is missing or disabled                                                       |
+
+Each App keeps its own Users, bindings, cookies and Organization memberships. A binding grants none
+of them.
+
+**Adoption.** Bindings use the core `account` table, so there is no schema set to add. Before
+enabling the option, apply the core modules through `better_auth_1_7_additive` (unique issuer and
+subject), `account_state` and both credential generation modules, following
+[schema sync](../../docs/kit/kit-schema-sync.md). An App with its own identity table calls
+`bindOidcSubject` for each reviewed pair of subject and User, resolves every `conflict` and
+`ineligible` by hand, then stops reading its table. Turning the option off leaves the rows unused
+and other sign-in methods unchanged.
+
+A User with another sign-in method can remove their binding through Better Auth's
+`unlink-account`, and a magic link to a User whose email is unverified removes their Accounts. The
+subject is then `missing` until the App binds it again.
 
 ## Google sign-in (opt-in)
 
