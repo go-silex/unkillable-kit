@@ -167,8 +167,9 @@ type Workspace = {
   close(): Promise<void>
 }
 
-/** A synthetic Product that inherits the Root gate's Better Auth Core. */
-function createWorkspace(roots: string[]): Workspace {
+/** A synthetic Product that inherits the Root gate's Better Auth Core.
+ *  `pristine`, when set, is a sealed copy — not a second build. */
+function createWorkspace(roots: string[], pristine?: string): Workspace {
   const root = mkdtempSync(join(tmpdir(), 'product-root-better-auth-'))
   const compileCache = mkdtempSync(join(tmpdir(), 'root-better-auth-test-compile-'))
   roots.push(root, compileCache)
@@ -332,6 +333,24 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
     )
   }
 
+  const workspace = {
+    root,
+    put,
+    json,
+    core,
+    enroll,
+    alternateIssuerPackage,
+    reached: () => reached,
+    close,
+  }
+  // Copy before any scenario mutates the base. Shared links stay links; this checkout's HEAD
+  // stamps GITHUB_SHA — a SHA copied from the base is stale once this HEAD differs.
+  if (pristine) {
+    cpSync(pristine, root, { recursive: true, verbatimSymlinks: true })
+    env.GITHUB_SHA = git('rev-parse', 'HEAD')
+    return workspace
+  }
+
   for (const file of readdirSync(join(repo, 'scripts/kit'))) {
     if (
       /^(?:root-gate(?:-.*)?|check-lock-provenance|check-release-age-excludes)\.ts$/.test(file) &&
@@ -390,18 +409,22 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
   ]) {
     symlinkSync(join(repo, provider), join(modules, name), 'dir')
   }
+  // Stored verbatim by kit-schema-sync. A relative spelling is valid in every replica;
+  // CDPATH refuses that operand, so this child does not inherit it.
+  const syncEnv: NodeJS.ProcessEnv = { ...env, KIT_SCHEMA_CATALOG: '' }
+  delete syncEnv.CDPATH
   const synced = spawnSync(
     process.execPath,
     [
       ...gateFlags,
       '--no-install',
-      'scripts/kit/kit-schema-sync.ts',
+      join(repo, 'scripts/kit/kit-schema-sync.ts'),
       '--app',
-      join(root, app),
+      app,
       '--modules',
       'core,audit',
     ],
-    { cwd: repo, env: { ...env, KIT_SCHEMA_CATALOG: '' }, encoding: 'utf8' },
+    { cwd: root, env: syncEnv, encoding: 'utf8' },
   )
   if (synced.error) throw synced.error
   assert.equal(synced.status, 0, `${synced.stdout}${synced.stderr}`)
@@ -442,7 +465,7 @@ export function fetch(req, env) { return issueAuth(env, env.BETTER_AUTH_URL).han
     'Synthetic Product',
   )
   env.GITHUB_SHA = git('rev-parse', 'HEAD')
-  return { root, put, json, core, enroll, alternateIssuerPackage, reached: () => reached, close }
+  return workspace
 }
 
 async function assertProtectedStateSeesSchemaChanges() {
@@ -472,7 +495,12 @@ await assertProtectedStateSeesSchemaChanges()
 const roots: string[] = []
 const replicas: Workspace[] = []
 try {
-  replicas.push(...Array.from({ length: workspaceCount }, () => createWorkspace(roots)))
+  // One real workspace, then isolated copies. Scenarios start only after every copy.
+  const pristine = createWorkspace(roots)
+  replicas.push(
+    pristine,
+    ...Array.from({ length: workspaceCount - 1 }, () => createWorkspace(roots, pristine.root)),
+  )
   const results = await Promise.allSettled(
     replicas.map(async (workspace) => {
       try {
