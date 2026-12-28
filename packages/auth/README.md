@@ -8,6 +8,7 @@ Authentication primitives and integration surfaces; it does not own product-spec
 - `@kit/auth/schema`: authentication database tables.
 - `@kit/auth/factory`: Worker authentication factory and email integration.
 - `@kit/auth/oidc-provider`: optional OpenID provider composition and administration helpers.
+- `@kit/auth/oidc-client`: optional confidential OpenID client that returns a verified identity.
 - `@kit/auth/react`: React authentication forms and helpers.
 - `@kit/auth/hono`: Kit request authorization and Hono guards.
 - `@kit/auth/snapshot`: hosted principal admission, a read-only session probe, and
@@ -587,6 +588,92 @@ freshness, it must check `auth_time` against its own timing policy. The provider
 emits `auth_time` as session `createdAt` rounded down to seconds, `acr` as `"0"`,
 and no `amr`. These claims do not prove which authentication method was used;
 checking `auth_time` cannot recover a missing password requirement.
+
+## OpenID client (opt-in)
+
+A Worker App uses it to send a browser to one OpenID issuer and receive a verified identity. It is
+separate from the [provider](#openid-provider-opt-in): the issuer App registers clients and signs
+people in, while the client App decides what an identity means locally
+([ADR-0035](../../docs/kit/architecture/adr/0035-optional-oidc-client.md)). An App that does not
+create a client keeps its own sign-in unchanged.
+
+Install `openid-client` next to `better-auth` in the App and import `@kit/auth/oidc-client` only in the Worker that uses
+it. No schema set is needed.
+
+```ts
+import { createOidcClient } from '@kit/auth/oidc-client'
+
+const client = createOidcClient({
+  issuer: 'https://auth.example.com/api/auth',
+  clientId: env.OIDC_CLIENT_ID,
+  clientSecret: env.OIDC_CLIENT_SECRET,
+  callbackUrl: 'https://app.example.com/sign-in/callback',
+  secret: env.OIDC_ATTEMPT_SECRET,
+  allowReturnTo: ({ pathname }) => pathname.startsWith('/app/'),
+  defaultReturnTo: '/app',
+})
+
+app.get('/sign-in/start', (c) => client.start(c.req.query('returnTo')))
+app.get('/sign-in/callback', (c) =>
+  client.complete(c.req.raw, (result) => {
+    if (result.status !== 'verified') {
+      const query = new URLSearchParams({ reason: result.status, returnTo: result.returnTo })
+      return c.redirect(`/sign-in?${query}`)
+    }
+    return applyAppPolicy(c, result.identity, result.returnTo)
+  }),
+)
+```
+
+### Client configuration
+
+- `issuer` is the exact issuer identifier; for the Kit provider, `<auth-origin>/api/auth`. Discovery,
+  the authorization response and the ID token must all name it, so a multitenant authority such as
+  Microsoft Entra needs its tenant-specific issuer.
+- `callbackUrl` is the exact redirect URI registered at the issuer, without query, fragment or
+  explicit default port. A response received at another origin or path is `mismatched`.
+- Both URLs require HTTPS, including for local development.
+- `clientSecret` is sent only to the token endpoint, with `client_secret_basic`, the method
+  `registerOidcClient` assigns.
+- `secret` seals the attempt cookie: at least 32 random characters, server-only. Rotating it ends
+  the attempts in progress.
+- `allowReturnTo` receives a destination already limited to the App's origin. A refused, foreign or
+  very long one becomes `defaultReturnTo`.
+- `scopes` defaults to `openid email profile`.
+- `fetch` replaces the global one to reach the issuer, for example through a service binding.
+
+`start` makes a new state, nonce and PKCE verifier each time and rejects with a short error if the
+issuer cannot be reached; handle it like any other App error. `complete` returns the policy's
+response, made non-cacheable, with the attempt cleared.
+
+### Outcomes
+
+| Status       | Meaning                                                                         |
+| ------------ | ------------------------------------------------------------------------------- |
+| `verified`   | The issuer's signed ID token passed every check for this attempt                |
+| `cancelled`  | The issuer reported `access_denied`                                             |
+| `expired`    | The attempt is more than ten minutes old; `returnTo` is kept for up to an hour  |
+| `mismatched` | No attempt in this browser matches: forged, reused, or received elsewhere       |
+| `failed`     | The issuer refused, was unreachable or returned an invalid response; see `code` |
+
+Offer a link to the start route with `returnTo` after any failure. Do not restart automatically:
+a persistent failure would loop. `code` is a single word from the issuer or the library, never a
+message, token or claim. Never log the callback URL, which carries the authorization code.
+
+Each attempt has its own cookie, so tabs, and Apps sharing a hostname, do not affect one another.
+A reused callback finds no cookie; if the cookie is restored, the issuer refuses the spent code and
+the outcome is `failed`. An abandoned attempt's cookie expires after an hour.
+
+### App responsibilities
+
+- Resolve the local User from `identity.issuer` and `identity.subject` together. Email, name and
+  other claims can change and never prove that two accounts belong to the same person.
+- Decide admission, then open any session through the App's supported sign-in path. The client
+  creates no User, session, membership or grant.
+- Return only what the browser needs from the policy. Provider tokens are never returned to it.
+- Limit request rates on the start and callback routes; both make requests to the issuer.
+- Check `identity.claims.auth_time` where sign-in freshness matters. The client does not request
+  `prompt` or `max_age`, and does not refresh tokens, call UserInfo or handle logout.
 
 ## Google sign-in (opt-in)
 

@@ -66,6 +66,15 @@ export class Fixture {
     return chomp((await this.gitBytes(tree, ...args)).toString())
   }
 
+  async cloneKitHead(source: string, kit: string) {
+    // The source outlives the chain. Borrow its objects, not its branch namespace.
+    await this.git('.', 'clone', '-q', '--shared', '--single-branch', '--no-tags', source, kit)
+    const branch = await this.git(kit, 'branch', '--show-current')
+    // Creating main alongside main/topic fails. Rename the clone's branch when attached.
+    if (!branch) await this.git(kit, 'checkout', '-q', '-b', 'main')
+    else if (branch !== 'main') await this.git(kit, 'branch', '-m', 'main')
+  }
+
   async paths(tree: string, ...args: string[]) {
     const bytes = await this.gitBytes(tree, ...args)
     return pathText(bytes).split('\0').slice(0, -1)

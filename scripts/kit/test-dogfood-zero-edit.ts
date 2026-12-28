@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { Fixture } from './lib/dogfood-fixture'
 import { dogfoodOperandCases } from './lib/dogfood-operand-cases'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { createSuite, run, tempDir } from './lib/self-test'
@@ -43,6 +44,20 @@ function productFixture(tree: string, pushUrl: string, gateSource: (name: string
 }
 
 try {
+  await suite.test('a source branch below main seeds main at the same commit', async () => {
+    const f = new Fixture(fixtureEnv)
+    const source = join(tmp, 'source')
+    const kit = join(tmp, 'kit')
+    await f.git(tmp, 'init', '-q', '-b', 'main/dogfood', source)
+    writeFileSync(join(source, 'marker'), 'seed')
+    await f.commit(source, 'seed')
+    await f.cloneKitHead(source, kit)
+    assert.equal(await f.git(kit, 'branch', '--show-current'), 'main')
+    assert.equal(await f.git(kit, 'rev-parse', 'HEAD'), await f.git(source, 'rev-parse', 'HEAD'))
+    assert.equal(readFileSync(join(kit, 'marker'), 'utf8'), 'seed')
+    assert.equal(await f.git(source, 'branch', '--show-current'), 'main/dogfood')
+  })
+
   const tree = join(tmp, 'live')
   productFixture(tree, 'no_push', (name) => `console.log(${JSON.stringify(name)})\n`)
 
