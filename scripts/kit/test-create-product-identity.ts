@@ -17,15 +17,16 @@ import { type IdentityOptions, parseArgs } from './lib/create-product-args'
 import { identityDirectory } from './lib/create-product-destinations'
 import { writeIdentitySources } from './lib/create-product-identity'
 import {
+  type IdentityLane,
+  identityGenerator,
   suppliedAdapter,
   suppliedDesign,
   supplyIdentity,
 } from './lib/create-product-identity-fixture'
 import { snapshotProductFixture } from './lib/create-product-preflight-snapshot'
 import { readUtf8 } from './lib/create-product-process'
-import { createGateLaunch } from './lib/gate-launch'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
-import { chomp, run } from './lib/self-test'
+import { run } from './lib/self-test'
 import { projectProductIdentity } from './product-identity'
 import { specimenCatalog } from './skin/build-specimen'
 import { applySkinChange, planSkinChange } from './skin/skin-sync'
@@ -43,7 +44,7 @@ await lifecycleFixtures(
   import.meta.path,
   root,
   'test-create-product-identity',
-  (tmp, suite, fixtureEnv) => {
+  async (tmp, suite, fixtureEnv) => {
     const supplied = join(tmp, 'supplied')
     const { design: document, adapter, skin: skinSource } = supplyIdentity(supplied)
     function supply(name: string, contents: string) {
@@ -221,75 +222,32 @@ await lifecycleFixtures(
       assert.throws(() => parseArgs(['--design']), /missing --design value/)
     })
 
-    // The parent installs its own locked dependencies: a Product checkout lacks those of omitted Apps.
-    // Later copies reuse its Bun cache and pinned scanner. A failing gh is the next boundary.
-    const bin = join(tmp, 'bin')
-    mkdirSync(bin)
-    writeFileSync(
-      join(bin, 'bun'),
-      `#!/usr/bin/env bash
-set -euo pipefail
-if [[ "$*" == 'install --frozen-lockfile --ignore-scripts' ]]; then
-  "$REAL_BUN" "$@"
-  scanner=$KIT_ROOT/.cache/trufflehog
-  [[ -d $scanner ]] || scanner=$HOME/trufflehog
-  mkdir -p .cache "$HOME/trufflehog"
-  ln -s "$scanner" .cache/trufflehog
-  exit
-fi
-exec "$REAL_BUN" "$@"
-`,
-      { mode: 0o755 },
-    )
-    writeFileSync(join(bin, 'gh'), '#!/usr/bin/env bash\necho fixture-gh-boundary >&2\nexit 1\n', {
-      mode: 0o755,
-    })
-    const scratch = join(tmp, 'scratch')
-    mkdirSync(scratch)
-    const env: NodeJS.ProcessEnv = {
-      ...fixtureEnv,
-      KIT_ROOT: root,
-      REAL_BUN: process.execPath,
-      TMPDIR: scratch,
-      PATH: `${bin}:${process.env.PATH}`,
-    }
-    function checked(args: string[]) {
-      const result = run('git', args, { env })
-      assert.equal(result.code, 0, result.stderr)
-      return result.stdout
-    }
-    const git = (tree: string, ...args: string[]) => chomp(checked(['-C', tree, ...args]))
-    const marker = join(root, 'config/product/inheritance.json')
-    const source = existsSync(marker)
-      ? JSON.parse(readUtf8(marker)).upstreamCommit
-      : git(root, 'rev-parse', 'HEAD')
-    const tree = join(tmp, 'clone')
-    checked(['clone', '-q', '--shared', root, tree])
-    git(tree, 'remote', 'set-url', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
-    git(tree, 'checkout', '-q', '--detach', source)
-    git(tree, 'update-ref', 'refs/remotes/origin/main', source)
-    const generator = [
-      ...createGateLaunch(root, import.meta.path).flags,
-      // Its own copy: like a fresh clone, this one has no dependencies.
-      join(tree, 'scripts/kit/create-product.ts'),
-      ...['sample', '--origin', 'example/sample', '--accept-parent-origin', '--commit'],
-    ]
-    const generate = (options: string[]) =>
-      run(process.execPath, [...generator, ...options], { cwd: tree, env, mergeOutput: true })
+    const { git, lane } = identityGenerator(root, tmp, fixtureEnv, import.meta.path)
+    // One lane holds every case that reaches the commit hook, so real hooks never overlap.
+    const hooked = lane('hooked')
+    const unhooked = lane('unhooked')
 
-    const copies = () =>
+    const copies = ({ scratch }: IdentityLane) =>
       readdirSync(scratch).filter((name) => name.startsWith('create-product-identity-'))
-    function refuse(label: string, expected: string, options: string[]) {
-      suite.test(`refused without a write: ${label}`, () => {
-        const before = snapshotProductFixture(tree, git)
-        const result = generate(options)
-        assert.notEqual(result.code, 0, `accepted ${label}`)
-        assert.ok(result.stdout.includes(expected), result.stdout)
-        assert.ok(!result.stdout.includes('0'.repeat(48)), 'printed the rejected value')
-        assert.ok(!result.stdout.includes('fixture-gh-boundary'), 'reached the remote rewrite')
-        assert.deepEqual(snapshotProductFixture(tree, git), before)
-        assert.deepEqual(copies(), [])
-      })
+    function refuse(
+      lane: IdentityLane,
+      label: string,
+      expected: string,
+      options: string[],
+      excluded?: string,
+    ) {
+      lane.cases.push(() =>
+        suite.test(`refused without a write: ${label}`, async () => {
+          if (excluded) writeFileSync(join(lane.tree, '.git/info/exclude'), `${excluded}\n`)
+          const result = await lane.generate(options)
+          assert.notEqual(result.code, 0, `accepted ${label}`)
+          assert.ok(result.stdout.includes(expected), result.stdout)
+          assert.ok(!result.stdout.includes('0'.repeat(48)), 'printed the rejected value')
+          assert.ok(!result.stdout.includes('fixture-gh-boundary'), 'reached the remote rewrite')
+          assert.deepEqual(snapshotProductFixture(lane.tree, git), lane.pristine)
+          assert.deepEqual(copies(lane), [])
+        }),
+      )
     }
     function kit(label: string, change: (directory: string) => void) {
       const directory = join(supplied, label)
@@ -297,29 +255,33 @@ exec "$REAL_BUN" "$@"
       change(directory)
       return ['--skin', directory, '--skin-adapter', adapter]
     }
-    refuse('missing DESIGN.md', '--design is not a file', ['--design', join(supplied, 'none')])
+    const noDesign = ['--design', join(supplied, 'none')]
+    refuse(unhooked, 'missing DESIGN.md', '--design is not a file', noDesign)
     const noSkin = ['--skin', join(supplied, 'none'), '--skin-adapter', adapter]
-    refuse('missing Skin', '--skin is not a directory', noSkin)
+    refuse(unhooked, 'missing Skin', '--skin is not a directory', noSkin)
     const malformed = supply('malformed.md', '---\nname: [\n---\n')
-    refuse('malformed DESIGN.md', 'invalid YAML', ['--design', malformed])
+    refuse(unhooked, 'malformed DESIGN.md', 'invalid YAML', ['--design', malformed])
     const unreadable = supply('contrast.md', suppliedDesign.replace('#0b3d5c', '#fefefe'))
-    refuse('unreadable color pair', 'below 4.5:1 contrast', ['--design', unreadable])
+    refuse(unhooked, 'unreadable color pair', 'below 4.5:1 contrast', ['--design', unreadable])
     const adaptedBy = (name: string, text: string) => [
       ...['--skin', skinSource],
       ...['--skin-adapter', supply(name, text)],
     ]
     const noAdapter = adaptedBy('empty.ts', 'export const other = 1\n')
-    refuse('module without an adapter', 'must export an `adapter` function', noAdapter)
+    refuse(unhooked, 'module without an adapter', 'must export an `adapter` function', noAdapter)
     const noCatalog = adaptedBy('no-catalog.ts', suppliedAdapter)
-    refuse('bindings without a catalog', 'unknown components.button slot', noCatalog)
+    refuse(unhooked, 'bindings without a catalog', 'unknown components.button slot', noCatalog)
     const mistyped = `${readUtf8(adapter)}\nexport const wrong: string = 1\n`
-    refuse('adapter type error', 'typecheck:tooling fails', adaptedBy('typed.ts', mistyped))
+    const typed = adaptedBy('typed.ts', mistyped)
+    refuse(hooked, 'adapter type error', 'typecheck:tooling fails', typed)
     refuse(
+      unhooked,
       'link in the Skin',
       'must be a local directory or regular file',
       kit('linked', (directory) => symlinkSync(document, join(directory, 'link.md'))),
     )
     refuse(
+      hooked,
       'source code in the Skin',
       'tsconfig-orphans:check fails',
       kit('code', (directory) =>
@@ -336,7 +298,7 @@ exec "$REAL_BUN" "$@"
       'DESIGN.md': ['--web-shell', '--design', keyedDesign],
       adapter: adaptedBy('key-shaped.ts', `${readUtf8(adapter)}// ${keyShaped}`),
     }))
-      refuse(`${label} the commit hook rejects`, 'trufflehog: secret(s) found', options)
+      refuse(hooked, `${label} the commit hook rejects`, 'trufflehog: secret(s) found', options)
 
     const nested = (name: string, parent: string) =>
       kit(name, (directory) => {
@@ -345,8 +307,8 @@ exec "$REAL_BUN" "$@"
       })
     const leftOut = (parent: string) =>
       `out of the commit: ${identityDirectory}/skin.json.skin-1/copy/${parent}/deep/notes.json;`
-    refuse('Skin file .gitignore excludes', leftOut('reports'), nested('ignored', 'reports'))
-    mkdirSync(join(tree, '.git/info'), { recursive: true })
+    const ignored = nested('ignored', 'reports')
+    refuse(unhooked, 'Skin file .gitignore excludes', leftOut('reports'), ignored)
     const generated = 'apps/sample-web/src/identity/visual-identity.generated'
     for (const [pattern, path, options] of [
       ['DESIGN.md', `${identityDirectory}/DESIGN.md`, []],
@@ -354,22 +316,35 @@ exec "$REAL_BUN" "$@"
       ['*.generated.ts', `${generated}.ts`, ['--web-shell']],
       ['skin-adapter.ts', `${identityDirectory}/skin-adapter.ts`, nested('fixed', 'guidance')],
     ] as const) {
-      writeFileSync(join(tree, '.git/info/exclude'), `${pattern}\n`)
-      refuse(`this clone excludes ${pattern}`, `out of the commit: ${path};`, [...options])
+      const label = `this clone excludes ${pattern}`
+      refuse(unhooked, label, `out of the commit: ${path};`, [...options], pattern)
     }
-    writeFileSync(join(tree, '.git/info/exclude'), 'private/\n')
-    refuse('Skin file only this clone excludes', leftOut('private'), nested('local', 'private'))
+    const local = nested('local', 'private')
+    const onlyHere = 'Skin file only this clone excludes'
+    refuse(unhooked, onlyHere, leftOut('private'), local, 'private/')
 
-    suite.test('accepted input reaches the remote rewrite and leaves no copy behind', () => {
-      const head = git(tree, 'rev-parse', 'HEAD')
-      const supplies = ['--design', document, ...nested('accepted', 'guidance')]
-      const result = generate(['--web-shell', ...supplies])
-      assert.ok(result.stdout.includes('fixture-gh-boundary'), result.stdout)
-      assert.equal(git(tree, 'rev-parse', 'HEAD'), head)
-      assert.ok(!existsSync(join(tree, identityDirectory)))
-      assert.deepEqual(copies(), [])
-      rmSync(tree, { recursive: true })
-    })
+    // The first real hook fills the Bun and scanner caches: run it alone, later calls read them.
+    await hooked.cases.shift()?.()
+    await Promise.all(
+      [hooked, unhooked].map(async ({ cases }) => {
+        for (const next of cases) await next()
+      }),
+    )
+
+    await suite.test(
+      'accepted input reaches the remote rewrite and leaves no copy behind',
+      async () => {
+        const { tree } = unhooked
+        const head = git(tree, 'rev-parse', 'HEAD')
+        const supplies = ['--design', document, ...nested('accepted', 'guidance')]
+        const result = await unhooked.generate(['--web-shell', ...supplies])
+        assert.ok(result.stdout.includes('fixture-gh-boundary'), result.stdout)
+        assert.equal(git(tree, 'rev-parse', 'HEAD'), head)
+        assert.ok(!existsSync(join(tree, identityDirectory)))
+        assert.deepEqual(copies(unhooked), [])
+        rmSync(tree, { recursive: true })
+      },
+    )
   },
 )
 
