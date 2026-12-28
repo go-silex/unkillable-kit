@@ -84,6 +84,8 @@ async function setup(fixtureRoot: string) {
     GITHUB_RUN_ID: '12345',
     GITHUB_RUN_ATTEMPT: '1',
     TURBO_TELEMETRY_DISABLED: '1',
+    // Reuse Node bytecode across Vitest launches, never across disposable checkouts.
+    NODE_COMPILE_CACHE: join(fixtureRoot, '.git', 'node-compile-cache'),
   })
 
   const command = (executable: string, args: string[], extraEnv?: NodeJS.ProcessEnv) =>
