@@ -201,15 +201,17 @@ export async function updateTaskForOrg(
   if (input.visibility && !canSetVisibility(audience, input.visibility)) {
     throw AppError.forbidden('Cannot set this visibility')
   }
-  const boardKey = input.boardKey ?? existing.boardKey
-  const nextStage = input.stageId ?? existing.stageId
   let done = input.done
-  if (input.boardKey !== undefined || input.stageId !== undefined) {
-    const stage = await resolveBoardStage(db, orgId, boardKey, nextStage)
-    if (input.stageId !== undefined) done ??= stage.isTerminal
+  if (input.stageId !== undefined && done === undefined) {
+    const boardKey = input.boardKey ?? existing.boardKey
+    done = (await resolveBoardStage(db, orgId, boardKey, input.stageId)).isTerminal
   }
   const now = Date.now()
-  await tasksRepo.updateTask(db, orgId, id, buildTaskPatch(input, done, now))
+  const stored = await tasksRepo.updateTask(db, orgId, id, buildTaskPatch(input, done, now))
+  if (!stored) {
+    if (!(await tasksRepo.getTask(db, orgId, id))) throw AppError.notFound('Task not found')
+    throw AppError.validation('Stage not on board')
+  }
   const assignees =
     input.assigneeIds !== undefined
       ? await replaceAssigneesOrThrow(db, orgId, id, input.assigneeIds, now)
@@ -220,7 +222,7 @@ export async function updateTaskForOrg(
     taskId: id,
     actorId,
     ...(assignees && assignees.added.length + assignees.removed.length > 0 ? { assignees } : {}),
-    meta: { boardKey, stageId: nextStage },
+    meta: stored,
   })
   return getTaskForOrg(db, orgId, id, audience)
 }

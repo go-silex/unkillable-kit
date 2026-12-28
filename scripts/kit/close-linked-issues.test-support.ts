@@ -33,13 +33,16 @@ export function closeLinkedIssuesCases(root: string): Array<[string, () => Promi
   }
   return [
     [
-      'linked issues: a closing verb inside another word closes nothing',
+      'linked issues: a closing verb inside another word or spelled with a look-alike closes nothing',
       async () => {
         for (const body of [
           'unresolved #12', // qualified-refs:ignore
           'hotfix #3', // qualified-refs:ignore
           'Unfixed: go-silex/unkillable-kit#4',
           'disclosed #5', // qualified-refs:ignore
+          'pr\u00e9fixes go-silex/unkillable-kit#6',
+          'pre\u0301fixes go-silex/unkillable-kit#7',
+          'clo\u017fes go-silex/unkillable-kit#8',
         ]) {
           assert.deepEqual(await updatesFor(body), [], body)
         }
@@ -48,9 +51,14 @@ export function closeLinkedIssuesCases(root: string): Array<[string, () => Promi
     [
       'linked issues: every closing verb closes, in any case, with an optional colon',
       async () => {
-        const body =
-          'close #1, Closes: #2, CLOSED #3, fix #4, Fixes: #5, Fixed #6, resolve #7, Resolves #8, RESOLVED: #9' // qualified-refs:ignore
-        assert.deepEqual(await updatesFor(body), [1, 2, 3, 4, 5, 6, 7, 8, 9].map(closing))
+        const body = [
+          'close #1, Closes: #2, CLOSED #3, fix #4, Fixes: #5, Fixed #6, resolve #7, Resolves #8, RESOLVED: #9', // qualified-refs:ignore
+          'CLOSE #10, CLOSES #11, FIX #12, FIXES #13, FIXED #14, RESOLVE #15, RESOLVES #16', // qualified-refs:ignore
+        ].join('\n')
+        assert.deepEqual(
+          await updatesFor(body),
+          Array.from({ length: 16 }, (_, index) => closing(index + 1)),
+        )
       },
     ],
     [
