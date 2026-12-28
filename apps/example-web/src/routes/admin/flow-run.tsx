@@ -34,7 +34,6 @@ function FlowRunStepRow({
 }) {
   return (
     <li
-      key={step.taskId}
       data-task-id={step.taskId}
       data-outcome={step.outcome}
       className="rounded-md border px-3 py-2"
@@ -56,7 +55,7 @@ function FlowRunStepRow({
       {step.output ? (
         <pre className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{step.output}</pre>
       ) : null}
-      {orgId && step.outcome === 'waiting' && !step.approval ? (
+      {step.outcome === 'waiting' && !step.approval ? (
         <FlowRunApproveActions
           orgId={orgId}
           runId={runId}

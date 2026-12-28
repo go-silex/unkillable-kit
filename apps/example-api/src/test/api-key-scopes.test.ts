@@ -10,6 +10,7 @@ import { TENANCY_PASSWORD } from '../seed/tenancy-data'
 import { mintApiKey } from '../services/auth'
 import {
   type ApiApp,
+  type ApiEnv,
   bearerHeaders,
   createApiTestContext,
   createSeededDemoApi,
@@ -27,7 +28,6 @@ function undeclaredRoutes(app: ApiApp): Set<string> {
   const routes = new Set<string>()
   for (const route of app.routes) {
     if (route.method === 'ALL' || route.method === 'OPTIONS' || route.method === 'HEAD') continue
-    if (!route.path.startsWith('/')) continue
     if (keyScopeRoutes.some((entry) => entry.method === route.method && entry.path === route.path))
       continue
     const path = route.path.replace(/:[^/]+/g, 'scope-probe').replace(/\*/g, 'scope-probe')
@@ -35,6 +35,15 @@ function undeclaredRoutes(app: ApiApp): Set<string> {
     if (!identityFreeRoutes.includes(operation)) routes.add(operation)
   }
   return routes
+}
+
+/** The tasks module switch: the admin-scope route these tests probe. */
+function patchTasksModule(app: ApiApp, env: ApiEnv, headers: Record<string, string>) {
+  return app.request(
+    '/api/orgs/org_acme/modules/tasks',
+    { method: 'PATCH', headers, body: JSON.stringify({ enabled: true }) },
+    env,
+  )
 }
 
 describe('API key scopes over HTTP', () => {
@@ -181,16 +190,7 @@ describe('API key scopes over HTTP', () => {
         },
         env,
       )
-    const patch = (token: string) =>
-      app.request(
-        '/api/orgs/org_acme/modules/tasks',
-        {
-          method: 'PATCH',
-          headers: bearerHeaders(token),
-          body: JSON.stringify({ enabled: true }),
-        },
-        env,
-      )
+    const patch = (token: string) => patchTasksModule(app, env, bearerHeaders(token))
 
     expect((await get(read)).status).toBe(200)
     expect((await get(write)).status).toBe(403)
@@ -235,19 +235,7 @@ describe('API key scopes over HTTP', () => {
         )
       ).status,
     ).toBe(403)
-    expect(
-      (
-        await app.request(
-          '/api/orgs/org_acme/modules/tasks',
-          {
-            method: 'PATCH',
-            headers,
-            body: JSON.stringify({ enabled: true }),
-          },
-          env,
-        )
-      ).status,
-    ).toBe(403)
+    expect((await patchTasksModule(app, env, headers)).status).toBe(403)
   })
 
   it('refuses an organization delete with an admin-scoped member key without changing the organization', async () => {
@@ -338,18 +326,6 @@ describe('legacy API key scope migration', () => {
         )
       ).status,
     ).toBe(201)
-    expect(
-      (
-        await app.request(
-          '/api/orgs/org_acme/modules/tasks',
-          {
-            method: 'PATCH',
-            headers,
-            body: JSON.stringify({ enabled: true }),
-          },
-          env,
-        )
-      ).status,
-    ).toBe(200)
+    expect((await patchTasksModule(app, env, headers)).status).toBe(200)
   })
 })

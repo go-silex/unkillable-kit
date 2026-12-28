@@ -1,29 +1,24 @@
-import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import { apiKeyPrefix, generateApiKey, hashApiKey } from '@kit/auth'
 import { insertApiKey } from '@kit/auth/repos/keys'
 import { createDb } from '@kit/db'
-import { createSqliteD1 } from '@kit/db/testing'
-import Database from 'better-sqlite3'
+import {
+  cloneSqliteTemplate,
+  createMigratedSqliteTemplate,
+  type SqliteTemplateClone,
+} from '@kit/db/testing'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { createApp } from '../../app'
 import { type Env, schema } from '../../platform/types'
 
 const origin = 'http://localhost:5173'
 function fixture(signup = true) {
-  const sqlite = new Database(':memory:')
-  sqlite.pragma('foreign_keys = ON')
-  const directory = fileURLToPath(new URL('../../../migrations/', import.meta.url))
-  for (const file of readdirSync(directory)
-    .filter((name) => name.endsWith('.sql'))
-    .sort()) {
-    sqlite.exec(readFileSync(`${directory}/${file}`, 'utf8'))
-  }
-  onTestFinished(() => {
-    sqlite.close()
-  })
+  const { sqlite, d1, close } = cloneSqliteTemplate(
+    createMigratedSqliteTemplate(fileURLToPath(new URL('../../../migrations/', import.meta.url))),
+  )
+  onTestFinished(close)
   const env: Env = {
-    DB: createSqliteD1(sqlite) as unknown as D1Database,
+    DB: d1 as unknown as D1Database,
     ENVIRONMENT: 'test',
     BETTER_AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
     BETTER_AUTH_URL: 'http://localhost:8787',
@@ -49,6 +44,36 @@ function fixture(signup = true) {
 }
 const credentials = { email: 'alice@example.test', password: crypto.randomUUID(), name: 'Alice' }
 
+function seedOrg(sqlite: SqliteTemplateClone['sqlite'], suffix: 'a' | 'b') {
+  sqlite
+    .prepare(
+      "INSERT INTO organization (id, name, slug, created_at, kind, status) VALUES (?, ?, ?, ?, 'client', 'active')",
+    )
+    .run(`org-${suffix}`, suffix.toUpperCase(), suffix, Date.now())
+}
+
+function seedMember(sqlite: SqliteTemplateClone['sqlite'], suffix: 'a' | 'b', subject: string) {
+  sqlite
+    .prepare(
+      "INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'member', ?)",
+    )
+    .run(`member-${suffix}`, `org-${suffix}`, subject, Date.now())
+}
+
+async function mintKey(env: Env, subject: string, id: string, scopes: string) {
+  const key = generateApiKey()
+  await insertApiKey(createDb(env.DB, schema), {
+    id,
+    keyHash: await hashApiKey(key),
+    keyPrefix: apiKeyPrefix(key),
+    subject,
+    organizationId: 'org-a',
+    scopes,
+    createdAt: Date.now(),
+  })
+  return key
+}
+
 describe('starter HTTP composition', () => {
   it('signs up, signs in, audits first login and refuses cross-organization access', async () => {
     const { sqlite, env, request, post } = fixture()
@@ -67,21 +92,9 @@ describe('starter HTTP composition', () => {
         )
         .get(profile.subject),
     ).toEqual({ count: 1 })
-    sqlite
-      .prepare(
-        "INSERT INTO organization (id, name, slug, created_at, kind, status) VALUES (?, ?, ?, ?, 'client', 'active')",
-      )
-      .run('org-a', 'A', 'a', Date.now())
-    sqlite
-      .prepare(
-        "INSERT INTO organization (id, name, slug, created_at, kind, status) VALUES (?, ?, ?, ?, 'client', 'active')",
-      )
-      .run('org-b', 'B', 'b', Date.now())
-    sqlite
-      .prepare(
-        "INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'member', ?)",
-      )
-      .run('member-a', 'org-a', profile.subject, Date.now())
+    seedOrg(sqlite, 'a')
+    seedOrg(sqlite, 'b')
+    seedMember(sqlite, 'a', profile.subject)
     const own = await request('/api/orgs/org-a/members', { headers: { cookie: signupCookie } })
     expect(own.status).toBe(200)
     expect(await own.json()).toEqual({
@@ -104,21 +117,8 @@ describe('starter HTTP composition', () => {
     expect(((await scoped.json()) as { orgs: { id: string }[] }).orgs.map((o) => o.id)).toEqual([
       'org-a',
     ])
-    sqlite
-      .prepare(
-        "INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'member', ?)",
-      )
-      .run('member-b', 'org-b', profile.subject, Date.now())
-    const key = generateApiKey()
-    await insertApiKey(createDb(env.DB, schema), {
-      id: 'key-a',
-      keyHash: await hashApiKey(key),
-      keyPrefix: apiKeyPrefix(key),
-      subject: profile.subject,
-      organizationId: 'org-a',
-      scopes: 'read',
-      createdAt: Date.now(),
-    })
+    seedMember(sqlite, 'b', profile.subject)
+    const key = await mintKey(env, profile.subject, 'key-a', 'read')
     const keyHeaders = { authorization: `Bearer ${key}` }
     const keyWithSessionHeaders = { ...keyHeaders, cookie: signupCookie }
     const invalidBearerHeaders = {
@@ -138,16 +138,7 @@ describe('starter HTTP composition', () => {
     expect(
       (await request('/api/orgs/org-b/members', { headers: keyWithSessionHeaders })).status,
     ).toBe(403)
-    const writeKey = generateApiKey()
-    await insertApiKey(createDb(env.DB, schema), {
-      id: 'key-write',
-      keyHash: await hashApiKey(writeKey),
-      keyPrefix: apiKeyPrefix(writeKey),
-      subject: profile.subject,
-      organizationId: 'org-a',
-      scopes: 'write',
-      createdAt: Date.now(),
-    })
+    const writeKey = await mintKey(env, profile.subject, 'key-write', 'write')
     const writeHeaders = { authorization: `Bearer ${writeKey}` }
     expect((await request('/api/me', { headers: writeHeaders })).status).toBe(403)
     expect((await request('/api/orgs/org-a/members', { headers: writeHeaders })).status).toBe(403)
@@ -192,16 +183,8 @@ describe('starter HTTP composition', () => {
     expect(profileResponse.status).toBe(200)
     const profile = (await profileResponse.json()) as { subject: string }
 
-    sqlite
-      .prepare(
-        "INSERT INTO organization (id, name, slug, created_at, kind, status) VALUES (?, ?, ?, ?, 'client', 'active')",
-      )
-      .run('org-a', 'A', 'a', Date.now())
-    sqlite
-      .prepare(
-        "INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'member', ?)",
-      )
-      .run('member-a', 'org-a', profile.subject, Date.now())
+    seedOrg(sqlite, 'a')
+    seedMember(sqlite, 'a', profile.subject)
     const keyHeaders: Record<string, Record<string, string>> = {}
     for (const [id, scopes] of [
       ['read', 'read'],
@@ -209,16 +192,7 @@ describe('starter HTTP composition', () => {
       ['unscoped', ''],
       ['malformed', 'read,unknown'],
     ] as const) {
-      const key = generateApiKey()
-      await insertApiKey(createDb(env.DB, schema), {
-        id: `key-${id}`,
-        keyHash: await hashApiKey(key),
-        keyPrefix: apiKeyPrefix(key),
-        subject: profile.subject,
-        organizationId: 'org-a',
-        scopes,
-        createdAt: Date.now(),
-      })
+      const key = await mintKey(env, profile.subject, `key-${id}`, scopes)
       keyHeaders[id] = { authorization: `Bearer ${key}` }
     }
     const sessionHeaders: Record<string, string> = { cookie }

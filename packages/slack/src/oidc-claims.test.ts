@@ -1,5 +1,6 @@
 import { type JWTPayload, SignJWT } from 'jose'
 import { describe, expect, it } from 'vitest'
+import { userClaims } from './test/fixtures'
 import {
   ACTOR,
   CLIENT_ID,
@@ -21,16 +22,7 @@ async function startProof() {
   if (start.status !== 'ok') throw new Error(start.code)
   const { state, nonce } = flowParams(start.value.authorizationUrl)
   const signer = await oidcSigner(h.fake)
-  const claims = {
-    iss: 'https://slack.com',
-    aud: CLIENT_ID,
-    iat: epoch,
-    exp: epoch + 900,
-    nonce,
-    sub: 'U123',
-    [teamClaim]: 'T1',
-  }
-  return { h, state, claims, sign: signer.sign }
+  return { h, state, claims: userClaims(nonce), sign: signer.sign }
 }
 
 async function expectRefused(

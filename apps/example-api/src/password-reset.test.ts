@@ -4,7 +4,7 @@ import { countD1RoundTrips } from '@kit/db/testing'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEMO_EMAIL, DEMO_PASSWORD } from './services/auth'
-import { createSeededDemoApi, loginCookie } from './test/api-fixture'
+import { type ApiApp, type ApiEnv, createSeededDemoApi, loginCookie } from './test/api-fixture'
 import {
   captureMail,
   expectTokenAbsentFromVerification,
@@ -14,15 +14,30 @@ import {
 const ORIGIN = 'http://localhost:5173'
 
 const BA_ENV = {
-  BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32!!',
-  BETTER_AUTH_URL: 'http://localhost:8787',
   ALLOW_PUBLIC_SIGNUP: 'true',
-  ENVIRONMENT: 'test',
   CORS_ORIGINS: ORIGIN,
 }
 
 async function seedEnv() {
   return createSeededDemoApi({ env: BA_ENV, seed: { notes: false, environment: 'test' } })
+}
+
+function postAuth(
+  app: ApiApp,
+  env: ApiEnv,
+  path: string,
+  body: object,
+  extraHeaders: Record<string, string> = {},
+) {
+  return app.request(
+    `/api/auth/${path}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Origin: ORIGIN, ...extraHeaders },
+      body: JSON.stringify(body),
+    },
+    env,
+  )
 }
 
 async function expectInvalidToken(response: Response) {
@@ -39,18 +54,10 @@ describe('password reset (B3 S3)', () => {
   it('request for known email returns generic success and stores token', async () => {
     const { app, env, db } = await seedEnv()
     const mail = captureMail()
-    const res = await app.request(
-      '/api/auth/request-password-reset',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({
-          email: DEMO_EMAIL,
-          redirectTo: `${ORIGIN}/reset-password`,
-        }),
-      },
-      env,
-    )
+    const res = await postAuth(app, env, 'request-password-reset', {
+      email: DEMO_EMAIL,
+      redirectTo: `${ORIGIN}/reset-password`,
+    })
     expect(res.status).toBeLessThan(400)
     const body = (await res.json()) as { status?: boolean; message?: string }
     expect(body.status).toBe(true)
@@ -63,18 +70,10 @@ describe('password reset (B3 S3)', () => {
 
   it('request for unknown email still returns generic success (no enumeration)', async () => {
     const { app, env } = await seedEnv()
-    const res = await app.request(
-      '/api/auth/request-password-reset',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({
-          email: 'nobody-exists@kit.local',
-          redirectTo: `${ORIGIN}/reset-password`,
-        }),
-      },
-      env,
-    )
+    const res = await postAuth(app, env, 'request-password-reset', {
+      email: 'nobody-exists@kit.local',
+      redirectTo: `${ORIGIN}/reset-password`,
+    })
     expect(res.status).toBeLessThan(400)
     const body = (await res.json()) as { status?: boolean; message?: string }
     expect(body.status).toBe(true)
@@ -95,32 +94,16 @@ describe('password reset (B3 S3)', () => {
       .from(baAccount)
       .where(eq(baAccount.userId, 'user_demo'))
       .get()
-    const req = await app.request(
-      '/api/auth/request-password-reset',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({
-          email: DEMO_EMAIL,
-          redirectTo: `${ORIGIN}/reset-password`,
-        }),
-      },
-      env,
-    )
+    const req = await postAuth(app, env, 'request-password-reset', {
+      email: DEMO_EMAIL,
+      redirectTo: `${ORIGIN}/reset-password`,
+    })
     expect(req.status).toBeLessThan(400)
     const token = resetTokenFromLink(mail.link(DEMO_EMAIL, 'Reset link'))
     await expectTokenAbsentFromVerification(db, token)
 
     const newPassword = 'new-demo-password-xyz'
-    const reset = await app.request(
-      '/api/auth/reset-password',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ newPassword, token }),
-      },
-      env,
-    )
+    const reset = await postAuth(app, env, 'reset-password', { newPassword, token })
     expect(reset.status).toBeLessThan(400)
     expect(
       (await app.request('/api/me', { headers: { cookie: oldCookie, Origin: ORIGIN } }, env))
@@ -133,44 +116,19 @@ describe('password reset (B3 S3)', () => {
     )
     expect(await oldSession.json()).toBeNull()
 
-    const oldLogin = await app.request(
-      '/api/auth/sign-in/email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ email: DEMO_EMAIL, password: DEMO_PASSWORD }),
-      },
-      env,
-    )
+    const oldLogin = await postAuth(app, env, 'sign-in/email', {
+      email: DEMO_EMAIL,
+      password: DEMO_PASSWORD,
+    })
     expect(oldLogin.status).toBeGreaterThanOrEqual(400)
 
-    const newLogin = await app.request(
-      '/api/auth/sign-in/email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ email: DEMO_EMAIL, password: newPassword }),
-      },
-      env,
-    )
-    expect(newLogin.status).toBeLessThan(400)
-    const newCookie = newLogin.headers.get('set-cookie')
-    expect(newCookie).toBeTruthy()
+    const newCookie = await loginCookie(app, env, DEMO_EMAIL, newPassword, ORIGIN)
     expect(
-      (await app.request('/api/me', { headers: { cookie: newCookie!, Origin: ORIGIN } }, env))
+      (await app.request('/api/me', { headers: { cookie: newCookie, Origin: ORIGIN } }, env))
         .status,
     ).toBe(200)
 
-    const otherLogin = await other.app.request(
-      '/api/auth/sign-in/email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ email: DEMO_EMAIL, password: DEMO_PASSWORD }),
-      },
-      other.env,
-    )
-    expect(otherLogin.status).toBeLessThan(400)
+    await loginCookie(other.app, other.env, DEMO_EMAIL, DEMO_PASSWORD, ORIGIN)
     const otherCredentialAfter = await other.db
       .select()
       .from(baAccount)
@@ -178,15 +136,7 @@ describe('password reset (B3 S3)', () => {
       .get()
     expect(otherCredentialAfter?.password).toBe(otherCredential?.password)
 
-    const reuse = await app.request(
-      '/api/auth/reset-password',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ newPassword: 'another-password-1', token }),
-      },
-      env,
-    )
+    const reuse = await postAuth(app, env, 'reset-password', { newPassword: DEMO_PASSWORD, token })
     await expectInvalidToken(reuse)
   })
 
@@ -249,28 +199,15 @@ describe('password reset (B3 S3)', () => {
     let token = 'unknown'
     if (kind === 'expired') {
       const mail = captureMail()
-      const issued = await app.request(
-        '/api/auth/request-password-reset',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', Origin: ORIGIN },
-          body: JSON.stringify({ email: DEMO_EMAIL, redirectTo: `${ORIGIN}/reset-password` }),
-        },
-        env,
-      )
+      const issued = await postAuth(app, env, 'request-password-reset', {
+        email: DEMO_EMAIL,
+        redirectTo: `${ORIGIN}/reset-password`,
+      })
       expect(issued.status).toBe(200)
       token = resetTokenFromLink(mail.link(DEMO_EMAIL, 'Reset link'))
       vi.setSystemTime(now + (RESET_PASSWORD_TOKEN_EXPIRES_IN_SEC + 1) * 1000)
     }
-    const reset = await app.request(
-      '/api/auth/reset-password',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ newPassword: DEMO_PASSWORD, token }),
-      },
-      env,
-    )
+    const reset = await postAuth(app, env, 'reset-password', { newPassword: DEMO_PASSWORD, token })
     await expectInvalidToken(reset)
   })
 
@@ -281,21 +218,12 @@ describe('password reset (B3 S3)', () => {
     const { app, env } = await seedEnv()
     let lastStatus = 200
     for (let i = 0; i < 25; i++) {
-      const res = await app.request(
-        '/api/auth/request-password-reset',
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            Origin: ORIGIN,
-            'cf-connecting-ip': '203.0.113.50',
-          },
-          body: JSON.stringify({
-            email: DEMO_EMAIL,
-            redirectTo: `${ORIGIN}/reset-password`,
-          }),
-        },
+      const res = await postAuth(
+        app,
         env,
+        'request-password-reset',
+        { email: DEMO_EMAIL, redirectTo: `${ORIGIN}/reset-password` },
+        { 'cf-connecting-ip': '203.0.113.50' },
       )
       lastStatus = res.status
       if (res.status === 429) break

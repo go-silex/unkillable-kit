@@ -4,7 +4,6 @@ import { once } from 'node:events'
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -12,15 +11,14 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createSuite, tempDir } from './lib/self-test.ts'
 
 const gateConfig = join(import.meta.dirname, '../../config/kit/bunfig.gates.toml')
-let passed = 0
-let failed = 0
+const suite = createSuite('worktree hooks self-test')
 
-async function check(name: string, test: (cwd: string) => void | Promise<void>) {
-  const cwd = mkdtempSync(join(tmpdir(), 'worktree-hooks-'))
+async function withFixture(test: (cwd: string) => void | Promise<void>) {
+  const cwd = tempDir('worktree-hooks-')
   try {
     mkdirSync(join(cwd, 'bin'))
     writeFileSync(join(cwd, 'bun.lock'), 'reviewed\n')
@@ -69,14 +67,13 @@ esac
       { mode: 0o755 },
     )
     await test(cwd)
-    passed += 1
-    console.log(`PASS ${name}`)
-  } catch (error) {
-    failed += 1
-    console.error(`FAIL ${name}:`, error)
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
+}
+
+function check(name: string, test: (cwd: string) => void | Promise<void>) {
+  return suite.test(name, () => withFixture(test))
 }
 
 type Entry = 'setup' | 'setup-shim' | 'teardown' | 'teardown-shim'
@@ -288,5 +285,4 @@ if (process.platform === 'linux') {
   })
 }
 
-console.log(`${passed} passed, ${failed} failed`)
-process.exitCode = failed === 0 ? 0 : 1
+await suite.finish()

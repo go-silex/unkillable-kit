@@ -69,7 +69,7 @@ const ZONES_REL = join('config', 'kit', 'zero-edit-zones.json')
 
 type Zone = 'package' | 'example-web' | 'example-api' | 'other-app' | 'outside'
 
-type WorkspaceEntry = { name: string; absDir: string; zone: Zone; exports: unknown }
+type WorkspaceEntry = { name: string; absDir: string; exports: unknown }
 
 type ImportHit = {
   file: string
@@ -185,29 +185,20 @@ function loadPackageManifest(pkgJsonPath: string): { name: string; exports: unkn
   }
 }
 
-function zoneForAppDir(dirName: string): Zone {
-  if (dirName === 'example-web') return 'example-web'
-  if (dirName === 'example-api') return 'example-api'
-  return 'other-app'
-}
-function pushWorkspaceDirs(
-  entries: WorkspaceEntry[],
-  parent: string,
-  zoneOf: (dirName: string) => Zone,
-): void {
+function pushWorkspaceDirs(entries: WorkspaceEntry[], parent: string): void {
   if (!existsSync(parent)) return
   for (const dir of readdirSync(parent)) {
     const absDir = join(parent, dir)
     if (!statSync(absDir).isDirectory()) continue
     const manifest = loadPackageManifest(join(absDir, 'package.json'))
-    if (manifest) entries.push({ ...manifest, absDir, zone: zoneOf(dir) })
+    if (manifest) entries.push({ ...manifest, absDir })
   }
 }
 
 function loadWorkspaceMap(root: string): WorkspaceEntry[] {
   const entries: WorkspaceEntry[] = []
-  pushWorkspaceDirs(entries, join(root, 'packages'), () => 'package')
-  pushWorkspaceDirs(entries, join(root, 'apps'), zoneForAppDir)
+  pushWorkspaceDirs(entries, join(root, 'packages'))
+  pushWorkspaceDirs(entries, join(root, 'apps'))
   // Longest name first for subpath prefix match.
   entries.sort((a, b) => b.name.length - a.name.length)
   return entries
@@ -359,7 +350,6 @@ type ResolveResult =
   | { kind: 'workspace'; entry: WorkspaceEntry; absPath: string }
   | { kind: 'relative'; absPath: string }
   | { kind: 'bare'; specifier: string }
-  | { kind: 'unresolved' }
 
 function resolveSpecifier(
   specifier: string,
@@ -388,7 +378,6 @@ function resolveSpecifier(
 type ExemptionsLoad = { ok: true; paths: Set<string> } | { ok: false; errors: string[] }
 
 function productPathCanonical(p: string): boolean {
-  if (p.startsWith('/') || p.startsWith('./')) return false
   return p.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
 }
 
@@ -428,7 +417,6 @@ function parseExemptionLine(
   if (hash < 0) return `${rel}:${lineNo}: missing reason after #`
   const filePart = trimmed.slice(0, hash).trim()
   const reason = trimmed.slice(hash + 1).trim()
-  if (!filePart) return `${rel}:${lineNo}: empty path before #`
   if (!reason) return `${rel}:${lineNo}: empty reason after #`
   const norm = filePart.split(sep).join('/')
   if (opts.product) {
@@ -479,31 +467,6 @@ function relPosix(root: string, abs: string): string {
   return relative(root, abs).split(sep).join('/')
 }
 
-function targetUnderApps(absPath: string, root: string, workspace: WorkspaceEntry[]): boolean {
-  const z = zoneOfPath(absPath, root)
-  if (z === 'example-web' || z === 'example-api' || z === 'other-app') return true
-  // Workspace entry rooted under apps/
-  for (const e of workspace) {
-    if (e.zone === 'package') continue
-    const rootSlash = e.absDir.endsWith(sep) ? e.absDir : e.absDir + sep
-    if (absPath === e.absDir || absPath.startsWith(rootSlash)) return true
-  }
-  return false
-}
-
-function targetUnderExampleApi(
-  absPath: string,
-  root: string,
-  workspace: WorkspaceEntry[],
-): boolean {
-  if (zoneOfPath(absPath, root) === 'example-api') return true
-  for (const e of workspace) {
-    if (e.zone !== 'example-api') continue
-    const rootSlash = e.absDir.endsWith(sep) ? e.absDir : e.absDir + sep
-    if (absPath === e.absDir || absPath.startsWith(rootSlash)) return true
-  }
-  return false
-}
 /** Browser SPA apps: example-web, starter-web, starter-web-shell, and Product apps/*-web/. */
 function isSpaApp(relPath: string): boolean {
   return relPath.startsWith('apps/starter-web-shell/') || /^apps\/[^/]+-web\//.test(relPath)
@@ -518,11 +481,6 @@ function authReactViolation(
   if (importerZone === 'package' || importerZone === 'outside' || isSpaApp(hit.file)) return null
   if (specBare !== '@kit/auth/react' && !specBare.startsWith('@kit/auth/react/')) return null
   return { ...hit, rule: 'R5' }
-}
-
-function resolvedAbsTarget(resolved: ResolveResult): string | null {
-  if (resolved.kind === 'workspace' || resolved.kind === 'relative') return resolved.absPath
-  return null
 }
 
 const R6_TEST_IMPORTER = /\.(?:test|spec|test-support)\.[cm]?[jt]sx?$/
@@ -577,7 +535,7 @@ function hostedAuthorityViolation(
   root: string,
 ): Violation | null {
   if (R6_TEST_IMPORTER.test(hit.file)) return null
-  const absTarget = resolvedAbsTarget(resolved)
+  const absTarget = resolved.kind === 'bare' ? null : resolved.absPath
   const dispatchPackage =
     specBare === '@kit/auth/hosted-dispatch' || specBare.startsWith('@kit/auth/hosted-dispatch/')
   const target = absTarget && stripSpecifierSuffix(relPosix(root, absTarget))
@@ -605,7 +563,6 @@ function classify(
   importerZone: Zone,
   resolved: ResolveResult,
   root: string,
-  workspace: WorkspaceEntry[],
 ): Violation | null {
   const specBare = stripSpecifierSuffix(hit.specifier)
   const hosted = hostedAuthorityViolation(hit, specBare, resolved, root)
@@ -615,13 +572,13 @@ function classify(
   }
   const auth = authReactViolation(hit, importerZone, specBare)
   if (auth) return auth
-  if (resolved.kind === 'bare' || resolved.kind === 'unresolved') return null
-  const absTarget = resolvedAbsTarget(resolved)
-  if (!absTarget) return null
-  if (importerZone === 'package' && targetUnderApps(absTarget, root, workspace)) {
+  if (resolved.kind === 'bare') return null
+  const absTarget = resolved.absPath
+  const targetZone = zoneOfPath(absTarget, root)
+  if (importerZone === 'package' && targetZone !== 'package' && targetZone !== 'outside') {
     return { ...hit, rule: resolved.kind === 'relative' ? 'R2' : 'R1' }
   }
-  if (importerZone === 'example-web' && targetUnderExampleApi(absTarget, root, workspace)) {
+  if (importerZone === 'example-web' && targetZone === 'example-api') {
     return { ...hit, rule: 'R3' }
   }
   if (
@@ -651,7 +608,7 @@ function fileImportViolations(
   const violations: Violation[] = []
   for (const hit of extractImports(content, rel)) {
     const resolved = resolveSpecifier(hit.specifier, abs, workspace)
-    const v = classify(hit, importerZone, resolved, root, workspace)
+    const v = classify(hit, importerZone, resolved, root)
     if (v && (v.rule === 'R6' || !exempt.has(rel))) violations.push(v)
   }
   return violations

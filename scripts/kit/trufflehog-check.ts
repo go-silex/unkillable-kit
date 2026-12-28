@@ -315,13 +315,7 @@ const targets: Record<string, string | undefined> = {
 async function ensureBinary(version: string, pin: (key: string) => string): Promise<string> {
   const platform = `${type()}/${machine()}`
   const target = targets[platform] ?? refuse(`ERROR: no trufflehog pin for ${platform}`)
-  let archivePin: string
-  try {
-    archivePin = pin(`sha256_${target}`)
-  } catch (error) {
-    console.error(`ERROR: no checksum pin for ${target}`)
-    throw error
-  }
+  const archivePin = pin(`sha256_${target}`)
   const binaryPin = pin(`sha256_bin_${target}`)
   const cache = join(root, '.cache/trufflehog', version, target)
   const binary = join(cache, 'trufflehog')

@@ -20,16 +20,15 @@ export async function insertBaUserWithCredential(
     email: string
     name: string
     passwordHash: string
-    emailVerified?: boolean
-    now?: Date
+    now: Date
   },
 ) {
-  const now = row.now ?? new Date()
+  const now = row.now
   await db.insert(baUser).values({
     id: row.id,
     name: row.name,
     email: row.email,
-    emailVerified: row.emailVerified ?? true,
+    emailVerified: true,
     createdAt: now,
     updatedAt: now,
   })
@@ -83,10 +82,7 @@ export async function listBaUsers(db: Db, opts?: ListBaUsersOpts) {
       ),
     )
   }
-  const where =
-    filters.length === 0 ? undefined : filters.length === 1 ? filters[0] : and(...filters)
-
-  const base = db
+  return db
     .select({
       id: baUser.id,
       email: baUser.email,
@@ -95,20 +91,17 @@ export async function listBaUsers(db: Db, opts?: ListBaUsersOpts) {
       createdAt: baUser.createdAt,
     })
     .from(baUser)
-
-  const ordered = where
-    ? base.where(where).orderBy(desc(baUser.createdAt), desc(baUser.id))
-    : base.orderBy(desc(baUser.createdAt), desc(baUser.id))
-
-  return ordered.limit(limit)
+    .where(and(...filters))
+    .orderBy(desc(baUser.createdAt), desc(baUser.id))
+    .limit(limit)
 }
 
 /** Mint a BA-compatible reset-password verification record for the supplied token. */
 export async function insertResetPasswordToken(
   db: Db,
-  input: { userId: string; token: string; expiresAt: Date; now?: Date },
+  input: { userId: string; token: string; expiresAt: Date; now: Date },
 ) {
-  const now = input.now ?? new Date()
+  const now = input.now
   await db.insert(baVerification).values({
     id: `ver_${crypto.randomUUID().replace(/-/g, '')}`,
     identifier: await resetPasswordIdentifier(input.token),

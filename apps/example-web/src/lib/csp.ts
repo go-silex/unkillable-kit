@@ -1,5 +1,5 @@
 /** Connect-src extras from the API base used by `apiFetch` (`VITE_API_URL`). Empty = same-origin proxy. */
-export function spaConnectSrc(apiBase: string | undefined): string[] {
+function spaConnectSrc(apiBase: string | undefined): string[] {
   const connect = ["'self'"]
   const raw = apiBase?.trim()
   if (!raw) return connect

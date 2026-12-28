@@ -1,12 +1,11 @@
 import type { KitD1Database } from '@kit/db'
-import { kitSchemaFiles, readKitSchemaSql } from '@kit/db/kit-schema'
-import { createSqliteD1 } from '@kit/db/testing'
-import Database from 'better-sqlite3'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { readKitSchemaSql } from '@kit/db/kit-schema'
+import { describe, expect, it } from 'vitest'
 import { createOtelIngestApp } from './hono'
 import { MAX_METRIC_LOSS_MARKERS, METRIC_LOSS_BUCKET_MS } from './metric-losses'
-import { createOtelTestDb, ORG_A, ORG_B } from './otel.fixture'
+import { createOtelTestDb, createOtelTestDbWithout, ORG_A, ORG_B } from './otel.fixture'
 import { parseOtlpMetricsRequest } from './otlp-metrics'
+import { concat, field, fixed, varint } from './otlp-protobuf.fixture'
 import {
   createOtelIngestKey,
   insertOtelMetrics,
@@ -89,31 +88,6 @@ function jsonRequest(resources: Resource[]) {
 /** The same request as the OTLP protobuf wire format (`ExportMetricsServiceRequest`). */
 function protobufRequest(resources: Resource[]): Uint8Array<ArrayBuffer> {
   const text = (value: string) => new TextEncoder().encode(value)
-  const concat = (...parts: Uint8Array[]) => {
-    const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
-    let offset = 0
-    for (const part of parts) {
-      out.set(part, offset)
-      offset += part.length
-    }
-    return out
-  }
-  const varint = (value: number) => {
-    const bytes: number[] = []
-    let rest = value
-    do {
-      bytes.push((rest % 128) | (rest >= 128 ? 128 : 0))
-      rest = Math.floor(rest / 128)
-    } while (rest)
-    return Uint8Array.from(bytes)
-  }
-  const field = (number: number, bytes: Uint8Array) =>
-    concat(varint(number * 8 + 2), varint(bytes.length), bytes)
-  const fixed = (number: number, write: (view: DataView) => void) => {
-    const bytes = new Uint8Array(8)
-    write(new DataView(bytes.buffer))
-    return concat(varint(number * 8 + 1), bytes)
-  }
   const keyValue = (kv: Kv) =>
     concat(
       field(1, text(kv.key)),
@@ -373,18 +347,7 @@ describe('metric loss markers (otel_metric_losses)', () => {
   })
 
   it('keeps ingestion unchanged before the set, which keeps history untracked', async () => {
-    const sqlite = new Database(':memory:')
-    onTestFinished(() => {
-      sqlite.close()
-    })
-    for (const file of kitSchemaFiles()) {
-      if (file !== '0043_otel_metric_losses.sql') sqlite.exec(readKitSchemaSql(file))
-    }
-    const insertOrg = sqlite.prepare(
-      "INSERT INTO organization (id, name, slug, created_at, status) VALUES (?, ?, ?, 0, 'active')",
-    )
-    for (const orgId of [ORG_A, ORG_B]) insertOrg.run(orgId, orgId, orgId)
-    const d1 = createSqliteD1(sqlite)
+    const { sqlite, d1 } = createOtelTestDbWithout('0043_otel_metric_losses.sql')
     const { post, losses } = await createTestEnv(d1)
     for (const protobuf of [false, true]) {
       const res = await post(ROLLOUT, { protobuf })

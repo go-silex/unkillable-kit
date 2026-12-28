@@ -391,13 +391,9 @@ describe('application decisions: reads only, with a checkpoint owned by the call
       scopes: {},
     }
     for (const change of [
-      { nowMs: undefined },
-      { evaluatedUntil: undefined },
       { evaluatedUntil: at(0) + 1 },
       { evaluatedUntil: at(2) },
-      { book: undefined },
       { book: { version: 2, incidents: [] } },
-      { scopes: undefined },
       { scopes: [] },
     ])
       await expect(

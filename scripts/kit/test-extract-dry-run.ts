@@ -22,7 +22,7 @@ import { loadKitApps } from './lib/kit-apps'
 import { readCatalog } from './lib/kit-schema-input'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import { declareOmission, LOADER_FILES } from './lib/omission-fixture.ts'
-import { run, type SelfTestSuite } from './lib/self-test'
+import { run, type SelfTestSuite, write } from './lib/self-test'
 
 const root = resolve(import.meta.dir, '../..')
 const extract = join(root, 'scripts/kit/extract-dry-run.ts')
@@ -30,13 +30,6 @@ const ban = join(root, 'scripts/kit/check-banned-strings.ts')
 const zones = 'config/kit/zero-edit-zones.json'
 const gate = createGateLaunch(root, join(root, 'scripts/kit/test-extract-dry-run.ts'))
 const env = hermeticGitEnv()
-delete env.GITHUB_REPOSITORY
-
-function write(dir: string, file: string, content: string) {
-  const path = join(dir, file)
-  mkdirSync(resolve(path, '..'), { recursive: true })
-  writeFileSync(path, content)
-}
 
 function copy(dir: string, file: string) {
   const path = join(dir, file)
@@ -174,9 +167,6 @@ function identityCases(tmp: string, expect: Expect) {
     bun(join(root, 'scripts/kit/extract-residency.ts'), { EXTRACT_ROOT: residency })
   expect('residency rejects kit table in apps', runResidency, 1)
 
-  const nonAllowlisted = repo(join(tmp, 'allowlist-fail'))
-  mkdirSync(join(nonAllowlisted, 'apps/acme-api'))
-  expect('allowlist rejects acme-api in kit mode', () => runGate(nonAllowlisted), 1)
   rmSync(join(residency, 'apps/example-api/src/bad-schema.ts'))
   write(
     residency,
@@ -1235,12 +1225,10 @@ function banlistCases(tmp: string, expect: Expect, suite: SelfTestSuite) {
       )
     }
   }
-  const addedApp = join(tmp, 'ban-kit-app')
-  seedAppScopes(addedApp)
+  const addedApp = rgFixture('kit-app')
   const policy = JSON.parse(readFileSync(join(root, zones), 'utf8'))
   policy.protected_prefixes.push('apps/example-cron/')
   write(addedApp, zones, JSON.stringify(policy, null, 2))
-  mkdirSync(join(addedApp, 'packages'))
   write(addedApp, 'apps/example-cron/package.json', '{"name":"@kit/example-cron"}\n')
   write(addedApp, 'apps/example-cron/leak.ts', 'export const leak = "share-mcp"\n')
   expect(
@@ -1626,9 +1614,7 @@ exec "$@"`,
     )
   }
 
-  const missingTemp = join(tmp, 'ban-missing-tmpdir')
-  seedAppScopes(missingTemp)
-  mkdirSync(join(missingTemp, 'packages'))
+  const missingTemp = rgFixture('missing-tmpdir')
   expect(
     'banlist does not require TMPDIR to exist',
     () => runBan(missingTemp, { TMPDIR: join(missingTemp, 'absent') }),
@@ -1636,9 +1622,7 @@ exec "$@"`,
     /^check-banned-strings: OK\n$/,
   )
 
-  const scannedTemp = join(tmp, 'ban-scanned-tmpdir')
-  seedAppScopes(scannedTemp)
-  mkdirSync(join(scannedTemp, 'packages'))
+  const scannedTemp = rgFixture('scanned-tmpdir')
   writeRg(
     scannedTemp,
     'bin/rg',

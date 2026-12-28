@@ -125,9 +125,8 @@ describe('server exception capture', () => {
   })
 
   it('does not report client errors', async () => {
-    const { env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
     const { configured, fetch } = await withLocalOtel(env)
-    const { app } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect((await app.request('/api/me', {}, configured)).status).toBe(401)
     expect(fetch).not.toHaveBeenCalled()
@@ -232,9 +231,8 @@ describe('browser relay', () => {
   })
 
   it('requires a browser session from an allowed origin', async () => {
-    const { env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
+    const { app, env } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
     const { configured, fetch } = await withLocalOtel(env, { OBSERVABILITY_BROWSER_INTAKE: 'true' })
-    const { app } = await createSeededDemoApi({ seed: { notes: true, environment: 'test' } })
     const cookie = await businessSessionCookie(env, DEMO_EMAIL)
     const db = createDb(env.DB as unknown as D1Database, schema)
     const key = await mintApiKey(db, 'user_staff', { organizationId: ORG, scopes: ['write'] })

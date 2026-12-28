@@ -1,17 +1,14 @@
 /** Sign-in and recovery through verified login addresses on the real Kit mount (ADR-0031 D7, D8). */
-import { AppError } from '@kit/core'
 import { createSqliteD1 } from '@kit/db/testing'
 import { createEmailPort, type EmailPort, type SendEmailBinding } from '@kit/email'
 import type Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/d1'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
-import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
 import { RESET_PASSWORD_TOKEN_EXPIRES_IN_SEC } from '../auth-email'
 import { createBetterAuth } from '../better-auth-factory'
-import { type BetterAuthHandlerEnv, createBetterAuthHandler } from '../policy/better-auth-handler'
 import { BA_THROTTLE_LIMIT } from '../repos/ba-throttle'
-import { awaiting, loginAddressMount, proofToken } from '../test/login-address-mount'
+import { authApp, awaiting, loginAddressMount, proofToken } from '../test/login-address-mount'
 import {
   insertSecondary,
   loginAddressRows,
@@ -88,19 +85,7 @@ function mount(sqlite: Database.Database, options: MountOptions = {}) {
     },
     ...(options.loginAddresses === false ? {} : { loginAddresses: { enabled: true } }),
   })
-  const app = new Hono<BetterAuthHandlerEnv>()
-  app.use('*', async (c, next) => {
-    c.set('db', db)
-    c.set('betterAuth', auth)
-    c.set('requestId', 'req_test')
-    await next()
-  })
-  app.all('/api/auth/*', createBetterAuthHandler())
-  app.onError((error) =>
-    error instanceof AppError
-      ? Response.json({ code: error.code }, { status: error.status })
-      : Response.json({ code: 'UNEXPECTED' }, { status: 500 }),
-  )
+  const app = authApp(auth, db)
 
   const call = (path: string, init: { method?: string; body?: object; cookie?: string } = {}) =>
     app.request(`${origin}/api/auth${path}`, {

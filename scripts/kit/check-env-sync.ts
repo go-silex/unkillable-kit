@@ -57,14 +57,6 @@ async function parseEnvFileKeys(path: string): Promise<Set<string>> {
   return keys
 }
 
-async function fileLooksLikeRealSecrets(path: string): Promise<string[]> {
-  const content = await readFile(path, 'utf-8')
-  const hits: string[] = []
-  for (const { name, re } of SECRET_PATTERNS) {
-    if (re.test(content)) hits.push(`${name} in ${path}`)
-  }
-  return hits
-}
 function collectDevKeyErrors(
   devKeys: Set<string>,
   workerStringKeys: readonly string[],
@@ -107,8 +99,9 @@ function collectRootKeyFindings(rootKeys: Set<string>, workerStringKeys: readonl
 async function collectSecretErrors(paths: string[]): Promise<string[]> {
   const errors: string[] = []
   for (const path of paths) {
-    for (const hit of await fileLooksLikeRealSecrets(path)) {
-      errors.push(`possible real secret pattern: ${hit}`)
+    const content = await readFile(path, 'utf-8')
+    for (const { name, re } of SECRET_PATTERNS) {
+      if (re.test(content)) errors.push(`possible real secret pattern: ${name} in ${path}`)
     }
   }
   return errors

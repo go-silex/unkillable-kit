@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { command, ExitStatus, pathText } from './extract-process'
@@ -13,8 +12,12 @@ export const kitIdentity = 'Roxabi/roxabi-boilerplate-cf'
 export const zonesFile = 'config/kit/zero-edit-zones.json'
 const zeroScript = 'scripts/kit/check-zero-edit-zones.ts'
 const banScript = 'scripts/kit/check-banned-strings.ts'
-const bunFlags = ['--no-env-file', `--config=${root}/config/kit/bunfig.gates.toml`, '--no-install']
-const author = ['-c', 'user.email=dogfood@example.com', '-c', 'user.name=dogfood']
+export const bunFlags = [
+  '--no-env-file',
+  `--config=${root}/config/kit/bunfig.gates.toml`,
+  '--no-install',
+]
+export const author = ['-c', 'user.email=dogfood@example.com', '-c', 'user.name=dogfood']
 
 export function write(tree: string, file: string, content: string | Buffer) {
   const path = join(tree, file)
@@ -33,13 +36,10 @@ export function file(path: string): boolean {
 }
 
 export function requireCase(condition: unknown, label: string, output?: string): asserts condition {
-  try {
-    assert.ok(condition, label)
-  } catch {
-    console.error(`FAIL: ${label}`)
-    if (output !== undefined) console.error(output)
-    throw new ExitStatus(1)
-  }
+  if (condition) return
+  console.error(`FAIL: ${label}`)
+  if (output !== undefined) console.error(output)
+  throw new ExitStatus(1)
 }
 
 export class Fixture {

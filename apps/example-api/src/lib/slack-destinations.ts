@@ -88,7 +88,6 @@ export async function assertSelectorOffered(
       deploymentRules: rules.deployment,
     })
     if (decision.enabled) return
-    if (selector.kind === 'type') break
   }
   throw AppError.validation('Notification type is not offered')
 }

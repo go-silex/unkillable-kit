@@ -8,7 +8,6 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -19,6 +18,15 @@ import {
 import { join } from 'node:path'
 import { closeLinkedIssuesCases } from './close-linked-issues.test-support'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import {
+  defaultGates,
+  readToken as fixtureReadToken,
+  writeToken as fixtureWriteToken,
+  json,
+  lines,
+  read,
+  writeJson,
+} from './lib/release-prepare-fake-gh'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 import { releaseSection } from './release-prepare'
 
@@ -26,36 +34,16 @@ const kitRoot = join(import.meta.dir, '../..')
 let suite: ReturnType<typeof createSuite>
 const releaseScript = join(kitRoot, 'scripts/kit/release-prepare.ts')
 const releaseDate = '2026-01-03'
-const fixtureReadToken = ['read', 'token'].join('-')
-const fixtureWriteToken = ['write', 'token'].join('-')
 const beforeMidnight = '2031-05-07T23:59:59Z'
 const afterMidnight = '2031-05-08T00:00:01Z'
 const productChangelog = 'docs/product/CHANGELOG.md'
 const inheritancePath = 'config/product/inheritance.json'
-const defaultGates = ['.github/workflows/ci.yml', '.github/workflows/secret-scan.yml']
 const productPaths = [...defaultGates, '.github/workflows/product-ci.yml']
 const productGates = productPaths.flatMap((path) => ['--gate', path])
 const changelogHeader = '# Changelog\n\n## Unreleased\n'
 const write = writeFileSync
 const append = appendFileSync
-const read = (path: string) => readFileSync(path, 'utf8')
 const bytes = readFileSync
-const lines = (...values: string[]) => `${values.join('\n')}\n`
-function json(path: string) {
-  return JSON.parse(read(path))
-}
-function writeJson(path: string, value: unknown) {
-  write(path, `${JSON.stringify(value)}\n`)
-}
-function exists(path: string) {
-  try {
-    lstatSync(path)
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
-    throw error
-  }
-}
 function exactFile(actual: string, expected: string, message?: string) {
   assert(bytes(actual).equals(bytes(expected)), message ?? `${actual} differs from ${expected}`)
 }
@@ -537,6 +525,22 @@ function eventFixture(f: Fixture, sha: string) {
   return path
 }
 
+function offMainTag(f: Fixture, tag: string) {
+  f.git('switch', '-qc', 'unrelated', f.base)
+  f.git('commit', '-qm', 'off main', '--allow-empty')
+  f.git('tag', tag)
+  f.git('switch', '-q', 'main')
+}
+function releaseMinor(f: Fixture) {
+  const path = f.file('CHANGELOG.md')
+  write(
+    path,
+    `${changelogHeader}\n## kit/v0.2.0 — 2026-01-02\n\n- Minor release\n\n${read(f.state('old'))}`,
+  )
+  f.commit('release kit/v0.2.0')
+  f.git('tag', '-am', 'kit/v0.2.0', 'kit/v0.2.0')
+  return path
+}
 function runKitCases(tmp: string, kitEligibility: () => string) {
   const fixture = (name: string) => {
     const f = makeFixture(tmp, name)
@@ -549,11 +553,8 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.entries('- Standard change')
     const remoteBefore = f.remote('show-ref', '--tags')
     // A greater version outside source ancestry cannot become the baseline.
-    f.git('switch', '-qc', 'unrelated', f.base)
-    f.git('commit', '-qm', 'side', '--allow-empty')
-    f.git('tag', 'kit/v9.0.0')
+    offMainTag(f, 'kit/v9.0.0')
     const localBefore = f.git('show-ref', '--tags')
-    f.git('switch', '-q', 'main')
     f.dryRunPatch()
     f.expect('eligibility: not checked (dry-run)')
     f.expect(`Base tag: \`kit/v0.1.0\` (\`${f.base}\`)`)
@@ -585,7 +586,7 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.apply()
     f.preserved('v0.2.0')
     assert(notes.every((note) => f.pull().body.includes(note)))
-    assert(!exists(f.file('dangerous')))
+    assert(!existsSync(f.file('dangerous')))
     const first = f.head()
     assert.equal(f.remote('rev-list', '--parents', '-1', first), `${first} ${f.source}`)
     assert.equal(
@@ -598,7 +599,7 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     assert.equal(f.writes(), 'POST pulls')
     rmSync(writeOutput, { force: true })
     f.ok(['--plan'], { GITHUB_OUTPUT: writeOutput })
-    assert(!exists(writeOutput))
+    assert(!existsSync(writeOutput))
     f.entries('- **Product action:** Set a different header.')
     f.apply()
     const refreshed = f.head()
@@ -900,12 +901,6 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     for (const note of ['::warning::', 'kit/v0.1.1', 'publish its tag first']) f.expect(note)
     f.noProposal()
   })
-  const offMainTag = (f: Fixture, tag: string) => {
-    f.git('switch', '-qc', 'unrelated', f.base)
-    f.git('commit', '-qm', 'off main', '--allow-empty')
-    f.git('tag', tag)
-    f.git('switch', '-q', 'main')
-  }
   test('an existing tag off the source history blocks the proposal without moving tags', () => {
     const f = fixture('colliding-tag')
     f.entries('- Next patch')
@@ -987,12 +982,9 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
   })
   test('a released section matches its own tag and cannot change, disappear or gain an untagged neighbour; tags outside HEAD are ignored', () => {
     const f = fixture('released-history')
-    const path = f.file('CHANGELOG.md')
     const old = read(f.state('old'))
-    const released = `${changelogHeader}\n## kit/v0.2.0 — 2026-01-02\n\n- Minor release\n\n${old}`
-    write(path, released)
-    f.commit('release kit/v0.2.0')
-    f.git('tag', '-am', 'kit/v0.2.0', 'kit/v0.2.0')
+    const path = releaseMinor(f)
+    const released = read(path)
     f.ok(['--check-changelog'])
     f.expect('released sections match their tags (2 compared)\n')
     const refused = (text: string, message: string) => {
@@ -1146,7 +1138,7 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
       f.out,
     )
     f.expect('Requested source is not the current first-parent tip')
-    assert(!exists(output))
+    assert(!existsSync(output))
   })
   test('stale first-parent, merged side parent, failed, pending and missing push evidence are ineligible', () => {
     for (const ineligible of [old, side]) {
@@ -1494,7 +1486,7 @@ function checkProductWorkflow(f: ProductFixture, kitEligibility: () => string) {
   const mixed = `${productPaths[0]}\n\n\t${productPaths[1]}\v\f\r ${productPaths[2]}\n`
   const runStep = (requested = '', extra: NodeJS.ProcessEnv = {}) =>
     runEligibility(f, eligibility, requested, extra)
-  const expectNoEligibilityOutput = () => assert(!exists(eligibleOutput))
+  const expectNoEligibilityOutput = () => assert(!existsSync(eligibleOutput))
   for (const [value, message] of [
     ['\n\t \v\f\r', '::error::RELEASE_GATES must list at least one workflow path'],
     [
@@ -1572,14 +1564,6 @@ function checkProductWorkflow(f: ProductFixture, kitEligibility: () => string) {
   assert.equal(chomp(read(eligibleOutput)), expectedEligibility)
 
   // Run the checked-in steps, capturing argument boundaries and any extra Bun calls.
-  const output = (key: string) =>
-    chomp(
-      read(eligibleOutput)
-        .split('\n')
-        .filter((line) => line.startsWith(`${key}=`))
-        .map((line) => line.slice(key.length + 1))
-        .join('\n'),
-    )
   const bin = f.state('workflow-bin'),
     bun = join(bin, 'bun')
   mkdirSync(bin)
@@ -1596,8 +1580,8 @@ function checkProductWorkflow(f: ProductFixture, kitEligibility: () => string) {
       runWorkflow(f, step.run, ['-e'], {
         PATH: `${bin}:${f.env.PATH}`,
         BUN_ARGV: argv,
-        SHA: output('sha'),
-        ELIGIBLE_GATES: output('gates'),
+        SHA: f.source,
+        ELIGIBLE_GATES: gates,
         GITHUB_EVENT_PATH: event,
       }),
       0,
@@ -1836,7 +1820,7 @@ function runProductCases(tmp: string, kitEligibility: () => string) {
     f.kitGit('commit', '-qm', 'unreleased Kit maintenance', '--allow-empty')
     f.upgrade()
     f.ok(['--plan', '--product'], { GITHUB_OUTPUT: f.state('no-plan') })
-    assert(!exists(f.state('no-plan')))
+    assert(!existsSync(f.state('no-plan')))
     f.apply(['--product'])
     f.noProposal()
     f.ok(['--dry-run', '--product'])
@@ -2010,7 +1994,7 @@ function runProductCases(tmp: string, kitEligibility: () => string) {
       ['--plan', '--product'],
       { GITHUB_OUTPUT: collision },
     )
-    assert(!exists(collision))
+    assert(!existsSync(collision))
     append(f.notes, '\n## acme/v9.0.0 — 2026-01-02\n\n- Heading with an inherited namesake tag.\n')
     f.commit('record a Product heading with a tag from Kit')
     const unpublished = f.state('unpublished-plan')
@@ -2019,7 +2003,7 @@ function runProductCases(tmp: string, kitEligibility: () => string) {
       ['--plan', '--product'],
       { GITHUB_OUTPUT: unpublished },
     )
-    assert(!exists(unpublished))
+    assert(!existsSync(unpublished))
     f.noProposal()
   })
   const rewritten = fixture('rewritten-product-release')
@@ -2060,7 +2044,7 @@ function runProductCases(tmp: string, kitEligibility: () => string) {
     f.assertRefused(diagnostic, ['--dry-run', '--product'])
     const plan = f.state('rewritten-plan')
     f.assertRefused(diagnostic, ['--plan', '--product'], { GITHUB_OUTPUT: plan })
-    assert(!exists(plan))
+    assert(!existsSync(plan))
     f.assertRefused(diagnostic, ['--apply', '--product'])
     f.noProposal()
     mutant(
@@ -2098,7 +2082,7 @@ function runProductCases(tmp: string, kitEligibility: () => string) {
       const output = f.state('mistagged-plan')
       f.assertRefused(headingError, [mode, '--product'], { GITHUB_OUTPUT: output })
       f.reject('Proposed tag:')
-      assert(!exists(output))
+      assert(!existsSync(output))
       f.noProposal()
     }
     mutant(
@@ -2150,7 +2134,7 @@ function runProductCases(tmp: string, kitEligibility: () => string) {
       f.assertRefused(`${productChangelog} is not a regular file`, ['--plan', '--product'], {
         GITHUB_OUTPUT: output,
       })
-      assert(!exists(output))
+      assert(!existsSync(output))
       f.noProposal()
       return f
     }
@@ -2168,7 +2152,7 @@ function runProductCases(tmp: string, kitEligibility: () => string) {
     f.assertRefused(`${productChangelog} is not a regular file`, ['--plan', '--product'], {
       GITHUB_OUTPUT: output,
     })
-    assert(!exists(output))
+    assert(!existsSync(output))
     f.noProposal()
   })
   test('a current pin pointing at a Product commit is refused; restoring the genuine pin needs no Kit update', () => {
@@ -2250,41 +2234,31 @@ function runMutations(tmp: string) {
     'missing output: chore(release): kit/v0.1.1',
     (f) => f.dryRunPatch(),
   )
-  {
-    const f = makeFixture(tmp, 'mutant-rewrite-tagged')
-    f.origin()
-    f.entries('- Patch only')
-    mutant(
-      f,
-      tmp,
-      'rewrite-tagged',
-      `\${section.body}\${section.rest}`,
-      `\${section.body}\${section.rest.trimEnd()}`,
-    )
-    f.apply()
-    killed(f, 'rewrite-tagged', 'expected byte-identical tagged sections and notes', () =>
-      f.preserved('v0.1.1'),
-    )
-  }
-  {
-    const f = makeFixture(tmp, 'mutant-ignore-maintainer')
-    f.origin()
-    f.entries('- Patch only')
-    mutant(
-      f,
-      tmp,
-      'ignore-maintainer',
-      'head && hasMaintainerCommit(head, sha, bot)',
-      'head && false',
-    )
-    f.apply()
-    const human = addMaintainer(f, 'maintainer correction')
-    f.commit('advance main past the edited proposal')
-    f.apply()
-    killed(f, 'ignore-maintainer', 'expected maintainer head to stay unchanged', () =>
-      f.maintainerPreserved(human),
-    )
-  }
+  kitMutation(
+    'rewrite-tagged',
+    ['- Patch only'],
+    `\${section.body}\${section.rest}`,
+    `\${section.body}\${section.rest.trimEnd()}`,
+    'expected byte-identical tagged sections and notes',
+    (f) => {
+      f.apply()
+      f.preserved('v0.1.1')
+    },
+  )
+  kitMutation(
+    'ignore-maintainer',
+    ['- Patch only'],
+    'head && hasMaintainerCommit(head, sha, bot)',
+    'head && false',
+    'expected maintainer head to stay unchanged',
+    (f) => {
+      f.apply()
+      const human = addMaintainer(f, 'maintainer correction')
+      f.commit('advance main past the edited proposal')
+      f.apply()
+      f.maintainerPreserved(human)
+    },
+  )
   kitMutation(
     'allow-closing-notes',
     ['- Closes fixture/kit#7'],
@@ -2313,13 +2287,11 @@ function runMutations(tmp: string) {
       '.map((action) => "- " + text.slice(action.start + actionPrefix.length, action.end))',
     ],
   ] as const) {
-    const f = makeFixture(tmp, `mutant-${name}`)
-    f.origin()
-    f.entries(...action)
-    write(f.state('action'), action.join('\n'))
-    mutant(f, tmp, name, slice, replacement)
-    f.apply()
-    killed(f, name, actionBytes, () => f.fullAction())
+    kitMutation(name, [...action], slice, replacement, actionBytes, (f) => {
+      write(f.state('action'), action.join('\n'))
+      f.apply()
+      f.fullAction()
+    })
   }
   kitMutation(
     'duplicate-unreleased',
@@ -2395,16 +2367,6 @@ function runMutations(tmp: string) {
       f.refuse(['--check-changelog'], drift)
     },
   )
-  const released = (f: Fixture) => {
-    const path = f.file('CHANGELOG.md')
-    write(
-      path,
-      `${changelogHeader}\n## kit/v0.2.0 — 2026-01-02\n\n- Minor release\n\n${read(f.state('old'))}`,
-    )
-    f.commit('release kit/v0.2.0')
-    f.git('tag', '-am', 'kit/v0.2.0', 'kit/v0.2.0')
-    return path
-  }
   const rewritten = 'doc gate accepted a section rewritten after its own tag'
   kitMutation(
     'prefer-newest-copy',
@@ -2413,7 +2375,7 @@ function runMutations(tmp: string) {
     'if (true)',
     rewritten,
     (f) => {
-      const path = released(f)
+      const path = releaseMinor(f)
       write(
         path,
         read(path).replace(
@@ -2435,7 +2397,7 @@ function runMutations(tmp: string) {
     'else if (false)',
     below,
     (f) => {
-      const path = released(f)
+      const path = releaseMinor(f)
       write(
         path,
         read(path).replace(

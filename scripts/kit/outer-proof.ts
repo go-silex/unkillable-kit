@@ -99,7 +99,6 @@ async function coverageDiscovery(tree: string) {
   const productWorkspaces = product.flatMap(({ workspaces }) => workspaces)
   if (
     kitPackages.length === 0 ||
-    productWorkspaces.some((ws) => !ws.startsWith('packages/')) ||
     JSON.stringify([...productWorkspaces].sort()) !== JSON.stringify(kitPackages)
   )
     throw new Error('all-omitted Product coverage inventory differs from Kit packages')

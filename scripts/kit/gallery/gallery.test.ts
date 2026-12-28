@@ -14,7 +14,7 @@ import { appSurfaces, collectCheckout, collectGallery, variantKey } from './coll
 import type { PreviewSelection } from './contract.ts'
 import { galleryDocument } from './document.ts'
 import './guidance.test.ts'
-import { kitSurfaces } from './kit-surfaces.ts'
+import { kitSurfaces, SYNTHETIC_IDENTITY } from './kit-surfaces.ts'
 import { writeGallery } from './output.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -90,7 +90,6 @@ const hosted = (file: string) =>
   new URL(`../../../packages/mcp/src/hosted/${file}`, import.meta.url)
 const { consentResponse } = await import(hosted('consent.ts').href)
 const { snapshotPresentation } = await import(hosted('presentation.ts').href)
-const { SYNTHETIC_IDENTITY } = await import('./kit-surfaces.ts')
 const served: Response = consentResponse({
   clientName: 'Synthetic MCP client',
   clientId: 'client_synthetic_01',

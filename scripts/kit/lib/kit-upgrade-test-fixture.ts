@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { copyTooling } from './omission-fixture'
 import { chomp, run } from './self-test'
 
 const lockScript = 'scripts/kit/check-lock-ranges.ts'
@@ -108,27 +109,20 @@ export function createUpgradeHoistFixtures(
       templates.set(graphPackages, template)
     }
     cpSync(template, seed, { recursive: true })
-    const write = (path: string, content: string) => {
-      const dest = join(seed, path)
-      mkdirSync(dirname(dest), { recursive: true })
-      writeFileSync(dest, content)
-    }
-    const copy = (path: string) => {
-      const dest = join(seed, path)
-      mkdirSync(dirname(dest), { recursive: true })
-      copyFileSync(join(root, path), dest)
-    }
-    write('.gitignore', 'node_modules/\n.pkg/\n.hermetic-home/\n')
-    copy(lockScript)
+    write(seed, '.gitignore', 'node_modules/\n.pkg/\n.hermetic-home/\n')
     // lock-ranges:check reads omitted Kit Apps through the loader (ADR-0027 open point 4).
-    for (const lib of ['materialize-tree', 'omitted-lock-rows']) copy(`scripts/kit/lib/${lib}.ts`)
-    write(gateConfig, '')
+    copyTooling(root, seed, [
+      lockScript,
+      'scripts/kit/lib/materialize-tree.ts',
+      'scripts/kit/lib/omitted-lock-rows.ts',
+    ])
+    write(seed, gateConfig, '')
     const pkg = JSON.parse(readFileSync(join(seed, 'package.json'), 'utf8'))
     pkg.scripts = {
       ...pkg.scripts,
       'lock-ranges:check': `bun ${flags.join(' ')} run ${lockScript}`,
       'zero-edit': 'bun -e "process.exit(0)"',
     }
-    write('package.json', `${JSON.stringify(pkg, null, 2)}\n`)
+    write(seed, 'package.json', `${JSON.stringify(pkg, null, 2)}\n`)
   }
 }

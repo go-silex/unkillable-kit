@@ -25,11 +25,7 @@ describe('flow approval notification lifecycle', () => {
     f.env.FLOW_RUN.get = vi.fn(async () => {
       throw new Error('wake failed')
     })
-    const response = await f.app.request(
-      `/api/flows/runs/${f.runId}/tasks/first/approval`,
-      { method: 'POST', headers: f.headers, body: JSON.stringify({ decision: 'approved' }) },
-      f.env,
-    )
+    const response = await f.decide('approved')
     expect(response.status).toBe(202)
     expect(z.object({ woken: z.boolean() }).parse(await response.json()).woken).toBe(false)
     await f.ports.opened(f.notice('first'))
@@ -48,11 +44,7 @@ describe('flow approval notification lifecycle', () => {
     const ports = createFlowApprovalNotificationPorts(f.db, {
       ...f.notifications,
       notify: async (input) => {
-        const response = await f.app.request(
-          `/api/flows/runs/${f.runId}/tasks/first/approval`,
-          { method: 'POST', headers: f.headers, body: JSON.stringify({ decision: 'approved' }) },
-          f.env,
-        )
+        const response = await f.decide('approved')
         expect(response.status).toBe(202)
         return f.notifications.notify(input)
       },
@@ -68,11 +60,7 @@ describe('flow approval notification lifecycle', () => {
     const ports = createFlowApprovalNotificationPorts(f.db, {
       ...f.notifications,
       notify: async (input) => {
-        const response = await f.app.request(
-          `/api/flows/runs/${f.runId}/cancel`,
-          { method: 'POST', headers: f.headers, body: '{}' },
-          f.env,
-        )
+        const response = await f.cancel()
         expect(response.status).toBe(200)
         return f.notifications.notify(input)
       },
@@ -85,14 +73,7 @@ describe('flow approval notification lifecycle', () => {
 
   it('repairs resolution on decision repeats without changing conflict statuses', async () => {
     const f = await setup()
-    const url = `/api/flows/runs/${f.runId}/tasks/first/approval`
-    const decide = (decision: string) =>
-      f.app.request(
-        url,
-        { method: 'POST', headers: f.headers, body: JSON.stringify({ decision }) },
-        f.env,
-      )
-    expect((await decide('approved')).status).toBe(202)
+    expect((await f.decide('approved')).status).toBe(202)
     const admit = () =>
       f.notifications.notify({
         orgId: ORG_ACME,
@@ -102,10 +83,10 @@ describe('flow approval notification lifecycle', () => {
         params: {},
       })
     await admit()
-    expect((await decide('approved')).status).toBe(200)
+    expect((await f.decide('approved')).status).toBe(200)
     expect((await f.inbox()).items[0]?.resolvedAt).not.toBeNull()
     await admit()
-    expect((await decide('rejected')).status).toBe(409)
+    expect((await f.decide('rejected')).status).toBe(409)
     expect((await f.inbox()).items.filter((row) => row.resolvedAt === null)).toHaveLength(0)
     await admit()
     await f.db
@@ -118,7 +99,7 @@ describe('flow approval notification lifecycle', () => {
         }),
       })
       .where(eq(flowRuns.id, f.runId))
-    expect((await decide('approved')).status).toBe(409)
+    expect((await f.decide('approved')).status).toBe(409)
     expect((await f.inbox()).items.filter((row) => row.resolvedAt === null)).toHaveLength(0)
   })
 
@@ -126,13 +107,7 @@ describe('flow approval notification lifecycle', () => {
     const f = await setup()
     await f.ports.opened(f.notice('first'))
     await f.ports.opened(f.notice('second'))
-    const cancel = () =>
-      f.app.request(
-        `/api/flows/runs/${f.runId}/cancel`,
-        { method: 'POST', headers: f.headers, body: '{}' },
-        f.env,
-      )
-    expect((await cancel()).status).toBe(200)
+    expect((await f.cancel()).status).toBe(200)
     expect((await f.inbox()).items.filter((row) => row.resolvedAt === null)).toHaveLength(0)
     await f.notifications.notify({
       orgId: ORG_ACME,
@@ -141,7 +116,7 @@ describe('flow approval notification lifecycle', () => {
       userIds: ['user_staff'],
       params: {},
     })
-    expect((await cancel()).status).toBe(200)
+    expect((await f.cancel()).status).toBe(200)
     expect((await f.inbox()).items.filter((row) => row.resolvedAt === null)).toHaveLength(0)
   })
 
@@ -152,11 +127,7 @@ describe('flow approval notification lifecycle', () => {
     await f.env.DB.prepare(
       "CREATE TRIGGER race_cancel BEFORE UPDATE OF status ON flow_runs WHEN NEW.status = 'cancelled' BEGIN UPDATE flow_runs SET status = 'cancelled' WHERE id = OLD.id; SELECT RAISE(IGNORE); END",
     ).run()
-    const response = await f.app.request(
-      `/api/flows/runs/${f.runId}/cancel`,
-      { method: 'POST', headers: f.headers, body: '{}' },
-      f.env,
-    )
+    const response = await f.cancel()
     expect(response.status).toBe(200)
     expect((await f.inbox()).items.filter((row) => row.resolvedAt === null)).toHaveLength(0)
   })
@@ -172,20 +143,12 @@ describe('flow approval notification lifecycle', () => {
     )
     const instance = workflowInstanceStub(f.runId)
     f.env.FLOW_RUN.get = vi.fn(async () => instance)
-    const response = await f.app.request(
-      `/api/flows/runs/${f.runId}/tasks/first/approval`,
-      { method: 'POST', headers: f.headers, body: JSON.stringify({ decision: 'approved' }) },
-      f.env,
-    )
+    const response = await f.decide('approved')
     expect(response.status).toBe(202)
     expect(instance.sent).toHaveLength(1)
     expect((await f.inbox()).items[0]?.resolvedAt).toBeNull()
     await f.env.DB.prepare('DROP TRIGGER fail_flow_resolution').run()
-    const replay = await f.app.request(
-      `/api/flows/runs/${f.runId}/tasks/first/approval`,
-      { method: 'POST', headers: f.headers, body: JSON.stringify({ decision: 'approved' }) },
-      f.env,
-    )
+    const replay = await f.decide('approved')
     expect(replay.status).toBe(200)
     expect((await f.inbox()).items[0]?.resolvedAt).not.toBeNull()
   })
@@ -200,11 +163,7 @@ describe('flow approval notification lifecycle', () => {
     ).run()
     const instance = workflowInstanceStub(f.runId)
     f.env.FLOW_RUN.get = vi.fn(async () => instance)
-    const response = await f.app.request(
-      `/api/flows/runs/${f.runId}/cancel`,
-      { method: 'POST', headers: f.headers, body: '{}' },
-      f.env,
-    )
+    const response = await f.cancel()
     expect(response.status).toBe(200)
     expect(instance.terminated).toBe(1)
     const rows = (await f.inbox()).items
@@ -231,11 +190,7 @@ describe('flow approval notification lifecycle', () => {
     await expect(f.ports.opened(f.notice('first'))).rejects.toThrow('APPROVAL_NOTIFICATION_FAILED')
     await f.db
       .update(flowRuns)
-      .set({ snapshotJson: run.snapshotJson })
-      .where(eq(flowRuns.id, f.runId))
-    await f.db
-      .update(flowRuns)
-      .set({ receiptJson: waiting, status: 'cancelled' })
+      .set({ snapshotJson: run.snapshotJson, status: 'cancelled' })
       .where(eq(flowRuns.id, f.runId))
     await f.ports.opened(f.notice('first'))
     expect((await f.inbox()).items[0]?.resolvedAt).not.toBeNull()

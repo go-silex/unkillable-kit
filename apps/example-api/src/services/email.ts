@@ -13,11 +13,6 @@ export async function sendDemoEmail(
   const to = env.DEMO_USER_EMAIL || 'demo@kit.local'
   const tmpl = buildDemoEmailText({ to, subjectId })
   const port = resolveEmailPort(env)
-  const sent = await port.send({
-    to: tmpl.to,
-    subject: tmpl.subject,
-    text: tmpl.text,
-    html: tmpl.html,
-  })
+  const sent = await port.send(tmpl)
   return { ok: sent.ok, transport: sent.transport, to: tmpl.to }
 }

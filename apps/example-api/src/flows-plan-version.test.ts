@@ -45,6 +45,14 @@ async function listPlans(app: ApiApp, env: ApiEnv, headers: Record<string, strin
   return body.plans
 }
 
+/** Fresh app with both orgs enabled and staff headers scoped to Acme. */
+async function setupAcme() {
+  const { app, env, db } = await seedFlowsApp()
+  await enableFlowsForOrgs(db, BOTH_ORGS)
+  const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
+  return { app, env, db, headers }
+}
+
 /** Seed a row under the posted plan key; `yamlSource` may differ or be null. */
 function seededPlanRow(planKeyYaml: string, yamlSource: string | null, id = 'plan_seeded') {
   const parsed = loadPlanFromYaml(planKeyYaml)
@@ -66,10 +74,7 @@ function seededPlanRow(planKeyYaml: string, yamlSource: string | null, id = 'pla
 
 describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   it('POST same YAML twice is 200 with the same id and version and no new row', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const headers = sessionHeaders(cookie, ORG_ACME)
+    const { app, env, headers } = await setupAcme()
     const first = await postYaml(app, env, headers, INVOKE_ONLY_PLAN_YAML)
     expect(first.status).toBe(201)
     const created = (await first.json()) as PlanJson
@@ -89,10 +94,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   })
 
   it('POST whitespace-different YAML that parses equal is 201 version 2', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const headers = sessionHeaders(cookie, ORG_ACME)
+    const { app, env, headers } = await setupAcme()
     const spaced = INVOKE_ONLY_PLAN_YAML.replace('flows: v0', 'flows:  v0')
     expect(spaced).not.toBe(INVOKE_ONLY_PLAN_YAML)
     expect(digestPlan(loadPlanFromYaml(spaced))).toBe(
@@ -115,10 +117,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   })
 
   it('seeded unequal yaml_source under the same plan key is version n+1', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const headers = sessionHeaders(cookie, ORG_ACME)
+    const { app, env, db, headers } = await setupAcme()
     const posted = INVOKE_ONLY_PLAN_YAML.replace('text: hello-flows', 'text: other-bytes')
     const inserted = await flowsRepo.insertPlan(
       db,
@@ -137,10 +136,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   })
 
   it('a row with null yaml_source is not a byte match', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const headers = sessionHeaders(cookie, ORG_ACME)
+    const { app, env, db, headers } = await setupAcme()
     const inserted = await flowsRepo.insertPlan(
       db,
       seededPlanRow(INVOKE_ONLY_PLAN_YAML, null, 'plan_null_source'),
@@ -181,10 +177,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   })
 
   it('invalid YAML is 400 and does not bump version', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const headers = sessionHeaders(cookie, ORG_ACME)
+    const { app, env, headers } = await setupAcme()
     const first = await postYaml(app, env, headers, INVOKE_ONLY_PLAN_YAML)
     expect(first.status).toBe(201)
 
@@ -197,9 +190,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   })
 
   it('staggered overlapping publishes of the same bytes leave one row and one id', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
+    const { app, env, headers } = await setupAcme()
     const realInsert = flowsRepo.insertPlanVersionIfNewBytes
     const realRead = flowsRepo.getLowestPlanVersionByBytes
     let inserts = 0
@@ -242,9 +233,7 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   })
 
   it('overlapping publishes of different bytes each get their own version', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
+    const { app, env, headers } = await setupAcme()
     const other = INVOKE_ONLY_PLAN_YAML.replace('text: hello-flows', 'text: other')
     const [a, b] = await Promise.all([
       postYaml(app, env, headers, INVOKE_ONLY_PLAN_YAML),
@@ -279,22 +268,10 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   })
 
   it('unique race loser with identical bytes re-reads once and is 200', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
-    const now = Date.now()
+    const { app, env, db, headers } = await setupAcme()
     const winner = {
-      id: 'plan_winner',
-      orgId: ORG_ACME,
-      planKey: 'echo-only',
-      version: 1,
+      ...seededPlanRow(INVOKE_ONLY_PLAN_YAML, INVOKE_ONLY_PLAN_YAML, 'plan_winner'),
       enabled: false,
-      yamlSource: INVOKE_ONLY_PLAN_YAML,
-      planJson: '{}',
-      planDigest: digestPlan(loadPlanFromYaml(INVOKE_ONLY_PLAN_YAML)),
-      createdBy: 'user_staff',
-      createdAt: now,
-      updatedAt: now,
     }
     expect(await flowsRepo.insertPlan(db, winner)).toEqual({ ok: true })
     vi.spyOn(flowsRepo, 'insertPlanVersionIfNewBytes').mockResolvedValue({
@@ -311,25 +288,10 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
   })
 
   it('unique race loser with different bytes is retryable PLAN_VERSION_RACE', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const headers = sessionHeaders(await flowSessionCookie(env, STAFF_EMAIL), ORG_ACME)
+    const { app, env, db, headers } = await setupAcme()
     const other = INVOKE_ONLY_PLAN_YAML.replace('text: hello-flows', 'text: winner')
-    const now = Date.now()
     expect(
-      await flowsRepo.insertPlan(db, {
-        id: 'plan_winner',
-        orgId: ORG_ACME,
-        planKey: 'echo-only',
-        version: 1,
-        enabled: true,
-        yamlSource: other,
-        planJson: '{}',
-        planDigest: 'idx',
-        createdBy: 'user_staff',
-        createdAt: now,
-        updatedAt: now,
-      }),
+      await flowsRepo.insertPlan(db, seededPlanRow(INVOKE_ONLY_PLAN_YAML, other, 'plan_winner')),
     ).toEqual({ ok: true })
     vi.spyOn(flowsRepo, 'insertPlanVersionIfNewBytes').mockResolvedValue({
       ok: false,

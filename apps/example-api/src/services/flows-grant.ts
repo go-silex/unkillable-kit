@@ -104,7 +104,6 @@ export class FlowAllowedModelsInvalid extends Error {
 export function parseFlowAllowedModels(raw: unknown): string[] {
   if (raw === undefined) return []
   if (typeof raw !== 'string') throw new FlowAllowedModelsInvalid()
-  if (raw.trim() === '') return []
   const ids = [
     ...new Set(
       raw

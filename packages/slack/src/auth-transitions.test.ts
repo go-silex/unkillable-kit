@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createSlack } from './slack'
+import { installationRow } from './test/fixtures'
 import { ACTOR, createHarness, GENERATED, type Harness, install } from './test/harness'
 import type { SlackInstallationRef } from './types'
 
@@ -23,16 +24,6 @@ const lookupAnswer = {
   },
 }
 const resolution = { status: 'ok', value: { kind: 'linked', slackUserId: 'U1', source: 'email' } }
-
-function installationRow(h: Harness) {
-  const row = h.sqlite
-    .prepare(
-      'SELECT generation, status, status_reason, token_ciphertext_json FROM slack_installations',
-    )
-    .get()
-  if (!row || typeof row !== 'object') throw new Error('Expected an installation row')
-  return row
-}
 
 async function setup() {
   const h = await createHarness()

@@ -33,8 +33,7 @@ import { FlowsPlansCard, FlowsRunsCard } from './flows-panels'
 
 export function AdminFlowsPage() {
   const { m } = useLocale()
-  const { orgs, activeOrg, activeOrgId, setActiveOrgId } = useOrgContext()
-  const orgId = activeOrgId
+  const { orgs, activeOrg, activeOrgId: orgId, setActiveOrgId } = useOrgContext()
   const qc = useQueryClient()
 
   const plans = useQuery({

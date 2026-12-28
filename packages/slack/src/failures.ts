@@ -125,7 +125,6 @@ export function parseRetryAfter(header: string | null): number | undefined {
   if (header === null || !/^[0-9]+$/.test(header)) return undefined
   const stripped = header.replace(/^0+/, '')
   if (stripped.length === 0) return 1
-  if (stripped.length > 16) return undefined
   const seconds = Number(stripped)
   if (!Number.isSafeInteger(seconds)) return undefined
   return seconds

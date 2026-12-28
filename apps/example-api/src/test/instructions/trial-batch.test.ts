@@ -7,7 +7,7 @@ import {
 } from '@kit/instructions/repos'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createNativeD1 } from '../native-d1.test-support'
+import { createNativeD1, insertDemoItem } from '../native-d1.test-support'
 
 const historyFile = '0038_instruction_history.sql'
 const trialFile = '0039_instruction_trials.sql'
@@ -48,12 +48,7 @@ describe.each(['fresh', 'upgraded'] as const)(
           definitions,
         })
         if (!revision.ok) throw new Error('unexpected revision refusal')
-        await d1
-          .prepare(
-            'INSERT INTO demo_items (id, subject, code, label, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-          )
-          .bind('authorization', 'test', 'authorization', 'allowed', 1_000, 1_000)
-          .run()
+        await insertDemoItem(d1, 'authorization', 'test', 'allowed').run()
         return revision.revision.id
       }
       let revisionId: string | undefined

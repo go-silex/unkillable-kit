@@ -7,14 +7,14 @@ import { hashFixtureCredential } from '../test/fixture-credential'
 import { createMemoryEnv } from '../test/memory-env'
 import { getMeProfile } from './me'
 
-describe('getMeProfile (D11 api_key org filter)', () => {
-  async function seededDb() {
-    const env = createMemoryEnv({ ENVIRONMENT: 'test' })
-    const db = createDb(env.DB as unknown as D1Database, schema)
-    await seedDemoDatabase(db, { notes: false, environment: 'test' }, hashFixtureCredential)
-    return db
-  }
+async function seededDb() {
+  const env = createMemoryEnv({ ENVIRONMENT: 'test' })
+  const db = createDb(env.DB as unknown as D1Database, schema)
+  await seedDemoDatabase(db, { notes: false, environment: 'test' }, hashFixtureCredential)
+  return db
+}
 
+describe('getMeProfile (D11 api_key org filter)', () => {
   it('api_key without keyOrganizationId → orgs=[] (fail-closed)', async () => {
     const db = await seededDb()
     // staff has org_acme + org_beta memberships under session; unbound key must not leak them
@@ -67,13 +67,6 @@ describe('getMeProfile impersonation', () => {
     subject: { id: 'user_team_owner', name: 'Target', email: 'target@example.com' },
     startedAt: 123,
     active: true,
-  }
-
-  async function seededDb() {
-    const env = createMemoryEnv({ ENVIRONMENT: 'test' })
-    const db = createDb(env.DB as unknown as D1Database, schema)
-    await seedDemoDatabase(db, { notes: false, environment: 'test' }, hashFixtureCredential)
-    return db
   }
 
   it('returns the pinned target profile and admitted actor permissions', async () => {

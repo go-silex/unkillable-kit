@@ -20,19 +20,6 @@ describe('assertTrustedOrigins glob and null rejection', () => {
       ).toThrow(/glob|\*/)
     }
   })
-
-  it('allows a concrete origin', () => {
-    const origin = 'https://app.example.com'
-    expect(assertTrustedOrigins([origin])).toEqual([origin])
-    expect(corsAllowlist({ CORS_ORIGINS: origin })).toEqual([origin])
-  })
-
-  it('rejects empty list and null origin string', () => {
-    expect(() => assertTrustedOrigins([])).toThrow(/never empty/)
-    expect(() => assertTrustedOrigins(['null'])).toThrow(/null/)
-    expect(() => assertTrustedOrigins(['NULL'])).toThrow(/null/)
-    expect(() => corsAllowlist({ CORS_ORIGINS: 'null' })).toThrow(/null/)
-  })
 })
 
 describe('assertTrustedOrigins loopback classifier', () => {
@@ -76,14 +63,5 @@ describe('assertTrustedOrigins loopback classifier', () => {
     for (const origin of notLoopback) {
       expect(assertTrustedOrigins([origin])).toEqual([origin])
     }
-  })
-
-  it('corsAllowlist still requires allowLoopback via development|test', () => {
-    expect(() =>
-      corsAllowlist({ ENVIRONMENT: 'production', CORS_ORIGINS: 'http://127.0.0.2:5173' }),
-    ).toThrow(/loopback/)
-    expect(
-      corsAllowlist({ ENVIRONMENT: 'development', CORS_ORIGINS: 'http://127.0.0.2:5173' }),
-    ).toEqual(['http://127.0.0.2:5173'])
   })
 })

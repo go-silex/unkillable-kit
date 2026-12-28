@@ -90,7 +90,6 @@ describe('createToolRegistry — effect is a retry hint, not authority', () => {
     ] as never)
 
     const entry = registry.tools.get('echo')
-    expect(entry).toBeDefined()
     expect(Object.keys(entry as object).sort()).toEqual([
       'description',
       'effect',
@@ -134,7 +133,6 @@ describe('createToolRegistry — effect is a retry hint, not authority', () => {
     if (!(readMint.ok && writeMint.ok)) return
     expect(readMint.grant.allowedTools).toEqual(['echo'])
     expect(writeMint.grant.allowedTools).toEqual(['echo'])
-    expect(writeMint.grant.allowedTools).toEqual(readMint.grant.allowedTools)
   })
 
   it('projects sensitiveOutput (default false) without moving contentDigest', () => {

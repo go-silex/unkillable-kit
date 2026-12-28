@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSlackNotificationChannel, type SlackOrganizationMention } from './notifications'
-import { ACTOR, createHarness, GENERATED, install, T0 } from './test/harness'
+import { type InstalledHarness, link, ready, slackUser } from './test/fixtures'
+import { ACTOR, GENERATED } from './test/harness'
 import type { Slack, SlackAppUser, SlackReceipt } from './types'
 
 const origin = 'https://app.example.test'
@@ -9,31 +10,8 @@ const member: SlackAppUser = { id: ACTOR.userId, email, emailVerified: true, nam
 const delivered = { body: { ok: true, channel: 'C123', ts: '1712345678.012345' } }
 const typeFlags = { is_channel: true, is_group: false, is_im: false, is_mpim: false }
 
-function slackUser(id: string, profileEmail?: string, patch: Record<string, unknown> = {}) {
-  return {
-    body: {
-      ok: true,
-      user: {
-        id,
-        team_id: 'T1',
-        deleted: false,
-        is_bot: false,
-        is_app_user: false,
-        profile: profileEmail === undefined ? {} : { email: profileEmail },
-        ...patch,
-      },
-    },
-  }
-}
-
-async function ready() {
-  const h = await createHarness()
-  const ref = await install(h)
-  return { ...h, ref }
-}
-
 function mention(
-  h: Awaited<ReturnType<typeof ready>>,
+  h: InstalledHarness,
   user: SlackAppUser = member,
   patch: Partial<{ text: string; href: string; label: string }> = {},
   channelId = 'C123',
@@ -62,15 +40,7 @@ function mention(
   })
 }
 
-function link(h: Awaited<ReturnType<typeof ready>>) {
-  h.sqlite
-    .prepare(
-      "INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, 'T1', 'https://slack.com', 'UOIDC', 'UOIDC', ?, ?)",
-    )
-    .run(h.ref.installationId, ACTOR.orgId, ACTOR.userId, T0, T0)
-}
-
-function wire(h: Awaited<ReturnType<typeof ready>>) {
+function wire(h: InstalledHarness) {
   return h.fake.of('chat.postMessage')[0]?.json as {
     text: string
     blocks: Array<{ text: { text: string; verbatim?: boolean } }>

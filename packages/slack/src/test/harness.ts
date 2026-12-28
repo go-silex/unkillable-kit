@@ -13,7 +13,7 @@ import type {
 } from '../types'
 
 export const CLIENT_ID = '1111.2222'
-export const APP_ID = 'A0TESTAPP'
+const APP_ID = 'A0TESTAPP'
 export const INSTALL_REDIRECT = 'https://app.example.test/slack/installation/callback'
 export const LINK_REDIRECT = 'https://app.example.test/slack/link/callback'
 export const DEPLOYMENT = 'test-deployment'

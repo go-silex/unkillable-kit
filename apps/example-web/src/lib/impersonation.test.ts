@@ -1,5 +1,7 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { deferred } from '../test/deferred'
+import { createMe } from '../test/factories'
 import {
   apiFetch,
   beginPrincipalTransition,
@@ -8,27 +10,33 @@ import {
   settlePrincipal,
 } from './api'
 import { fetchMe, meQueryKey, signOutAndClearSession } from './auth'
+import {
+  configureImpersonation,
+  isImpersonationRecoveryPending,
+  refreshImpersonation,
+  switchImpersonation,
+} from './impersonation'
+import { createAppQueryClient } from './query-client'
 
-const me = {
-  subject: 'user_x',
-  authMethod: 'session',
-  platformRole: null,
-  impersonation: null,
-  impersonationPermissions: { read: false, write: false },
-  orgs: [],
-  requestId: 'req_test',
+// principal-notice fixes its channel at first evaluation: stub it before the imports
+// run so storage events exercise the fallback.
+vi.hoisted(() => vi.stubGlobal('BroadcastChannel', undefined))
+
+const me = createMe({ subject: 'user_x' })
+
+function delegation(id: string) {
+  return {
+    id,
+    mode: 'read',
+    organizationId: 'org_1',
+    actor: { id: 'actor' },
+    subject: { id: 'subject' },
+    startedAt: 1,
+    active: true,
+  }
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
 it('fences representation transitions, recovers a terminal remote session, and returns with its expected id', async () => {
-  // Load after stubbing the channel, which is initialized at module load.
-  vi.stubGlobal('BroadcastChannel', undefined)
-  const { configureImpersonation, refreshImpersonation, switchImpersonation } = await import(
-    './impersonation'
-  )
   const session = {
     id: 'rep-1',
     mode: 'read',
@@ -40,11 +48,7 @@ it('fences representation transitions, recovers a terminal remote session, and r
     appId: 'example',
     expiresAt: 100,
   }
-  // ES2022 test target does not provide Promise.withResolvers.
-  let releaseStart!: (response: Response) => void
-  const heldStart = new Promise<Response>((resolve) => {
-    releaseStart = resolve
-  })
+  const { promise: heldStart, resolve: releaseStart } = deferred<Response>()
   let represented = true
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     if (url === '/api/organization-representation/start') return heldStart
@@ -116,9 +120,6 @@ it('allows recovery sign-out but rejects business traffic during representation 
 })
 
 it('keeps a remote transition fenced after a failed read and releases it only after coordinator retry', async () => {
-  // Load after stubbing the channel, which is initialized at module load.
-  vi.stubGlobal('BroadcastChannel', undefined)
-  const { configureImpersonation, refreshImpersonation } = await import('./impersonation')
   let failure = true
   const fetchMock = vi.fn((url: string) => {
     if (url === '/api/me')
@@ -146,15 +147,7 @@ it('keeps a remote transition fenced after a failed read and releases it only af
 it.each(['established principal', 'remote transition'])(
   'discards old business responses on a definitive 401 after %s',
   async (source) => {
-    // These imports initialize the channel; stub first to exercise storage-event fallback.
-    vi.stubGlobal('BroadcastChannel', undefined)
-    const { configureImpersonation, refreshImpersonation } = await import('./impersonation')
-    const { createAppQueryClient } = await import('./query-client')
-    // ES2022 test target does not provide Promise.withResolvers.
-    let releaseWrite!: (response: Response) => void
-    const writeResponse = new Promise<Response>((resolve) => {
-      releaseWrite = resolve
-    })
+    const { promise: writeResponse, resolve: releaseWrite } = deferred<Response>()
     let identityStatus = 200
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url === '/api/me')
@@ -194,14 +187,7 @@ it.each(['established principal', 'remote transition'])(
 )
 
 it('keeps cached data and an in-flight write when focus confirms the same principal', async () => {
-  // Load after stubbing the browser channel, which is initialized at module load.
-  vi.stubGlobal('BroadcastChannel', undefined)
-  const { configureImpersonation } = await import('./impersonation')
-  // ES2022 test target does not provide Promise.withResolvers.
-  let finishWrite!: (response: Response) => void
-  const writeResponse = new Promise<Response>((resolve) => {
-    finishWrite = resolve
-  })
+  const { promise: writeResponse, resolve: finishWrite } = deferred<Response>()
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => {
@@ -215,10 +201,7 @@ it('keeps cached data and an in-flight write when focus confirms the same princi
   client.setQueryData(meQueryKey, me)
   const cached = { value: 'preserved' }
   client.setQueryData(['private'], cached)
-  let refreshed!: () => void
-  const refreshComplete = new Promise<void>((resolve) => {
-    refreshed = resolve
-  })
+  const { promise: refreshComplete, resolve: refreshed } = deferred<void>()
   configureImpersonation(client, async () => {
     refreshed()
   })
@@ -232,22 +215,7 @@ it('keeps cached data and an in-flight write when focus confirms the same princi
 })
 
 it('retains confirmed start and stop recovery until an authoritative refresh succeeds', async () => {
-  // Lazy loading lets the suite stub the channel before module initialization.
-  const {
-    configureImpersonation,
-    isImpersonationRecoveryPending,
-    refreshImpersonation,
-    switchImpersonation,
-  } = await import('./impersonation')
-  const info = {
-    id: 'imp_1',
-    mode: 'read',
-    organizationId: 'org_1',
-    actor: { id: 'actor' },
-    subject: { id: 'subject' },
-    startedAt: 1,
-    active: true,
-  }
+  const info = delegation('imp_1')
   let failMe = true
   const fetchMock = vi.fn((url: string) => {
     if (url.endsWith('/start'))
@@ -274,10 +242,6 @@ it('retains confirmed start and stop recovery until an authoritative refresh suc
 })
 
 it('propagates lifecycle POST failures even when refresh also fails', async () => {
-  // Lazy loading lets the suite stub the channel before module initialization.
-  const { configureImpersonation, refreshImpersonation, switchImpersonation } = await import(
-    './impersonation'
-  )
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) =>
@@ -293,26 +257,9 @@ it('propagates lifecycle POST failures even when refresh also fails', async () =
 })
 
 it('joins focus refresh to the lifecycle refresh without cancelling it', async () => {
-  // Lazy loading lets the suite stub the channel before module initialization.
-  const { configureImpersonation, switchImpersonation } = await import('./impersonation')
-  const info = {
-    id: 'imp_2',
-    mode: 'read',
-    organizationId: 'org_1',
-    actor: { id: 'actor' },
-    subject: { id: 'subject' },
-    startedAt: 1,
-    active: true,
-  }
-  let finishMe!: (response: Response) => void
-  let startedMe!: () => void
-  // ES2022 does not include Promise.withResolvers.
-  const started = new Promise<void>((resolve) => {
-    startedMe = resolve
-  })
-  const response = new Promise<Response>((resolve) => {
-    finishMe = resolve
-  })
+  const info = delegation('imp_2')
+  const { promise: started, resolve: startedMe } = deferred<void>()
+  const { promise: response, resolve: finishMe } = deferred<Response>()
   const fetchMock = vi.fn((url: string) => {
     if (url.endsWith('/start'))
       return Promise.resolve(
@@ -334,26 +281,9 @@ it('joins focus refresh to the lifecycle refresh without cancelling it', async (
 })
 
 it('discards a pre-notice actor response and refreshes the remote delegation', async () => {
-  // Lazy loading lets the suite stub the channel before module initialization.
-  const { configureImpersonation, refreshImpersonation } = await import('./impersonation')
-  const info = {
-    id: 'remote',
-    mode: 'read',
-    organizationId: 'org_1',
-    actor: { id: 'actor' },
-    subject: { id: 'subject' },
-    startedAt: 1,
-    active: true,
-  }
-  let releaseOld!: (response: Response) => void
-  let oldStarted!: () => void
-  // ES2022 does not include Promise.withResolvers.
-  const oldResponse = new Promise<Response>((resolve) => {
-    releaseOld = resolve
-  })
-  const started = new Promise<void>((resolve) => {
-    oldStarted = resolve
-  })
+  const info = delegation('remote')
+  const { promise: oldResponse, resolve: releaseOld } = deferred<Response>()
+  const { promise: started, resolve: oldStarted } = deferred<void>()
   let calls = 0
   vi.stubGlobal(
     'fetch',
@@ -382,32 +312,12 @@ it('discards a pre-notice actor response and refreshes the remote delegation', a
     subject: 'subject',
     impersonation: { id: 'remote' },
   })
-  expect(calls).toBeGreaterThanOrEqual(2)
 })
 
 it('dispatches Return without waiting for a hung delegated refresh', async () => {
-  // Lazy loading lets the suite stub the channel before module initialization.
-  const { configureImpersonation, refreshImpersonation, switchImpersonation } = await import(
-    './impersonation'
-  )
-  const info = {
-    id: 'held',
-    mode: 'read',
-    organizationId: 'org_1',
-    actor: { id: 'actor' },
-    subject: { id: 'subject' },
-    startedAt: 1,
-    active: true,
-  }
-  let releaseOld!: (response: Response) => void
-  let oldStarted!: () => void
-  // ES2022 does not include Promise.withResolvers.
-  const oldResponse = new Promise<Response>((resolve) => {
-    releaseOld = resolve
-  })
-  const started = new Promise<void>((resolve) => {
-    oldStarted = resolve
-  })
+  const info = delegation('held')
+  const { promise: oldResponse, resolve: releaseOld } = deferred<Response>()
+  const { promise: started, resolve: oldStarted } = deferred<void>()
   let meCalls = 0
   let stopped = false
   vi.stubGlobal(
@@ -441,23 +351,9 @@ it('dispatches Return without waiting for a hung delegated refresh', async () =>
 it.each(['start', 'stop'] as const)(
   'holds automatic /me refetch until the committed %s POST response settles',
   async (path) => {
-    // Lazy loading lets the suite stub the channel before module initialization.
-    const { configureImpersonation, switchImpersonation } = await import('./impersonation')
-    const info = {
-      id: `automatic_${path}`,
-      mode: 'read',
-      organizationId: 'org_1',
-      actor: { id: 'actor' },
-      subject: { id: 'subject' },
-      startedAt: 1,
-      active: true,
-    }
+    const info = delegation(`automatic_${path}`)
     const delegated = { ...me, subject: 'subject', impersonation: info }
-    let releasePost!: (response: Response) => void
-    // ES2022 does not include Promise.withResolvers.
-    const postResponse = new Promise<Response>((resolve) => {
-      releasePost = resolve
-    })
+    const { promise: postResponse, resolve: releasePost } = deferred<Response>()
     let postHeld = true
     let prematureReads = 0
     vi.stubGlobal(
@@ -501,30 +397,10 @@ it.each(['start', 'stop'] as const)(
 it.each(['success', 'unauthorized'] as const)(
   'does not apply a stale direct /me %s without an AbortSignal',
   async (outcome) => {
-    // Lazy loading lets the suite stub the channel before module initialization.
-    const { configureImpersonation, switchImpersonation } = await import('./impersonation')
-    const info = {
-      id: 'new',
-      mode: 'read',
-      organizationId: 'org_1',
-      actor: { id: 'actor' },
-      subject: { id: 'subject' },
-      startedAt: 1,
-      active: true,
-    }
-    let releaseOld!: (response: Response) => void
-    let releasePost!: (response: Response) => void
-    let oldStarted!: () => void
-    // ES2022 does not include Promise.withResolvers.
-    const oldResponse = new Promise<Response>((resolve) => {
-      releaseOld = resolve
-    })
-    const postResponse = new Promise<Response>((resolve) => {
-      releasePost = resolve
-    })
-    const started = new Promise<void>((resolve) => {
-      oldStarted = resolve
-    })
+    const info = delegation('new')
+    const { promise: oldResponse, resolve: releaseOld } = deferred<Response>()
+    const { promise: postResponse, resolve: releasePost } = deferred<Response>()
+    const { promise: started, resolve: oldStarted } = deferred<void>()
     let reads = 0
     let probeFence: string | null = null
     vi.stubGlobal(
@@ -564,17 +440,7 @@ it.each(['success', 'unauthorized'] as const)(
 )
 
 it('serializes three queued lifecycle POSTs and then unblocks direct readers', async () => {
-  // Lazy loading lets the suite stub the channel before module initialization.
-  const { configureImpersonation, switchImpersonation } = await import('./impersonation')
-  const info = {
-    id: 'queued',
-    mode: 'read',
-    organizationId: 'org_1',
-    actor: { id: 'actor' },
-    subject: { id: 'subject' },
-    startedAt: 1,
-    active: true,
-  }
+  const info = delegation('queued')
   // ES2022 does not include Promise.withResolvers.
   const releases: Array<(response: Response) => void> = []
   const posts = Array.from(
@@ -630,9 +496,6 @@ it('serializes three queued lifecycle POSTs and then unblocks direct readers', a
 })
 
 it('accepts a fresh representation read started by an observer during recovery', async () => {
-  // Load after stubbing the channel, which is initialized at module load.
-  const { configureImpersonation, isImpersonationRecoveryPending, switchImpersonation } =
-    await import('./impersonation')
   const session = {
     id: 'rep-observer',
     mode: 'read',
@@ -644,15 +507,8 @@ it('accepts a fresh representation read started by an observer during recovery',
     appId: 'example',
     expiresAt: 100,
   }
-  // ES2022 test target does not provide Promise.withResolvers.
-  let releaseMe!: (response: Response) => void
-  const meResponse = new Promise<Response>((resolve) => {
-    releaseMe = resolve
-  })
-  let startedMe!: () => void
-  const meStarted = new Promise<void>((resolve) => {
-    startedMe = resolve
-  })
+  const { promise: meResponse, resolve: releaseMe } = deferred<Response>()
+  const { promise: meStarted, resolve: startedMe } = deferred<void>()
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => {
@@ -672,10 +528,7 @@ it('accepts a fresh representation read started by an observer during recovery',
   const unsubscribe = observer.subscribe(() => {})
   const cancel = client.cancelQueries.bind(client)
   const fetchQuery = client.fetchQuery.bind(client)
-  let coordinatorJoined!: () => void
-  const joined = new Promise<void>((resolve) => {
-    coordinatorJoined = resolve
-  })
+  const { promise: joined, resolve: coordinatorJoined } = deferred<void>()
   vi.spyOn(client, 'fetchQuery').mockImplementation((...args) => {
     const result = fetchQuery(...args)
     coordinatorJoined()
@@ -716,26 +569,9 @@ it('accepts a fresh representation read started by an observer during recovery',
 })
 
 it('keeps recovery when the last observer cancels and reverts the delegated me refresh', async () => {
-  const {
-    configureImpersonation,
-    isImpersonationRecoveryPending,
-    refreshImpersonation,
-    switchImpersonation,
-  } = await import('./impersonation')
-  const info = {
-    id: 'imp_departure',
-    mode: 'read',
-    organizationId: 'org_1',
-    actor: { id: 'actor' },
-    subject: { id: 'subject' },
-    startedAt: 1,
-    active: true,
-  }
+  const info = delegation('imp_departure')
   const delegated = { ...me, subject: 'subject', impersonation: info }
-  let startedMe!: () => void
-  const started = new Promise<void>((resolve) => {
-    startedMe = resolve
-  })
+  const { promise: started, resolve: startedMe } = deferred<void>()
   let aborted = false
   let meRequests = 0
   vi.stubGlobal(

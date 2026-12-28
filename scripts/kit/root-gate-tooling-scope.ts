@@ -19,7 +19,6 @@ const defaultExceptionsFile = 'config/product/zero-edit-exceptions.json'
 const compatConfigFiles = new Set<string>(productCompatToolConfigFiles)
 const fullBarProductFiles = new Set<string>([
   'config/product/inheritance.json',
-  'config/product/omitted-kit-apps.json',
   'config/product/coverage-order.txt',
   'config/product/coverage-partitions.txt',
   'config/product/coverage-file-weights.json',

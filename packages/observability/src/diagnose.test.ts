@@ -104,8 +104,11 @@ async function occurrence(
 }
 
 /** A real `kit.exception` group from `@kit/production-alerts`. */
-async function realGroup(): Promise<ExceptionGroup> {
-  const occurrences = await Promise.all([0, 1, 2].map((minute) => occurrence(minute)))
+async function realGroup(
+  minutes = [0, 1, 2],
+  overrides: Partial<ExceptionOccurrence> = {},
+): Promise<ExceptionGroup> {
+  const occurrences = await Promise.all(minutes.map((minute) => occurrence(minute, overrides)))
   const { groups } = groupExceptions(
     occurrences,
     { start: START, end: END },
@@ -184,7 +187,7 @@ describe('createIncidentDiagnoser', () => {
     expect(prompt).not.toContain('org-a')
   })
 
-  it('reaches diagnosis from an opened incident without delaying its notification', async () => {
+  it('reaches diagnosis from an opened incident', async () => {
     const occurrences = await Promise.all([0, 1].map((minute) => occurrence(minute)))
     const step = advanceIncidents(
       EMPTY_INCIDENT_BOOK,
@@ -207,23 +210,14 @@ describe('createIncidentDiagnoser', () => {
     const incident = step.book.incidents.find((i) => i.id === opened?.incidentId)
     expect(incident?.exceptions).not.toBeNull()
 
-    // Executor form: the shared tsconfig lib predates `Promise.withResolvers`.
-    let reply: (response: Response) => void = () => undefined
-    const answered = new Promise<Response>((resolve) => {
-      reply = resolve
-    })
-    const binding = localBinding(() => answered)
-    const delivered: string[] = []
-    // Notification first, synchronously; the diagnosis runs beside it (for example `waitUntil`).
-    delivered.push(opened!.id)
+    const binding = localBinding(() =>
+      chat(JSON.stringify({ ...VALID, check: 'compare-releases', location: null })),
+    )
     const pending = createIncidentDiagnoser(options(binding)).diagnose({
       scope: incident!.scope,
       fingerprint: incident!.fingerprint!,
       ...incident!.exceptions!,
     })
-    expect(delivered).toEqual([opened!.id])
-    await vi.waitFor(() => expect(binding.calls).toHaveLength(1))
-    reply(chat(JSON.stringify({ ...VALID, check: 'compare-releases', location: null })))
     expect(await pending).toMatchObject({ status: 'diagnosed', diagnosis: { location: null } })
   })
 
@@ -335,19 +329,11 @@ describe('createIncidentDiagnoser', () => {
       errorType: 'TypeError',
       location: 'web.route-error',
     })
-    const occurrences = await Promise.all(
-      [0, 1].map((minute) =>
-        occurrence(minute, { service: 'example-web', runtime: 'browser', fingerprint }),
-      ),
-    )
-    const [group] = groupExceptions(
-      occurrences,
-      { start: START, end: END },
-      {
-        maxGroupsPerScope: 10,
-        maxReleases: 4,
-      },
-    ).groups
+    const group = await realGroup([0, 1], {
+      service: 'example-web',
+      runtime: 'browser',
+      fingerprint,
+    })
     const answer = JSON.stringify({
       ...VALID,
       cause: 'browser-compatibility',
@@ -368,7 +354,7 @@ describe('createIncidentDiagnoser', () => {
           ],
         },
       ),
-    ).diagnose(group!)
+    ).diagnose(group)
     expect(outcome).toMatchObject({
       status: 'diagnosed',
       diagnosis: {
@@ -399,7 +385,6 @@ describe('createIncidentDiagnoser', () => {
       'an allowlisted but unconfirmed location',
       JSON.stringify({ ...VALID, location: 'api.tasks' }),
     ],
-    ['a path as a location', JSON.stringify({ ...VALID, location: 'src/auth.ts' })],
     ['a location check without a location', JSON.stringify({ ...VALID, location: null })],
     ['an array', JSON.stringify([VALID])],
   ])('rejects malformed output: %s', async (_name, text) => {

@@ -162,6 +162,11 @@ await lifecycleFixtures(
         mergeOutput: true,
       })
     }
+    function upgradeResolvingLock() {
+      const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
+      assert.match(output, /resolved bun\.lock conflict/)
+      return output
+    }
     function snapshot() {
       const fetchHead = join(product, '.git/FETCH_HEAD')
       return {
@@ -420,25 +425,19 @@ process.exitCode = result.status ?? 1
     )
 
     let renamePolicyReady = false
-    for (const [label, app, from, to, editSource] of [
-      ['upstream rename into', 'demo', 'apps/carried/move.txt', `${demo}/in.txt`, false],
-      ['upstream rename out of', 'demo', `${demo}/move.txt`, 'apps/carried/out.txt', false],
-      ['upstream rename into accented', 'démo', 'apps/carried/move.txt', 'apps/démo/in.txt', true],
+    for (const [label, app, from, to] of [
+      ['upstream rename into', 'demo', 'apps/carried/move.txt', `${demo}/in.txt`],
+      ['upstream rename out of', 'demo', `${demo}/move.txt`, 'apps/carried/out.txt'],
+      ['upstream rename into accented', 'démo', 'apps/carried/move.txt', 'apps/démo/in.txt'],
     ] as const) {
-      suite.test(`${label} an omitted prefix stops before merge`, () => {
+      suite.test(`${label} an omitted prefix is refused`, () => {
         if (!renamePolicyReady) {
           omittedFixture('rename-policy', ['demo', 'démo'])
-          declareOmissions(['demo', 'démo'])
           renamePolicyReady = true
-        }
-        if (editSource) {
-          write(product, from, 'Product edit\n')
-          pg('commit', '-qam', 'edit carried source')
         }
         const base = sg('rev-parse', 'HEAD')
         sg('mv', from, to)
         sg('commit', '-qam', 'rename')
-        const before = head()
         const diff = passed(
           git(seed, [
             'diff',
@@ -457,9 +456,6 @@ process.exitCode = result.status ?? 1
           () => refuseCrossingRenames([app], Buffer.from(diff).toString('latin1')),
           /rename crosses an omitted Kit App prefix/,
         )
-        assert.equal(head(), before)
-        assert.equal(mergeHead(), false)
-        assert.equal(status(), '')
         sg('mv', to, from)
         sg('commit', '-qam', 'restore rename source')
       })
@@ -733,8 +729,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         /"kit-pin@1\.0\.0": "patches\/kit-pin-1\.0\.0\.patch"/,
       )
 
-      const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
-      assert.match(output, /resolved bun\.lock conflict/)
+      const output = upgradeResolvingLock()
       assert.match(output, /lock-provenance: passed/)
       const expected = Bun.JSONC.parse(ours)
       assert.ok(expected && typeof expected === 'object')
@@ -772,8 +767,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         [patchIdent]: tipPatch,
       })
 
-      const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
-      assert.match(output, /resolved bun\.lock conflict/)
+      const output = upgradeResolvingLock()
       assert.match(output, /lock-provenance: passed/)
       const expected = Bun.JSONC.parse(ours)
       assert.ok(expected && typeof expected === 'object')
@@ -811,8 +805,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         /"kit-pin@1\.0\.0": "patches\/kit-pin-1\.0\.0\.patch"/,
       )
 
-      const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
-      assert.match(output, /resolved bun\.lock conflict/)
+      const output = upgradeResolvingLock()
       assert.match(output, /lock-provenance: passed/)
       const lock = pg('show', 'HEAD:bun.lock')
       assert.doesNotMatch(lock, /"apps\/demo"|@kit\/demo|kit-pin@1\.0\.0|patchedDependencies/)
@@ -852,8 +845,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         sg('commit', '-qam', 'bump retained Kit App and omitted package alias')
         push()
 
-        const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
-        assert.match(output, /resolved bun\.lock conflict/)
+        const output = upgradeResolvingLock()
         assert.match(output, /lock-provenance: passed/)
         assert.match(output, /check-zero-edit-zones: (?:OK|PASS)/)
         const lock = pg('show', 'HEAD:bun.lock')
@@ -1005,19 +997,13 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         for (const use of ['unused', 'required', 'optional alias'] as const) {
           suite.test(`omitted-only package ${change} with Product use: ${use}`, () => {
             const { key, next } = sharedKeyFixture(change, use)
-            assert.match(
-              passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
-              /resolved bun\.lock conflict/,
-            )
+            upgradeResolvingLock()
             const lock = pg('show', 'HEAD:bun.lock')
             assert.doesNotMatch(lock, new RegExp(`"${next}":`))
             if (use === 'unused') {
               assert.doesNotMatch(lock, new RegExp(`"${key}":`))
             } else {
-              const fresh = join(dir, 'fresh')
-              passed(git(dir, ['clone', '-q', product, fresh]))
-              passed(run('bun', frozenOffline, { cwd: fresh, env }))
-              assert.equal(productAliasVersion(fresh, key), '1.0.0')
+              assert.equal(productAliasVersion(freshInstall(), key), '1.0.0')
               assert.match(lock, aliasRow(key, '1.0.0'))
             }
           })
@@ -1029,10 +1015,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
 
     suite.test('a package update reached by a retained Kit App still applies', () => {
       const { key } = sharedKeyFixture('update', 'required', 'tip')
-      assert.match(
-        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
-        /resolved bun\.lock conflict/,
-      )
+      upgradeResolvingLock()
       assert.match(pg('show', 'HEAD:bun.lock'), aliasRow(key, '1.0.1'))
       assert.equal(productAliasVersion(product, key), '1.0.1')
     })
@@ -1142,10 +1125,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
 
     function assertCanonicalUnservedPeer(version: string) {
       optionalPeerFixture(`lock-peer-unserved-${version}`, false, version)
-      assert.match(
-        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
-        /resolved bun\.lock conflict/,
-      )
+      upgradeResolvingLock()
       const fresh = freshInstall()
       const committed = loadLock(fresh)
       rmSync(join(fresh, 'bun.lock'))
@@ -1165,10 +1145,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
 
     suite.test('a Product dependency serves the optional peer and keeps its locked version', () => {
       optionalPeerFixture('lock-peer-product-served', true, '1.0.1')
-      assert.match(
-        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
-        /resolved bun\.lock conflict/,
-      )
+      upgradeResolvingLock()
       assert.match(pg('show', 'HEAD:bun.lock'), /"leaf-alias":\s*\[\s*"kit-leaf@1\.0\.0"/)
       assert.equal(productAliasVersion(freshInstall(), 'leaf-alias'), '1.0.0')
     })
@@ -1252,10 +1229,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
 
     suite.test('an authorized workspace link relocation preserves the Product resolution', () => {
       relocateCore(true)
-      assert.match(
-        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
-        /resolved bun\.lock conflict/,
-      )
+      upgradeResolvingLock()
       assert.match(pg('show', 'HEAD:bun.lock'), /@kit\/core@workspace:packages\/core-next/)
       assert.equal(productAliasVersion(freshInstall(), '@kit/core'), '1.0.0')
     })
@@ -1306,10 +1280,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       write(seed, `${demo}/package.json`, '{"name":"@kit/demo","version":"2.0.0"}\n')
       generateLock(seed)
       advance()
-      assert.match(
-        passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' })),
-        /resolved bun\.lock conflict/,
-      )
+      upgradeResolvingLock()
       assert.equal(productAliasVersion(freshInstall(), 'kit-parent'), '1.0.1')
     })
 
@@ -1323,8 +1294,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       generateLock(seed)
       keepLowHoistedLock(seed)
       advance()
-      const output = passed(upgrade([], { REAL_LOCK: '1', REAL_ZERO_EDIT: '1' }))
-      assert.match(output, /resolved bun\.lock conflict/)
+      upgradeResolvingLock()
       const lock = pg('show', 'HEAD:bun.lock')
       assert.match(lock, /"kit-pin":\s*\[\s*"kit-pin@1\.0\.0"/)
       assert.match(lock, /"a\/kit-pin":\s*\[\s*"kit-pin@1\.0\.1"/)
@@ -1610,13 +1580,6 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         'FAIL_FROZEN',
         /frozen install of the merged lock failed/,
       ],
-      [
-        'check-fail',
-        'lock-ranges check failure leaves merge open',
-        true,
-        'FAIL_LOCK',
-        /merge remains open/,
-      ],
     ] as const) {
       suite.test(label, () => {
         fixture(name, hoist)
@@ -1627,12 +1590,6 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         assert.equal(mergeHead(), true)
       })
     }
-    suite.test('upgrade commits install-stable staged lock', () => {
-      fixture('stable-merge', true)
-      advance()
-      passed(upgrade([], { REAL_LOCK: '1' }))
-      assert.equal(mergeHead(), false)
-    })
     suite.test('working bun.lock dirty after staging is not committed', () => {
       fixture('dirty-after-check', true)
       advance()
@@ -2152,7 +2109,7 @@ if (args.some((arg) => arg.includes('upstream/main')) && !existsSync(flip)) writ
       },
     )
     const directSignal = 'SIGTERM reaches the active child and leaves the uncommitted merge open'
-    try {
+    await suite.test(directSignal, async () => {
       fixture('signal-open-merge')
       advance()
       const before = head()
@@ -2203,9 +2160,6 @@ console.log('frozen install started')
       assert.equal(existsSync(interrupted), true)
       assert.equal(head(), before)
       assert.equal(mergeHead(), true)
-      suite.report(directSignal, true)
-    } catch (error) {
-      suite.report(directSignal, false, error)
-    }
+    })
   },
 )

@@ -186,10 +186,10 @@ try {
   cpSync(v2, join(savedReleases, 'v2'), { recursive: true })
   rmSync(v1, { recursive: true })
   rmSync(v2, { recursive: true })
-  const build = () => {
+  const build = (manifestPath = manifest) => {
     const child = spawnSync(
       process.execPath,
-      [resolve(here, 'build-specimen.ts'), 'workspace', manifest],
+      [resolve(here, 'build-specimen.ts'), 'workspace', manifestPath],
       { cwd: temp, encoding: 'utf8' },
     )
     assert.equal(child.status, 0, child.stderr)
@@ -249,13 +249,7 @@ try {
       assert.equal(existsSync(v1), false)
       assert.equal(existsSync(v2), false)
       const checkoutManifest = join(checkout, 'skin.json')
-      const child = spawnSync(
-        process.execPath,
-        [resolve(here, 'build-specimen.ts'), 'workspace', checkoutManifest],
-        { cwd: temp, encoding: 'utf8' },
-      )
-      assert.equal(child.status, 0, child.stderr)
-      assert.match(child.stdout, expected)
+      assert.match(build(checkoutManifest), expected)
       const disposable = join(temp, `disposable-${revision}-${mask}`)
       cpSync(join(savedReleases, saved), disposable, { recursive: true })
       const checkoutInput = (target: SkinTarget) => ({

@@ -25,14 +25,7 @@ function makeR2() {
   const store = new Map<string, { body: string }>()
   return {
     async put(key: string, value: string | ArrayBuffer | ArrayBufferView) {
-      let body = ''
-      if (typeof value === 'string') body = value
-      else if (value instanceof ArrayBuffer) body = new TextDecoder().decode(value)
-      else if (ArrayBuffer.isView(value)) {
-        body = new TextDecoder().decode(
-          value instanceof Uint8Array ? value : new Uint8Array(value.buffer),
-        )
-      } else body = String(value)
+      const body = typeof value === 'string' ? value : new TextDecoder().decode(value)
       store.set(key, { body })
       return { key }
     },
@@ -117,9 +110,6 @@ export type EnvLike = {
   ENVIRONMENT?: string
   CORS_ORIGINS?: string
   DEMO_USER_EMAIL?: string
-  SMTP_HOST?: string
-  SMTP_PORT?: string
-  SESSION_COOKIE_NAME?: string
   BETTER_AUTH_SECRET?: string
   BETTER_AUTH_URL?: string
   SLACK_PUBLIC_ORIGIN?: string
@@ -132,8 +122,6 @@ export type EnvLike = {
   ALLOW_PUBLIC_SIGNUP?: string
   DISABLE_PASSWORD_AUTH?: string
   FLOW_ALLOWED_MODELS?: string
-  NOTIFICATIONS_RETENTION_DAYS?: string
-  NOTIFICATION_DELIVERIES_RETENTION_DAYS?: string
 }
 
 type SeedSnapshot = 'tenancy' | 'demo-notes' | 'demo-no-notes'

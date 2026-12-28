@@ -1,4 +1,4 @@
-import type { BetterAuthEnvSlice } from '@kit/auth'
+import { type BetterAuthEnvSlice, useSecureCookie } from '@kit/auth'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { baOrganization, rateLimitBuckets } from '@kit/auth/schema'
 import { createDb } from '@kit/db'
@@ -8,17 +8,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { schema } from './db/schema'
 import { Health } from './index'
-import { useSecureCookie } from './lib/session-env'
-import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD } from './services/auth'
+import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD, mintApiKey } from './services/auth'
 import {
   type ApiEnv,
   createSeededDemoApi,
+  createSeededTenancyApi,
   loginCookie,
   seedDemoEnv,
   sessionHeaders,
+  signIn,
 } from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
-import { hashFixtureCredential } from './test/fixture-credential'
 import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
@@ -457,14 +457,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
    * so the org/membership re-check succeeds and expiry is the single remaining variable.
    */
   it('rejects expired API keys', async () => {
-    const app = createApp()
-    const env = createMemoryEnv()
-    const { createDb } = await import('@kit/db')
-    const { schema } = await import('./db/schema')
-    const { mintApiKey } = await import('./services/auth')
-    const { seedTenancyDemo } = await import('./seed/seed-tenancy')
-    const db = createDb(env.DB, schema)
-    await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
+    const { app, env, db } = await createSeededTenancyApi()
 
     // positive control: the same key, unexpired, authenticates
     const live = await mintApiKey(db, 'user_staff', {
@@ -494,13 +487,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
   })
 
   it('mint refuses a missing organization (ADR-0003 D11, fail-closed)', async () => {
-    const env = createMemoryEnv()
-    const { createDb } = await import('@kit/db')
-    const { schema } = await import('./db/schema')
-    const { mintApiKey } = await import('./services/auth')
-    const { seedTenancyDemo } = await import('./seed/seed-tenancy')
-    const db = createDb(env.DB, schema)
-    await seedTenancyDemo(db, { environment: 'test', force: true }, hashFixtureCredential)
+    const { db } = await createSeededTenancyApi()
 
     // No opt-in flag: omitting the organization is refused by the service itself, so a new
     // call site cannot recreate the subject-global key state D11 forbids.
@@ -515,20 +502,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
       ENVIRONMENT: 'staging',
       CORS_ORIGINS: SPA_ORIGIN,
     })
-    const db = createDb(env.DB as unknown as D1Database, schema)
-    const { seedDemoDatabase } = await import('./seed/seed-db')
-    await seedDemoDatabase(db, { notes: false, environment: 'test' }, hashFixtureCredential)
-    const login = await app.request(
-      '/api/auth/sign-in/email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: SPA_ORIGIN },
-        body: JSON.stringify({ email: DEMO_EMAIL, password: DEMO_PASSWORD }),
-      },
-      env,
-    )
-    expect(login.status).toBeLessThan(400)
-    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]
+    await seedDemoEnv(env, { notes: false, environment: 'test' })
+    const cookie = await loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD, SPA_ORIGIN)
     expect(cookie).toMatch(/^__Host-kit_session=/)
 
     const me = await app.request('/api/me', { headers: { cookie, Origin: SPA_ORIGIN } }, env)
@@ -571,7 +546,6 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
       CORS_ORIGINS: SPA_ORIGIN,
       BETTER_AUTH_SECRET: undefined,
     })
-    delete (env as { BETTER_AUTH_SECRET?: string }).BETTER_AUTH_SECRET
     const res = await app.request('/health', {}, env)
     expect(res.status).toBe(500)
     const body = (await res.json()) as { error?: { code?: string }; requestId?: string }
@@ -600,10 +574,6 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
 
   it('better-auth sign-up disabled by default; dual-path works after signup when allowed', async () => {
     const app = createApp()
-    const baseEnv = {
-      BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32!!',
-      BETTER_AUTH_URL: 'http://localhost:8787',
-    }
     // Sign-up disabled
     const denied = await app.request(
       '/api/auth/sign-up/email',
@@ -616,14 +586,14 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
           name: 'BA User',
         }),
       },
-      createMemoryEnv({ ...baseEnv, ALLOW_PUBLIC_SIGNUP: 'false' }),
+      createMemoryEnv({ ALLOW_PUBLIC_SIGNUP: 'false' }),
     )
     expect(denied.status).toBe(403)
     const deniedBody = (await denied.json()) as { error?: { code?: string } }
     expect(deniedBody.error?.code).toBe('FORBIDDEN')
 
     // Sign-up allowed — exercise BA handler + session cookie + dual-path sk_
-    const env = createMemoryEnv({ ...baseEnv, ALLOW_PUBLIC_SIGNUP: 'true' })
+    const env = createMemoryEnv({ ALLOW_PUBLIC_SIGNUP: 'true' })
     const email = `ba-${crypto.randomUUID().slice(0, 8)}@kit.local`
     const password = 'ba-password-change-me-1'
     const signup = await app.request(
@@ -636,20 +606,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
       env,
     )
     expect(signup.status, await signup.clone().text()).toBeLessThan(400)
-    let cookie = signup.headers.get('set-cookie') ?? ''
-    if (!(cookie.includes('kit_session') || cookie.toLowerCase().includes('session'))) {
-      const signin = await app.request(
-        '/api/auth/sign-in/email',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', Origin: 'http://localhost:5173' },
-          body: JSON.stringify({ email, password }),
-        },
-        env,
-      )
-      expect(signin.status).toBeLessThan(400)
-      cookie = signin.headers.get('set-cookie') ?? ''
-    }
+    const cookie = signup.headers.get('set-cookie') ?? ''
     expect(cookie.toLowerCase()).toMatch(/httponly/)
     expect(cookie).toMatch(/Path=\//i)
 
@@ -777,27 +734,17 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
       ENVIRONMENT: 'staging',
       CORS_ORIGINS: SPA_ORIGIN,
     })
-    const { createDb } = await import('@kit/db')
-    const { schema } = await import('./db/schema')
-    const { seedDemoDatabase } = await import('./seed/seed-db')
-    await seedDemoDatabase(createDb(env.DB, schema), { notes: false }, hashFixtureCredential)
-
-    const login = await app.request(
-      '/api/auth/sign-in/email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: SPA_ORIGIN },
-        body: JSON.stringify({ email: DEMO_EMAIL, password: DEMO_PASSWORD }),
-      },
-      env,
-    )
-    expect(login.status).toBe(200)
-    const setCookie = login.headers.get('set-cookie') ?? ''
+    await seedDemoEnv(env, { notes: false })
+    const { response, setCookie, cookie } = await signIn(app, env, {
+      email: DEMO_EMAIL,
+      password: DEMO_PASSWORD,
+      origin: SPA_ORIGIN,
+    })
+    expect(response.status).toBe(200)
     expect(setCookie).toMatch(/Secure/i)
     expect(setCookie).toMatch(/HttpOnly/i)
     expect(setCookie).toMatch(/SameSite=Lax/i)
-    expect(login.headers.get('strict-transport-security')).toMatch(/max-age/i)
-    const cookie = setCookie.split(';')[0]!
+    expect(response.headers.get('strict-transport-security')).toMatch(/max-age/i)
     expect(cookie).toMatch(/^__Host-kit_session=/)
   })
 

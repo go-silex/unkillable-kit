@@ -1,10 +1,10 @@
+import { environmentName } from '@kit/auth'
 import { createLogger } from '@kit/core'
 import { createExceptionReporter, type ExceptionReporter } from '@kit/observability/server'
 import { hasOtelIngestKeyFormat } from '@kit/otel'
 import type { Context } from 'hono'
 import type { Env } from '../env'
 import type { AppEnv } from '../types'
-import { environmentName } from './session-env'
 
 const log = createLogger({ service: 'example-api' })
 

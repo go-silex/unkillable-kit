@@ -31,17 +31,10 @@ export function captureMail() {
         'Sign-in link': ['Sign-in link: ', 'Lien de connexion : '],
         'Set your password': ['Set your password: ', 'Créer votre mot de passe : '],
       }[label]
-      const message = [...messages]
+      const line = [...messages]
         .reverse()
-        .find(
-          (item) =>
-            item.to === to &&
-            item.text
-              .split('\n')
-              .some((line) => prefixes.some((prefix) => line.startsWith(prefix))),
-        )
-      const line = message?.text
-        .split('\n')
+        .filter((item) => item.to === to)
+        .flatMap((item) => item.text.split('\n'))
         .find((item) => prefixes.some((prefix) => item.startsWith(prefix)))
       expect(Boolean(line), `${label} delivered`).toBe(true)
       const prefix = prefixes.find((item) => line!.startsWith(item))!

@@ -172,6 +172,7 @@ it.each([500, 403])('hides releases after a background %i until retry succeeds',
       Response.json({ locale: 'fr', releases: [{ ...release, title: 'Notes illustrées' }] }),
     )
     .mockResolvedValueOnce(new Response(null, { status }))
+    .mockResolvedValueOnce(new Response(null, { status: 500 }))
     .mockReturnValueOnce(retry)
   vi.stubGlobal('fetch', fetch)
   renderWithAppProviders(<ChangelogPage />, { queryClient: client })
@@ -181,8 +182,19 @@ it.each([500, 403])('hides releases after a background %i until retry succeeds',
   expect(await screen.findByRole('alert')).toHaveTextContent('Chargement impossible')
   expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
 
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Réessayer' }))
-  expect(fetch).toHaveBeenCalledTimes(3)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Réessayer' }))
+  await waitFor(() =>
+    expect(client.getQueryState(queryKey)).toMatchObject({
+      errorUpdateCount: 2,
+      error: { status: 500 },
+    }),
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent('Chargement impossible')
+  expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Réessayer' }))
+  expect(fetch).toHaveBeenCalledTimes(4)
   expect(screen.getByRole('alert')).toHaveTextContent('Chargement impossible')
   expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
 

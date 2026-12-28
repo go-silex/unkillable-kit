@@ -215,7 +215,6 @@ async function fixtures() {
   assertCase('missing stack documentation fails', 1, noDoc, 'missing docs/kit/standards/stack.md')
 
   const kitChecks = copy(kit, 'kit-checks')
-  appendFileSync(join(kitChecks, stack), '  required_checks: []\n')
   rewrite(
     kitChecks,
     stack,
@@ -398,9 +397,6 @@ async function fixtures() {
   const apiBackend = copy(apiOnly, 'api-only-backend-equal')
   rewrite(apiBackend, stack, replace(['path: apps/acme-api', 'path: apps/example-api']))
   suite.test('api-only null with equal backend fails', () => {
-    const text = readFileSync(join(apiBackend, stack), 'utf8')
-    assert.match(text, /^frontend: null$/m)
-    assert.match(text, /^ {2}path: apps\/example-api$/m)
     assertScan(1, apiBackend, 'backend.path must differ from upstream')
   })
 

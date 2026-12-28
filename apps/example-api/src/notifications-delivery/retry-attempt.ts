@@ -27,10 +27,7 @@ export async function handleRetryable(
   const code = deliveryCodeSchema.safeParse(result.code)
   const diagnosticCode = code.success ? code.data : 'delivery_attempt_interrupted'
   const validHint = hint !== undefined && Number.isFinite(hint) && hint >= 0 ? hint : undefined
-  const error = createDeliveryRetryableError({
-    code: diagnosticCode,
-    ...(validHint === undefined ? {} : { retryAfterSeconds: validHint }),
-  })
+  const error = createDeliveryRetryableError({ code: diagnosticCode, retryAfterSeconds: validHint })
   const room = SEND_STEP_BUDGET_MS - (Date.now() - startedAt) - THROW_MARGIN_MS
   const waitMs = Math.min(DEADLINE_WRITE_BOUND_MS, Math.max(0, room))
   if (waitMs > 0) {

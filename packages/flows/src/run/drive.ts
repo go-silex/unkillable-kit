@@ -2,15 +2,15 @@
 
 import * as z from 'zod'
 import type { interpretRun } from '../interpret'
-import { emptyBundle, parseReceipts, type ReceiptBundle } from '../receipts'
+import { parseReceipts } from '../receipts'
 import { parseRunnerView } from '../snapshot'
 import type { ApprovalNotificationPorts, AwaitApprovalPort } from './approve-step'
 import { driveWaves } from './drive-waves'
 import { DriveNonRetryableError } from './errors'
 import { claimRun, closeOwnedRun, loadRun as defaultLoadRun, persistBundle } from './persist'
 import {
-  commitReceipts,
   type DriveStep,
+  failClosed,
   failStartedTasks,
   type InferPort,
   type InvokePort,
@@ -39,26 +39,6 @@ function parseSnapshot(raw: string) {
       issues: [{ code: 'RUNNER_VIEW_INVALID', message: 'snapshot_json is not JSON' }],
     }
   }
-}
-
-async function writeBundle(
-  step: DriveStep,
-  io: StepReceiptCtx,
-  name: string,
-  input: { status: string; bundle: ReceiptBundle; errorCode?: string | null },
-): Promise<void> {
-  await step(name, () => commitReceipts(io, input), noRetry)
-}
-
-async function failClosed(
-  step: DriveStep,
-  io: StepReceiptCtx,
-  name: string,
-  errorCode: string,
-  bundle: ReceiptBundle = emptyBundle(),
-): Promise<never> {
-  await writeBundle(step, io, name, { status: 'failed', bundle, errorCode })
-  throw new DriveNonRetryableError(errorCode)
 }
 
 const closeRetries = { retries: { limit: 3 } } as const
@@ -180,7 +160,7 @@ export async function driveFlowRun(input: DriveFlowRunInput): Promise<void> {
 
     const taskIds = Object.keys(view.sealedPlan.tasks)
     io = { ...io, taskIds }
-    await driveWaves({ input, view, row, io, taskIds, writeBundle, failClosed })
+    await driveWaves({ input, view, row, io, taskIds })
   } catch (error) {
     return await closeAndRethrow(step, io, instanceId, error)
   }

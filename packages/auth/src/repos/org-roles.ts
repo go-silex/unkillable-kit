@@ -76,7 +76,6 @@ export async function listGrantsForRole(db: Db, roleId: string) {
 }
 
 export async function listGrantsForRoles(db: Db, roleIds: string[]) {
-  if (roleIds.length === 0) return []
   const all = await Promise.all(roleIds.map((id) => listGrantsForRole(db, id)))
   return all.flat()
 }

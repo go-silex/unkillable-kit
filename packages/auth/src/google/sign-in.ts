@@ -43,11 +43,7 @@ function isAllowedGoogleEmail(
   return typeof hd === 'string' && normalizeDomain(hd) === domain && domains.has(domain)
 }
 
-export function googleRedirectOnlyPlugins(enabled: boolean) {
-  return enabled ? [googleRedirectOnlyPlugin()] : []
-}
-
-function googleRedirectOnlyPlugin() {
+export function googleRedirectOnlyPlugin() {
   return {
     id: 'kit-google-redirect-only',
     hooks: {

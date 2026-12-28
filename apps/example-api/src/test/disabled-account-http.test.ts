@@ -3,10 +3,12 @@ import { baSession, baUser } from '@kit/auth/schema'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TENANCY_PASSWORD } from '../seed/tenancy-data'
+import { mintApiKey } from '../services/auth'
 import { resetIdentityTickets } from '../services/mcp-identity-ticket'
 import {
   bearerHeaders,
   createSeededDemoApi,
+  fencedRequester,
   loginCookie,
   sessionHeaders,
   TEST_ORIGIN,
@@ -42,17 +44,10 @@ describe('disabled accounts over HTTP', () => {
 
   it('denies the existing session, API key and new login, without affecting another organization; re-enable requires a fresh session', async () => {
     const { app, env, db, owner, solo } = await setup()
-    const mint = await app.request(
-      '/api/keys',
-      {
-        method: 'POST',
-        headers: sessionHeaders(owner),
-        body: JSON.stringify({ organizationId: 'org_acme', scopes: ['read'] }),
-      },
-      env,
-    )
-    expect(mint.status).toBe(200)
-    const { key } = (await mint.json()) as { key: string }
+    const { key } = await mintApiKey(db, target.targetUserId, {
+      organizationId: 'org_acme',
+      scopes: ['read'],
+    })
     expect(key).toMatch(/^sk_/)
     const me = (headers: Record<string, string>) => app.request('/api/me', { headers }, env)
     expect((await me(sessionHeaders(owner))).status).toBe(200)
@@ -164,18 +159,11 @@ describe('disabled accounts over HTTP', () => {
   })
 
   it('fails closed with a generic unavailable response when account facts cannot be read', async () => {
-    const { app, env, owner } = await setup()
-    const mint = await app.request(
-      '/api/keys',
-      {
-        method: 'POST',
-        headers: sessionHeaders(owner),
-        body: JSON.stringify({ organizationId: 'org_acme', scopes: ['read'] }),
-      },
-      env,
-    )
-    expect(mint.status).toBe(200)
-    const { key } = (await mint.json()) as { key: string }
+    const { app, env, db, owner } = await setup()
+    const { key } = await mintApiKey(db, target.targetUserId, {
+      organizationId: 'org_acme',
+      scopes: ['read'],
+    })
     expect((await app.request('/api/me', { headers: bearerHeaders(key) }, env)).status).toBe(200)
     await breakAccountStateRead(env.DB)
     for (const headers of [bearerHeaders(key), sessionHeaders(owner)]) {
@@ -244,9 +232,7 @@ describe('disabled accounts over HTTP', () => {
     const { app, env, db } = await createSeededDemoApi({
       env: {
         BETTER_AUTH_SECRET: crypto.randomUUID(),
-        BETTER_AUTH_URL: 'http://localhost:8787',
         ALLOW_PUBLIC_SIGNUP: 'false',
-        ENVIRONMENT: 'test',
         CORS_ORIGINS: TEST_ORIGIN,
       },
       seed: { notes: false, environment: 'test' },
@@ -289,16 +275,7 @@ describe('disabled accounts over HTTP', () => {
     const { app, env, db } = await setup()
     const superCookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD)
     const actorCookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
-    const request = (cookie: string, path: string, method = 'GET', body?: object, fence = 'none') =>
-      app.request(
-        path,
-        {
-          method,
-          headers: { ...sessionHeaders(cookie, 'org_acme'), 'X-Impersonation-Id': fence },
-          ...(body ? { body: JSON.stringify(body) } : {}),
-        },
-        env,
-      )
+    const request = fencedRequester({ app, env }, 'org_acme')
     expect(
       (
         await request(superCookie, '/api/admin/impersonation/permissions', 'PATCH', {

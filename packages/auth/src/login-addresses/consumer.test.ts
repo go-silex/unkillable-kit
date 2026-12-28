@@ -1,13 +1,11 @@
 /** A single-address consumer on the real Kit mount, with and without the `login_addresses` set. */
-import { AppError } from '@kit/core'
 import { createSqliteD1 } from '@kit/db/testing'
 import type Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/d1'
-import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { createBetterAuth } from '../better-auth-factory'
-import { type BetterAuthHandlerEnv, createBetterAuthHandler } from '../policy/better-auth-handler'
 import { findLoginAddressHolder, listUserLoginAddresses } from '../repos/login-addresses'
+import { authApp } from '../test/login-address-mount'
 import {
   insertSecondary,
   loginAddressRows,
@@ -29,19 +27,7 @@ function mount(sqlite: Database.Database) {
     useSecureCookies: false,
     allowPublicSignup: true,
   })
-  const app = new Hono<BetterAuthHandlerEnv>()
-  app.use('*', async (c, next) => {
-    c.set('db', db)
-    c.set('betterAuth', auth)
-    c.set('requestId', 'req_test')
-    await next()
-  })
-  app.all('/api/auth/*', createBetterAuthHandler())
-  app.onError((error) =>
-    error instanceof AppError
-      ? Response.json({ code: error.code }, { status: error.status })
-      : Response.json({ code: 'UNEXPECTED' }, { status: 500 }),
-  )
+  const app = authApp(auth, db)
   const post = async (path: string, body: object) => {
     const response = await app.request(`${origin}/api/auth${path}`, {
       method: 'POST',

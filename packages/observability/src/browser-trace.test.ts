@@ -111,7 +111,6 @@ describe('createBrowserTracer defaults', () => {
       expect(send).toHaveBeenCalledOnce()
       tracer.teardown()
     } finally {
-      vi.unstubAllGlobals()
       vi.useRealTimers()
     }
   })

@@ -162,7 +162,6 @@ describe('driveFlowRun success', () => {
   it('writes echo_hello outcome ok and status succeeded for invoke-only fixture', async () => {
     const { snap, ports, row } = await driveSealed('run_ok')
     expect('grantAudit' in snap.runnerView).toBe(false)
-    expect(row).toBeTruthy()
     expect(row?.status).toBe('succeeded')
     expect(row?.workflow_instance_id).toBe(INSTANCE_ID)
     expect(receiptTasks(row?.receipt_json)?.echo_hello?.outcome).toBe('ok')
@@ -312,12 +311,7 @@ describe('driveFlowRun invoke retries from sealed toolEffects (Roxabi/roxabi-boi
       planDigest: opts?.planDigest ?? snap.runnerView.planDigest,
     })
     const configs = new Map<string, unknown>()
-    const inner =
-      opts?.step ??
-      (async (_name, fn, config) => {
-        configs.set(_name, config)
-        return fn()
-      })
+    const inner = opts?.step ?? immediateStep
     const step: DriveStep = async (name, fn, config) => {
       configs.set(name, config)
       return inner(name, fn, config)
@@ -349,38 +343,11 @@ describe('driveFlowRun invoke retries from sealed toolEffects (Roxabi/roxabi-boi
     expect(configs.get('invoke:echo_hello')).toEqual({ retries: { limit: 0 } })
   })
 
-  it('omitted effect → omit toolEffects map and invoke retries limit 0', async () => {
+  it('omitted effect (legacy shape) → omit toolEffects map and invoke retries limit 0', async () => {
     const { configs, snap } = await driveWithRegistry('run_retry_absent', [
       { name: 'echo', grantClass: 'mintable' },
     ])
     expect(snap.runnerView.toolEffects).toBeUndefined()
-    expect(configs.get('invoke:echo_hello')).toEqual({ retries: { limit: 0 } })
-  })
-
-  it('absent toolEffects on an old snapshot → invoke retries limit 0', async () => {
-    const snap = seal('org_a')
-    const { toolEffects: _drop, ...legacy } = snap.runnerView as typeof snap.runnerView & {
-      toolEffects?: unknown
-    }
-    const db = createMemoryDb()
-    await insertQueued(db, {
-      runId: 'run_retry_legacy',
-      orgId: 'org_a',
-      snapshotJson: JSON.stringify(legacy),
-      planDigest: snap.runnerView.planDigest,
-    })
-    const configs = new Map<string, unknown>()
-    const step: DriveStep = async (name, fn, config) => {
-      configs.set(name, config)
-      return fn()
-    }
-    await driveFlowRun({
-      step,
-      db,
-      invoke: async () => ({ output: 'ok' }),
-      payload: { runId: 'run_retry_legacy', orgId: 'org_a' },
-      instanceId: INSTANCE_ID,
-    })
     expect(configs.get('invoke:echo_hello')).toEqual({ retries: { limit: 0 } })
   })
 
@@ -427,7 +394,6 @@ describe('driveFlowRun invoke retries from sealed toolEffects (Roxabi/roxabi-boi
     ])
     expect(snapRead.runnerView.executionTools).toEqual(['echo'])
     expect(snapRead.runnerView.toolEffects).toEqual({ echo: 'read' })
-    expect(snapRead.runnerView.toolEffects).not.toHaveProperty('ghost')
   })
 
   it('sealed read: first port throw is retried, second succeeds', async () => {
@@ -450,67 +416,42 @@ describe('driveFlowRun invoke retries from sealed toolEffects (Roxabi/roxabi-boi
     expect(receiptTasks(row?.receipt_json)?.echo_hello?.output).toBe('recovered')
   })
 
-  it('sealed read: after retry limit writes INVOKE_FAILED', async () => {
-    let calls = 0
-    const snap = await sealWithRegistry([{ name: 'echo', grantClass: 'mintable', effect: 'read' }])
-    const db = createMemoryDb()
-    const runId = 'run_retry_exhausted'
-    await insertQueued(db, {
-      runId,
-      orgId: 'org_a',
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
-    await expect(
-      driveFlowRun({
-        step: retryingStep(),
-        db,
-        invoke: async () => {
-          calls += 1
-          throw new Error('always-down')
-        },
-        payload: { runId, orgId: 'org_a' },
-        instanceId: INSTANCE_ID,
-      }),
-    ).rejects.toBeInstanceOf(DriveNonRetryableError)
-    expect(calls).toBe(4) // initial + limit 3
-    const row = await loadRun(db, runId, 'org_a')
-    expect(row?.status).toBe('failed')
-    const tasks = JSON.parse(row?.receipt_json as string) as {
-      tasks?: { echo_hello?: { outcome?: string; errorCode?: string } }
-    }
-    expect(tasks.tasks?.echo_hello?.outcome).toBe('fail')
-    expect(tasks.tasks?.echo_hello?.errorCode).toBe('INVOKE_FAILED')
-  })
-
-  it('sealed write: port throw is not retried (single call → INVOKE_FAILED)', async () => {
-    let calls = 0
-    const snap = await sealWithRegistry([{ name: 'echo', grantClass: 'mintable', effect: 'write' }])
-    const db = createMemoryDb()
-    const runId = 'run_retry_write_once'
-    await insertQueued(db, {
-      runId,
-      orgId: 'org_a',
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
-    await expect(
-      driveFlowRun({
-        step: retryingStep(),
-        db,
-        invoke: async () => {
-          calls += 1
-          throw new Error('boom')
-        },
-        payload: { runId, orgId: 'org_a' },
-        instanceId: INSTANCE_ID,
-      }),
-    ).rejects.toBeInstanceOf(DriveNonRetryableError)
-    expect(calls).toBe(1)
-    const row = await loadRun(db, runId, 'org_a')
-    const tasks = JSON.parse(row?.receipt_json as string) as {
-      tasks?: { echo_hello?: { errorCode?: string } }
-    }
-    expect(tasks.tasks?.echo_hello?.errorCode).toBe('INVOKE_FAILED')
-  })
+  it.each([
+    ['read', 4], // initial + limit 3
+    ['write', 1], // no retry
+  ] as const)(
+    'sealed %s: an always-throwing port is called %i time(s), then INVOKE_FAILED',
+    async (effect, expectedCalls) => {
+      let calls = 0
+      const snap = await sealWithRegistry([{ name: 'echo', grantClass: 'mintable', effect }])
+      const db = createMemoryDb()
+      const runId = `run_retry_exhausted_${effect}`
+      await insertQueued(db, {
+        runId,
+        orgId: 'org_a',
+        snapshotJson: JSON.stringify(snap.runnerView),
+        planDigest: snap.runnerView.planDigest,
+      })
+      await expect(
+        driveFlowRun({
+          step: retryingStep(),
+          db,
+          invoke: async () => {
+            calls += 1
+            throw new Error('always-down')
+          },
+          payload: { runId, orgId: 'org_a' },
+          instanceId: INSTANCE_ID,
+        }),
+      ).rejects.toBeInstanceOf(DriveNonRetryableError)
+      expect(calls).toBe(expectedCalls)
+      const row = await loadRun(db, runId, 'org_a')
+      expect(row?.status).toBe('failed')
+      const tasks = JSON.parse(row?.receipt_json as string) as {
+        tasks?: { echo_hello?: { outcome?: string; errorCode?: string } }
+      }
+      expect(tasks.tasks?.echo_hello?.outcome).toBe('fail')
+      expect(tasks.tasks?.echo_hello?.errorCode).toBe('INVOKE_FAILED')
+    },
+  )
 })

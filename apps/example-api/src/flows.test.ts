@@ -20,15 +20,9 @@ import {
 } from './test/flows-fixture.test-support'
 
 describe('flows admin API (V1 gates + GET)', () => {
-  it('GET /api/flows/plans is 401 without cookie', async () => {
+  it.each(['plans', 'runs'])('GET /api/flows/%s is 401 without cookie', async (resource) => {
     const { app, env } = freshApp()
-    const res = await app.request('/api/flows/plans', {}, env)
-    await expectError(res, 401, 'UNAUTHORIZED')
-  })
-
-  it('GET /api/flows/runs is 401 without cookie', async () => {
-    const { app, env } = freshApp()
-    const res = await app.request('/api/flows/runs', {}, env)
+    const res = await app.request(`/api/flows/${resource}`, {}, env)
     await expectError(res, 401, 'UNAUTHORIZED')
   })
 
@@ -72,67 +66,44 @@ describe('flows admin API (V1 gates + GET)', () => {
     await expectError(patch, 403, 'FORBIDDEN')
   })
 
-  it('GET /api/flows/plans is 404 when flows module is off', async () => {
-    const { app, env } = await seedFlowsApp()
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/plans',
-      { headers: sessionHeaders(cookie, ORG_ACME) },
-      env,
-    )
-    expect(res.status).toBe(404)
-    const body = (await res.json()) as {
-      error: { code: string; message: string }
-      requestId: string
-    }
-    expect(body.error.code).toBe('NOT_FOUND')
-    expect(body.error.message).toBe('Module not available')
-    expect(body.requestId).toMatch(/^req_/)
-  })
+  it.each(['plans', 'runs'])(
+    'GET /api/flows/%s is 404 when flows module is off',
+    async (resource) => {
+      const { app, env } = await seedFlowsApp()
+      const cookie = await flowSessionCookie(env, STAFF_EMAIL)
+      const res = await app.request(
+        `/api/flows/${resource}`,
+        { headers: sessionHeaders(cookie, ORG_ACME) },
+        env,
+      )
+      expect(res.status).toBe(404)
+      const body = (await res.json()) as {
+        error: { code: string; message: string }
+        requestId: string
+      }
+      expect(body.error.code).toBe('NOT_FOUND')
+      expect(body.error.message).toBe('Module not available')
+      expect(body.requestId).toMatch(/^req_/)
+    },
+  )
 
-  it('GET /api/flows/runs is 404 when flows module is off', async () => {
-    const { app, env } = await seedFlowsApp()
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/runs',
-      { headers: sessionHeaders(cookie, ORG_ACME) },
-      env,
-    )
-    expect(res.status).toBe(404)
-    const body = (await res.json()) as { error: { code: string; message: string } }
-    expect(body.error.code).toBe('NOT_FOUND')
-    expect(body.error.message).toBe('Module not available')
-  })
-
-  it('GET /api/flows/plans returns empty list after enableFlows', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/plans',
-      { headers: sessionHeaders(cookie, ORG_ACME) },
-      env,
-    )
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as { plans: unknown[]; requestId: string }
-    expect(body.plans).toEqual([])
-    expect(body.requestId).toMatch(/^req_/)
-  })
-
-  it('GET /api/flows/runs returns empty list after enableFlows', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const res = await app.request(
-      '/api/flows/runs',
-      { headers: sessionHeaders(cookie, ORG_ACME) },
-      env,
-    )
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as { runs: unknown[]; requestId: string }
-    expect(body.runs).toEqual([])
-    expect(body.requestId).toMatch(/^req_/)
-  })
+  it.each(['plans', 'runs'])(
+    'GET /api/flows/%s returns empty list after enableFlows',
+    async (resource) => {
+      const { app, env, db } = await seedFlowsApp()
+      await enableFlowsForOrgs(db, BOTH_ORGS)
+      const cookie = await flowSessionCookie(env, STAFF_EMAIL)
+      const res = await app.request(
+        `/api/flows/${resource}`,
+        { headers: sessionHeaders(cookie, ORG_ACME) },
+        env,
+      )
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { [key: string]: unknown; requestId: string }
+      expect(body[resource]).toEqual([])
+      expect(body.requestId).toMatch(/^req_/)
+    },
+  )
 
   it('stolen plan/run id with own X-Org-Id is 404 on GET, PATCH, and POST run', async () => {
     const { app, env, db } = await seedFlowsApp()

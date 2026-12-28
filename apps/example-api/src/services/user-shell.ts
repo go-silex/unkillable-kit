@@ -46,7 +46,6 @@ export async function createCredentialRow(
     email: input.email,
     name: input.name,
     passwordHash,
-    emailVerified: true,
     now,
   })
   return now

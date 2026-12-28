@@ -125,8 +125,7 @@ export async function runApproveStep(input: {
     if (remaining <= 0) break
     const statusRow = await io.load(db, ids.runId, ids.orgId)
     if (statusRow?.status === 'cancelled') throw new DriveNonRetryableError('cancelled')
-    const wake = await awaitApproval(taskId, remaining, attempt)
-    void wake
+    await awaitApproval(taskId, remaining, attempt)
     attempt += 1
     row = await step(
       `approve:read:${taskId}:${attempt}`,

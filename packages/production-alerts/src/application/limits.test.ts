@@ -4,6 +4,7 @@ import type { Incident } from '../incident-types'
 import { postSlackMessage } from '../slack'
 import {
   at,
+  burst,
   config,
   createDb,
   exception,
@@ -20,18 +21,10 @@ import {
 import { APPLIED_WINDOW_BYTES, INCIDENT_BYTES } from './config'
 import { readApplicationAlertsConfig } from './index'
 import { MAX_TEXT_LENGTH } from './messages'
-import type { AlertsD1Database } from './telemetry'
 
 const DEGRADED_A =
   "⚠️ Monitoring dégradé — limite d'incidents atteinte sur Atelier Démo préproduction. Certaines nouvelles erreurs ne génèrent plus d'alertes individuelles."
 const ONE_SLOT = { maxIncidentsPerScope: 1, maxRetainedPerScope: 2 }
-
-async function burst(db: AlertsD1Database, orgId: string, end: number) {
-  for (const fingerprint of FP) {
-    await exception(db, orgId, end - 4 * 60_000, fingerprint)
-    await exception(db, orgId, end - 3 * 60_000, fingerprint)
-  }
-}
 
 describe('scheduled application alerts: capacity and isolation', () => {
   it("never lets one Organization's incidents refuse another's", async () => {

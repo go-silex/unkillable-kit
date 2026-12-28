@@ -1,54 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { ACTOR, createHarness, install, T0 } from './test/harness'
+import { type InstalledHarness, link, ready, slackUser } from './test/fixtures'
+import { ACTOR } from './test/harness'
 import type { SlackAppUser } from './types'
 
 const origin = 'https://app.example.test'
 const email = 'member@example.test'
 const member: SlackAppUser = { id: ACTOR.userId, email, emailVerified: true, name: 'Ada' }
 const delivered = { body: { ok: true, channel: 'C123', ts: '1712345678.012345' } }
-
-function slackUser(id: string, profileEmail = email) {
-  return {
-    body: {
-      ok: true,
-      user: {
-        id,
-        team_id: 'T1',
-        deleted: false,
-        is_bot: false,
-        is_app_user: false,
-        profile: { email: profileEmail },
-      },
+const publicChannel = {
+  body: {
+    ok: true,
+    channel: {
+      id: 'C123',
+      is_private: false,
+      is_archived: false,
+      is_channel: true,
+      is_group: false,
+      is_im: false,
+      is_mpim: false,
     },
-  }
-}
-
-async function ready() {
-  const h = await createHarness()
-  const ref = await install(h)
-  return { ...h, ref }
-}
-
-function link(h: Awaited<ReturnType<typeof ready>>, slackUserId = 'UOIDC', userId = ACTOR.userId) {
-  h.sqlite
-    .prepare(
-      'INSERT INTO slack_user_links (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    )
-    .run(
-      h.ref.installationId,
-      ACTOR.orgId,
-      userId,
-      'T1',
-      'https://slack.com',
-      slackUserId,
-      slackUserId,
-      T0,
-      T0,
-    )
+  },
 }
 
 function mention(
-  h: Awaited<ReturnType<typeof ready>>,
+  h: InstalledHarness,
   channelId = 'C123',
   flags: Record<string, boolean> = {},
   loose = false,
@@ -94,7 +69,7 @@ describe('mention guards', () => {
   it('posts to a G-prefixed channel that is not a group DM', async () => {
     const h = await ready()
     link(h)
-    h.fake.on('users.info', slackUser('UOIDC'))
+    h.fake.on('users.info', slackUser('UOIDC', email))
     h.fake.on('chat.postMessage', delivered)
     expect((await mention(h, 'G024BE91L')).status).toBe('ok')
     expect(JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)).toContain('<@UOIDC>')
@@ -103,7 +78,7 @@ describe('mention guards', () => {
   it('does not emit a channel id as a mention token', async () => {
     const h = await ready()
     link(h, 'C123')
-    h.fake.on('users.info', slackUser('C123'))
+    h.fake.on('users.info', slackUser('C123', email))
     h.fake.on('chat.postMessage', delivered)
     expect(await mention(h)).toMatchObject({ status: 'retryable', code: 'invalid_response' })
     expect(h.fake.of('chat.postMessage')).toHaveLength(0)
@@ -111,8 +86,8 @@ describe('mention guards', () => {
 
   it('does not look up again after a fresh hint is rejected', async () => {
     const h = await ready()
-    h.fake.on('users.lookupByEmail', slackUser('UMAIL'))
-    h.fake.on('users.info', slackUser('UMAIL'))
+    h.fake.on('users.lookupByEmail', slackUser('UMAIL', email))
+    h.fake.on('users.info', slackUser('UMAIL', email))
     h.fake.on('chat.postMessage', delivered)
     expect((await mention(h)).status).toBe('ok')
     h.fake.on('users.info', { body: { ok: false, error: 'user_not_found' } })
@@ -139,7 +114,7 @@ describe('mention guards', () => {
   it('does not post when users.info returns a channel id for a user candidate', async () => {
     const h = await ready()
     link(h)
-    h.fake.on('users.info', slackUser('C123'))
+    h.fake.on('users.info', slackUser('C123', email))
     h.fake.on('chat.postMessage', delivered)
     expect(await mention(h)).toMatchObject({ status: 'retryable', code: 'invalid_response' })
     expect(h.fake.of('chat.postMessage')).toHaveLength(0)
@@ -219,24 +194,11 @@ describe('mention guards', () => {
       link: { href: `${origin}/items/1`, label: 'Open' },
       allowedAppOrigins: [origin],
     }
-    h.fake.on('conversations.info', {
-      body: {
-        ok: true,
-        channel: {
-          id: 'C123',
-          is_private: false,
-          is_archived: false,
-          is_channel: true,
-          is_group: false,
-          is_im: false,
-          is_mpim: false,
-        },
-      },
-    })
+    h.fake.on('conversations.info', publicChannel)
     h.fake.on('users.info', () => {
       payload.channelId = 'G024BE91L'
       payload.text = `reach ${email}`
-      return slackUser('UOIDC')
+      return slackUser('UOIDC', email)
     })
     h.fake.on('chat.postMessage', delivered)
     expect((await h.slack.mentionOnChannel(payload)).status).toBe('ok')
@@ -263,22 +225,9 @@ describe('mention guards', () => {
     }
     h.fake.on('conversations.info', () => {
       body.id = 'user-b'
-      return {
-        body: {
-          ok: true,
-          channel: {
-            id: 'C123',
-            is_private: false,
-            is_archived: false,
-            is_channel: true,
-            is_group: false,
-            is_im: false,
-            is_mpim: false,
-          },
-        },
-      }
+      return publicChannel
     })
-    h.fake.on('users.info', (call) => slackUser(String(call.form?.user)))
+    h.fake.on('users.info', (call) => slackUser(String(call.form?.user), email))
     h.fake.on('chat.postMessage', delivered)
     expect((await h.slack.mentionOnChannel(payload)).status).toBe('ok')
     const posted = JSON.stringify(h.fake.of('chat.postMessage')[0]?.json)

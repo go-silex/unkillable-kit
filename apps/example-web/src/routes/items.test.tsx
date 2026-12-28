@@ -1,6 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactElement } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
@@ -35,10 +34,6 @@ afterEach(() => {
   fetchMock.mockReset()
 })
 
-function wrap(me: MeResponse, ui: ReactElement) {
-  return renderWithAppProviders(ui, { me })
-}
-
 function meWith(orgs: MeResponse['orgs']): MeResponse {
   return createMe({
     subject: 'user_x',
@@ -61,7 +56,7 @@ const readerOrg = { ...adminOrg, role: 'reader' as const }
 
 describe('ItemsPage write chrome', () => {
   it('shows create when role is reader (personal kennel)', async () => {
-    wrap(meWith([readerOrg]), <ItemsPage />)
+    renderWithAppProviders(<ItemsPage />, { me: meWith([readerOrg]) })
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalled()
     })
@@ -69,7 +64,7 @@ describe('ItemsPage write chrome', () => {
   })
 
   it('shows create when there is no active org', async () => {
-    wrap(meWith([]), <ItemsPage />)
+    renderWithAppProviders(<ItemsPage />, { me: meWith([]) })
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalled()
     })
@@ -77,7 +72,7 @@ describe('ItemsPage write chrome', () => {
   })
 
   it('still GETs /api/items without an org header', async () => {
-    wrap(meWith([]), <ItemsPage />)
+    renderWithAppProviders(<ItemsPage />, { me: meWith([]) })
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalled()
     })
@@ -88,7 +83,7 @@ describe('ItemsPage write chrome', () => {
   })
 
   it('does not send X-Org-Id on create (personal kennel)', async () => {
-    wrap(meWith([adminOrg]), <ItemsPage />)
+    renderWithAppProviders(<ItemsPage />, { me: meWith([adminOrg]) })
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalled()
     })
@@ -164,7 +159,7 @@ describe('ItemsPage deletion', () => {
           return {}
         }).fetch,
     )
-    wrap(meWith([adminOrg]), <ItemsPage />)
+    renderWithAppProviders(<ItemsPage />, { me: meWith([adminOrg]) })
     await screen.findByText('Second item')
     const status = screen.getByRole('status')
     await confirmSecond()
@@ -186,17 +181,15 @@ describe('ItemsPage deletion', () => {
           .on('GET', '/api/items', () => ({ items: [first, second] }))
           .on('DELETE', '/api/items/i2', () => Promise.reject(error)).fetch,
       )
-      wrap(meWith([adminOrg]), <ItemsPage />)
+      renderWithAppProviders(<ItemsPage />, { me: meWith([adminOrg]) })
       await confirmSecond()
       await waitFor(() => expect(errorToast).toHaveBeenCalledTimes(1))
       await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(unhandled).not.toContain(error)
       expect(unhandled).toEqual([])
       expect(screen.getByText('Second item')).toBeInTheDocument()
       expect(screen.getByRole('alertdialog')).toHaveTextContent('TWO — Second item')
     } finally {
       process.off('unhandledRejection', onUnhandled)
-      errorToast.mockRestore()
     }
   })
 
@@ -211,7 +204,7 @@ describe('ItemsPage deletion', () => {
         .on('GET', '/api/items', () => (++reads === 1 ? { items: [first, second] } : refresh))
         .on('DELETE', '/api/items/i2', () => ({})).fetch,
     )
-    wrap(meWith([adminOrg]), <ItemsPage />)
+    renderWithAppProviders(<ItemsPage />, { me: meWith([adminOrg]) })
     await confirmSecond()
     await waitFor(() => expect(reads).toBe(2))
     expect(screen.getByRole('alertdialog')).toBeInTheDocument()

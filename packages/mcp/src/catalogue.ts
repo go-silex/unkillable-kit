@@ -152,46 +152,38 @@ async function executeRegisteredTool(
   if (!budget.ok) {
     throw new PublicToolError('INVALID_ARGUMENTS')
   }
-  try {
-    // 3) Typed-as-unknown parsed data only — never raw args.
-    const result = await tool.execute(parsedIn.data, ctx)
+  // 3) Typed-as-unknown parsed data only — never raw args.
+  const result = await tool.execute(parsedIn.data, ctx)
+  if (
+    typeof result === 'object' &&
+    result !== null &&
+    refusalBrand in result &&
+    result[refusalBrand] === true
+  ) {
+    const text = stableJsonWire((result as ToolRefusal).payload)
+    const structuredContent: unknown = JSON.parse(text)
     if (
-      typeof result === 'object' &&
-      result !== null &&
-      refusalBrand in result &&
-      result[refusalBrand] === true
+      typeof structuredContent !== 'object' ||
+      structuredContent === null ||
+      Array.isArray(structuredContent)
     ) {
-      const payload = (result as ToolRefusal).payload
-      if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-        throw new PublicToolError('INTERNAL_ERROR')
-      }
-      const text = stableJsonWire(payload)
-      const structuredContent: unknown = JSON.parse(text)
-      if (
-        typeof structuredContent !== 'object' ||
-        structuredContent === null ||
-        Array.isArray(structuredContent)
-      ) {
-        throw new PublicToolError('INTERNAL_ERROR')
-      }
-      return {
-        content: [{ type: 'text', text }],
-        structuredContent: structuredContent as Record<string, unknown>,
-        isError: true,
-      }
+      throw new PublicToolError('INTERNAL_ERROR')
     }
-    if (tool.output) {
-      const parsedOut = tool.output.safeParse(result)
-      if (!parsedOut.success) {
-        throw new PublicToolError('INTERNAL_ERROR')
-      }
-      return stableJsonWire(parsedOut.data)
+    return {
+      content: [{ type: 'text', text }],
+      structuredContent: structuredContent as Record<string, unknown>,
+      isError: true,
     }
-    if (typeof result === 'string') return result
-    return stableJsonWire(result)
-  } catch (err) {
-    throw toPublicToolError(err)
   }
+  if (tool.output) {
+    const parsedOut = tool.output.safeParse(result)
+    if (!parsedOut.success) {
+      throw new PublicToolError('INTERNAL_ERROR')
+    }
+    return stableJsonWire(parsedOut.data)
+  }
+  if (typeof result === 'string') return result
+  return stableJsonWire(result)
 }
 
 export function createToolCatalogue(tools: readonly ToolDef[]): ToolCatalogue {
@@ -216,9 +208,6 @@ export function createToolCatalogue(tools: readonly ToolDef[]): ToolCatalogue {
     registerAll(server: ToolServer, ctx: ToolContext = {}) {
       for (const tool of tools) {
         // Intentionally ignore tool.effect / tool.auth for authorization (SC12).
-        void tool.effect
-        void tool.auth
-
         const { annotations } = tool
         server.addTool({
           name: tool.name,

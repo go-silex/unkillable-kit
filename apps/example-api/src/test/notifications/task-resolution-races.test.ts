@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { notifyTaskMutation } from '../../services/notifications/task-producer'
 import { createTaskNotificationService } from '../../services/notifications/task-service'
 import { createRecordingNotificationRuntime } from '../notification-runtime'
-import { createNotificationFixture, type NotificationFixture } from './fixture.test-support'
+import {
+  createNotificationFixture,
+  holdResolve,
+  type NotificationFixture,
+} from './fixture.test-support'
 
 let f: NotificationFixture
 const orgId = 'org_acme'
@@ -62,33 +66,15 @@ describe('guarded task notification resolution', () => {
     expect(beforeDeliveries.length).toBeGreaterThan(0)
     expect(beforeDeliveries.every((row) => row.status === 'pending')).toBe(true)
     await tasksRepo.replaceAssignees(f.db, orgId, id, [], Date.now())
-    let resume!: () => void
-    let reached!: () => void
-    const blocked = new Promise<void>((resolve) => {
-      resume = resolve
-    })
-    const entered = new Promise<void>((resolve) => {
-      reached = resolve
-    })
     const real = createTaskNotificationService(f.db, createRecordingNotificationRuntime().runtime)
-    const removal = notifyTaskMutation(
-      f.db,
-      {
-        ...real,
-        async resolve(input) {
-          reached()
-          await blocked
-          return real.resolve(input)
-        },
-      },
-      {
-        kind: 'update',
-        orgId,
-        taskId: id,
-        actorId,
-        assignees: { added: [], removed: [recipient] },
-      },
-    )
+    const { service, entered, resume } = holdResolve(real)
+    const removal = notifyTaskMutation(f.db, service, {
+      kind: 'update',
+      orgId,
+      taskId: id,
+      actorId,
+      assignees: { added: [], removed: [recipient] },
+    })
     try {
       await entered
       await patch(id, { title: 'Changed title', assigneeIds: [recipient] })
@@ -105,30 +91,18 @@ describe('guarded task notification resolution', () => {
     for (const change of ['unassigned', 'closed'] as const) {
       const id = await create()
       await tasksRepo.replaceAssignees(f.db, orgId, id, [recipient], Date.now())
-      let resume!: () => void
-      let reached!: () => void
-      const blocked = new Promise<void>((resolve) => {
-        resume = resolve
-      })
-      const entered = new Promise<void>((resolve) => {
-        reached = resolve
-      })
       const real = createTaskNotificationService(f.db, createRecordingNotificationRuntime().runtime)
+      const { service, entered, resume } = holdResolve(real)
       const opening = notifyTaskMutation(
         f.db,
         {
-          ...real,
+          ...service,
           async notify(input) {
             const result = await real.notify(input)
             if (change === 'unassigned')
               await tasksRepo.replaceAssignees(f.db, orgId, id, [], Date.now())
             else await tasksRepo.updateTask(f.db, orgId, id, { done: true })
             return result
-          },
-          async resolve(input) {
-            reached()
-            await blocked
-            return real.resolve(input)
           },
         },
         {

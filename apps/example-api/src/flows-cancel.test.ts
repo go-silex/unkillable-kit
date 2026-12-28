@@ -1,4 +1,3 @@
-import { baMember } from '@kit/auth/schema'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flowRuns } from './db/schema'
@@ -12,10 +11,12 @@ import {
   insertTeamPlanAndRun,
   MEMBER_EMAIL,
   ORG_ACME,
+  publishPlan,
   STAFF_EMAIL,
   SUPER_EMAIL,
   seedFlowsApp,
   seedOperatorWriteOnAcme,
+  seedSuperOnAcme,
 } from './test/flows-fixture.test-support'
 import { workflowInstanceStub } from './test/memory-env'
 
@@ -46,13 +47,7 @@ async function publishQueued() {
   await enableFlowsForOrgs(db, BOTH_ORGS)
   const cookie = await flowSessionCookie(env, STAFF_EMAIL)
   const headers = sessionHeaders(cookie, ORG_ACME)
-  const created = await app.request(
-    '/api/flows/plans',
-    { method: 'POST', headers, body: JSON.stringify({ yaml: INVOKE_YAML }) },
-    env,
-  )
-  expect(created.status).toBe(201)
-  const planId = ((await created.json()) as { plan: { id: string } }).plan.id
+  const planId = await publishPlan(app, env, headers, INVOKE_YAML)
   let instance = workflowInstanceStub('pending')
   env.FLOW_RUN.create = vi.fn(async (opts?: { id?: string }) => {
     instance = workflowInstanceStub(opts?.id ?? 'wf_test')
@@ -73,10 +68,9 @@ async function publishQueued() {
 function expectNoTerminate(
   env: { FLOW_RUN: { get: unknown } },
   getInstance: () => { terminated: number },
-  terminatedBefore = 0,
 ) {
   expect(env.FLOW_RUN.get).not.toHaveBeenCalled()
-  expect(getInstance().terminated).toBe(terminatedBefore)
+  expect(getInstance().terminated).toBe(0)
 }
 
 type PrepStmt = {
@@ -272,16 +266,7 @@ describe('POST /api/flows/runs/:id/cancel', () => {
   it('denies super_admin who is only an operator member and does not terminate', async () => {
     const { app, env, db, runId, getInstance } = await publishQueued()
     await seedOperatorWriteOnAcme(db)
-    await db
-      .insert(baMember)
-      .values({
-        id: 'mem_super_cancel_op',
-        organizationId: ORG_ACME,
-        userId: 'user_super',
-        role: 'operator',
-        createdAt: new Date(),
-      })
-      .run()
+    await seedSuperOnAcme(db)
     const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
     const res = await app.request(
       cancelUrl(runId),

@@ -378,7 +378,6 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
       'better-auth:check': kitManifest.scripts['better-auth:check'],
     },
   })
-  mkdirSync(join(root, app), { recursive: true })
   mkdirSync(join(root, 'packages'), { recursive: true })
   symlinkSync(join(repo, 'node_modules'), join(root, 'node_modules'), 'dir')
   symlinkSync(join(repo, 'packages/db'), join(root, 'packages/db'), 'dir')
@@ -459,11 +458,7 @@ async function assertProtectedStateSeesSchemaChanges() {
     ].join(' '),
   )
   db.run("INSERT INTO \"user\" (id, name) VALUES ('u', 'n')")
-  const query = {
-    all: (sql: string, ...params: string[]) =>
-      Promise.resolve(db.prepare(sql).all(...params) as Record<string, unknown>[]),
-    run: () => Promise.resolve(),
-  }
+  const query = sqliteState(db)
   const before = await protectedState(query)
   db.exec('ALTER TABLE "user" ADD COLUMN leaked TEXT')
   assert.notEqual(await protectedState(query), before)
@@ -637,23 +632,7 @@ export async function fetch(req, env) {
   put(`${journal}/9999_rewrite_verification.sql`, rewriteVerification)
   put(
     `${app}/wrangler.toml`,
-    [
-      'name = "product-fixture"',
-      'main = "src/worker.ts"',
-      'compatibility_date = "2026-07-01"',
-      'compatibility_flags = ["nodejs_compat"]',
-      '[[d1_databases]]',
-      database.trimEnd(),
-      '[assets]',
-      'directory = "./public"',
-      '',
-      '[[env.release.d1_databases]]',
-      database.trimEnd(),
-      'migrations_dir = "journal"',
-      '[env.release.assets]',
-      'directory = "../web/dist"',
-      '',
-    ].join('\n'),
+    withRelease.replace('[env.release.assets]', 'migrations_dir = "journal"\n[env.release.assets]'),
   )
   json(`${app}/package.json`, { ...projectedManifest, kitBetterAuthAdmitUser: admit })
   await core({

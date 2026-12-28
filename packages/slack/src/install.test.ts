@@ -1,33 +1,17 @@
 import { describe, expect, it } from 'vitest'
+import { begin, complete } from './test/fixtures'
 import {
   ACTOR,
-  APP_ID,
   CLIENT_ID,
   createHarness,
   dumpSlackTables,
   flowParams,
   GENERATED,
-  type Harness,
   INSTALL_REDIRECT,
   install,
   oauthAccess,
   T0,
 } from './test/harness'
-import type { SlackSessionActor } from './types'
-
-async function begin(h: Harness, actor: SlackSessionActor = ACTOR) {
-  const begun = await h.slack.beginAuthorization({ actor, purpose: 'installation' })
-  if (begun.status !== 'ok') throw new Error(begun.code)
-  return flowParams(begun.value.authorizationUrl).state
-}
-
-function complete(h: Harness, state: string, actor: SlackSessionActor = ACTOR) {
-  return h.slack.completeAuthorization({
-    actor,
-    purpose: 'installation',
-    callback: { state, code: 'install-code' },
-  })
-}
 
 describe('installation flow', () => {
   it('builds the authorization URL from configuration, never from the request', async () => {
@@ -150,7 +134,6 @@ describe('installation flow', () => {
     h.fake.on('oauth.v2.access', oauthAccess(access))
     expect(await complete(h, state)).toEqual({ status: 'permanent', code })
     expect(h.audit).toHaveLength(0)
-    expect(APP_ID).toBe('A0TESTAPP')
   })
 
   it('refuses a workspace already linked to another Organization', async () => {

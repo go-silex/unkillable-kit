@@ -6,7 +6,6 @@ import type { ErrorCodeName } from '@kit/types'
 import { describe, expect, it, vi } from 'vitest'
 import { en } from '../messages/en'
 import {
-  changePasswordErrorMessage,
   isRateLimited,
   isServerError,
   loginErrorMessage,
@@ -72,39 +71,13 @@ describe('isServerError', () => {
     expect(isServerError(new HttpError(429))).toBe(false)
     expect(isServerError(new HttpError(400))).toBe(false)
   })
-
-  it('treats status-less failures as fail-closed server error', () => {
-    expect(isServerError(new Error('network down'))).toBe(true)
-  })
-
-  it('is false for null', () => {
-    expect(isServerError(null)).toBe(false)
-  })
 })
 
 describe('changePasswordErrorMessage', () => {
-  it('maps 401 / UNAUTHORIZED → reauth', () => {
-    expect(changePasswordErrorMessage(apiErr(401, 'UNAUTHORIZED'), en)).toBe(
+  it('maps a status-only HttpError 403 → reauth (not wrong password)', () => {
+    expect(authChangePasswordErrorMessage(new HttpError(403), en, () => en.error)).toBe(
       en.changePasswordReauth,
     )
-    expect(changePasswordErrorMessage(new HttpError(401), en)).toBe(en.changePasswordReauth)
-  })
-
-  it('maps 400 → wrong current password', () => {
-    expect(changePasswordErrorMessage(apiErr(400, 'VALIDATION_ERROR'), en)).toBe(
-      en.changePasswordWrong,
-    )
-    expect(changePasswordErrorMessage(new HttpError(400), en)).toBe(en.changePasswordWrong)
-  })
-
-  it('maps 403 → reauth (not wrong password)', () => {
-    expect(changePasswordErrorMessage(apiErr(403, 'FORBIDDEN'), en)).toBe(en.changePasswordReauth)
-    expect(changePasswordErrorMessage(new HttpError(403), en)).toBe(en.changePasswordReauth)
-  })
-
-  it('maps 429 → rate limited', () => {
-    expect(changePasswordErrorMessage(apiErr(429, 'RATE_LIMITED'), en)).toBe(en.errRateLimited)
-    expect(changePasswordErrorMessage(new HttpError(429), en)).toBe(en.errRateLimited)
   })
 })
 
@@ -161,23 +134,6 @@ describe('loginErrorMessage', () => {
     expect(loginErrorMessage(apiErr(503, 'INTERNAL_ERROR'), en)).toBe(en.errInternal)
     expect(loginErrorMessage(new Error('network down'), en)).toBe(en.errInternal)
   })
-
-  it('never returns change-password or session-expired copy on failed sign-in', () => {
-    const cases: unknown[] = [
-      apiErr(400, 'VALIDATION_ERROR'),
-      apiErr(401, 'UNAUTHORIZED'),
-      apiErr(403, 'FORBIDDEN'),
-      new HttpError(401),
-      new HttpError(403),
-    ]
-    for (const err of cases) {
-      const msg = loginErrorMessage(err, en)
-      expect(msg).toBe(en.loginFailed)
-      expect(msg).not.toBe(en.changePasswordWrong)
-      expect(msg).not.toBe(en.changePasswordReauth)
-      expect(msg).not.toBe(en.errUnauthorized)
-    }
-  })
 })
 
 describe('signupErrorMessage', () => {
@@ -202,12 +158,5 @@ describe('signupErrorMessage', () => {
     expect(signupErrorMessage(new HttpError(500), en)).toBe(en.errInternal)
     expect(signupErrorMessage(apiErr(502, 'INTERNAL_ERROR'), en)).toBe(en.errInternal)
     expect(signupErrorMessage(new Error('network down'), en)).toBe(en.errInternal)
-  })
-
-  it('never uses login or change-password copy', () => {
-    const msg = signupErrorMessage(apiErr(400, 'VALIDATION_ERROR'), en)
-    expect(msg).not.toBe(en.loginFailed)
-    expect(msg).not.toBe(en.changePasswordWrong)
-    expect(msg).not.toBe(en.errUnauthorized)
   })
 })

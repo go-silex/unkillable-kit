@@ -84,7 +84,6 @@ export interface SanitizeOptions {
 /** Remove NUL bytes (rejected by SQLite CHECKs) and bound length cleanly. */
 export function cleanBoundedString(value: string, maxChars: number): string {
   const withoutNul = value.includes('\0') ? value.replaceAll('\0', '') : value
-  if (withoutNul.length <= maxChars) return withoutNul
   return withoutNul.slice(0, maxChars)
 }
 

@@ -2,9 +2,10 @@ import { generateKeyPairSync, sign } from 'node:crypto'
 import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { createSqliteD1 } from '@kit/db/testing'
 import { isAPIError } from 'better-auth/api'
-import Database from 'better-sqlite3'
+import type Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createBetterAuth, type KitBetterAuth } from '../better-auth-factory'
+import { storeWithoutLoginAddresses } from '../test/login-address-stores'
 import type { GoogleSignInOptions } from './sign-in'
 
 const origin = 'https://auth.example.test'
@@ -57,27 +58,7 @@ function setup(
     googleErrorURL?: string
   } = {},
 ) {
-  const sqlite = new Database(':memory:')
-  onTestFinished(() => {
-    sqlite.close()
-  })
-  sqlite.exec(`
-    CREATE TABLE user (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-      email_verified INTEGER NOT NULL DEFAULT 0, image TEXT, disabled INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-    CREATE TABLE session (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, token TEXT NOT NULL UNIQUE,
-      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ip_address TEXT, user_agent TEXT,
-      user_id TEXT NOT NULL, active_organization_id TEXT);
-    CREATE TABLE account (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, provider_id TEXT NOT NULL,
-      issuer TEXT NOT NULL DEFAULT 'local:credential', user_id TEXT NOT NULL, access_token TEXT,
-      refresh_token TEXT, id_token TEXT, access_token_expires_at INTEGER, refresh_token_expires_at INTEGER,
-      scope TEXT, password TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-      UNIQUE (issuer, account_id));
-    CREATE TABLE verification (id TEXT PRIMARY KEY, identifier TEXT NOT NULL, value TEXT NOT NULL,
-      expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-  `)
-  sqlite.exec(readKitSchemaSql('0029_credential_generation.sql'))
-  sqlite.exec(readKitSchemaSql('0032_session_credential_generation.sql'))
+  const sqlite = storeWithoutLoginAddresses()
   if (options.existing !== false) {
     sqlite
       .prepare(
@@ -201,10 +182,7 @@ async function callbackRequest(auth: KitBetterAuth, code = 'google-authorization
   expect(authorization.origin).toBe('https://accounts.google.com')
   const state = authorization.searchParams.get('state')
   expect(state).toBeTruthy()
-  const cookies = start.headers
-    .getSetCookie()
-    .map((cookie) => cookie.split(';', 1)[0])
-    .join('; ')
+  const cookies = responseCookies(start)
   return new Request(
     `${origin}/api/auth/callback/google?${new URLSearchParams({ code, state: state! })}`,
     { headers: { cookie: cookies } },
@@ -681,12 +659,7 @@ describe('Google sign-in through Better Auth', () => {
       },
     ],
   ])('refuses admission on %s without writes or leaking errors', async (_label, decide) => {
-    const spies = ['log', 'warn', 'error', 'debug'].map((level) =>
-      vi.spyOn(console, level as 'log' | 'warn' | 'error' | 'debug').mockImplementation(() => {}),
-    )
-    onTestFinished(() => {
-      for (const spy of spies) spy.mockRestore()
-    })
+    const assertSecret = captureLogs()
     const admit = vi.fn(decide)
     const { auth, sqlite } = setup({ existing: false, googleOptions: { ...google, admit } })
     const before = snapshot(sqlite)
@@ -699,8 +672,7 @@ describe('Google sign-in through Better Auth', () => {
     expect(responseCookies(response)).not.toContain('kit_session=')
     expect(await response.text()).not.toContain('private admission failure')
     expect(JSON.stringify([...response.headers])).not.toContain('private admission failure')
-    for (const spy of spies)
-      expect(JSON.stringify(spy.mock.calls)).not.toContain('private admission failure')
+    assertSecret('private admission failure')
     expect(admit).toHaveBeenCalledOnce()
     expect(snapshot(sqlite)).toEqual(before)
   })

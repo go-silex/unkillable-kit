@@ -1,18 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
+import { tempDir } from './self-test'
+import { workflowValue as evaluate } from './workflow-expressions'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 const WORKFLOW = '.github/workflows/e2e.yml'
@@ -23,22 +14,6 @@ type Job = {
   needs?: string
   outputs?: Record<string, string>
   steps: { id?: string; name?: string; run?: string; with?: Record<string, string> }[]
-}
-type Context = { [key: string]: string | Context }
-
-function dictionary(context: Context): data.Dictionary {
-  return new data.Dictionary(
-    ...Object.entries(context).map(([key, value]) => ({
-      key,
-      value: typeof value === 'string' ? new data.StringData(value) : dictionary(value),
-    })),
-  )
-}
-
-function evaluate(expression: string, context: Context): string {
-  const body = expression.trim().replace(/^\$\{\{\s*|\s*\}\}$/g, '')
-  const ast = new Parser(new Lexer(body).lex().tokens, Object.keys(context), []).parse()
-  return new Evaluator(ast, dictionary(context)).evaluate().coerceString()
 }
 
 export function testE2eWorkflow(): void {
@@ -66,7 +41,7 @@ export function testE2eWorkflow(): void {
     kit_origin_allowlist: string[]
     inheritance_file: string
   }
-  const checkout = mkdtempSync(join(tmpdir(), 'kit-e2e-workflow-'))
+  const checkout = tempDir('kit-e2e-workflow-')
   try {
     for (const path of [
       ZONES,
@@ -133,7 +108,7 @@ process.exit(Number(process.env.FIXTURE_EXIT))
       for (const status of [0, 23]) {
         const result = run(command, kit, { FIXTURE_EXIT: String(status) })
         assert.equal(result.status, status, `${name}: ${result.stderr}`)
-        assert.equal(result.stdout.trim(), `${entry} ${realpathSync(checkout)} undefined`)
+        assert.equal(result.stdout.trim(), `${entry} ${checkout} undefined`)
       }
     }
     for (const file of ['.env', 'bunfig.toml']) rmSync(join(checkout, file))

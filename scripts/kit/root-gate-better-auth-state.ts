@@ -49,13 +49,11 @@ export async function protectedState(query: StateQuery) {
       images.push([table, 'absent'])
       continue
     }
-    quoteIdent(table)
     const columns = (
       await query.all('SELECT name AS c0 FROM pragma_table_info(?) ORDER BY cid', table)
     ).map((row) => String(row.c0))
-    const rows = columns.length === 0 ? 'absent' : await query.all(imageSql(table, columns))
-    const image = rows === 'absent' ? rows : rows.map((row) => rowCells(row, columns.length + 1))
-    images.push([table, image])
+    const rows = await query.all(imageSql(table, columns))
+    images.push([table, rows.map((row) => rowCells(row, columns.length + 1))])
   }
   return JSON.stringify({ schema, images })
 }

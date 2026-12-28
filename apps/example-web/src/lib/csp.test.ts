@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { buildSpaCsp, spaConnectSrc } from './csp'
+import { buildSpaCsp } from './csp'
 
 describe('buildSpaCsp', () => {
   it('same-origin only when API base is empty (dev proxy)', () => {
     const { header: csp } = buildSpaCsp(undefined)
-    expect(spaConnectSrc(undefined)).toEqual(["'self'"])
     expect(csp.split('; ')).toEqual(
       expect.arrayContaining(["connect-src 'self'", "img-src 'self' data:", "media-src 'self'"]),
     )

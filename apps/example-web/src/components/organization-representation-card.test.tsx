@@ -65,9 +65,8 @@ it('distinguishes homonyms in selection and confirmation and submits the selecte
   renderWithAppProviders(
     <OrganizationRepresentationCard orgId="org-1" orgName="Example Organization" />,
   )
-  const first = await screen.findByText(/Same Name.*user-first/)
+  await screen.findByText(/Same Name.*user-first/)
   const second = screen.getByText(/Same Name.*user-second/)
-  expect(first).toBeTruthy()
   const row = second.closest('li')!
   fireEvent.click(row.querySelector('button')!)
   expect(screen.getByText(/Same Name.*user-second/)).toBeTruthy()

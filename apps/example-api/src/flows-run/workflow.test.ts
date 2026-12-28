@@ -6,7 +6,7 @@ import {
   mintCapabilityGrant,
 } from '@kit/flows'
 import { describe, expect, it, vi } from 'vitest'
-import { createMemoryEnv } from '../test/memory-env'
+import { createMemoryEnv, type EnvLike } from '../test/memory-env'
 import { FlowRunWorkflow } from './workflow'
 
 const YAML = `flows: v0
@@ -26,7 +26,7 @@ tasks:
       tool: echo
 `
 
-async function seed(env: ReturnType<typeof createMemoryEnv>) {
+async function seed(env: ReturnType<typeof createMemoryEnv>, yaml = YAML) {
   const registry = createToolRegistry('example-api-drive-v0', [
     { name: 'echo', description: 'Echo args (kit dogfood)', grantClass: 'mintable' },
   ])
@@ -36,8 +36,9 @@ async function seed(env: ReturnType<typeof createMemoryEnv>) {
     facts: { moduleEffective: true, canRead: true, canWrite: true, allowedModels: [] },
   })
   if (!minted.ok) throw new Error(minted.message)
+  const plan = loadPlanFromYaml(yaml)
   const snap = createRunSnapshot({
-    plan: loadPlanFromYaml(YAML),
+    plan,
     grant: minted.grant,
     registry,
     actorId: 'actor_1',
@@ -48,7 +49,7 @@ async function seed(env: ReturnType<typeof createMemoryEnv>) {
     `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
      VALUES (?, ?, ?, 1, 1, '{}', ?, ?, ?)`,
   )
-    .bind('plan_shell', 'org_a', 'approve-shell', snap.runnerView.planDigest, now, now)
+    .bind('plan_shell', 'org_a', plan.plan.id, snap.runnerView.planDigest, now, now)
     .run()
   await env.DB.prepare(
     `INSERT INTO flow_runs (
@@ -59,7 +60,7 @@ async function seed(env: ReturnType<typeof createMemoryEnv>) {
       'run_shell',
       'org_a',
       'plan_shell',
-      'approve-shell',
+      plan.plan.id,
       'actor_1',
       JSON.stringify(snap.runnerView),
       snap.runnerView.planDigest,
@@ -69,6 +70,24 @@ async function seed(env: ReturnType<typeof createMemoryEnv>) {
     .run()
 }
 
+/** `step.do` with or without a retry config: runs the callback once, inline. */
+async function stepDo(_name: string, fnOrConfig: unknown, maybeFn?: unknown) {
+  const fn = typeof fnOrConfig === 'function' ? fnOrConfig : maybeFn
+  return await (fn as () => Promise<unknown>)()
+}
+
+function runWorkflow(env: EnvLike, runId: string, step: { do: typeof stepDo }) {
+  const wf = new FlowRunWorkflow({} as never, env as never)
+  return wf.run(
+    {
+      payload: { runId, orgId: 'org_a' },
+      instanceId: runId,
+      timestamp: new Date(),
+    } as never,
+    step as never,
+  )
+}
+
 describe('FlowRunWorkflow approval wake', () => {
   it('does not continue on a forged payload with no decision row', async () => {
     const env = createMemoryEnv()
@@ -76,26 +95,15 @@ describe('FlowRunWorkflow approval wake', () => {
     const waits: Array<{ name: string; type: string }> = []
     const expected = await flowApprovalEventType('gate')
     const step = {
-      async do(_name: string, fnOrConfig: unknown, maybeFn?: unknown) {
-        const fn = typeof fnOrConfig === 'function' ? fnOrConfig : maybeFn
-        return await (fn as () => Promise<unknown>)()
-      },
+      do: stepDo,
       async waitForEvent(name: string, options: { type: string; timeout?: number }) {
         waits.push({ name, type: options.type })
         return { type: options.type, payload: { forged: true } }
       },
     }
-    const wf = new FlowRunWorkflow({} as never, env as never)
-    await expect(
-      wf.run(
-        {
-          payload: { runId: 'run_shell', orgId: 'org_a' },
-          instanceId: 'run_shell',
-          timestamp: new Date(),
-        } as never,
-        step as never,
-      ),
-    ).rejects.toMatchObject({ message: 'APPROVAL_TIMEOUT' })
+    await expect(runWorkflow(env, 'run_shell', step)).rejects.toMatchObject({
+      message: 'APPROVAL_TIMEOUT',
+    })
     expect(waits.length).toBe(8)
     expect(waits[0]).toEqual({ name: 'approval:gate:0', type: expected })
     const row = await env.DB.prepare(
@@ -130,24 +138,13 @@ describe('FlowRunWorkflow approval wake', () => {
       .run()
     let waits = 0
     const step = {
-      async do(_name: string, fnOrConfig: unknown, maybeFn?: unknown) {
-        const fn = typeof fnOrConfig === 'function' ? fnOrConfig : maybeFn
-        return await (fn as () => Promise<unknown>)()
-      },
+      do: stepDo,
       async waitForEvent() {
         waits += 1
         return { payload: { forged: true } }
       },
     }
-    const wf = new FlowRunWorkflow({} as never, env as never)
-    await wf.run(
-      {
-        payload: { runId: 'run_shell', orgId: 'org_a' },
-        instanceId: 'run_shell',
-        timestamp: new Date(),
-      } as never,
-      step as never,
-    )
+    await runWorkflow(env, 'run_shell', step)
     expect(waits).toBe(0)
     const row = await env.DB.prepare(`SELECT receipt_json FROM flow_runs WHERE id = ?`)
       .bind('run_shell')
@@ -168,27 +165,16 @@ describe('FlowRunWorkflow approval wake', () => {
     const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now)
     try {
       const step = {
-        async do(_name: string, fnOrConfig: unknown, maybeFn?: unknown) {
-          const fn = typeof fnOrConfig === 'function' ? fnOrConfig : maybeFn
-          return await (fn as () => Promise<unknown>)()
-        },
+        do: stepDo,
         async waitForEvent() {
           waits += 1
           now += 48 * 60 * 60 * 1000
           throw new Error('workflow timeout')
         },
       }
-      const wf = new FlowRunWorkflow({} as never, env as never)
-      await expect(
-        wf.run(
-          {
-            payload: { runId: 'run_shell', orgId: 'org_a' },
-            instanceId: 'run_shell',
-            timestamp: new Date(),
-          } as never,
-          step as never,
-        ),
-      ).rejects.toMatchObject({ message: 'APPROVAL_TIMEOUT' })
+      await expect(runWorkflow(env, 'run_shell', step)).rejects.toMatchObject({
+        message: 'APPROVAL_TIMEOUT',
+      })
       expect(waits).toBe(1)
     } finally {
       nowSpy.mockRestore()
@@ -197,16 +183,9 @@ describe('FlowRunWorkflow approval wake', () => {
 
   it('records different wait types for two approve tasks and ignores a forged payload once a row exists', async () => {
     const env = createMemoryEnv()
-    const registry = createToolRegistry('example-api-drive-v0', [
-      { name: 'echo', description: 'Echo args (kit dogfood)', grantClass: 'mintable' },
-    ])
-    const minted = mintCapabilityGrant({
-      orgId: 'org_a',
-      registry,
-      facts: { moduleEffective: true, canRead: true, canWrite: true, allowedModels: [] },
-    })
-    if (!minted.ok) throw new Error(minted.message)
-    const plan = loadPlanFromYaml(`flows: v0
+    await seed(
+      env,
+      `flows: v0
 plan:
   id: two-gates
 permits:
@@ -224,60 +203,28 @@ tasks:
       - gate2
     invoke:
       tool: echo
-`)
-    const snap = createRunSnapshot({
-      plan,
-      grant: minted.grant,
-      registry,
-      actorId: 'actor_1',
-    })
-    if (!snap.ok) throw new Error(snap.issues.map((i) => i.code).join(','))
-    const now = Date.now()
-    await env.DB.prepare(
-      `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
-       VALUES ('plan_two', 'org_a', 'two-gates', 1, 1, '{}', ?, ?, ?)`,
+`,
     )
-      .bind(snap.runnerView.planDigest, now, now)
-      .run()
-    await env.DB.prepare(
-      `INSERT INTO flow_runs (
-        id, org_id, plan_id, plan_key, status, actor_id, snapshot_json, plan_digest, created_at, updated_at
-      ) VALUES ('run_two', 'org_a', 'plan_two', 'two-gates', 'queued', 'actor_1', ?, ?, ?, ?)`,
-    )
-      .bind(JSON.stringify(snap.runnerView), snap.runnerView.planDigest, now, now)
-      .run()
     const types: string[] = []
     const step = {
-      async do(_name: string, fnOrConfig: unknown, maybeFn?: unknown) {
-        const fn = typeof fnOrConfig === 'function' ? fnOrConfig : maybeFn
-        return await (fn as () => Promise<unknown>)()
-      },
+      do: stepDo,
       async waitForEvent(_name: string, options: { type: string }) {
         types.push(options.type)
         await env.DB.prepare(
           `INSERT INTO flow_run_approvals (id, org_id, run_id, task_id, decision, decided_by, decided_at)
-           VALUES (?, 'org_a', 'run_two', ?, 'approved', 'user_staff', 1700000000000)`,
+           VALUES (?, 'org_a', 'run_shell', ?, 'approved', 'user_staff', 1700000000000)`,
         )
           .bind(`appr_${types.length}`, types.length === 1 ? 'gate' : 'gate2')
           .run()
         return { type: options.type, payload: { forged: true, by: 'forged' } }
       },
     }
-    const wf = new FlowRunWorkflow({} as never, env as never)
-    await wf.run(
-      {
-        payload: { runId: 'run_two', orgId: 'org_a' },
-        instanceId: 'run_two',
-        timestamp: new Date(),
-      } as never,
-      step as never,
-    )
-    expect(types.length).toBeGreaterThanOrEqual(2)
+    await runWorkflow(env, 'run_shell', step)
     expect(types[0]).not.toBe(types[1])
     expect(types[0]).toBe(await flowApprovalEventType('gate'))
     expect(types[1]).toBe(await flowApprovalEventType('gate2'))
     const row = await env.DB.prepare(
-      `SELECT receipt_json FROM flow_runs WHERE id = 'run_two'`,
+      `SELECT receipt_json FROM flow_runs WHERE id = 'run_shell'`,
     ).first<{
       receipt_json: string
     }>()

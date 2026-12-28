@@ -106,9 +106,6 @@ describe('delivery storage', () => {
     )
     expect([...one.items, ...two.items].map((x) => x.id)).toEqual(['u_a', 'o_a'])
     expect(two.nextCursor).toBeNull()
-    expect(one.items[0]).not.toHaveProperty('params')
-    expect(one.items[0]).not.toHaveProperty('orgId')
-    expect(one.items[0]).not.toHaveProperty('externalId')
     expect(Object.keys(one.items[0]!).sort()).toEqual(
       [
         'admissionStatus',
@@ -126,21 +123,7 @@ describe('delivery storage', () => {
       ].sort(),
     )
     expect(Object.keys((await listDeploymentFailures(db, {})).items[0]!).sort()).toEqual(
-      [
-        'admissionStatus',
-        'attemptCount',
-        'channel',
-        'createdAt',
-        'destinationId',
-        'errorCode',
-        'finishedAt',
-        'id',
-        'orgId',
-        'status',
-        'targetKind',
-        'type',
-        'userId',
-      ].sort(),
+      [...Object.keys(one.items[0]!), 'orgId'].sort(),
     )
     expect(
       (

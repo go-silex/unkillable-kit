@@ -71,7 +71,6 @@ export async function createInvitation(
   )
   await assertRateLimit(db, `invite-create:${input.orgId}`, CREATE_PER_ORG_LIMIT, CREATE_WINDOW_MS)
   const { org, email, occupied } = await assertInvitationCreateable(db, input)
-  const role = input.role
   const shell = occupied ? null : await provisionUserShell(db, { email })
   if (shell) {
     const emailDomain = email.includes('@') ? email.split('@')[1] : undefined
@@ -93,7 +92,7 @@ export async function createInvitation(
     id,
     organizationId: input.orgId,
     email,
-    role,
+    role: input.role,
     status: 'pending',
     expiresAt,
     createdAt: now,

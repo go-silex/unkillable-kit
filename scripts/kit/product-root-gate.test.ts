@@ -243,17 +243,20 @@ async function runFixtureSuite() {
     const coverageReceipt = join(fixtureRoot, 'receipts/root-coverage-apps__product-fixture.json')
     const core = () => gate('--ci-group', 'core', '--receipt', coreReceipt)
     const shard = () => gate('--ci-coverage-shard', app, '--receipt', coverageReceipt)
-    const joinReceipts = (coverageResult = 'success', partsResult = 'skipped') =>
-      gate(
-        '--ci-join',
-        join(fixtureRoot, 'receipts'),
-        '--producers-result',
-        'success',
-        '--coverage-result',
-        coverageResult,
-        '--parts-result',
-        partsResult,
-      )
+    const joinWith =
+      (run: typeof gate, root: string) =>
+      (coverageResult = 'success', partsResult = 'skipped') =>
+        run(
+          '--ci-join',
+          join(root, 'receipts'),
+          '--producers-result',
+          'success',
+          '--coverage-result',
+          coverageResult,
+          '--parts-result',
+          partsResult,
+        )
+    const joinReceipts = joinWith(gate, fixtureRoot)
 
     async function mergePullRequest(branch: string, change: () => void) {
       const base = await git('rev-parse', 'HEAD')
@@ -289,10 +292,6 @@ export default { test: {
     })
     const inherited = await commit('Bare Kit')
     failed(await gate('--local-pre-push', 'origin', ''), /invalid or ambiguous local pre-push/)
-    failed(
-      await gate('--local-pre-push', 'origin', '', '--coverage-plan'),
-      /invalid or ambiguous local pre-push/,
-    )
     assert.match(checked(await core()), /apps-example-api:typecheck/)
     rmSync(coreReceipt)
 
@@ -371,12 +370,7 @@ export default { test: {
 
     // Root Coverage runs the App's real Vitest suite and collects reports.
     source(app, 'export const value: number = 1\n')
-    put(
-      `${app}/vitest.config.mts`,
-      `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
-export default { test: { maxWorkers: 1, coverage: makeCoverage('product-fixture', { lines: 100 }) } }
-`,
-    )
+    configureCoverage(', { lines: 100 }')
     // ADR-0027 D7: Vitest comes from core; its coverage provider comes from the root install.
     linkModules(join(repo, 'packages/core/node_modules'), join(fixtureRoot, app, 'node_modules'))
     put(
@@ -624,20 +618,12 @@ test('second fixture value', () => expect(value).toBe(2))
         workRoot,
         'receipts/root-coverage-apps__product-fixture.json',
       )
-      const workJoin = (coverageResult = 'success', partsResult = 'skipped') =>
-        workGate(
-          '--ci-join',
-          join(workRoot, 'receipts'),
-          '--producers-result',
-          'success',
-          '--coverage-result',
-          coverageResult,
-          '--parts-result',
-          partsResult,
-        )
+      const workJoin = joinWith(workGate, workRoot)
       const raw = join(workRoot, 'raw')
       const aside = join(workRoot, 'raw-aside')
       const blobs = join(workRoot, 'raw-blobs')
+      const workMerge = () =>
+        workGate('--ci-coverage-merge', app, '--raw', raw, '--receipt', workCoverageReceipt)
       writeFileSync(join(workRoot, 'config/product/coverage-partitions.txt'), `${app} ${count}\n`)
       mkdirSync(raw)
       mkdirSync(blobs)
@@ -680,46 +666,17 @@ test('second fixture value', () => expect(value).toBe(2))
           )
           // Missing or extra RAW evidence writes no receipt.
           renameSync(directories[7], aside)
-          failed(
-            await workGate(
-              '--ci-coverage-merge',
-              app,
-              '--raw',
-              raw,
-              '--receipt',
-              workCoverageReceipt,
-            ),
-            /raw artifact inventory mismatch/,
-          )
+          failed(await workMerge(), /raw artifact inventory mismatch/)
           renameSync(aside, directories[7])
           const stale = join(raw, 'coverage-raw-12345-1-apps__product-fixture-1-of-7')
           cpSync(directories[0], stale, { recursive: true })
-          failed(
-            await workGate(
-              '--ci-coverage-merge',
-              app,
-              '--raw',
-              raw,
-              '--receipt',
-              workCoverageReceipt,
-            ),
-            /raw artifact inventory mismatch/,
-          )
+          failed(await workMerge(), /raw artifact inventory mismatch/)
           rmSync(stale, { recursive: true })
           assert.equal(existsSync(workCoverageReceipt), false)
         }
 
         rmSync(join(workRoot, summaryFile))
-        checked(
-          await workGate(
-            '--ci-coverage-merge',
-            app,
-            '--raw',
-            raw,
-            '--receipt',
-            workCoverageReceipt,
-          ),
-        )
+        checked(await workMerge())
         assert.deepEqual(
           normalizeSummaryRoot(
             JSON.parse(readFileSync(join(workRoot, summaryFile), 'utf8')),
@@ -892,13 +849,14 @@ async function runLocalSuite() {
     env.COVERAGE_LIST_KIT = '1'
     const kitWorkspaces = checked(await bun('run', 'scripts/kit/test-coverage.ts')).split('\n')
     delete env.COVERAGE_LIST_KIT
-    for (const path of kitWorkspaces) {
+    /** A workspace whose one-line source passes its own suite under a 100% line floor. */
+    function passingSuite(path: string, name: string) {
       source(path, 'export const value: number = 1\n')
       linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, path, 'node_modules'))
       put(
         `${path}/vitest.config.mts`,
         `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
-export default { test: { maxWorkers: 1, coverage: makeCoverage('${path.replace('/', '-')}', { lines: 100 }) } }
+export default { test: { maxWorkers: 1, coverage: makeCoverage('${name}', { lines: 100 }) } }
 `,
       )
       put(
@@ -909,6 +867,7 @@ test('value', () => expect(value).toBe(1))
 `,
       )
     }
+    for (const path of kitWorkspaces) passingSuite(path, path.replace('/', '-'))
     checked(await bun('install', '--lockfile-only', '--offline'))
     const kit = await commit('Kit baseline')
     const kitUpdate = Buffer.from(
@@ -921,23 +880,7 @@ test('value', () => expect(value).toBe(1))
     await git('remote', 'set-url', 'origin', 'https://github.com/example/product.git')
     json('config/product/inheritance.json', { upstreamCommit: kit })
     json('config/product/zero-edit-exceptions.json', { version: 1, exceptions: [] })
-    put('config/product/coverage-order.txt', `lower ${app}\n`)
-    workspace(app, { typecheck, 'test:coverage': coverage })
-    source(app, 'export const value: number = 1\n')
-    put(
-      `${app}/vitest.config.mts`,
-      `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
-export default { test: { maxWorkers: 1, coverage: makeCoverage('product-fixture', { lines: 100 }) } }
-`,
-    )
-    linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, app, 'node_modules'))
-    put(
-      `${app}/src/value.test.ts`,
-      `import { expect, test } from 'vitest'
-import { value } from './value'
-test('value', () => expect(value).toBe(1))
-`,
-    )
+    passingSuite(app, 'product-fixture')
     const other = 'apps/product-other'
     const shared = 'apps/product-shared'
     put('config/product/coverage-order.txt', `lower ${app}\nlower ${other}\nlower ${shared}\n`)
@@ -948,37 +891,9 @@ test('value', () => expect(value).toBe(1))
       scripts: { typecheck, 'test:coverage': coverage },
     })
     workspace(other, { typecheck, 'test:coverage': coverage })
-    source(other, 'export const value: number = 1\n')
-    put(
-      `${other}/vitest.config.mts`,
-      `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
-export default { test: { maxWorkers: 1, coverage: makeCoverage('product-other', { lines: 100 }) } }
-`,
-    )
-    linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, other, 'node_modules'))
-    put(
-      `${other}/src/value.test.ts`,
-      `import { expect, test } from 'vitest'
-import { value } from './value'
-test('value', () => expect(value).toBe(1))
-`,
-    )
+    passingSuite(other, 'product-other')
     workspace(shared, { typecheck, 'test:coverage': coverage })
-    source(shared, 'export const value: number = 1\n')
-    put(
-      `${shared}/vitest.config.mts`,
-      `import { makeCoverage } from '../../packages/config/vitest-coverage.mts'
-export default { test: { maxWorkers: 1, coverage: makeCoverage('product-shared', { lines: 100 }) } }
-`,
-    )
-    linkModules(join(repo, 'packages/core/node_modules'), join(localRoot, shared, 'node_modules'))
-    put(
-      `${shared}/src/value.test.ts`,
-      `import { expect, test } from 'vitest'
-import { value } from './value'
-test('value', () => expect(value).toBe(1))
-`,
-    )
+    passingSuite(shared, 'product-shared')
     checked(await bun('install', '--lockfile-only', '--offline'))
     const baseline = await commit('Product baseline')
     await git('update-ref', 'refs/remotes/origin/main', baseline)

@@ -33,8 +33,6 @@ describe("mintCapabilityGrant — grants only tools declared 'mintable'", () => 
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.grant.allowedTools).toEqual(['echo', 'zeta_read'])
-    expect(r.grant.allowedTools).not.toContain('write_demo')
-    expect(r.grant.allowedTools).not.toContain('fetch_url')
   })
 
   it('never mints a class it does not know, even from a hand-built registry', () => {
@@ -157,10 +155,6 @@ describe('mintCapabilityGrant — checkPlan: permits only narrow', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.effective.tools).toEqual(['echo'])
-    const allowed = new Set(minted.grant.allowedTools)
-    expect(result.effective.tools.every((t) => allowed.has(t))).toBe(true)
-    expect(result.effective.tools).not.toContain('list_items')
-    expect(result.effective.tools).not.toContain('write_demo')
   })
 
   it('fails closed in checkPlan when every minted tool sits outside plan permits', () => {
@@ -210,7 +204,6 @@ describe('mintCapabilityGrant — snapshot isolation', () => {
 
     expect(r.grant.allowsInfer).toBe(true)
     expect(r.grant.allowedTools).toEqual(['echo'])
-    expect(r.grant.allowedTools).not.toContain('sneaky')
     expect(r.grant.registryVersion).toBe('reg-mut')
   })
 })

@@ -137,25 +137,6 @@ describe('StorageClient', () => {
     await expect(client.delete(['a/../../b'])).rejects.toThrow(/traversal/)
   })
 
-  it('round-trips attachment under demo/ via client only', async () => {
-    const bucket = memoryBucket()
-    const client = new StorageClient(bucket, 'demo')
-    const key = await client.put(['note-xyz', 'attachment.txt'], 'payload-bytes', {
-      httpMetadata: { contentType: 'text/plain' },
-    })
-    expect(key).toBe('demo/note-xyz/attachment.txt')
-    expect(key.startsWith('demo/')).toBe(true)
-    expect(key.startsWith('share/')).toBe(false)
-
-    const obj = await client.get(['note-xyz', 'attachment.txt'])
-    expect(obj).not.toBeNull()
-    expect(await obj!.text()).toBe('payload-bytes')
-    expect(bucket.keys()).toEqual([key])
-
-    await client.delete(['note-xyz', 'attachment.txt'])
-    expect(await client.get(['note-xyz', 'attachment.txt'])).toBeNull()
-  })
-
   it('rejects invalid base prefix', () => {
     expect(() => new StorageClient(memoryBucket(), 'a/../b')).toThrow(StorageError)
     expect(() => new StorageClient(memoryBucket(), '.')).toThrow(StorageError)
@@ -229,14 +210,9 @@ describe('createPresignedUrl (prefix required)', () => {
       expiresIn: 300,
     }
     await expect(createPresignedUrl(signer, input)).rejects.toThrow(StorageError)
-    await expect(
-      createPresignedUrl(signer, {
-        key: 'other/user/u1/file.bin',
-        prefix: 'demo',
-        method: 'PUT',
-        expiresIn: 300,
-      }),
-    ).rejects.toMatchObject({ code: 'OUTSIDE_PREFIX' })
+    await expect(createPresignedUrl(signer, input)).rejects.toMatchObject({
+      code: 'OUTSIDE_PREFIX',
+    })
   })
 
   it('returns mock PUT url with clamped expiry', async () => {

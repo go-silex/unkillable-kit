@@ -22,7 +22,6 @@ export function redactEmailAddress(to: string): string {
   if (at <= 0 || at === trimmed.length - 1) return '[redacted]'
   const local = trimmed.slice(0, at)
   const domain = trimmed.slice(at + 1)
-  if (!(local && domain)) return '[redacted]'
   const masked = local.length === 1 ? '*' : `${local[0]}***`
   return `${masked}@${domain}`
 }

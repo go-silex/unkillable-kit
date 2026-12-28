@@ -1,9 +1,9 @@
 import * as orgRoles from '@kit/auth/repos/org-roles'
-import { upsertOrgModule, upsertPlatformModule } from '@kit/auth/repos/platform-modules'
 import { auditEvents } from '@kit/auth/schema'
 import { kitNotifications } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableFlowsForOrgs } from '../flows-fixture.test-support'
 import { inboxBase as base, createInboxFixture, type InboxFixture } from './fixture.test-support'
 
 type Page = { items: Array<{ content: { title: string; body: string; href: string } }> }
@@ -166,18 +166,7 @@ describe('notification inbox HTTP rendering', () => {
   })
 
   it('renders an approval tuple as a trusted web run link', async () => {
-    await upsertPlatformModule(f.db, {
-      moduleId: 'flows',
-      available: true,
-      configJson: null,
-      updatedAt: Date.now(),
-    })
-    await upsertOrgModule(f.db, {
-      organizationId: 'org_acme',
-      moduleId: 'flows',
-      enabled: true,
-      updatedAt: Date.now(),
-    })
+    await enableFlowsForOrgs(f.db, ['org_acme'])
     const admin = await orgRoles.findRoleByKey(f.db, 'org_acme', 'admin')
     expect(admin).toBeTruthy()
     await orgRoles.upsertGrant(f.db, {

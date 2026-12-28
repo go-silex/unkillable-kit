@@ -2,7 +2,9 @@ import { kitNotifications } from '@kit/notifications/schema'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import { expect } from 'vitest'
 import type { schema } from '../../db/schema'
+import type { notificationsDogfoodRegistry } from '../../lib/notifications-dogfood'
 import { TENANCY_PERSONAS } from '../../seed/tenancy-data'
+import type { NotificationService } from '../../services/notifications/service'
 import {
   type ApiApp,
   type ApiEnv,
@@ -52,6 +54,34 @@ export async function createNotificationFixture(): Promise<NotificationFixture> 
   }
 
   return { app, env, db, headersFor, bearerFor }
+}
+
+export const ruleInput = {
+  selector: { kind: 'type', value: 'tasks.assigned' },
+  channel: 'email',
+  enabled: false,
+  locked: false,
+}
+
+/** Parks `resolve` until `resume()`; `entered` settles once a caller reaches it. */
+export function holdResolve(real: NotificationService<typeof notificationsDogfoodRegistry>) {
+  let resume!: () => void
+  let reached!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const entered = new Promise<void>((resolve) => {
+    reached = resolve
+  })
+  const service: typeof real = {
+    ...real,
+    async resolve(input) {
+      reached()
+      await blocked
+      return real.resolve(input)
+    },
+  }
+  return { service, entered, resume }
 }
 
 export const inboxBase = '/api/orgs/org_acme/notifications'
@@ -110,15 +140,8 @@ export async function createInboxFixture(): Promise<InboxFixture> {
   async function count() {
     const response = await request(`${inboxBase}/unread-count`)
     expect(response.status).toBe(200)
-    const body: unknown = await response.json()
+    const body = (await response.json()) as { unreadCount: number }
     expect(body).toMatchObject({ unreadCount: expect.any(Number) })
-    if (
-      !body ||
-      typeof body !== 'object' ||
-      !('unreadCount' in body) ||
-      typeof body.unreadCount !== 'number'
-    )
-      throw new Error('Invalid unread count')
     return body.unreadCount
   }
   return { ...fixture, insert, request, page, count }

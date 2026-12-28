@@ -57,8 +57,11 @@ function setup(post: () => unknown = () => ({})) {
   return { ...view, queryClient, user: userEvent.setup() }
 }
 
+function commentBox() {
+  return screen.getByLabelText(en.taskCommentPlaceholder)
+}
+
 beforeEach(() => {
-  localStorage.clear()
   localStorage.setItem('kit.locale', 'en')
   vi.mocked(apiFetch).mockReset()
 })
@@ -68,18 +71,14 @@ it.each(['pointer', 'keyboard'] as const)(
   async (method) => {
     const { user } = setup()
     await user.click(await screen.findByText('Task a'))
-    fireEvent.change(screen.getByLabelText(en.taskCommentPlaceholder), {
-      target: { value: 'draft a' },
-    })
+    fireEvent.change(commentBox(), { target: { value: 'draft a' } })
     if (method === 'pointer') await user.click(screen.getByText('Task b').closest('tr')!)
     else {
       screen.getByRole('button', { name: 'Task b' }).focus()
       await user.keyboard('{Enter}')
     }
-    expect((screen.getByLabelText(en.taskCommentPlaceholder) as HTMLTextAreaElement).value).toBe('')
-    fireEvent.change(screen.getByLabelText(en.taskCommentPlaceholder), {
-      target: { value: 'draft b' },
-    })
+    expect(commentBox()).toHaveValue('')
+    fireEvent.change(commentBox(), { target: { value: 'draft b' } })
     await user.click(screen.getByRole('button', { name: en.taskCommentAdd }))
     await waitFor(() =>
       expect(apiFetch).toHaveBeenCalledWith('/api/tasks/b/comments', {
@@ -89,18 +88,14 @@ it.each(['pointer', 'keyboard'] as const)(
       }),
     )
     await user.click(screen.getByText('Task a'))
-    expect((screen.getByLabelText(en.taskCommentPlaceholder) as HTMLTextAreaElement).value).toBe(
-      'draft a',
-    )
+    expect(commentBox()).toHaveValue('draft a')
   },
 )
 
 it('updates stage labels without losing the selected task draft', async () => {
   const { user, queryClient } = setup()
   await user.click(await screen.findByText('Task a'))
-  fireEvent.change(screen.getByLabelText(en.taskCommentPlaceholder), {
-    target: { value: 'draft a' },
-  })
+  fireEvent.change(commentBox(), { target: { value: 'draft a' } })
 
   act(() => {
     queryClient.setQueryData(['task-stages', 'org-a', { 'X-Org-Id': 'org-a' }], {
@@ -110,23 +105,17 @@ it('updates stage labels without losing the selected task draft', async () => {
 
   expect(await screen.findAllByText('In progress')).toHaveLength(2)
   expect(screen.getByText('Task a').closest('tr')).toHaveAttribute('aria-current', 'true')
-  expect((screen.getByLabelText(en.taskCommentPlaceholder) as HTMLTextAreaElement).value).toBe(
-    'draft a',
-  )
+  expect(commentBox()).toHaveValue('draft a')
 })
 
 it('separates drafts for the same task across organizations', async () => {
   const { user } = setup()
   await user.click(await screen.findByText('Task a'))
-  fireEvent.change(screen.getByLabelText(en.taskCommentPlaceholder), {
-    target: { value: 'org a draft' },
-  })
+  fireEvent.change(commentBox(), { target: { value: 'org a draft' } })
   await user.click(screen.getByRole('button', { name: 'Switch organization' }))
   await screen.findByText('Task a')
-  expect((screen.getByLabelText(en.taskCommentPlaceholder) as HTMLTextAreaElement).value).toBe('')
-  fireEvent.change(screen.getByLabelText(en.taskCommentPlaceholder), {
-    target: { value: 'org b draft' },
-  })
+  expect(commentBox()).toHaveValue('')
+  fireEvent.change(commentBox(), { target: { value: 'org b draft' } })
   await user.click(screen.getByRole('button', { name: en.taskCommentAdd }))
   await waitFor(() =>
     expect(apiFetch).toHaveBeenCalledWith('/api/tasks/a/comments', {
@@ -145,14 +134,10 @@ it('refreshes only the submitted target and preserves a draft written after swit
   const { user, queryClient } = setup(() => promise)
   const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
   await user.click(await screen.findByText('Task a'))
-  fireEvent.change(screen.getByLabelText(en.taskCommentPlaceholder), {
-    target: { value: 'draft a' },
-  })
+  fireEvent.change(commentBox(), { target: { value: 'draft a' } })
   await user.click(screen.getByRole('button', { name: en.taskCommentAdd }))
   await user.click(screen.getByText('Task b'))
-  fireEvent.change(screen.getByLabelText(en.taskCommentPlaceholder), {
-    target: { value: 'draft b' },
-  })
+  fireEvent.change(commentBox(), { target: { value: 'draft b' } })
   await act(async () => {
     resolve({})
   })
@@ -162,13 +147,7 @@ it('refreshes only the submitted target and preserves a draft written after swit
       exact: true,
     }),
   )
-  expect((screen.getByLabelText(en.taskCommentPlaceholder) as HTMLTextAreaElement).value).toBe(
-    'draft b',
-  )
+  expect(commentBox()).toHaveValue('draft b')
   await user.click(screen.getByText('Task a'))
-  await waitFor(() =>
-    expect((screen.getByLabelText(en.taskCommentPlaceholder) as HTMLTextAreaElement).value).toBe(
-      '',
-    ),
-  )
+  await waitFor(() => expect(commentBox()).toHaveValue(''))
 })

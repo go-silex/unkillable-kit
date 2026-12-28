@@ -254,13 +254,7 @@ function validateProductManifest(
   path: string,
   name: string,
 ) {
-  if (
-    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) ||
-    name === '.' ||
-    name === '..' ||
-    stage !== '0' ||
-    mode !== '100644'
-  )
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || stage !== '0' || mode !== '100644')
     throw new Error(`noncanonical Product manifest: ${path}`)
   validateManifestPath(root, path, 'Product')
 }

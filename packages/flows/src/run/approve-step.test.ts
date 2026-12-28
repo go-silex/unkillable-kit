@@ -1,18 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRunSnapshot, createToolRegistry, loadPlanFromYaml, mintCapabilityGrant } from '..'
 import { type AwaitApprovalPort, runApproveStep } from './approve-step'
 import type { DriveStep } from './drive'
 import { loadRun, persistBundle } from './persist'
 import { createMemoryDb } from './test/memory-db'
+import { seedRun } from './test/seed-run'
 
 const ORG = 'org_a'
 const RUN = 'run_approve_step'
 const HOUR = 3_600_000
 const T0 = Date.UTC(2026, 8, 28, 8, 0, 0)
-
-const registry = createToolRegistry('example-api-drive-v0', [
-  { name: 'echo', description: 'Echo args (kit dogfood)', grantClass: 'mintable' },
-])
 
 const PLAN = `flows: v0
 plan:
@@ -25,37 +21,6 @@ tasks:
       timeout_hours: 1
 `
 
-async function seedRun(db: D1Database) {
-  const minted = mintCapabilityGrant({
-    orgId: ORG,
-    registry,
-    facts: { moduleEffective: true, canRead: true, canWrite: true, allowedModels: [] },
-  })
-  if (!minted.ok) throw new Error(minted.message)
-  const sealed = createRunSnapshot({
-    plan: loadPlanFromYaml(PLAN),
-    grant: minted.grant,
-    registry,
-    actorId: 'actor_1',
-  })
-  if (!sealed.ok) throw new Error(sealed.issues.map((i) => i.code).join(','))
-  const now = Date.now()
-  await db
-    .prepare(
-      `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
-       VALUES ('plan_1', ?, 'approve-step', 1, 1, '{}', ?, ?, ?)`,
-    )
-    .bind(ORG, sealed.runnerView.planDigest, now, now)
-    .run()
-  await db
-    .prepare(
-      `INSERT INTO flow_runs (id, org_id, plan_id, plan_key, status, actor_id, snapshot_json, plan_digest, created_at, updated_at)
-       VALUES (?, ?, 'plan_1', 'approve-step', 'running', 'actor_1', ?, ?, ?, ?)`,
-    )
-    .bind(RUN, ORG, JSON.stringify(sealed.runnerView), sealed.runnerView.planDigest, now, now)
-    .run()
-}
-
 const immediateStep: DriveStep = async (_name, fn) => fn()
 
 /** A Cloudflare-like step: results are recorded by name and replayed, never re-run. */
@@ -66,17 +31,6 @@ function recordingStep(cache: Map<string, unknown>, names: string[]): DriveStep 
     const out = await fn()
     cache.set(name, out)
     return out
-  }
-}
-
-/** The shell's port: `step.waitForEvent`, also recorded by name; records what each wait asked. */
-function recordingWait(cache: Map<string, unknown>, asked: number[]): AwaitApprovalPort {
-  return async (taskId, remainingMs, attempt) => {
-    const name = `approval:${taskId}:${attempt}`
-    if (cache.has(name)) return cache.get(name) as 'event' | 'timeout'
-    asked.push(remainingMs)
-    cache.set(name, 'event')
-    return 'event'
   }
 }
 
@@ -105,16 +59,15 @@ describe('runApproveStep', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(T0)
     const db = createMemoryDb()
-    await seedRun(db)
+    await seedRun(db, { runId: RUN, planYaml: PLAN, status: 'running' })
     const cache = new Map<string, unknown>()
     const asked: number[] = []
-    const wait = recordingWait(cache, [])
     let calls = 0
-    const timedWait: AwaitApprovalPort = async (taskId, remainingMs, attempt) => {
+    const timedWait: AwaitApprovalPort = async (_taskId, remainingMs) => {
       asked.push(remainingMs)
       calls += 1
       vi.setSystemTime(T0 + calls * 10 * 60_000)
-      return wait(taskId, remainingMs, attempt)
+      return 'event'
     }
     await run(db, recordingStep(cache, []), timedWait)
     expect(asked.slice(0, 3)).toEqual([HOUR, HOUR - 10 * 60_000, HOUR - 20 * 60_000])
@@ -126,7 +79,7 @@ describe('runApproveStep', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(T0)
     const db = createMemoryDb()
-    await seedRun(db)
+    await seedRun(db, { runId: RUN, planYaml: PLAN, status: 'running' })
     const cache = new Map<string, unknown>()
     const first: string[] = []
     // Original execution: one wake without a row, then the approver decides.
@@ -165,7 +118,7 @@ describe('runApproveStep', () => {
 
   it('open writes waiting and never started', async () => {
     const db = createMemoryDb()
-    await seedRun(db)
+    await seedRun(db, { runId: RUN, planYaml: PLAN, status: 'running' })
     const outcomes: string[] = []
     await runApproveStep({
       step: immediateStep,
@@ -195,7 +148,5 @@ describe('runApproveStep', () => {
     })
     expect(outcomes[0]).toBe('waiting')
     expect(outcomes).not.toContain('started')
-    const receipts = JSON.parse((await loadRun(db, RUN, ORG))?.receipt_json ?? '{}')
-    expect(receipts.tasks.gate.outcome).not.toBe('started')
   })
 })

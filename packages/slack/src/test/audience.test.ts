@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { captureLogs } from './fixtures'
 import { createHarness, type FakeSlack, install } from './harness'
 
 const CHANNEL = 'C123'
@@ -65,21 +66,6 @@ async function setup() {
   const h = await createHarness()
   const ref = await install(h)
   return { ...h, input: { ...ref, slackChannelId: CHANNEL } }
-}
-
-function captureLogs() {
-  const lines: string[] = []
-  const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
-    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
-      lines.push(args.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' '))
-    }),
-  )
-  return {
-    text: () => lines.join('\n'),
-    restore() {
-      for (const spy of spies) spy.mockRestore()
-    },
-  }
 }
 
 describe('checkChannelAudience', () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   createRunSnapshot,
   createToolRegistry,
@@ -7,7 +7,12 @@ import {
   parseReceipts,
   readRunRollup,
 } from '..'
-import { DriveNonRetryableError, type DriveStep, driveFlowRun } from './drive'
+import {
+  type DriveFlowRunInput,
+  DriveNonRetryableError,
+  type DriveStep,
+  driveFlowRun,
+} from './drive'
 import { INVOKE_ONLY_PLAN_YAML } from './fixtures'
 import { claimRun, persistBundle } from './persist'
 import { createMemoryDb } from './test/memory-db'
@@ -89,6 +94,20 @@ async function loadRunRow(db: ReturnType<typeof createMemoryDb>, runId: string) 
 
 const INSTANCE_ID = 'wfinst_drive_fail'
 
+function drive(
+  db: D1Database,
+  runId: string,
+  overrides: { invoke: DriveFlowRunInput['invoke']; payload?: unknown },
+) {
+  return driveFlowRun({
+    step: immediateStep,
+    db,
+    payload: { runId, orgId: DRIVE_ORG },
+    instanceId: INSTANCE_ID,
+    ...overrides,
+  })
+}
+
 describe('driveFlowRun fail-closed', () => {
   it('sets status=failed and RUNNER_VIEW_INVALID when snapshot has grantAudit extra key', async () => {
     const db = createMemoryDb()
@@ -102,23 +121,12 @@ describe('driveFlowRun fail-closed', () => {
       }),
       planDigest: snap.runnerView.planDigest,
     })
-    let invokeCount = 0
-    await expect(
-      driveFlowRun({
-        step: immediateStep,
-        db,
-        invoke: async () => {
-          invokeCount += 1
-          return { output: 'echo' }
-        },
-        payload: { runId, orgId: DRIVE_ORG },
-        instanceId: INSTANCE_ID,
-      }),
-    ).rejects.toBeInstanceOf(DriveNonRetryableError)
+    const invoke = vi.fn(async () => ({ output: 'echo' }))
+    await expect(drive(db, runId, { invoke })).rejects.toBeInstanceOf(DriveNonRetryableError)
     const row = await loadRunRow(db, runId)
     expect(row?.status).toBe('failed')
     expect(row?.error_code).toBe('RUNNER_VIEW_INVALID')
-    expect(invokeCount).toBe(0)
+    expect(invoke).not.toHaveBeenCalled()
     expect(JSON.parse(row?.receipt_json as string)).toEqual({
       receiptVersion: 1,
       tokensUsed: 0,
@@ -137,23 +145,12 @@ describe('driveFlowRun fail-closed', () => {
       snapshotJson: JSON.stringify(wire),
       planDigest: snap.runnerView.planDigest,
     })
-    let invokeCount = 0
-    await expect(
-      driveFlowRun({
-        step: immediateStep,
-        db,
-        invoke: async () => {
-          invokeCount += 1
-          return { output: 'echo' }
-        },
-        payload: { runId, orgId: DRIVE_ORG },
-        instanceId: INSTANCE_ID,
-      }),
-    ).rejects.toBeInstanceOf(DriveNonRetryableError)
+    const invoke = vi.fn(async () => ({ output: 'echo' }))
+    await expect(drive(db, runId, { invoke })).rejects.toBeInstanceOf(DriveNonRetryableError)
     const row = await loadRunRow(db, runId)
     expect(row?.status).toBe('failed')
     expect(row?.error_code).toBe('ORG_MISMATCH')
-    expect(invokeCount).toBe(0)
+    expect(invoke).not.toHaveBeenCalled()
   })
 
   it('does not call invoke or infer when interpret returns empty readyTaskIds', async () => {
@@ -215,20 +212,12 @@ describe('driveFlowRun fail-closed', () => {
         instanceId: 'wfinst_other',
       }),
     ).toBe(1)
-    let invokeCount = 0
-    await expect(
-      driveFlowRun({
-        step: immediateStep,
-        db,
-        invoke: async () => {
-          invokeCount += 1
-          return { output: 'echo' }
-        },
-        payload: { runId, orgId: DRIVE_ORG },
-        instanceId: INSTANCE_ID,
-      }),
-    ).rejects.toMatchObject({ name: 'DriveNonRetryableError', message: 'claim lost' })
-    expect(invokeCount).toBe(0)
+    const invoke = vi.fn(async () => ({ output: 'echo' }))
+    await expect(drive(db, runId, { invoke })).rejects.toMatchObject({
+      name: 'DriveNonRetryableError',
+      message: 'claim lost',
+    })
+    expect(invoke).not.toHaveBeenCalled()
     expect((await loadRunRow(db, runId))?.status).toBe('running')
   })
 
@@ -241,20 +230,14 @@ describe('driveFlowRun fail-closed', () => {
       snapshotJson: JSON.stringify(snap.runnerView),
       planDigest: snap.runnerView.planDigest,
     })
-    let invokeCount = 0
+    const invoke = vi.fn(async () => ({ output: 'echo' }))
     await expect(
-      driveFlowRun({
-        step: immediateStep,
-        db,
-        invoke: async () => {
-          invokeCount += 1
-          return { output: 'echo' }
-        },
+      drive(db, runId, {
+        invoke,
         payload: { runId, orgId: DRIVE_ORG, snapshot: snap.runnerView },
-        instanceId: INSTANCE_ID,
       }),
     ).rejects.toMatchObject({ name: 'DriveNonRetryableError', message: 'invalid payload' })
-    expect(invokeCount).toBe(0)
+    expect(invoke).not.toHaveBeenCalled()
     expect((await loadRunRow(db, runId))?.status).toBe('queued')
   })
 
@@ -370,21 +353,10 @@ describe('driveFlowRun fail-closed', () => {
       .prepare('UPDATE flow_runs SET receipt_json = ? WHERE id = ? AND org_id = ?')
       .bind('{not-json', runId, DRIVE_ORG)
       .run()
-    let invokeCount = 0
-    await expect(
-      driveFlowRun({
-        step: immediateStep,
-        db,
-        invoke: async () => {
-          invokeCount += 1
-          return { output: 'echo' }
-        },
-        payload: { runId, orgId: DRIVE_ORG },
-        instanceId: INSTANCE_ID,
-      }),
-    ).rejects.toBeInstanceOf(DriveNonRetryableError)
+    const invoke = vi.fn(async () => ({ output: 'echo' }))
+    await expect(drive(db, runId, { invoke })).rejects.toBeInstanceOf(DriveNonRetryableError)
     const row = await loadRunRow(db, runId)
-    expect(invokeCount).toBe(0)
+    expect(invoke).not.toHaveBeenCalled()
     expect(row?.status).toBe('failed')
     expect(row?.error_code).toBe('RECEIPTS_INVALID')
   })

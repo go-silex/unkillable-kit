@@ -1,14 +1,6 @@
 // Build a three-app hoisting-stable lock fixture with a loopback registry.
 import { createHash } from 'node:crypto'
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
@@ -36,10 +28,7 @@ function packageTarball(body: string): Buffer {
   octal(checksum, 148, 7)
   tar[154] = 0
   tar.write(body, 512)
-  const gzip = gzipSync(tar, { level: 9 })
-  gzip.writeUInt32LE(Math.floor(Date.now() / 1000), 4)
-  gzip[9] = 0xff // Match the fixture's archived gzip header (OS unknown).
-  return gzip
+  return gzipSync(tar, { level: 9 })
 }
 
 const packages: Record<string, string[]> = {
@@ -59,9 +48,7 @@ for (const [name, versions] of Object.entries(packages)) {
   for (const version of versions) {
     const path = tarballPath(name, version)
     const blob = packageTarball(
-      name === 'kit-parent'
-        ? JSON.stringify({ name, version, ...transitiveDependencies(name, version) })
-        : `{"name": "${name}", "version": "${version}"}`,
+      JSON.stringify({ name, version, ...transitiveDependencies(name, version) }),
     )
     blobs.set(path, blob)
     integrity.set(path, `sha512-${createHash('sha512').update(blob).digest('base64')}`)
@@ -158,8 +145,7 @@ function plantFixture() {
   mkdirSync(lib, { recursive: true })
   copyFileSync(scanner, join(scripts, 'check-lock-ranges.ts'))
   for (const name of ['jsonc-strict.ts', 'materialize-tree.ts']) {
-    const src = join(dirname(scanner), 'lib', name)
-    if (existsSync(src)) copyFileSync(src, join(lib, name))
+    copyFileSync(join(dirname(scanner), 'lib', name), join(lib, name))
   }
 }
 

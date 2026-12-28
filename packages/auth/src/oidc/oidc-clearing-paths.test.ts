@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { KitBetterAuth } from '../better-auth-factory'
 import {
   codeCount,
+  complete,
   continuation,
   cookies,
-  exchange,
   googleBoundary,
   googleLogin,
   login,
@@ -96,7 +96,7 @@ describe('OIDC freshness across session and continuation paths', () => {
 
       atSecond(second + 2)
       const newCookie = sessionCookie(await login(auth))
-      await exchange(auth, client, await continuation(await updateProfile(newCookie)), EMAIL)
+      await complete(auth, client, await continuation(await updateProfile(newCookie)), EMAIL)
     },
   )
 
@@ -110,7 +110,7 @@ describe('OIDC freshness across session and continuation paths', () => {
     atSecond(4)
     const freshCookie = sessionCookie(await login(auth))
     const resumed = await continueAfterLogin(auth, oauthQuery, freshCookie)
-    await exchange(auth, client, await continuation(resumed), EMAIL)
+    await complete(auth, client, await continuation(resumed), EMAIL)
   })
 
   it('allows a redeemed magic-link session to continue and consent only without a freshness constraint', async () => {
@@ -140,7 +140,7 @@ describe('OIDC freshness across session and continuation paths', () => {
     const ordinary = await start(auth, client.client_id, 'GET')
     const pending = await consentPage(await continueAfterLogin(auth, ordinary, magicCookie))
     const accepted = await acceptConsent(auth, pending, magicCookie)
-    await exchange(auth, client, await continuation(accepted), EMAIL)
+    await complete(auth, client, await continuation(accepted), EMAIL)
   })
 
   it('does not treat a session rotated by password change as a fresh password sign-in', async () => {
@@ -168,7 +168,7 @@ describe('OIDC freshness across session and continuation paths', () => {
     atSecond(6)
     const newCookie = sessionCookie(await login(auth, undefined, replacement))
     const resumed = await continueAfterLogin(auth, oauthQuery, newCookie)
-    await exchange(auth, client, await continuation(resumed), EMAIL)
+    await complete(auth, client, await continuation(resumed), EMAIL)
   })
 
   it('requires password renewal even after consent was completed, then reuses the stored consent', async () => {
@@ -180,7 +180,7 @@ describe('OIDC freshness across session and continuation paths', () => {
     const pending = await consentPage(signedIn)
     const prepare = vi.spyOn(database, 'prepare')
     const accepted = await acceptConsent(auth, pending, oldCookie)
-    await exchange(auth, client, await continuation(accepted), EMAIL)
+    await complete(auth, client, await continuation(accepted), EMAIL)
     const queries = prepare.mock.calls.map(([sql]) => sql)
     const write = queries.findIndex((sql) => /insert into "oauth_consent"/i.test(sql))
     const proof = queries.findIndex((sql) => sql.includes('INNER JOIN oidc_session_authentication'))
@@ -195,7 +195,7 @@ describe('OIDC freshness across session and continuation paths', () => {
     atSecond(67)
     const newCookie = sessionCookie(await login(auth))
     const resumed = await continueAfterLogin(auth, completedQuery, newCookie)
-    await exchange(auth, client, await continuation(resumed), EMAIL)
+    await complete(auth, client, await continuation(resumed), EMAIL)
   })
 
   it('declines constrained continuation for a verified Google session but allows ordinary continuation', async () => {
@@ -214,6 +214,6 @@ describe('OIDC freshness across session and continuation paths', () => {
       await continueAfterLogin(auth, pending.search.slice(1), googleCookie),
     )
     const accepted = await acceptConsent(auth, resumed, googleCookie)
-    await exchange(auth, client, await continuation(accepted), GOOGLE_EMAIL)
+    await complete(auth, client, await continuation(accepted), GOOGLE_EMAIL)
   })
 })

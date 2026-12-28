@@ -1,5 +1,5 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
-import { parseBearer } from '@kit/auth'
+import { corsAllowlist, parseBearer } from '@kit/auth'
 import { attestRequestSession, authorizeHostedPrincipal } from '@kit/auth/snapshot'
 import { AppError } from '@kit/core'
 import { createMiddleware } from 'hono/factory'
@@ -10,7 +10,6 @@ import {
   invalidRequest,
   validationErrorResponse,
 } from '../lib/openapi'
-import { corsAllowlist } from '../lib/session-env'
 import { authorization } from '../middleware/authorization'
 import {
   isAllowedMcpResumeUrl,

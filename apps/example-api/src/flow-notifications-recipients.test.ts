@@ -102,11 +102,7 @@ describe('flow approval recipient authority and replay', () => {
       updatedAt: 1,
     })
     await f.ports.opened(f.notice('first'))
-    const response = await f.app.request(
-      `/api/flows/runs/${f.runId}/tasks/first/approval`,
-      { method: 'POST', headers: f.headers, body: JSON.stringify({ decision: 'approved' }) },
-      f.env,
-    )
+    const response = await f.decide('approved')
     expect(response.status).toBe(202)
     const beforeNotifications = await f.db
       .select()

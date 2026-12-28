@@ -7,9 +7,7 @@ const mediaPathPrefix = '/api/changelog/media/'
 function resolveMediaUrl(path: string): string {
   if (!path.startsWith(mediaPathPrefix)) throw new Error('Invalid changelog media path')
 
-  const key = path.slice(mediaPathPrefix.length)
-  const parsed = parseMediaKey(key)
-  if (!parsed || key !== `${parsed.hash}.${parsed.extension}`) {
+  if (!parseMediaKey(path.slice(mediaPathPrefix.length))) {
     throw new Error('Invalid changelog media path')
   }
   return `${API_BASE}${path}`

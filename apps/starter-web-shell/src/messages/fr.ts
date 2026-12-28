@@ -42,7 +42,6 @@ export const fr: Messages = {
   memberColumn: 'Membre',
   roleColumn: 'Rôle',
   you: 'vous',
-  preferences: 'Préférences',
   theme: 'Thème',
   themeLight: 'Clair',
   themeDark: 'Sombre',

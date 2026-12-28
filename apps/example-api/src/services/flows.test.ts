@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest'
 import type { KitDb } from '../lib/db-type'
 import { createSeededDemoDb } from '../test/db-only'
 import { checkPlanYaml, createPlan, createRun, listPlansForOrg } from './flows'
-import { ensureSystemRoles } from './org-roles'
 import { setOrgModuleEnabled, setPlatformAvailable } from './platform-modules'
 
 const ORG_ACME = 'org_acme'
@@ -144,7 +143,6 @@ describe('flows service org-policy mint', () => {
   it('createPlan fails closed when role module access is disabled', async () => {
     const { env, db } = createSeededDemoDb()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    await ensureSystemRoles(db, ORG_ACME)
     const adminRole = await orgRolesRepo.findRoleByKey(db, ORG_ACME, 'admin')
     expect(adminRole).toBeTruthy()
     if (!adminRole) return
@@ -168,18 +166,12 @@ describe('flows service org-policy mint', () => {
   it('createPlan rejects extra body keys (grant is server-minted)', async () => {
     const { env, db } = createSeededDemoDb()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    try {
-      await createPlan(db, env, {
+    await expect(
+      createPlan(db, env, {
         ...STAFF_ADMIN,
         body: { yaml: INVOKE_ONLY_PLAN_YAML, grant: { orgId: ORG_ACME } },
-      })
-      expect.unreachable('extra keys should fail closed')
-    } catch (err) {
-      expect(err).toBeInstanceOf(AppError)
-      if (!(err instanceof AppError)) return
-      expect(err.code).toBe('VALIDATION_ERROR')
-      expect(err.status).toBe(400)
-    }
+      }),
+    ).rejects.toMatchObject({ name: 'AppError', code: 'VALIDATION_ERROR', status: 400 })
   })
 })
 
@@ -187,18 +179,12 @@ describe('flows service plan check', () => {
   it('checkPlanYaml rejects extra body keys (grant is server-minted)', async () => {
     const { env, db } = createSeededDemoDb()
     await enableFlowsForOrgs(db, BOTH_ORGS)
-    try {
-      await checkPlanYaml(db, env, {
+    await expect(
+      checkPlanYaml(db, env, {
         ...STAFF_ADMIN,
         body: { yaml: INVOKE_ONLY_PLAN_YAML, grant: { orgId: ORG_ACME } },
-      })
-      expect.unreachable('extra keys should fail closed')
-    } catch (err) {
-      expect(err).toBeInstanceOf(AppError)
-      if (!(err instanceof AppError)) return
-      expect(err.code).toBe('VALIDATION_ERROR')
-      expect(err.status).toBe(400)
-    }
+      }),
+    ).rejects.toMatchObject({ name: 'AppError', code: 'VALIDATION_ERROR', status: 400 })
   })
 
   it('checkPlanYaml success does not insert', async () => {

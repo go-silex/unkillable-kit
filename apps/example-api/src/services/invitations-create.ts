@@ -81,11 +81,6 @@ export async function sendInvitationMail(args: {
     inviterLabel: args.inviterLabel,
     allowedOrigins: args.allowedOrigins,
   })
-  const sent = await args.port.send({
-    to: tmpl.to,
-    subject: tmpl.subject,
-    text: tmpl.text,
-    html: tmpl.html,
-  })
+  const sent = await args.port.send(tmpl)
   if (!sent.ok) throw new Error('email send returned not ok')
 }

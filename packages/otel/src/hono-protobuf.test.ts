@@ -2,7 +2,14 @@ import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { createOtelIngestApp } from './hono'
 import { createOtelTestDb, logsRequest, ORG_A, str } from './otel.fixture'
-import { logsJson, metricsJson, otlpProtobufBytes } from './otlp-protobuf.fixture'
+import {
+  concat,
+  field,
+  logsJson,
+  metricsJson,
+  otlpProtobufBytes,
+  varint,
+} from './otlp-protobuf.fixture'
 import {
   createOtelIngestKey,
   listOtelEvents,
@@ -38,34 +45,6 @@ async function createTestEnv(maxBatchRecords = 500, maxBodyBytes = 2048, capture
   const lastUsedAt = async () =>
     (await listOtelIngestKeys(d1, ORG_A)).find((key) => key.id === created.key.id)?.lastUsedAt
   return { post, rows, lastUsedAt }
-}
-
-function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const result = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
-  let offset = 0
-  for (const part of parts) {
-    result.set(part, offset)
-    offset += part.length
-  }
-  return result
-}
-
-function varint(value: number): number[] {
-  const bytes: number[] = []
-  let rest = value
-  do {
-    bytes.push((rest % 128) | (rest >= 128 ? 128 : 0))
-    rest = Math.floor(rest / 128)
-  } while (rest)
-  return bytes
-}
-
-function field(number: number, bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  return concat(
-    Uint8Array.from(varint(number * 8 + 2)),
-    Uint8Array.from(varint(bytes.length)),
-    bytes,
-  )
 }
 
 // Both Status and Export*PartialSuccess carry the code/count in tag 1 and the message in tag 2.

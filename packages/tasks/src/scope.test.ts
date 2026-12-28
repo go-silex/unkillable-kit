@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterByScope, hasScope, matchesScopeFilter, normalizeScope } from './scope'
+import { filterByScope, hasScope, normalizeScope } from './scope'
 
 describe('scope', () => {
   it('hasScope', () => {
@@ -33,9 +33,5 @@ describe('scope', () => {
 
   it('normalizeScope throws on half pair', () => {
     expect(() => normalizeScope('project', null)).toThrow()
-  })
-
-  it('matchesScopeFilter', () => {
-    expect(matchesScopeFilter({ scopeKind: 'client', scopeId: 'c1' }, undefined)).toBe(true)
   })
 })

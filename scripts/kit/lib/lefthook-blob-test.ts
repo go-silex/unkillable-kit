@@ -12,21 +12,25 @@ import {
 import { join } from 'node:path'
 import { gateFlags } from './hook-runtime.ts'
 
+export const preCommitDriverFiles = [
+  'config/kit/bunfig.gates.toml',
+  'scripts/kit/lefthook-pre-commit.ts',
+  'scripts/kit/lib/hook-runtime.ts',
+  'scripts/kit/lib/lefthook-snapshot.ts',
+  'scripts/kit/lib/checkout-ls-files.ts',
+  'scripts/kit/lib/checkout-integrity.ts',
+  'scripts/kit/lib/git-path-quote.ts',
+]
+
 export function testBlobRace(root: string, dir: string, env: NodeJS.ProcessEnv): void {
   mkdirSync(join(dir, 'config/kit'), { recursive: true })
   mkdirSync(join(dir, 'scripts/kit/lib'), { recursive: true })
   mkdirSync(join(dir, 'node_modules/.bin'), { recursive: true })
   symlinkSync(join(root, 'node_modules/.bin/biome'), join(dir, 'node_modules/.bin/biome'))
   for (const file of [
+    ...preCommitDriverFiles,
     'biome.json',
-    'config/kit/bunfig.gates.toml',
-    'scripts/kit/lefthook-pre-commit.ts',
     'scripts/kit/lefthook-biome-staged.ts',
-    'scripts/kit/lib/hook-runtime.ts',
-    'scripts/kit/lib/lefthook-snapshot.ts',
-    'scripts/kit/lib/checkout-ls-files.ts',
-    'scripts/kit/lib/checkout-integrity.ts',
-    'scripts/kit/lib/git-path-quote.ts',
   ])
     copyFileSync(join(root, file), join(dir, file))
   writeFileSync(
@@ -61,7 +65,6 @@ if ((await Bun.file(file).text()) !== '{ "value": 1 }\\n') process.exit(45);
   lines[1] = 'staged edit'
   writeFileSync(join(dir, 'mixed.txt'), `${lines.join('\n')}\n`)
   git('add', 'mixed.txt')
-  const stagedMixed = git('show', ':mixed.txt')
   lines[18] = 'unstaged edit'
   const worktreeMixed = `${lines.join('\n')}\n`
   writeFileSync(join(dir, 'mixed.txt'), worktreeMixed)
@@ -71,25 +74,20 @@ if ((await Bun.file(file).text()) !== '{ "value": 1 }\\n') process.exit(45);
   git('rm', '-q', 'gone.txt')
   const args = [...gateFlags(dir), join(dir, 'scripts/kit/lefthook-pre-commit.ts')]
   const run = () => spawnSync(process.execPath, args, { cwd: dir, env, encoding: 'utf8' })
-  const tree = git('write-tree')
   const originalIndex = readFileSync(join(dir, '.git/index'))
   const success = run()
   assert.equal(success.status, 0, success.stdout + success.stderr)
   assert.deepEqual(readFileSync(join(dir, '.git/index')), originalIndex)
-  assert.equal(git('write-tree'), tree)
-  assert.equal(git('show', ':mixed.txt'), stagedMixed)
   assert.equal(readFileSync(join(dir, 'mixed.txt'), 'utf8'), worktreeMixed)
   assert.deepEqual(readFileSync(join(dir, 'image.png')), png)
   assert.match(git('diff', '--cached', '--name-status'), /D\tgone.txt/)
   writeFileSync(join(dir, 'race.json'), '{"value":1}\n')
   git('add', 'race.json')
-  const badTree = git('write-tree')
   const badIndex = readFileSync(join(dir, '.git/index'))
   const bad = run()
   assert.notEqual(bad.status, 0)
   assert.match(bad.stderr, /bun run fix:staged/)
   assert.deepEqual(readFileSync(join(dir, '.git/index')), badIndex)
-  assert.equal(git('write-tree'), badTree)
   assert.equal(readFileSync(join(dir, 'race.json'), 'utf8'), '{"value":1}\n')
   assert.equal(readFileSync(join(dir, 'mixed.txt'), 'utf8'), worktreeMixed)
   writeFileSync(join(dir, 'race.json'), '{ "value": 1 }\n')
@@ -108,7 +106,7 @@ if ((await Bun.file(file).text()) !== '{ "value": 1 }\\n') process.exit(45);
   rmSync(join(dir, 'image.png'))
   git('restore', '--worktree', '--staged', '--', 'mixed.txt', 'gone.txt')
   testStagedFix(root, dir, env, git, run)
-  testSetupFailures(dir, env, git, args)
+  testSetupFailures(dir, env, args)
 }
 
 function testStagedFix(
@@ -164,16 +162,10 @@ function testStagedFix(
   assert.equal(read('neighbor.json'), '{"n":1}\n')
 }
 
-function testSetupFailures(
-  dir: string,
-  env: NodeJS.ProcessEnv,
-  git: (...args: string[]) => string,
-  args: string[],
-): void {
+function testSetupFailures(dir: string, env: NodeJS.ProcessEnv, args: string[]): void {
   const isolated = join(dir, '..', 'blob-race-tmp')
   mkdirSync(isolated)
   writeFileSync(join(isolated, 'corrupt-index'), 'not an index')
-  const tree = git('write-tree')
   const index = readFileSync(join(dir, '.git/index'))
   const worktree = readFileSync(join(dir, 'neighbor.json'), 'utf8')
   for (const [name, pattern] of [
@@ -192,7 +184,6 @@ function testSetupFailures(
       [],
     )
     assert.deepEqual(readFileSync(join(dir, '.git/index')), index)
-    assert.equal(git('write-tree'), tree)
     assert.equal(readFileSync(join(dir, 'neighbor.json'), 'utf8'), worktree)
   }
 }

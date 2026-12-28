@@ -11,6 +11,7 @@ import { createSuite, run, tempDir } from './lib/self-test'
 const suite = createSuite('checkout inventory')
 const gitEnv = hermeticGitEnv()
 const tmp = tempDir('checkout-inventory.')
+const root = resolve(import.meta.dir, '../..')
 function git(cwd: string, ...args: string[]) {
   const { code, stdout, stderr } = run('git', args, { cwd, env: gitEnv })
   assert.equal(code, 0, stdout + stderr)
@@ -185,7 +186,6 @@ exec git "$@"
     assert.equal(entry?.type, 'symlink')
     assert.equal(entry?.listedWithoutHead, false)
     assert.ok(entry && isOverlayLive(entry))
-    const root = resolve(import.meta.dir, '../..')
     for (const [file, rootVariable, marker] of [
       ['check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT', 'R1'],
       ['check-qualified-refs.ts', 'QUALIFIED_REFS_ROOT', 'bare issue reference'],
@@ -212,7 +212,6 @@ exec git "$@"
       rmSync(join(dir, name), { recursive: true })
       symlinkSync(name, join(dir, name))
     }
-    const root = resolve(import.meta.dir, '../..')
     const scanner = join(root, 'scripts/kit/check-qualified-refs.ts')
     const launch = createGateLaunch(root, scanner)
     const result = run('bun', [...launch.flags, scanner], {
@@ -253,7 +252,6 @@ exec git "$@"
     git(dir, 'init', '-q')
     git(dir, 'add', '-A')
     commit(dir)
-    const root = resolve(import.meta.dir, '../..')
     for (const [file, rootVariable] of [
       ['check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT'],
       ['check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT'],

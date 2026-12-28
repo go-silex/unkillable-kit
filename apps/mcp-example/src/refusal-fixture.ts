@@ -7,9 +7,8 @@ import { createErrorCatalogue } from './error-fixture'
 const mode = process.argv[2]
 const server = new FastMCP({ name: 'example-refusal-test', version: '0.0.1' })
 createExampleCatalogue(async () => {
-  if (mode === 'refusal') return toolRefusal({ code: 'NOT_READY', details: { pending: ['one'] } })
   if (mode === 'throw') throw new Error('private-internal-marker')
-  return { keyPresent: false, verified: false, subject: null, status: 'missing_key', ok: false }
+  return toolRefusal({ code: 'NOT_READY', details: { pending: ['one'] } })
 }).registerAll(server)
 createToolCatalogue([
   {

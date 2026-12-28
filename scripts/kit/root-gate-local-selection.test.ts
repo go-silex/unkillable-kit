@@ -5,18 +5,48 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { type LocalCoverageSelection, localCoverageSelection } from './root-gate-local-selection'
 
-const root = mkdtempSync(join(tmpdir(), 'local-selection-'))
-const git = (...args: string[]) =>
-  execFileSync('git', args, {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim()
-function put(path: string, value: string) {
-  mkdirSync(dirname(join(root, path)), { recursive: true })
-  writeFileSync(join(root, path), value)
+function repo(cwd: string) {
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+  const put = (path: string, value: string) => {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true })
+    writeFileSync(join(cwd, path), value)
+  }
+  const commit = (message: string) => {
+    git('add', '--all')
+    git('commit', '-qm', message)
+    return git('rev-parse', 'HEAD')
+  }
+  return { git, put, commit }
 }
+const root = mkdtempSync(join(tmpdir(), 'local-selection-'))
+const { git, put, commit } = repo(root)
 const zeros = '0'.repeat(40)
+const zones = JSON.stringify({
+  protected_prefixes: ['apps/example/'],
+  omittable_apps: [],
+  exceptions_file: 'config/product/zero-edit-exceptions.json',
+})
+// A single-App Product edit on a feature branch, one commit ahead of the tracked main.
+function seedProductRepo(cwd: string) {
+  const { git, put, commit } = repo(cwd)
+  git('config', 'user.name', 'Test')
+  git('config', 'user.email', 'test@example.com')
+  put('config/kit/zero-edit-zones.json', zones)
+  put('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
+  put('apps/product/package.json', JSON.stringify({ name: '@p/product' }))
+  put('apps/product/source.ts', 'export const a = 1\n')
+  const base = commit('base')
+  git('update-ref', 'refs/remotes/origin/main', base)
+  git('switch', '-qc', 'feat')
+  put('apps/product/source.ts', 'export const a = 2\n')
+  const sha = commit('product edit')
+  return { base, sha, record: `refs/heads/feat ${sha} refs/heads/feat ${zeros}` }
+}
 const head = () => git('rev-parse', 'HEAD')
 const record = (ref = 'refs/heads/feature', old = zeros, sha = head()) =>
   `refs/heads/feature ${sha} ${ref} ${old}`
@@ -26,23 +56,11 @@ const fullReason = (result: LocalCoverageSelection): string | undefined =>
   result.kind === 'full' ? result.reason : undefined
 const select = (updates = record(), apps = ['apps/product']) =>
   fullReason(selectResult(updates, apps))
-function commit(message: string) {
-  git('add', '--all')
-  git('commit', '-qm', message)
-  return head()
-}
 try {
   git('init', '-q')
   git('config', 'user.email', 'test@example.com')
   git('config', 'user.name', 'Test')
-  put(
-    'config/kit/zero-edit-zones.json',
-    JSON.stringify({
-      protected_prefixes: ['apps/example/'],
-      omittable_apps: [],
-      exceptions_file: 'config/product/zero-edit-exceptions.json',
-    }),
-  )
+  put('config/kit/zero-edit-zones.json', zones)
   put('config/product/zero-edit-exceptions.json', JSON.stringify({ version: 1, exceptions: [] }))
   put('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
   put('apps/product/package.json', '{}')
@@ -162,7 +180,7 @@ try {
   // Grafted history (info/grafts and GIT_GRAFT_FILE) must fail closed even when hiding a Kit change
   git('switch', '-qc', 'graft-test', base)
   put('packages/core/hidden.ts', 'export const hidden = 1\n')
-  const kitEdit = commit('Kit edit')
+  commit('Kit edit')
   put('apps/product/on-top.ts', 'export const top = 1\n')
   const productOnKit = commit('Product edit on top of Kit edit')
   git('update-ref', 'refs/remotes/origin/main', base)
@@ -181,7 +199,6 @@ try {
     else process.env.GIT_GRAFT_FILE = previousGraftEnv
     rmSync(join(root, 'external-grafts'), { force: true })
   }
-  assert.ok(kitEdit)
 
   // Committed non-Product gitlink update hidden by .gitmodules ignore = all must still fail closed
   git('switch', '-qc', 'gitlink-test', base)
@@ -223,41 +240,8 @@ try {
     const spaceWork = join(spaceParent, 'work')
     const spaceGit = join(spaceParent, 'gitdir ')
     mkdirSync(spaceWork)
-    const sgit = (...args: string[]) =>
-      execFileSync('git', args, {
-        cwd: spaceWork,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }).trim()
-    const sput = (path: string, value: string) => {
-      mkdirSync(dirname(join(spaceWork, path)), { recursive: true })
-      writeFileSync(join(spaceWork, path), value)
-    }
-    const scommit = (msg: string) => {
-      sgit('add', '-A')
-      sgit('commit', '-qm', msg)
-      return sgit('rev-parse', 'HEAD')
-    }
-    sgit('init', '-q', `--separate-git-dir=${spaceGit}`, '-b', 'main')
-    sgit('config', 'user.name', 'Test')
-    sgit('config', 'user.email', 'test@example.com')
-    sput(
-      'config/kit/zero-edit-zones.json',
-      JSON.stringify({
-        protected_prefixes: ['apps/example/'],
-        omittable_apps: [],
-        exceptions_file: 'config/product/zero-edit-exceptions.json',
-      }),
-    )
-    sput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
-    sput('apps/product/package.json', JSON.stringify({ name: '@p/product' }))
-    sput('apps/product/source.ts', 'export const a = 1\n')
-    const sbase = scommit('base')
-    sgit('update-ref', 'refs/remotes/origin/main', sbase)
-    sgit('switch', '-qc', 'feat')
-    sput('apps/product/source.ts', 'export const a = 2\n')
-    const shead = scommit('product edit')
-    const srecord = `refs/heads/feat ${shead} refs/heads/feat ${'0'.repeat(40)}`
+    repo(spaceWork).git('init', '-q', `--separate-git-dir=${spaceGit}`, '-b', 'main')
+    const { base: sbase, sha: shead, record: srecord } = seedProductRepo(spaceWork)
     assert.deepEqual(localCoverageSelection(spaceWork, 'origin', srecord, ['apps/product']), {
       kind: 'product',
       workspaces: ['apps/product'],
@@ -282,40 +266,7 @@ try {
         ['-c', 'git init -q --separate-git-dir="$1/git-"$\'\\xff\' -b main', '_', nonUtf8Parent],
         { cwd: nonUtf8Work, stdio: 'ignore' },
       )
-      const ngit = (...args: string[]) =>
-        execFileSync('git', args, {
-          cwd: nonUtf8Work,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }).trim()
-      const nput = (path: string, value: string) => {
-        mkdirSync(dirname(join(nonUtf8Work, path)), { recursive: true })
-        writeFileSync(join(nonUtf8Work, path), value)
-      }
-      const ncommit = (msg: string) => {
-        ngit('add', '-A')
-        ngit('commit', '-qm', msg)
-        return ngit('rev-parse', 'HEAD')
-      }
-      ngit('config', 'user.name', 'Test')
-      ngit('config', 'user.email', 'test@example.com')
-      nput(
-        'config/kit/zero-edit-zones.json',
-        JSON.stringify({
-          protected_prefixes: ['apps/example/'],
-          omittable_apps: [],
-          exceptions_file: 'config/product/zero-edit-exceptions.json',
-        }),
-      )
-      nput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
-      nput('apps/product/package.json', JSON.stringify({ name: '@p/product' }))
-      nput('apps/product/source.ts', 'export const a = 1\n')
-      const nbase = ncommit('base')
-      ngit('update-ref', 'refs/remotes/origin/main', nbase)
-      ngit('switch', '-qc', 'feat')
-      nput('apps/product/source.ts', 'export const a = 2\n')
-      const nhead = ncommit('product edit')
-      const nrecord = `refs/heads/feat ${nhead} refs/heads/feat ${'0'.repeat(40)}`
+      const { record: nrecord } = seedProductRepo(nonUtf8Work)
       assert.match(
         fullReason(localCoverageSelection(nonUtf8Work, 'origin', nrecord, ['apps/product']))!,
         /cannot prove selection/,
@@ -341,40 +292,8 @@ try {
       stdio: 'ignore',
     })
     if (initReftable.status === 0) {
-      const rgit = (...args: string[]) =>
-        execFileSync('git', args, {
-          cwd: reftableRoot,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }).trim()
-      const rput = (path: string, value: string) => {
-        mkdirSync(dirname(join(reftableRoot, path)), { recursive: true })
-        writeFileSync(join(reftableRoot, path), value)
-      }
-      const rcommit = (msg: string) => {
-        rgit('add', '-A')
-        rgit('commit', '-qm', msg)
-        return rgit('rev-parse', 'HEAD')
-      }
-      rgit('config', 'user.name', 'Test')
-      rgit('config', 'user.email', 'test@example.com')
-      rput(
-        'config/kit/zero-edit-zones.json',
-        JSON.stringify({
-          protected_prefixes: ['apps/example/'],
-          omittable_apps: [],
-          exceptions_file: 'config/product/zero-edit-exceptions.json',
-        }),
-      )
-      rput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
-      rput('apps/product/package.json', JSON.stringify({ name: '@p/product' }))
-      rput('apps/product/source.ts', 'export const a = 1\n')
-      const rbase = rcommit('base')
-      rgit('update-ref', 'refs/remotes/origin/main', rbase)
-      rgit('switch', '-qc', 'feat')
-      rput('apps/product/source.ts', 'export const a = 2\n')
-      const rhead = rcommit('product edit')
-      const rrecord = `refs/heads/feat ${rhead} refs/heads/feat ${'0'.repeat(40)}`
+      const { record: rrecord } = seedProductRepo(reftableRoot)
+      const { git: rgit } = repo(reftableRoot)
       rgit('symbolic-ref', 'refs/remotes/origin/staging', 'refs/remotes/origin/dangling')
       assert.match(
         fullReason(localCoverageSelection(reftableRoot, 'origin', rrecord, ['apps/product']))!,
@@ -393,21 +312,7 @@ try {
   // Multi-App Product narrowing: touched App + transitive reverse dependents, fail-closed fallbacks
   const multiRoot = mkdtempSync(join(tmpdir(), 'local-selection-multi-'))
   try {
-    const mgit = (...args: string[]) =>
-      execFileSync('git', args, {
-        cwd: multiRoot,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }).trim()
-    const mput = (path: string, value: string) => {
-      mkdirSync(dirname(join(multiRoot, path)), { recursive: true })
-      writeFileSync(join(multiRoot, path), value)
-    }
-    const mcommit = (msg: string) => {
-      mgit('add', '-A')
-      mgit('commit', '-qm', msg)
-      return mgit('rev-parse', 'HEAD')
-    }
+    const { git: mgit, put: mput, commit: mcommit } = repo(multiRoot)
     const mapps = [
       'apps/product-web',
       'apps/product-api',
@@ -426,14 +331,7 @@ try {
     mgit('init', '-q', '-b', 'main')
     mgit('config', 'user.name', 'Test')
     mgit('config', 'user.email', 'test@example.com')
-    mput(
-      'config/kit/zero-edit-zones.json',
-      JSON.stringify({
-        protected_prefixes: ['apps/example/'],
-        omittable_apps: [],
-        exceptions_file: 'config/product/zero-edit-exceptions.json',
-      }),
-    )
+    mput('config/kit/zero-edit-zones.json', zones)
     mput('config/product/zero-edit-exceptions.json', JSON.stringify({ version: 1, exceptions: [] }))
     mput('config/product/inheritance.json', JSON.stringify({ upstreamCommit: 'a'.repeat(40) }))
     mput('package.json', JSON.stringify({ workspaces: ['apps/*'] }))

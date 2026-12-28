@@ -1,26 +1,19 @@
 /** Storage of the `instruction_selection` module: backstops, Drizzle shape, upgrade and absence. */
 import { createDb } from '@kit/db'
 import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   kitInstructionDefaults,
   kitInstructionPins,
   kitInstructionSelections,
 } from './drizzle-schema'
 import { activateInstructionRevision, readInstructionSelection } from './repos'
+import { day, freezeDay } from './test/frozen-day'
 import { edit } from './test/inference'
 import { activate, admit, resolve, rows, selectionOf, tested } from './test/selection'
 import { applySelection, orgA, orgB, type Store, stores, storeWithTrialsOnly } from './test/stores'
 
-const day = Date.parse('2026-03-10T09:00:00.000Z')
-
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(day)
-})
-afterEach(() => {
-  vi.useRealTimers()
-})
+freezeDay()
 
 function run(store: Store, statement: string, ...values: unknown[]) {
   return () => store.sqlite.prepare(statement).run(...values)

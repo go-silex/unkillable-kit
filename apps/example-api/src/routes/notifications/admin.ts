@@ -30,7 +30,7 @@ function dbOf(c: Context<AppEnv>) {
   if (!db) throw AppError.internal('db not bound')
   return db
 }
-function orgScope(c: Context<AppEnv>): RuleScope {
+function orgScope(c: Context<AppEnv>): Extract<RuleScope, { level: 'organization' }> {
   const orgId = c.get('orgId')
   if (!orgId) throw AppError.internal('organization context missing')
   return { level: 'organization', orgId }
@@ -155,7 +155,6 @@ notificationsAdminRoutes.openapi(
   async (c) => {
     validateAdminCursor(c.req.valid('query').cursor)
     const scope = orgScope(c)
-    if (scope.level !== 'organization') throw AppError.internal('organization context missing')
     const result = await listDeliveryMetadata(dbOf(c), { orgId: scope.orgId }, c.req.valid('query'))
     return c.json({ ...result, requestId: c.get('requestId') }, 200)
   },

@@ -19,21 +19,19 @@ import { OrgMembersInviteCard } from './org-members-invite'
 
 function OrgMembersManagedBody({
   orgId,
-  invitations,
-  members,
   cancel,
   roles,
   roleNameByKey,
-  m,
 }: {
   orgId: string
-  invitations: ReturnType<typeof useOrgInvitations>
-  members: ReturnType<typeof useOrgMembers>
   cancel: ReturnType<typeof useCancelInvitation>
   roles: ReturnType<typeof useOrgRoles>
   roleNameByKey: Map<string, string>
-  m: ReturnType<typeof useLocale>['m']
 }) {
+  const { m } = useLocale()
+  const members = useOrgMembers(orgId, true)
+  const invitations = useOrgInvitations(orgId, true)
+
   return (
     <>
       <Card>
@@ -147,10 +145,7 @@ export function OrgMembersPage() {
   const canManage = canManageMembers(me.data, orgId)
   const org = me.data?.orgs?.find((o) => o.id === orgId)
 
-  const enabled = Boolean(orgId) && canManage
-  const members = useOrgMembers(orgId, enabled)
-  const invitations = useOrgInvitations(orgId, enabled)
-  const roles = useOrgRoles(orgId, enabled)
+  const roles = useOrgRoles(orgId, Boolean(orgId) && canManage)
 
   const roleNameByKey = useMemo(() => {
     const map = new Map<string, string>()
@@ -184,12 +179,9 @@ export function OrgMembersPage() {
 
         <OrgMembersManagedBody
           orgId={orgId}
-          invitations={invitations}
-          members={members}
           cancel={cancel}
           roles={roles}
           roleNameByKey={roleNameByKey}
-          m={m}
         />
       </div>
     </div>

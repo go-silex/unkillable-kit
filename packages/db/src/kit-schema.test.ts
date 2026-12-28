@@ -1,11 +1,10 @@
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { kitSchemaDir, kitSchemaFiles, readKitSchemaSql } from './kit-schema'
 
 describe('Kit SQL source', () => {
   it('lists the source files in apply order', () => {
-    expect(statSync(kitSchemaDir).isDirectory()).toBe(true)
     const files = kitSchemaFiles()
     expect(files[0]).toBe('0001_init.sql')
     expect(files).toEqual([...files].sort())

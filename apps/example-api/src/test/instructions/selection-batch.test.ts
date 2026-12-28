@@ -13,7 +13,7 @@ import {
 } from '@kit/instructions/repos'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createNativeD1 } from '../native-d1.test-support'
+import { createNativeD1, insertDemoItem, insertEventWhen } from '../native-d1.test-support'
 
 const selectionFile = '0040_instruction_selection.sql'
 const definitions = defineInstructionAutomations([
@@ -31,13 +31,6 @@ describe.each(['fresh', 'upgraded'] as const)(
     it('composes activation and admission with app writes', async () => {
       const { d1, migrations, migrate } = await createNativeD1('instruction-selection-test')
       expect(migrations).toContain(selectionFile)
-      function insertItem(id: string, subject: string, label: string) {
-        return d1
-          .prepare(
-            'INSERT INTO demo_items (id, subject, code, label, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-          )
-          .bind(id, subject, id, label, 1_000, 1_000)
-      }
       async function append(
         targetScope: typeof scope,
         expectedHeadId: string | null,
@@ -84,7 +77,7 @@ describe.each(['fresh', 'upgraded'] as const)(
       let priorRevision: string | undefined
       await migrate(async (file) => {
         if (kind === 'upgraded' && file === selectionFile) {
-          await insertItem('existing', 'test', 'marker-existing').run()
+          await insertDemoItem(d1, 'existing', 'test', 'marker-existing').run()
           priorRevision = await append(priorScope, null, 'marker-prior')
           await succeed(priorScope, priorRevision, 'trial-prior')
         }
@@ -103,7 +96,7 @@ describe.each(['fresh', 'upgraded'] as const)(
         ).toEqual({ ok: true, revisionId: priorRevision, version: 1 })
       }
 
-      await insertItem('authorization', 'test', 'allowed').run()
+      await insertDemoItem(d1, 'authorization', 'test', 'allowed').run()
       const first = await append(scope, null, 'marker-first')
       await succeed(scope, first, 'trial-first')
       const second = await append(scope, first, 'marker-second')
@@ -122,15 +115,6 @@ describe.each(['fresh', 'upgraded'] as const)(
             ),
           }),
         })
-      const appEvent = (id: string, activatedWhen: 'changes() = 1') =>
-        d1
-          .prepare(
-            [
-              'INSERT INTO demo_items (id, subject, code, label, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ? WHERE ',
-              activatedWhen,
-            ].join(''),
-          )
-          .bind(id, 'event', id, 'marker-event', 1_000, 1_000)
       const selection = () => readInstructionSelection(d1, { scope })
       const events = async () =>
         (await d1.prepare("SELECT id FROM demo_items WHERE subject = 'event' ORDER BY id").all())
@@ -138,7 +122,7 @@ describe.each(['fresh', 'upgraded'] as const)(
       const execute = async (activation: ActivateInstructionRevisionPlan, eventId: string) => {
         const results = await executeD1Batch(d1, [
           ...activation.statements,
-          appEvent(eventId, activation.activatedWhen),
+          insertEventWhen(d1, eventId, activation.activatedWhen),
         ])
         return interpretActivateInstructionRevisionResults(
           activation,
@@ -205,7 +189,7 @@ describe.each(['fresh', 'upgraded'] as const)(
       })
       if (!admission.ok) throw new Error('unexpected admission refusal')
       const admitted = await executeD1Batch(d1, [
-        insertItem('job-1', 'job', 'marker-job'),
+        insertDemoItem(d1, 'job-1', 'job', 'marker-job'),
         prepareD1BatchAssertion(d1, sql`changes() <> 1`),
         ...admission.statements,
       ])

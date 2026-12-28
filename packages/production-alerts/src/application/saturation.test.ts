@@ -3,6 +3,7 @@ import { ConfigError } from '../config'
 import { postSlackMessage } from '../slack'
 import {
   at,
+  burst,
   config,
   createDb,
   exception,
@@ -11,6 +12,7 @@ import {
   ORG_B,
   points,
   receipts,
+  SATURABLE,
   SLACK_ENV,
   slack,
   target,
@@ -23,22 +25,6 @@ const DEGRADED_A =
   "⚠️ Monitoring dégradé — limite d'incidents atteinte sur Atelier Démo préproduction. Certaines nouvelles erreurs ne génèrent plus d'alertes individuelles."
 const DEGRADED_B =
   "⚠️ Monitoring dégradé — limite d'incidents atteinte sur Comptoir Test recette. Certaines nouvelles erreurs ne génèrent plus d'alertes individuelles."
-/** One open incident per scope: a second recurring fingerprint cannot get a slot. */
-const SATURABLE = config({
-  incidents: {
-    maxIncidents: 2,
-    maxIncidentsPerScope: 1,
-    maxRetainedIncidents: 4,
-    maxRetainedPerScope: 2,
-  },
-})
-
-async function burst(db: AlertsD1Database, orgId: string, end: number) {
-  for (const fingerprint of FP) {
-    await exception(db, orgId, end - 4 * 60_000, fingerprint)
-    await exception(db, orgId, end - 3 * 60_000, fingerprint)
-  }
-}
 
 async function healthy(db: AlertsD1Database, end: number) {
   await points(db, ORG_A, end)

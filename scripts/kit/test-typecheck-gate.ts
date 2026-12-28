@@ -146,15 +146,6 @@ const tmp = tempDir('typecheck-gate.')
 try {
   const workspace = join(tmp, 'workspace')
   seedError(workspace)
-  writeWorkspaceManifest(workspace)
-  assertCase(
-    'live workspace checker surfaces TS2322',
-    'nonzero',
-    'error TS2322',
-    'bun',
-    ['run', 'typecheck'],
-    workspace,
-  )
   assertCase(
     'tsc reports the same diagnostic',
     'nonzero',

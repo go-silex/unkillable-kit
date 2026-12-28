@@ -80,12 +80,9 @@ export function NotesTable({
           header: m.body,
           enableSorting: true,
           // Custom filter for empty / with body
-          filterFn: (row, _id, value: BodyFilter) => {
-            if (!value || value === 'all') return true
+          filterFn: (row, _id, value: Exclude<BodyFilter, 'all'>) => {
             const body = (row.getValue('body') as string | undefined)?.trim() ?? ''
-            if (value === 'with') return body.length > 0
-            if (value === 'empty') return body.length === 0
-            return true
+            return value === 'with' ? body.length > 0 : body.length === 0
           },
           cell: (info) => {
             const body = info.getValue()

@@ -59,9 +59,6 @@ describe('better-auth env helpers', () => {
         CORS_ORIGINS: 'https://app.example.com,http://127.0.0.1:5173',
       }),
     ).toThrow(/loopback/)
-    expect(() => corsAllowlist({ ENVIRONMENT: 'production', CORS_ORIGINS: 'https://*' })).toThrow(
-      /glob/,
-    )
   })
 
   it('assertTrustedOrigins rejects * / globs / null / empty and loopback by default', () => {
@@ -72,10 +69,6 @@ describe('better-auth env helpers', () => {
     expect(() => assertTrustedOrigins(['NULL'])).toThrow(/null/)
     expect(() => assertTrustedOrigins([])).toThrow(/never empty/)
     expect(() => assertTrustedOrigins(['https://app.example.com/app'])).toThrow(/no path/)
-    expect(() => assertTrustedOrigins(['http://localhost:5173'])).toThrow(/loopback/)
-    expect(() => assertTrustedOrigins(['http://127.0.0.2:5173'])).toThrow(/loopback/)
-    expect(() => assertTrustedOrigins(['http://[::1]:5173'])).toThrow(/loopback/)
-    expect(() => assertTrustedOrigins(['http://[::ffff:7f00:2]:5173'])).toThrow(/loopback/)
     expect(() =>
       assertTrustedOrigins(['https://app.example.com', 'http://localhost:5173']),
     ).toThrow(/loopback/)

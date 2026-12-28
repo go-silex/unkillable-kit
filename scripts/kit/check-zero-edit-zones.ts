@@ -209,15 +209,6 @@ function git(args: string[], { allowFail = false } = {}): string {
   return gitOutput(args, allowFail).toString('utf8').trim()
 }
 
-function gitLines(args: string[]): string[] {
-  const out = git(args)
-  if (!out) return []
-  return out
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
-}
-
 // A Latin-1 key is a reversible one-code-unit-per-byte encoding, not path text.
 // Decode only for display: different Git paths can render as the same UTF-8 string.
 function gitPaths(args: string[]): string[] {
@@ -514,8 +505,6 @@ if (mode !== 'product') {
 }
 
 // Resolve base (ADR-0009 D4 / Roxabi/roxabi-boilerplate-cf#107) — inheritance.json only; never upstream/main
-const baseSource = inheritanceFile
-
 if (!hasInheritance) {
   die(`product mode requires ${inheritanceFile} with upstreamCommit (full SHA)`)
 }
@@ -532,7 +521,7 @@ if ((process.env.ZERO_EDIT_BASE_REF || '').trim()) {
 
 if (!refExists(baseRef)) {
   die(
-    `base commit ${baseRef} not in local history (from ${baseSource}).\n` +
+    `base commit ${baseRef} not in local history (from ${inheritanceFile}).\n` +
       `  Deepen checkout / re-merge upstream — checker never auto-fetches.`,
   )
 }
@@ -628,7 +617,7 @@ function applyExceptionExpiries(
 
 function exceptionGrantDates() {
   const granted = new Map<string, ExceptionGrant>()
-  const revs = gitLines([
+  const revs = git([
     'log',
     '--first-parent',
     '--reverse',
@@ -636,6 +625,8 @@ function exceptionGrantDates() {
     '--',
     exceptionsRel,
   ])
+    .split('\n')
+    .filter(Boolean)
   for (const line of revs) {
     const [rev, authored] = line.split('\t')
     const at = exceptionExpiriesAt(rev)
@@ -903,10 +894,9 @@ function appPathKeys(app: string) {
 const sorted = [...changed].map((key) => ({ key, text: displayPath(key) }))
 sorted.sort((a, b) => (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
 for (const { key, text } of sorted) {
-  const path = key.replace(/^\.\//, '')
-  if (!(protectedFiles.has(path) || protectedPrefixes.some((p) => matchesPrefix(path, p)))) continue
-  if (path.startsWith('apps/') && !ownedAppPaths.some((p) => matchesPrefix(path, p))) continue
-  if (omittedAppPaths.some((p) => matchesPrefix(path, p))) continue
+  if (!(protectedFiles.has(key) || protectedPrefixes.some((p) => matchesPrefix(key, p)))) continue
+  if (key.startsWith('apps/') && !ownedAppPaths.some((p) => matchesPrefix(key, p))) continue
+  if (omittedAppPaths.some((p) => matchesPrefix(key, p))) continue
 
   const ex = pathKey(text) === key ? exceptionByPath.get(text) : undefined
   if (key === dependabotPath && !ex) continue
@@ -1000,6 +990,6 @@ if (kitApps.omitted.length)
 console.log(
   dependabotPreflight
     ? `check-zero-edit-zones: PREFLIGHT ONLY (Dependabot content not validated, base=${baseRef})`
-    : `check-zero-edit-zones: OK (product mode, base=${baseRef}, source=${baseSource}, diverged_covered=${covered.length})`,
+    : `check-zero-edit-zones: OK (product mode, base=${baseRef}, source=${inheritanceFile}, diverged_covered=${covered.length})`,
 )
 process.exit(0)

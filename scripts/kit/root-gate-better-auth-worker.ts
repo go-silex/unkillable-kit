@@ -298,20 +298,19 @@ const nonIssuerField = 'kitBetterAuthNonIssuers'
 function declaredNonIssuers(targets: readonly WorkerTarget[], value: unknown) {
   const declared = new Set<string>()
   if (value === undefined) return declared
-  const field = nonIssuerField
   if (!Array.isArray(value))
-    throw new Error(`${field} must be an array of App-root Wrangler filenames`)
+    throw new Error(`${nonIssuerField} must be an array of App-root Wrangler filenames`)
   const configs = new Set(targets.map(({ config }) => basename(config)))
   for (const name of value) {
     if (typeof name !== 'string')
-      throw new Error(`${field} must be an array of App-root Wrangler filenames`)
+      throw new Error(`${nonIssuerField} must be an array of App-root Wrangler filenames`)
     if (!configs.has(name))
-      throw new Error(`${field} must name an existing App-root Wrangler config: ${name}`)
-    if (declared.has(name)) throw new Error(`${field} lists ${name} more than once`)
+      throw new Error(`${nonIssuerField} must name an existing App-root Wrangler config: ${name}`)
+    if (declared.has(name)) throw new Error(`${nonIssuerField} lists ${name} more than once`)
     declared.add(name)
   }
   if (declared.size === configs.size)
-    throw new Error(`${field} must leave at least one Better Auth issuer config`)
+    throw new Error(`${nonIssuerField} must leave at least one Better Auth issuer config`)
   return declared
 }
 

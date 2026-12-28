@@ -22,6 +22,16 @@ async function setup() {
   return createSeededDemoApi({ seed: { notes: false, environment: 'test' } })
 }
 
+function jsonLogRecords(calls: unknown[][]) {
+  return calls.map(([value]) => {
+    try {
+      return JSON.parse(String(value))
+    } catch {
+      return null
+    }
+  })
+}
+
 describe('organization authorization HTTP regressions', () => {
   it('isolates alternating users and organizations in the same app', async () => {
     const { app, env } = await setup()
@@ -188,13 +198,7 @@ describe('organization authorization HTTP regressions', () => {
         org: { ...expected, role: null, bypass: true },
         requestId: 'req_auth532_read_bypass',
       })
-      const records = log.mock.calls.map(([value]) => {
-        try {
-          return JSON.parse(String(value))
-        } catch {
-          return null
-        }
-      })
+      const records = jsonLogRecords(log.mock.calls)
       expect(records).toContainEqual(
         expect.objectContaining({
           msg: 'super_admin_org_bypass',
@@ -261,13 +265,7 @@ describe('organization authorization HTTP regressions', () => {
       const body = (await write.json()) as { bypass: boolean; orgId: string; requestId: string }
       expect(body).toMatchObject({ bypass: true, orgId: 'org_solo' })
       expect(body.requestId).toBe('req_auth532_write_bypass')
-      const records = log.mock.calls.map(([value]) => {
-        try {
-          return JSON.parse(String(value))
-        } catch {
-          return null
-        }
-      })
+      const records = jsonLogRecords(log.mock.calls)
       expect(records).toContainEqual(
         expect.objectContaining({
           msg: 'super_admin_org_bypass',

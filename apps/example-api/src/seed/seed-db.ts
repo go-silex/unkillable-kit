@@ -47,17 +47,12 @@ async function resetDemoTables(db: Db): Promise<void> {
  */
 async function seedBaDemoUsers(
   db: Db,
-  opts: { now?: Date } | undefined,
+  now: Date,
   hashCredential: typeof baHashPassword,
-): Promise<{ id: string; email: string; created: boolean }[]> {
-  const now = opts?.now ?? new Date()
-  const out: { id: string; email: string; created: boolean }[] = []
+): Promise<void> {
   for (const u of SEED_USERS) {
     const existing = await db.select().from(baUser).where(eq(baUser.id, u.id)).limit(1)
-    if (existing[0]) {
-      out.push({ id: u.id, email: u.email, created: false })
-      continue
-    }
+    if (existing[0]) continue
     const passwordHash = await hashCredential(u.password)
     await db.insert(baUser).values({
       id: u.id,
@@ -77,9 +72,7 @@ async function seedBaDemoUsers(
       createdAt: now,
       updatedAt: now,
     })
-    out.push({ id: u.id, email: u.email, created: true })
   }
-  return out
 }
 
 async function seedLegacyDemoUsers(db: Db, now: number): Promise<SeedResult['users']> {
@@ -190,7 +183,7 @@ export async function seedDemoDatabase(
   }
   // BA-only login: mirror SEED_USERS into Better Auth credential accounts
   try {
-    await seedBaDemoUsers(db, { now: new Date(now) }, hashCredential)
+    await seedBaDemoUsers(db, new Date(now), hashCredential)
   } catch {
     /* BA tables may be missing on incomplete migration */
   }

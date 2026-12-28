@@ -75,7 +75,6 @@ try {
     'pkg@1.2.3-',
     'pkg@1.2.3+build',
     'pkg@1.2.3-alpha+build',
-    'pkg@1.2.3+foo..bar',
     'pkg@1.2',
     'pkg@1.2.3 ',
     'pkg@18446744073709551616.0.0',

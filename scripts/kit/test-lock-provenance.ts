@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
+import { gateFlags } from './lib/hook-runtime'
 import { parseJsoncStrict } from './lib/jsonc-strict'
 import { testRegistryBases } from './lock-provenance/test-base.fixture'
 import { testRegistryCases } from './lock-provenance/test-registry.fixture'
@@ -129,7 +130,6 @@ type Mutation = (files: Files, cwd?: string) => void
 
 const scratch = mkdtempSync(join(tmpdir(), 'kit-lock-provenance-'))
 const script = join(import.meta.dirname, 'check-lock-provenance.ts')
-const config = join(import.meta.dirname, '../../config/kit/bunfig.gates.toml')
 let count = 0
 try {
   const { files: base, policy } = await acceptedBase(scratch)
@@ -450,9 +450,9 @@ try {
     target: string,
     kind = '_authToken',
     value = `\${FIXTURE_TOKEN}`,
+    privateRegistry = 'https://packages.example.invalid:8443/Registry/',
   ): Mutation {
     return (files) => {
-      const privateRegistry = 'https://packages.example.invalid:8443/Registry/'
       files[productFile] = json({ ...basePolicy, scopes: { '@private': privateRegistry } })
       files['.npmrc'] += `@private:registry=${privateRegistry}\n//${target}:${kind}=${value}\n`
     }
@@ -479,13 +479,8 @@ try {
     scopedCredential('packages.example.invalid:8443'),
     /add the trailing \/ to the registry credential target/,
   )
-  const defaultPortCredential =
-    (target: string): Mutation =>
-    (files) => {
-      const privateRegistry = 'https://packages.example.invalid/'
-      files[productFile] = json({ ...basePolicy, scopes: { '@private': privateRegistry } })
-      files['.npmrc'] += `@private:registry=${privateRegistry}\n//${target}:_authToken=unused\n`
-    }
+  const defaultPortCredential = (target: string) =>
+    scopedCredential(target, '_authToken', 'unused', 'https://packages.example.invalid/')
   verify('credential omits the default port', defaultPortCredential('packages.example.invalid/'))
   verify(
     'credential default port repair',
@@ -839,9 +834,7 @@ try {
   const unknown = Bun.spawnSync(
     [
       process.execPath,
-      '--no-env-file',
-      `--config=${config}`,
-      '--no-install',
+      ...gateFlags(join(import.meta.dirname, '../..')),
       'run',
       script,
       '--unknown',

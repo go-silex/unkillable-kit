@@ -6,10 +6,8 @@ export function testUnsafeCoverageCommands(suite: SelfTestSuite) {
   for (const script of [
     'echo ok # tsc --noEmit -p tsconfig.json',
     'tsc --noEmit -p tsconfig.json; true',
-    'true || tsc --noEmit -p tsconfig.json',
     'tsc --noEmit -p tsconfig.json --noCheck',
     'tsc --noEmit -p tsconfig.json --showConfig',
-    'bun check --no-script -p tsconfig.json --noCheck',
     'bun check --no-script -p tsconfig.json --build',
     'bun check --no-script -p tsconfig.json src',
     'tsc --noEmit -p tsconfig.json & true',

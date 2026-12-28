@@ -196,3 +196,36 @@ export function otlpProtobufBytes(kind: 'logs' | 'metrics'): Uint8Array<ArrayBuf
   const binary = atob(kind === 'logs' ? logsBase64 : metricsBase64)
   return Uint8Array.from(binary, (char) => char.charCodeAt(0))
 }
+
+/** Minimal OTLP wire writer for synthetic inputs, independent of the production codec. */
+export function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
+  let offset = 0
+  for (const part of parts) {
+    out.set(part, offset)
+    offset += part.length
+  }
+  return out
+}
+
+export function varint(value: number): Uint8Array {
+  const bytes: number[] = []
+  let rest = value
+  do {
+    bytes.push((rest % 128) | (rest >= 128 ? 128 : 0))
+    rest = Math.floor(rest / 128)
+  } while (rest)
+  return Uint8Array.from(bytes)
+}
+
+/** A length-delimited field (wire type 2). */
+export function field(number: number, bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  return concat(varint(number * 8 + 2), varint(bytes.length), bytes)
+}
+
+/** A fixed64 field (wire type 1). */
+export function fixed(number: number, write: (view: DataView) => void): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(8)
+  write(new DataView(bytes.buffer))
+  return concat(varint(number * 8 + 1), bytes)
+}

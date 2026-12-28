@@ -1,31 +1,19 @@
 /** ADR-0032 D6: tested activation and rollback, standalone and planned, on fresh and upgraded stores. */
-import {
-  executeD1Batch,
-  type KitD1Database,
-  type KitD1Statement,
-  prepareD1BatchAssertion,
-} from '@kit/db'
+import { executeD1Batch, type KitD1Statement, prepareD1BatchAssertion } from '@kit/db'
 import { sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   activateInstructionRevision,
   interpretActivateInstructionRevisionResults,
   planActivateInstructionRevision,
   readInstructionSelection,
 } from './repos'
+import { day, freezeDay } from './test/frozen-day'
 import { edit, faultyD1, scriptedInference, tryRevision } from './test/inference'
 import { activate, rows, selectionOf, tested } from './test/selection'
 import { orgA, orgATitle, orgB, type Store, stores } from './test/stores'
 
-const day = Date.parse('2026-03-10T09:00:00.000Z')
-
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(day)
-})
-afterEach(() => {
-  vi.useRealTimers()
-})
+freezeDay()
 
 const input = (revisionId: string, expectedVersion: number) => ({
   scope: orgA,
@@ -320,23 +308,14 @@ describe.each(stores)('activation on a %s store', (_, open) => {
 
     // A lost acknowledgement after commit: the retry conflicts, and the read tells the outcome.
     const r2 = await tested(store, orgA, r1, 'marker-r2')
-    const lost: KitD1Database = {
-      prepare: store.d1.prepare,
-      batch: async (statements) => {
-        await store.d1.batch(statements)
-        throw new Error('ack lost')
-      },
-    }
-    await expect(activate(store, orgA, r2, 1, { db: lost })).rejects.toThrow('ack lost')
+    const lost = faultyD1(store, () => 'lose-ack')
+    await expect(activate(store, orgA, r2, 1, { db: lost })).rejects.toThrow('marker-ack-lost')
     expect(await activate(store, orgA, r2, 1)).toEqual({ ok: false, reason: 'selection-conflict' })
     expect(await selectionOf(store, orgA)).toEqual({ version: 2, active: r2 })
-    const rejected: KitD1Database = {
-      prepare: store.d1.prepare,
-      batch: async () => {
-        throw new Error('batch rejected')
-      },
-    }
-    await expect(activate(store, orgA, r1, 2, { db: rejected })).rejects.toThrow('batch rejected')
+    const rejected = faultyD1(store, () => 'rollback')
+    await expect(activate(store, orgA, r1, 2, { db: rejected })).rejects.toThrow(
+      'marker-batch-rolled-back',
+    )
     expect(await selectionOf(store, orgA)).toEqual({ version: 2, active: r2 })
   })
 })

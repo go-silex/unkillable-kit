@@ -8,6 +8,13 @@ import { SEED_ORG, seedRun, taskReceipts } from './test/seed-run'
 
 const immediate: DriveStep = async (_name, fn) => fn()
 
+/** Runs the step, then loses the claim acknowledgement. */
+const lostAck: DriveStep = async (name, fn) => {
+  const result = await fn()
+  if (name === 'claim') throw new Error('claim acknowledgement lost')
+  return result
+}
+
 /** Cloudflare-like: a named step result is replayed, never re-run. */
 function memoStep(cache: Map<string, unknown>): DriveStep {
   return async (name, fn) => {
@@ -161,8 +168,6 @@ describe('receipt lost drive', () => {
     expect(row.errorCode).toBe('CANCELLED_BY_USER')
     expect(row.tasks.echo_hello).toMatchObject({ outcome: 'fail', errorCode: 'RECEIPT_LOST' })
     expect(await loadRun(db, 'run_cancel', SEED_ORG)).toMatchObject({
-      status: 'cancelled',
-      error_code: 'CANCELLED_BY_USER',
       workflow_instance_id: 'wfinst_cancel',
     })
     const events = await db
@@ -346,11 +351,6 @@ describe('receipt lost drive', () => {
     const db = createMemoryDb()
     const runId = 'run_claim_ack'
     await seedRun(db, { runId, planYaml: INVOKE_ONLY_PLAN_YAML, status: 'queued' })
-    const lostAck: DriveStep = async (name, fn) => {
-      const result = await fn()
-      if (name === 'claim') throw new Error('claim acknowledgement lost')
-      return result
-    }
     let calls = 0
     await expect(
       driveFlowRun({
@@ -386,15 +386,10 @@ describe('receipt lost drive', () => {
     await seedRun(db, { runId, planYaml: INVOKE_ONLY_PLAN_YAML, status: 'queued' })
     expect(await claimRun(db, { runId, orgId: SEED_ORG, instanceId: 'wfinst_other' })).toBe(1)
     const before = await loadRun(db, runId, SEED_ORG)
-    const failClaim: DriveStep = async (name, fn) => {
-      const result = await fn()
-      if (name === 'claim') throw new Error('claim acknowledgement lost')
-      return result
-    }
     let calls = 0
     await expect(
       driveFlowRun({
-        step: failClaim,
+        step: lostAck,
         db,
         invoke: async () => {
           calls += 1

@@ -132,10 +132,9 @@ export function withRecipientAllowlist(port: EmailPort, allowDomains: string[]):
         )
       }
       if (!isRecipientDomainAllowed(scrubbed.to, allowDomains)) {
-        const d = emailDomain(scrubbed.to) ?? '(invalid)'
         throw new EmailPolicyError(
           'EMAIL_RECIPIENT_DOMAIN_NOT_ALLOWED',
-          `EMAIL_RECIPIENT_DOMAIN_NOT_ALLOWED: ${d} not in EMAIL_ALLOW_DOMAINS`,
+          `EMAIL_RECIPIENT_DOMAIN_NOT_ALLOWED: ${emailDomain(scrubbed.to)} not in EMAIL_ALLOW_DOMAINS`,
         )
       }
       return port.send(scrubbed)

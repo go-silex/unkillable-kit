@@ -1,5 +1,3 @@
-import { scheduled as runScheduled } from '@kit/production-alerts'
-
-const scheduled: typeof runScheduled = (controller, env) => runScheduled(controller, env)
+import { scheduled } from '@kit/production-alerts'
 
 export default { scheduled }

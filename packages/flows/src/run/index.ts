@@ -9,6 +9,7 @@
  * - `DriveNonRetryableError` — map to Workflow NonRetryableError in the app shell
  */
 
+export { BindingUnresolvedError, resolveWholeBindings } from '../bindings'
 export type { ApprovalNotice, ApprovalNotificationPorts } from './approve-step'
 
 export {
@@ -25,8 +26,4 @@ export {
   TWO_SIBLING_INVOKE_PLAN_YAML,
 } from './fixtures'
 export { claimRun, type FlowRunRow, loadRun, persistBundle } from './persist'
-export {
-  BindingUnresolvedError,
-  redactReceiptOutput,
-  resolveWholeBindings,
-} from './step-io'
+export { redactReceiptOutput } from './step-io'

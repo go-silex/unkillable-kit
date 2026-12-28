@@ -29,7 +29,10 @@ beforeEach(() => {
   fetchMock.mockReset()
 })
 
-function renderCard(platformRole: 'staff' | 'super_admin') {
+function renderCard(
+  platformRole: 'staff' | 'super_admin',
+  createUser: () => unknown = () => ({ id: 'user_new', requestId: 'test' }),
+) {
   const me = createMe({ platformRole, email: 'admin@kit.local' })
   const client = createTestQueryClient()
   client.setQueryData(meQueryKey, me)
@@ -37,7 +40,7 @@ function renderCard(platformRole: 'staff' | 'super_admin') {
     createApiDispatcher()
       .on('GET', '/api/me', () => me)
       .on('GET', '/api/orgs', () => ({ orgs: [acme] }))
-      .on('POST', '/api/admin/users', () => ({ id: 'user_new', requestId: 'test' })).fetch,
+      .on('POST', '/api/admin/users', createUser).fetch,
   )
   renderWithAppProviders(<AdminUsersCreateCard />, { queryClient: client })
 }
@@ -190,15 +193,9 @@ describe('AdminUsersCreateCard', () => {
   })
 
   it('reports a create failure and keeps the draft', async () => {
-    renderCard('super_admin')
-    fetchMock.mockImplementation(
-      createApiDispatcher()
-        .on('GET', '/api/me', () => createMe({ platformRole: 'super_admin' }))
-        .on('GET', '/api/orgs', () => ({ orgs: [acme] }))
-        .on('POST', '/api/admin/users', () => {
-          throw new Error('create failed')
-        }).fetch,
-    )
+    renderCard('super_admin', () => {
+      throw new Error('create failed')
+    })
     await settleOrgs()
     await fillIdentity()
     await choose(en.adminUserPlane, en.adminUserPlaneStaff)

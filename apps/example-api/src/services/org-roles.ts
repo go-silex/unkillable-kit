@@ -55,27 +55,25 @@ function slugRoleKey(input: string): string {
 export async function ensureSystemRoles(db: Db, organizationId: string): Promise<void> {
   const now = Date.now()
   for (const roleKey of ORG_ROLE_KEYS) {
-    let role = await orgRolesRepo.findRoleByKey(db, organizationId, roleKey)
+    const role = await orgRolesRepo.findRoleByKey(db, organizationId, roleKey)
+    const roleId = role?.id ?? newRoleId()
     if (!role) {
-      const id = newRoleId()
       await orgRolesRepo.insertRole(db, {
-        id,
+        id: roleId,
         organizationId,
         key: roleKey,
         name: systemRoleDefaults.names[roleKey],
         isSystem: true,
         createdAt: now,
       })
-      role = await orgRolesRepo.findRoleByKey(db, organizationId, roleKey)
     }
-    if (!role) continue
-    const existing = await orgRolesRepo.listGrantsForRole(db, role.id)
+    const existing = await orgRolesRepo.listGrantsForRole(db, roleId)
     const have = new Set(existing.map((g) => g.moduleId))
     for (const moduleId of systemRoleDefaults.moduleIds) {
       if (have.has(moduleId)) continue
       await orgRolesRepo.upsertGrant(db, {
         organizationId,
-        roleId: role.id,
+        roleId,
         moduleId,
         access: systemRoleDefaults.access(roleKey, moduleId),
       })

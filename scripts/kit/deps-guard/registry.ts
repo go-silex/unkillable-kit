@@ -185,11 +185,10 @@ export function createNpmRegistry(options: Options = {}): Registry {
     async advisories(pkgs) {
       const out = new Map<string, Advisory[]>()
       if (pkgs.size === 0) return out
-      const body = Object.fromEntries([...pkgs].map(([name, versions]) => [name, [...versions]]))
       const res = await request(`${baseUrl}/-/npm/v1/security/advisories/bulk`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(Object.fromEntries(pkgs)),
       })
       if (!res) throw new Error('registry bulk advisory endpoint answered 404')
       const raw = (await res.json()) as Record<

@@ -5,11 +5,14 @@ import {
   createDb,
   exception,
   FP,
+  failing,
+  healthy,
   loss,
   metric,
   ORG_A,
   ORG_B,
   points,
+  SATURABLE,
   slack,
   tick,
 } from './application.fixture'
@@ -28,14 +31,6 @@ const C = '1.2.0'
 const D = '1.3.0'
 const A_TO_C = `\`${A}\` → \`${C}\``
 const REGRESSIONS = config({ regression: {} })
-const SATURABLE = config({
-  incidents: {
-    maxIncidents: 2,
-    maxIncidentsPerScope: 1,
-    maxRetainedIncidents: 4,
-    maxRetainedPerScope: 2,
-  },
-})
 
 type Write = (db: AlertsD1Database, end: number) => Promise<unknown>
 
@@ -62,14 +57,6 @@ const all =
   async (db, end) => {
     for (const write of writes) await write(db, end)
   }
-const healthy =
-  (release: string): Write =>
-  (db, end) =>
-    points(db, ORG_A, end, { invocations: 1000, release })
-const failing =
-  (release: string): Write =>
-  (db, end) =>
-    points(db, ORG_A, end, { invocations: 1000, http5xx: 50, release })
 
 /**
  * Pieces of evidence that B served; a gauge counter is stored but rejected by the evaluator, and
@@ -201,8 +188,7 @@ describe('scheduled application alerts: evidence properties', () => {
         all([quiet, ...gaps]),
         ...repeat(failing(C), 12),
       ])
-      // Measured quiet, with or without error counters, is compared; anything less never is.
-      expect(texts).toHaveLength(coverage === undefined && gaps.length === 0 ? 1 : 0)
+      expect(texts).toEqual([])
     }
     for (const counters of [true, false]) {
       const quiet: Write = async (db, end) => {

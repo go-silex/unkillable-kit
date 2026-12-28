@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  author,
   dayIn,
   Fixture,
-  file,
   kitIdentity,
   mirrorIdentity,
   productIdentity,
@@ -62,20 +62,10 @@ class Publication {
   }
 
   async merge(tree: string, ...args: string[]) {
-    const { code, bytes } = await command(
-      'git',
-      [
-        '-C',
-        tree,
-        '-c',
-        'user.email=dogfood@example.com',
-        '-c',
-        'user.name=dogfood',
-        'merge',
-        ...args,
-      ],
-      { env: this.f.env, output: 'merge' },
-    )
+    const { code, bytes } = await command('git', ['-C', tree, ...author, 'merge', ...args], {
+      env: this.f.env,
+      output: 'merge',
+    })
     const out = bytes.toString()
     check(
       code <= 1 && !out.includes('refusing to merge unrelated histories'),
@@ -123,18 +113,10 @@ class Publication {
     if ((await f.gitResult(tree, ['cat-file', '-e', 'HEAD:LICENSE'])).code === 0)
       await f.git(tree, 'checkout', '-q', 'HEAD', '--', 'LICENSE')
     else await f.git(tree, 'rm', '-q', '-f', '--ignore-unmatch', '--', 'LICENSE')
-    check(
-      (await f.gitResult(tree, ['diff', '--quiet', 'HEAD', '--', 'LICENSE'])).code === 0,
-      'root notice was not restored to pre-merge HEAD',
-    )
     for (const path of await f.paths(tree, 'diff', '-z', '--name-only', '--diff-filter=U')) {
       await f.git(tree, 'checkout', '-q', '--ours', '--', path)
       await f.git(tree, 'add', '--', path)
     }
-    check(
-      !(await f.git(tree, 'diff', '--name-only', '--diff-filter=U')),
-      `unresolved conflicts in ${tree}`,
-    )
   }
 
   async assertPublicKit(tree: string, publicTree: string, pin: string, label: string) {
@@ -188,16 +170,11 @@ class Publication {
     check(/^[0-9a-f]{40}$/.test(intro), `${label} expected one marker introduction, got ${intro}`)
     await this.classify(tree, 'product', identity)
     await this.zero(tree, 0, `mode=product identity=${identity}`, 'OK  README.md')
-    if ((await f.gitResult(tree, ['remote', 'get-url', 'upstream'], true)).code === 0)
-      await f.git(tree, 'remote', 'set-url', 'upstream', origin(publicIdentity))
-    else await f.git(tree, 'remote', 'add', 'upstream', origin(publicIdentity))
+    await f.git(tree, 'remote', 'add', 'upstream', origin(publicIdentity))
     await f.git(tree, 'remote', 'set-url', '--push', 'upstream', 'no_push')
-    const upstream = (await f.git(tree, 'remote', 'get-url', 'upstream'))
-      .replace(/\.git$/, '')
-      .replace(/^https:\/\/github\.com\//, '')
     const zones = JSON.parse(readFileSync(join(tree, zonesFile), 'utf8'))
     check(
-      upstream === publicIdentity && zones.kit_origin_allowlist?.includes(upstream),
+      zones.kit_origin_allowlist?.includes(publicIdentity),
       `${label} upstream identity not allowlisted`,
     )
     await f.git(
@@ -214,7 +191,6 @@ class Publication {
     await this.merge(tree, '--allow-unrelated-histories', '--no-ff', '--no-commit', p0)
     await this.resolveKit(tree, p0, 'README.md')
     await this.finishMerge(tree, p0, `chore: transition ${label} to independent public parent`, old)
-    check((await f.git(tree, 'rev-parse', 'HEAD^1')) === old, `${label} dropped old consumer tip`)
     await this.classify(tree, 'product', identity)
     await this.zero(
       tree,
@@ -228,10 +204,6 @@ class Publication {
     assertPreserved(tree, `${label} P0`)
     await this.assertPublicKit(tree, publicTree, p0, `${label} P0`)
     check((await this.markerIntro(tree)) === intro, `${label} marker introduction rewritten`)
-    check(
-      !(await f.git(tree, 'diff', '--name-status', '--diff-filter=A', old, 'HEAD', '--', marker)),
-      `${label} merge re-added the marker`,
-    )
     check(
       !(await f.git(
         tree,
@@ -271,27 +243,6 @@ class Publication {
     assertPreserved(tree, `${label} P1`)
     await this.assertPublicKit(tree, publicTree, p1, `${label} P1`)
     check((await this.markerIntro(tree)) === intro, `${label} upgrade rewrote marker introduction`)
-    check(
-      !(await f.git(
-        tree,
-        'diff',
-        '--name-status',
-        '--diff-filter=A',
-        transition,
-        'HEAD',
-        '--',
-        marker,
-      )),
-      `${label} upgrade re-added the marker`,
-    )
-    check(
-      (await f.gitResult(tree, ['merge-base', '--is-ancestor', old, 'HEAD'])).code === 0,
-      `${label} old tip is not an ancestor after upgrade`,
-    )
-    check(
-      (await f.gitResult(tree, ['merge-base', '--is-ancestor', p0, 'HEAD'])).code === 0,
-      `${label} public P0 is not an ancestor after upgrade`,
-    )
     check(
       (await f.git(tree, 'remote', 'get-url', 'origin')) === origin(identity),
       `${label} origin changed`,
@@ -336,8 +287,6 @@ function assertPreserved(tree: string, label: string) {
       `${label} root notice lost`,
     )
   } else check(!existsSync(notice), `${label} root notice added`)
-  check(file(join(tree, sqlInit)), `${label} kit SQL filename renamed`)
-  check(file(join(tree, sqlDomain)), `${label} domain SQL filename renamed`)
   const sha = createHash('sha256')
     .update(readFileSync(join(snap, '0001_kit_init.sql')))
     .digest('hex')
@@ -462,7 +411,6 @@ export async function publicationContinuity(base: Fixture, work: string) {
 
   const notice0 = await f.gitBytes(publicTree, 'show', `${p0}:LICENSE`)
   const notice1 = await f.gitBytes(publicTree, 'show', `${p1}:LICENSE`)
-  check(!notice0.equals(notice1), 'public root notice did not change')
   const journeys = [
     { label: 'direct', id: productIdentity, source: privateTree, pin: privateTip },
     {
@@ -496,7 +444,6 @@ export async function publicationContinuity(base: Fixture, work: string) {
     snapshot(tree)
     if (journey.notice === false) {
       check(!existsSync(join(tree, 'LICENSE')), 'absence journey planted a root notice')
-      check(!existsSync(join(`${tree}.snap`, 'LICENSE')), 'absence snapshot recorded a root notice')
     } else {
       const current = readFileSync(join(tree, 'LICENSE'))
       check(

@@ -1,11 +1,15 @@
 import { gzipSync } from 'node:zlib'
 import type { KitD1Database } from '@kit/db'
-import { kitSchemaFiles, readKitSchemaSql } from '@kit/db/kit-schema'
-import { createSqliteD1 } from '@kit/db/testing'
-import Database from 'better-sqlite3'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createOtelIngestApp } from './hono'
-import { createOtelTestDb, logsRequest, metricsRequest, ORG_A, ORG_B } from './otel.fixture'
+import {
+  createOtelTestDb,
+  createOtelTestDbWithout,
+  logsRequest,
+  metricsRequest,
+  ORG_A,
+  ORG_B,
+} from './otel.fixture'
 import { encodeProtobufExportResponse } from './otlp-protobuf-response'
 import {
   CHILD_SPAN_ID,
@@ -264,18 +268,7 @@ describe('trace lookup and retention', () => {
 
 describe('compatibility before the otel_traces set is applied', () => {
   it('keeps logs, metrics and their retention working, and stores no span', async () => {
-    const sqlite = new Database(':memory:')
-    onTestFinished(() => {
-      sqlite.close()
-    })
-    for (const file of kitSchemaFiles()) {
-      if (file !== '0041_otel_traces.sql') sqlite.exec(readKitSchemaSql(file))
-    }
-    const insertOrg = sqlite.prepare(
-      "INSERT INTO organization (id, name, slug, created_at, status) VALUES (?, ?, ?, 0, 'active')",
-    )
-    for (const orgId of [ORG_A, ORG_B]) insertOrg.run(orgId, orgId, orgId)
-    const d1 = createSqliteD1(sqlite)
+    const { d1 } = createOtelTestDbWithout('0041_otel_traces.sql')
 
     const legacy = await createTestEnv({ d1, traces: false })
     const logs = JSON.stringify(logsRequest([{}]))

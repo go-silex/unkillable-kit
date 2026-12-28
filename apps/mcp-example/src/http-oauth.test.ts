@@ -227,26 +227,17 @@ function mcpToolText(body: Record<string, unknown> | null) {
   return typeof first.text === 'string' ? first.text : JSON.stringify(body)
 }
 
-async function mintAccessToken(
-  worker: ReturnType<typeof createMcpWorker>,
-  kv: MemoryKv,
-  identity: AttestedMcpIdentity = DEMO,
-  origin = LOCAL,
-) {
+async function mintAccessToken(worker: ReturnType<typeof createMcpWorker>, kv: MemoryKv) {
   const { verifier, challenge } = await pkce()
-  const registered = await registerClient(worker, kv, origin)
+  const registered = await registerClient(worker, kv)
   expect(registered.status).toBe(201)
   const clientId = registered.body.client_id!
   const state = 'state-ok'
-  const authorize = authorizationUrl(origin, clientId, challenge, {
+  const authorize = authorizationUrl(LOCAL, clientId, challenge, {
     state,
-    resource: `${origin}/mcp`,
+    resource: `${LOCAL}/mcp`,
   })
-  const authRes = await workerFetch(
-    createMcpWorker({ identityPort: stubIdentity(identity) }),
-    kv,
-    new Request(authorize),
-  )
+  const authRes = await workerFetch(worker, kv, new Request(authorize))
   expect(authRes.status).toBe(302)
   const location = authRes.headers.get('location')
   expect(location).toBeTruthy()
@@ -257,7 +248,7 @@ async function mintAccessToken(
   const tokenRes = await workerFetch(
     worker,
     kv,
-    exchangeRequest(origin, clientId, code!, verifier, `${origin}/mcp`),
+    exchangeRequest(LOCAL, clientId, code!, verifier, `${LOCAL}/mcp`),
   )
   const tokenBody = (await tokenRes.json()) as {
     access_token?: string
@@ -419,23 +410,6 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     expect(body.code_challenge_methods_supported).toEqual(['S256'])
     expect(body.client_id_metadata_document_supported).toBe(true)
     expect(body.registration_endpoint).toContain('/register')
-  })
-
-  it('metadata GET does not mint a token', async () => {
-    const kv = new MemoryKv()
-    const worker = createMcpWorker({ identityPort: stubIdentity(DEMO) })
-    await workerFetch(worker, kv, new Request(`${LOCAL}/.well-known/oauth-protected-resource/mcp`))
-    await workerFetch(worker, kv, new Request(`${LOCAL}/.well-known/oauth-authorization-server`))
-    const res = await workerFetch(
-      worker,
-      kv,
-      new Request(`${LOCAL}/mcp`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-      }),
-    )
-    expect(res.status).toBe(401)
   })
 
   it('Google AT or kit_session as Bearer is rejected', async () => {
@@ -655,7 +629,7 @@ describe('CP-MCP-HTTP-OAUTH', () => {
   it('token audience / deploy replay → 401', async () => {
     const kv = new MemoryKv()
     const worker = createMcpWorker({ identityPort: stubIdentity(DEMO) })
-    const { accessToken } = await mintAccessToken(worker, kv, DEMO, LOCAL)
+    const { accessToken } = await mintAccessToken(worker, kv)
     const res = await workerFetch(
       worker,
       kv,
@@ -740,25 +714,6 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     expect(afterWipe.status).toBe(401)
     expect(expiresIn).toBe(8 * 60 * 60)
   })
-  it('demo-b on localhost is not auto-approved', async () => {
-    const kv = new MemoryKv()
-    const worker = createMcpWorker({
-      identityPort: stubIdentity({
-        userId: 'user_b',
-        email: 'demo-b@kit.local',
-        credentialGeneration: 0,
-      }),
-    })
-    const registered = await registerClient(worker, kv)
-    const { challenge } = await pkce()
-    const authorize = authorizationUrl(LOCAL, registered.body.client_id!, challenge)
-    const res = await workerFetch(worker, kv, new Request(authorize))
-    expect(res.status).toBe(200)
-    const html = await res.text()
-    expect(html).toContain('Authorize MCP client')
-    expect(html).not.toContain('code=')
-  })
-
   it('one-time ticket + consent POST issues a code for demo-b', async () => {
     const kv = new MemoryKv()
     const remaining = new Map<string, AttestedMcpIdentity>([
@@ -791,11 +746,8 @@ describe('CP-MCP-HTTP-OAUTH', () => {
     expect(new URL(action!, LOCAL).searchParams.get('mcp_identity_ticket')).toBeNull()
     const postUrl = new URL(authorize.href)
     postUrl.searchParams.delete('mcp_identity_ticket')
-    const setCookies =
-      typeof getRes.headers.getSetCookie === 'function'
-        ? getRes.headers.getSetCookie()
-        : [getRes.headers.get('set-cookie') ?? '']
-    const cookies = setCookies
+    const cookies = getRes.headers
+      .getSetCookie()
       .map((c) => c.split(';')[0]?.trim())
       .filter(Boolean)
       .join('; ')

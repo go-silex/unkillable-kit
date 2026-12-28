@@ -193,7 +193,6 @@ export async function readTargetTelemetry(
   const currentLosses = capped(rows<LossRow>(results[3]), MAX_POINTS)
   const untrackedAt = rows<UntrackedRow>(results[4])[0]?.received_at ?? null
   const events = capped(rows<EventRow>(results[5]), maxOccurrences)
-  const eventRows = events.rows
   const pointRows = [...historyPoints.rows, ...currentPoints.rows]
   const lossRows = [...historyLosses.rows, ...currentLosses.rows]
 
@@ -219,7 +218,7 @@ export async function readTargetTelemetry(
     if (point) points.push(point)
     else rejectedPoints.push(rejectedPoint(row))
   }
-  const { occurrences, rejectedAt } = acceptOccurrences(eventRows, target)
+  const { occurrences, rejectedAt } = acceptOccurrences(events.rows, target)
   return {
     points,
     unreadWindows,

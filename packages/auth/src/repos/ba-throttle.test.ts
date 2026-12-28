@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { recordSessionCookie } from '../request/effective-session-cookie'
 import { rateLimitBuckets } from '../tenancy-schema'
+import { counts, emailPost, rejectsWith, req } from '../testing/ba-throttle.test-support'
 import {
   BA_GOOGLE_OAUTH_LIMIT,
   BA_THROTTLE_LIMIT,
@@ -13,7 +14,6 @@ import type { KitRepoDb } from './db-type'
 import { createMemoryD1, createMemoryD1Binding } from './memory-d1'
 import { clientIp } from './rate-limit'
 
-const BASE = 'http://localhost:8787/api/auth'
 const SIGN_IN_IP_BUCKET = 'ba-auth:203.0.113.1'
 const SESSION_COOKIE = '__Host-fixture_session'
 
@@ -34,26 +34,9 @@ function pinThrottleClock() {
   vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 1))
 }
 
-function req(method: string, path: string, init: { body?: string; type?: string } = {}): Request {
-  const headers = new Headers()
-  if (init.type !== undefined) headers.set('content-type', init.type)
-  return new Request(`${BASE}${path}`, { method, headers, body: init.body })
-}
-
-const emailPost = (path: string, email: unknown) =>
-  req('POST', path, { type: 'application/json', body: JSON.stringify({ email }) })
-
 function input(request: Request, over: Partial<BaThrottleInput> = {}): BaThrottleInput {
   return { request, ip: '203.0.113.1', sessionId: async () => null, ...over }
 }
-
-async function counts(db: KitRepoDb): Promise<Record<string, number>> {
-  const rows = await db.select().from(rateLimitBuckets)
-  return Object.fromEntries(rows.map((r) => [r.bucketKey, r.count]))
-}
-
-const rejectsWith = (p: Promise<unknown>, code: string, status: number) =>
-  expect(p).rejects.toMatchObject({ code, status })
 
 describe('isBaThrottleExempt', () => {
   it.each([
@@ -74,8 +57,6 @@ describe('isBaThrottleExempt', () => {
 })
 
 describe('throttleBetterAuthRequest', () => {
-  afterEach(() => vi.useRealTimers())
-
   it.each(['/get-session', '/ok'])(
     'GET %s spends nothing and never looks up the session',
     async (path) => {
@@ -296,17 +277,12 @@ describe('throttleBetterAuthRequest', () => {
     ))!
     const before = await counts(db)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const update = vi.spyOn(db, 'update').mockImplementation(() => {
+    vi.spyOn(db, 'update').mockImplementation(() => {
       throw new Error('D1 unavailable')
     })
-    try {
-      await settle(sessionResponse(200, `${SESSION_COOKIE}=new.token`), cookieIssuer())
-      expect(await counts(db)).toEqual(before)
-      expect(warn).toHaveBeenCalledWith('ba_address_refund_failed')
-    } finally {
-      update.mockRestore()
-      warn.mockRestore()
-    }
+    await settle(sessionResponse(200, `${SESSION_COOKIE}=new.token`), cookieIssuer())
+    expect(await counts(db)).toEqual(before)
+    expect(warn).toHaveBeenCalledWith('ba_address_refund_failed')
   })
 
   it.each([
@@ -323,37 +299,33 @@ describe('throttleBetterAuthRequest', () => {
   })
 
   it('charges normalized IPv6 prefixes, mapped IPv4 and invalid addresses to their real D1 budgets', async () => {
-    const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
-    try {
-      const binding = createMemoryD1Binding()
-      const first = createMemoryD1(binding)
-      const second = createMemoryD1(binding)
-      const at = (db: KitRepoDb, address: string | undefined) =>
-        throttleBetterAuthRequest(
-          db,
-          input(req('GET', '/list-sessions'), {
-            ip: clientIp({ header: (name) => (name === 'cf-connecting-ip' ? address : undefined) }),
-          }),
-        )
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+    const binding = createMemoryD1Binding()
+    const first = createMemoryD1(binding)
+    const second = createMemoryD1(binding)
+    const at = (db: KitRepoDb, address: string | undefined) =>
+      throttleBetterAuthRequest(
+        db,
+        input(req('GET', '/list-sessions'), {
+          ip: clientIp({ header: (name) => (name === 'cf-connecting-ip' ? address : undefined) }),
+        }),
+      )
 
-      for (let i = 0; i < BA_THROTTLE_LIMIT; i++) await at(first, '2001:db8:abcd:12::1')
-      await rejectsWith(at(second, '2001:0DB8:ABCD:0012:0000:0000:0000:0002'), 'RATE_LIMITED', 429)
-      await expect(at(second, '2001:db8:abcd:13::1')).resolves.toBeUndefined()
-      for (let i = 1; i < BA_THROTTLE_LIMIT; i++) await at(second, '2001:db8:abcd:13::2')
-      await rejectsWith(at(first, '2001:db8:abcd:13::3'), 'RATE_LIMITED', 429)
+    for (let i = 0; i < BA_THROTTLE_LIMIT; i++) await at(first, '2001:db8:abcd:12::1')
+    await rejectsWith(at(second, '2001:0DB8:ABCD:0012:0000:0000:0000:0002'), 'RATE_LIMITED', 429)
+    await expect(at(second, '2001:db8:abcd:13::1')).resolves.toBeUndefined()
+    for (let i = 1; i < BA_THROTTLE_LIMIT; i++) await at(second, '2001:db8:abcd:13::2')
+    await rejectsWith(at(first, '2001:db8:abcd:13::3'), 'RATE_LIMITED', 429)
 
-      for (let i = 0; i < BA_THROTTLE_LIMIT; i++) await at(first, '203.0.113.9')
-      await rejectsWith(at(second, '::ffff:203.0.113.9'), 'RATE_LIMITED', 429)
-      await rejectsWith(at(second, '::FFFF:cb00:7109'), 'RATE_LIMITED', 429)
-      await expect(at(second, '203.0.113.10')).resolves.toBeUndefined()
-      await expect(at(second, '::ffff:203.0.113.10')).resolves.toBeUndefined()
+    for (let i = 0; i < BA_THROTTLE_LIMIT; i++) await at(first, '203.0.113.9')
+    await rejectsWith(at(second, '::ffff:203.0.113.9'), 'RATE_LIMITED', 429)
+    await rejectsWith(at(second, '::FFFF:cb00:7109'), 'RATE_LIMITED', 429)
+    await expect(at(second, '203.0.113.10')).resolves.toBeUndefined()
+    await expect(at(second, '::ffff:203.0.113.10')).resolves.toBeUndefined()
 
-      for (let i = 0; i < BA_THROTTLE_LIMIT; i++) await at(first, undefined)
-      await rejectsWith(at(second, '2001:db8:::1'), 'RATE_LIMITED', 429)
-      await rejectsWith(at(second, '999.1.2.3'), 'RATE_LIMITED', 429)
-    } finally {
-      now.mockRestore()
-    }
+    for (let i = 0; i < BA_THROTTLE_LIMIT; i++) await at(first, undefined)
+    await rejectsWith(at(second, '2001:db8:::1'), 'RATE_LIMITED', 429)
+    await rejectsWith(at(second, '999.1.2.3'), 'RATE_LIMITED', 429)
   })
 
   it('one session rotating addresses ends on 429', async () => {

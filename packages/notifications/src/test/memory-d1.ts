@@ -9,16 +9,15 @@ interface MemoryD1 {
   sqlite: Database.Database
   d1: SqliteD1
   boundParams: number[]
-  close(): void
 }
 export function createMemoryD1(): MemoryD1 {
   const sqlite = new Database(':memory:')
   const boundParams: number[] = []
-  const { d1, close } = createMigratedSqliteD1(sqlite, onTestFinished, {
+  const { d1 } = createMigratedSqliteD1(sqlite, onTestFinished, {
     onBind: (count) => {
       boundParams.push(count)
     },
   })
   const db = drizzle(d1 as Parameters<typeof drizzle>[0], { schema: notificationsDrizzleSchema })
-  return { db, sqlite, d1, boundParams, close }
+  return { db, sqlite, d1, boundParams }
 }

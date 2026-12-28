@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMeOrg, createMe as me } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { ApiError, HttpError } from './api'
 import {
@@ -10,26 +11,12 @@ import {
   isClientOnly,
   isPlatformActor,
   isUnauthorized,
-  type MeResponse,
   meOrgSchema,
   meQueryKey,
   meResponseSchema,
   postAuthTarget,
   writeMeCache,
 } from './auth'
-
-function me(partial: Partial<MeResponse>): MeResponse {
-  return {
-    subject: 'user_x',
-    authMethod: 'session',
-    platformRole: null,
-    impersonation: null,
-    impersonationPermissions: { read: false, write: false },
-    orgs: [],
-    requestId: 'req_test',
-    ...partial,
-  }
-}
 
 describe('auth helpers (S1 shells)', () => {
   it('hasPlatformRole matches staff/super_admin', () => {
@@ -44,16 +31,7 @@ describe('auth helpers (S1 shells)', () => {
     const solo = me({
       subject: 'user_solo',
       platformRole: null,
-      orgs: [
-        {
-          id: 'org_solo',
-          name: 'Solo',
-          slug: 'solo',
-          kind: 'client',
-          status: 'active',
-          role: 'owner',
-        },
-      ],
+      orgs: [createMeOrg({ id: 'org_solo', role: 'owner' })],
     })
     const demo = me({ subject: 'user_demo', platformRole: null })
 
@@ -91,22 +69,8 @@ describe('auth helpers (S1 shells)', () => {
   it('canManageMembers is owner/admin only', () => {
     const base = me({
       orgs: [
-        {
-          id: 'org_team',
-          name: 'Team',
-          slug: 'team',
-          kind: 'client',
-          status: 'active',
-          role: 'owner',
-        },
-        {
-          id: 'org_read',
-          name: 'Read',
-          slug: 'read',
-          kind: 'client',
-          status: 'active',
-          role: 'reader',
-        },
+        createMeOrg({ id: 'org_team', role: 'owner' }),
+        createMeOrg({ id: 'org_read', role: 'reader' }),
       ],
     })
     expect(canManageMembers(base, 'org_team')).toBe(true)

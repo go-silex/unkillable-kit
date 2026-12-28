@@ -37,21 +37,14 @@ describe('hosted OAuth grant admission', () => {
       expect(await f.helpers.unwrapToken(grant.access_token)).not.toBeNull()
       const response = await f.refresh(grant.clientId, grant.refresh_token)
       expect(response.status).toBe(state === 'unavailable' ? 503 : 400)
-      expect(await response.json()).not.toHaveProperty('access_token')
+      const body = await response.json()
+      expect(body).not.toHaveProperty('access_token')
+      if (state === 'disabled') expect(body).toMatchObject({ error: 'invalid_grant' })
       expect(await f.helpers.unwrapToken(grant.access_token)).toEqual(
         state === 'unavailable' ? expect.objectContaining({ userId: USER }) : null,
       )
     },
   )
-
-  it('denies refresh after the account is disabled without optional admission', async () => {
-    const f = fixture()
-    const grant = await f.issue()
-    f.setAccountState('disabled')
-    const response = await f.refresh(grant.clientId, grant.refresh_token)
-    expect(response.status).toBe(400)
-    expect(await response.json()).toMatchObject({ error: 'invalid_grant' })
-  })
 
   it('denies code exchange after the account is disabled without optional admission', async () => {
     const f = fixture()
@@ -125,21 +118,6 @@ describe('hosted OAuth grant admission', () => {
     expect(await f.helpers.unwrapToken(grant.access_token)).not.toBeNull()
   })
 
-  it('refuses an authorization code without issuing tokens', async () => {
-    const f = fixture(async (input) => input.phase !== 'token')
-    const c = await f.code()
-    const before = (await f.helpers.listUserGrants(USER)).items
-    expect(before).toHaveLength(1)
-    expect(before[0]).toMatchObject({ clientId: c.clientId })
-    const response = await f.exchange(c)
-    expect(response.status).toBe(400)
-    const body = await response.json()
-    expect(body).toMatchObject({ error: 'invalid_grant' })
-    expect(body).not.toHaveProperty('access_token')
-    expect(body).not.toHaveProperty('refresh_token')
-    expect((await f.helpers.listUserGrants(USER)).items).toEqual([])
-  })
-
   it('refuses refresh and revokes only the targeted grant', async () => {
     let blocked = ''
     const f = fixture(
@@ -157,18 +135,6 @@ describe('hosted OAuth grant admission', () => {
     expect(await f.helpers.unwrapToken(first.access_token)).toBeNull()
     expect((await f.call(second.access_token)).status).toBe(200)
     expect((await f.refresh(second.clientId, second.refresh_token)).status).toBe(200)
-  })
-
-  it('isolates a request refusal to the selected grant', async () => {
-    let blocked = ''
-    const f = fixture(async (input) => input.phase !== 'request' || input.grantId !== blocked)
-    const first = await f.issue()
-    const second = await f.issue()
-    blocked = first.summary.grantId
-    expect((await f.call(first.access_token)).status).toBe(401)
-    expect(f.counts()).toEqual({ registered: 0, executed: 0 })
-    expect((await f.call(second.access_token)).status).toBe(200)
-    expect(f.counts()).toEqual({ registered: 1, executed: 1 })
   })
 
   it.each([

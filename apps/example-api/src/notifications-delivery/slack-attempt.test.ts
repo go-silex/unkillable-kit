@@ -11,20 +11,23 @@ import { createAppNotificationService } from '../services/notifications/app'
 import { createSeededTenancyApi } from '../test/api-fixture'
 import { businessSessionCookie } from '../test/business-session.test-support'
 import { createRecordingNotificationRuntime } from '../test/notification-runtime'
+import {
+  accessBody,
+  type Call,
+  SLACK_ORIGIN,
+  scriptedFetch,
+  slackTestEnv,
+} from '../test/slack/fixture.test-support'
 import { sendSlackAttempt } from './slack-attempt'
 
 const ORIGIN = 'http://localhost:5173'
-const SLACK_ORIGIN = 'https://app.example.test'
 const USER_ID = 'user_staff'
 const ORG_ID = 'org_acme'
-const SCOPES =
-  'chat:write,chat:write.public,channels:read,groups:read,im:write,users:read,users:read.email'
 const begunBody = z.object({ authorizationUrl: z.string() })
 const installationBody = z.object({
   installation: z.object({ installationId: z.string(), generation: z.number() }).nullable(),
 })
 
-type Call = { method: string; body: string | null }
 const postedMessage = z.object({
   channel: z.string(),
   text: z.string(),
@@ -34,34 +37,12 @@ type App = ReturnType<typeof createApp>
 type Started = Awaited<ReturnType<typeof started>>
 
 async function started() {
-  return createSeededTenancyApi({
-    CORS_ORIGINS: ORIGIN,
-    SLACK_PUBLIC_ORIGIN: SLACK_ORIGIN,
-    SLACK_CLIENT_ID: 'client',
-    SLACK_CLIENT_SECRET: 'secret',
-    SLACK_APP_ID: 'A0123456789',
-    SLACK_DEPLOYMENT_ID: 'example-api',
-    SLACK_KEY_ID: 'current',
-    SLACK_KEY: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
-  })
+  return createSeededTenancyApi(slackTestEnv())
 }
 
 /** Memory D1 omits unused session APIs; this path only prepares statements. */
 function appEnv(env: Started['env']): Env {
   return env as unknown as Env
-}
-
-function scriptedFetch(queues: Map<string, unknown[]>, calls: Call[]) {
-  const original = globalThis.fetch
-  globalThis.fetch = async (input, init) => {
-    const method = String(input).split('/api/')[1] ?? ''
-    calls.push({ method, body: typeof init?.body === 'string' ? init.body : null })
-    const answer = queues.get(method)?.shift()
-    return Response.json(answer ?? { ok: false, error: 'not_in_script' })
-  }
-  return () => {
-    globalThis.fetch = original
-  }
 }
 
 async function install(
@@ -70,20 +51,7 @@ async function install(
   cookie: string,
   queues: Map<string, unknown[]>,
 ) {
-  queues.set('oauth.v2.access', [
-    {
-      ok: true,
-      app_id: 'A0123456789',
-      token_type: 'bot',
-      access_token: `bot-${crypto.randomUUID()}`,
-      scope: SCOPES,
-      bot_user_id: 'UBOT',
-      team: { id: 'T1', name: 'Workspace One' },
-      enterprise: null,
-      is_enterprise_install: false,
-      authed_user: { id: 'UINSTALLER' },
-    },
-  ])
+  queues.set('oauth.v2.access', [accessBody()])
   const begun = await app.request(
     `/api/orgs/${ORG_ID}/slack/installation/authorize`,
     {

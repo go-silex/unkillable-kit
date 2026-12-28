@@ -15,7 +15,6 @@ interface MemoryD1 {
   db: DrizzleD1Database<typeof tasksDrizzleSchema>
   sqlite: Database.Database
   boundParams: number[]
-  close(): void
 }
 
 /**
@@ -25,7 +24,7 @@ interface MemoryD1 {
 export function createMemoryD1(): MemoryD1 {
   const sqlite = new Database(':memory:')
   const boundParams: number[] = []
-  const { d1, close } = createMigratedSqliteD1(sqlite, onTestFinished, {
+  const { d1 } = createMigratedSqliteD1(sqlite, onTestFinished, {
     onBind(parameterCount) {
       boundParams.push(parameterCount)
     },
@@ -34,6 +33,5 @@ export function createMemoryD1(): MemoryD1 {
     db: drizzle(d1 as Parameters<typeof drizzle>[0], { schema: tasksDrizzleSchema }),
     sqlite,
     boundParams,
-    close,
   }
 }

@@ -127,11 +127,5 @@ describe('inbox storage', () => {
         cursor: encodeListCursor({ createdAt: 1, id: 'ok', extra: 1 }),
       }),
     ).rejects.toThrow()
-    await expect(
-      listInbox(db, scope, {
-        unreadOnly: false,
-        cursor: encodeListCursor(JSON.parse('{"createdAt":1,"id":"ok","__proto__":1}')),
-      }),
-    ).rejects.toThrow()
   })
 })

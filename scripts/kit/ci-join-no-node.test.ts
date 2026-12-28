@@ -89,6 +89,29 @@ function write(path: string, value: string) {
   writeFileSync(path, value)
 }
 
+function runStep(vars: Record<string, string>, name: string, extra: Record<string, string> = {}) {
+  const script = steps.find((item) => item.name === name)?.run
+  assert.ok(script, `missing run block: ${name}`)
+  return command(
+    ['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
+    checkout,
+    { ...vars, ...extra },
+  )
+}
+
+// The step env of a light Product push, where only the Core receipt exists.
+function lightPush(runnerTemp: string) {
+  return {
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_STEP_SUMMARY: join(runnerTemp, 'summary'),
+    TREE_ROLE: 'product',
+    TOOLING_RESULT: 'skipped',
+    COVERAGE_RESULT: 'skipped',
+    PARTS_RESULT: 'skipped',
+    TOOLING_SELECTION: 'true',
+  }
+}
+
 function fixture(): CheckoutIdentity {
   mkdirSync(bin)
   mkdirSync(home)
@@ -197,14 +220,6 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
     if (step.id === 'tooling') assert.equal(result, 'tooling lane: run')
   }
   const outputs = readFileSync(output, 'utf8')
-  for (const pattern of [
-    /^run=(?:true|false)$/m,
-    /^groups=\[/m,
-    /^parts=\[/m,
-    /^tooling-shards=\[/m,
-  ]) {
-    assert.match(outputs, pattern)
-  }
   const vars = { ...git, GITHUB_REPOSITORY: 'go-silex/unkillable-kit', TREE_ROLE: 'kit' }
   const baseline = (recipe: string, flag: string) =>
     checked(command(['bun', 'run', recipe, '--', flag], checkout, vars), `Kit: ${flag}`)
@@ -248,15 +263,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     const args = ['bun', 'run', recipe, '--', flag]
     return JSON.parse(checked(command(args, checkout, vars), `${mode}: ${args.join(' ')}`)) as T
   }
-  function step(name: string, extra: Record<string, string> = {}) {
-    const script = steps.find((item) => item.name === name)?.run
-    assert.ok(script, `missing run block: ${name}`)
-    return command(
-      ['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
-      checkout,
-      { ...vars, ...extra },
-    )
-  }
+  const step = (name: string, extra?: Record<string, string>) => runStep(vars, name, extra)
   function receipt(path: string, group: string, lane: Plan, tasks: string[], extra = {}) {
     write(
       join(runnerTemp, path),
@@ -287,15 +294,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   )
   receipt('root-receipts/root-core.json', 'core', full, full.core)
   function verifyLightPush() {
-    const light = {
-      GITHUB_REF: 'refs/heads/main',
-      GITHUB_STEP_SUMMARY: join(runnerTemp, 'summary'),
-      TREE_ROLE: 'product',
-      TOOLING_RESULT: 'skipped',
-      COVERAGE_RESULT: 'skipped',
-      PARTS_RESULT: 'skipped',
-      TOOLING_SELECTION: 'true',
-    }
+    const light = lightPush(runnerTemp)
     const lightJoin = (extra: Record<string, string> = {}) =>
       step('Join Root receipts', { ...light, ...extra })
     for (const ref of ['refs/heads/main', 'refs/heads/staging']) {
@@ -311,7 +310,6 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     assert.notEqual(lightJoin().status, 0, 'missing Core receipt')
     receipt('root-receipts/root-core.json', 'core', full, full.core, { runAttempt: '1' })
     assert.notEqual(lightJoin().status, 0, 'stale Core receipt')
-    rmSync(join(runnerTemp, 'root-receipts/root-core.json'))
     receipt('root-receipts/root-core.json', 'core', full, full.core)
   }
   if (mode === 'Product') verifyLightPush()
@@ -516,21 +514,15 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     )
   }
   verifyPartialRerun()
-  function joinRoot(selection: 'true' | 'false') {
-    return step('Join Root receipts', { ...partsResult, TOOLING_SELECTION: selection })
-  }
-  assert.match(
-    checked(joinRoot('true'), `${mode}: selected Tooling`),
-    /full Root passed by current-run join/,
-  )
+  const unselected = { ...partsResult, TOOLING_SELECTION: 'false' }
   rmSync(join(runnerTemp, 'tooling-receipts'), { recursive: true })
   assert.match(
-    checked(joinRoot('false'), `${mode}: unselected Tooling`),
+    checked(step('Join Root receipts', unselected), `${mode}: unselected Tooling`),
     /full Root passed by current-run join/,
   )
   if (mode === 'Product') {
     rmSync(join(runnerTemp, 'root-receipts', coverageName(productApp)))
-    const missing = joinRoot('false')
+    const missing = step('Join Root receipts', unselected)
     assert.notEqual(missing.status, 0, 'the Product coverage receipt must be required')
     assert.ok(
       missing.stderr.includes(
@@ -779,25 +771,12 @@ function verifyOmissionBar(
   }
   receipt()
   if (!partitioned && vars.GITHUB_EVENT_NAME !== 'pull_request') {
-    const script = steps.find((step) => step.name === 'Join Root receipts')?.run
-    assert.ok(script)
-    const result = command(
-      ['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
-      checkout,
-      {
-        ...vars,
-        RUNNER_TEMP: runnerTemp,
-        GITHUB_REF: 'refs/heads/main',
-        GITHUB_STEP_SUMMARY: join(runnerTemp, 'summary'),
-        TREE_ROLE: 'product',
-        OUTER_PROOF_SELECTION: 'false',
-        TOOLING_SELECTION: 'true',
-        TOOLING_RESULT: 'skipped',
-        PRODUCERS_RESULT: 'success',
-        COVERAGE_RESULT: 'skipped',
-        PARTS_RESULT: 'skipped',
-      },
-    )
+    const result = runStep(vars, 'Join Root receipts', {
+      ...lightPush(runnerTemp),
+      RUNNER_TEMP: runnerTemp,
+      OUTER_PROOF_SELECTION: 'false',
+      PRODUCERS_RESULT: 'success',
+    })
     assert.match(
       checked(result, 'light Product push with Core alone'),
       /light Product push Core proof/,

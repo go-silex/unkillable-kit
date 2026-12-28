@@ -1,4 +1,4 @@
-import { createDb, type KitD1Database } from '@kit/db'
+import { createDb } from '@kit/db'
 import { getTableConfig } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
 import { kitInstructionRevisions } from './drizzle-schema'
@@ -7,6 +7,7 @@ import {
   listInstructionRevisions,
   readInstructionRevision,
 } from './repos'
+import { faultyD1 } from './test/inference'
 import {
   fixtureDefinitions,
   orgA,
@@ -67,24 +68,15 @@ describe.each(stores)('validation and storage on %s store', (_, open) => {
 
   it('propagates rejected, missing and lost batch acknowledgements', async () => {
     const store = open()
-    const broken: KitD1Database = {
-      prepare: store.d1.prepare,
-      batch: async () => {
-        throw new Error('batch rejected')
-      },
-    }
-    await expect(appendInstructionRevision(broken, input)).rejects.toThrow('batch rejected')
+    const broken = faultyD1(store, () => 'rollback')
+    await expect(appendInstructionRevision(broken, input)).rejects.toThrow(
+      'marker-batch-rolled-back',
+    )
     expect(revisionCount(store)).toBe(0)
     await expect(appendInstructionRevision({ prepare: store.d1.prepare }, input)).rejects.toThrow()
     expect(revisionCount(store)).toBe(0)
-    const lost: KitD1Database = {
-      prepare: store.d1.prepare,
-      batch: async (statements) => {
-        await store.d1.batch(statements)
-        throw new Error('ack lost')
-      },
-    }
-    await expect(appendInstructionRevision(lost, input)).rejects.toThrow('ack lost')
+    const lost = faultyD1(store, () => 'lose-ack')
+    await expect(appendInstructionRevision(lost, input)).rejects.toThrow('marker-ack-lost')
     expect(revisionCount(store)).toBe(1)
     const listed = await listInstructionRevisions(store.d1, { scope: orgA })
     expect(listed.page.items).toHaveLength(1)

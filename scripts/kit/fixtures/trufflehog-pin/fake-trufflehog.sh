@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fixture only: exercise real argv parsing, status propagation and Git/filesystem scan dispatch offline.
+# Fixture only: exercise real argv parsing, status propagation and filesystem scan dispatch offline.
 if [ -n "${THOG_FAKE_PID_LOG:-}" ]; then
   printf '%s\n' "$$" >>"$THOG_FAKE_PID_LOG"
 fi
@@ -19,7 +19,7 @@ if [ "${THOG_FAKE_PAUSE:-}" = 1 ] && [ ! -s "${THOG_FAKE_LOG:?}" ]; then
   exit 1
 fi
 printf '%s\n' "$*" >>"${THOG_FAKE_LOG:?}"
-sub="" narrowed=0 ended=0 seen=" " since=""
+sub="" narrowed=0 ended=0 seen=" "
 paths=()
 for a in "$@"; do
   if [ "$ended" -eq 1 ]; then
@@ -35,9 +35,6 @@ for a in "$@"; do
     --config=* | --exclude-paths=* | --since-commit=* | --include-detectors=*)
       name="${a%%=*}"
       name="${name#--}"
-      case "$a" in
-        --since-commit=*) since="${a#*=}" ;;
-      esac
       ;;
     -*)
       echo "error: unknown long flag '${a}'" >&2
@@ -115,26 +112,6 @@ if [ "$narrowed" -eq 0 ] && [ -n "$want" ] && [[ "$seen" == *" fail "* ]]; then
         exit 183
       fi
     done
-  elif [ "$sub" = git ]; then
-    repo=""
-    for p in "${paths[@]}"; do
-      case "$p" in
-        file://*) repo="${p#file://}" ;;
-      esac
-    done
-    if [ -n "$repo" ]; then
-      # Date-ordered full-history walk; --since-commit is a stop marker (Roxabi/roxabi-boilerplate-cf#284).
-      while IFS= read -r c; do
-        [ -n "$c" ] || continue
-        if [ -n "$since" ] && [ "$c" = "$since" ]; then
-          break
-        fi
-        patch="$(git -C "$repo" show --cc --format= "$c")" || exit 1
-        if printf '%s\n' "$patch" | grep -q -e "$want" --; then
-          exit 183
-        fi
-      done < <(git -C "$repo" log --format=%H --full-history --date-order)
-    fi
   fi
 fi
 exit 0

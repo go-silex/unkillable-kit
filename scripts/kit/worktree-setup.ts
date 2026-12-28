@@ -174,10 +174,7 @@ try {
   await warmInstall()
   // In linked worktrees Lefthook's relative path is wrong: Git uses the common directory.
   const GIT_DIR = run('git', ['rev-parse', '--git-dir'], 'capture')
-  // Bash assignments keep these variables exported only if they already were.
-  if (process.env.GIT_DIR !== undefined) process.env.GIT_DIR = GIT_DIR
   const GIT_COMMON_DIR = run('git', ['rev-parse', '--git-common-dir'], 'capture')
-  if (process.env.GIT_COMMON_DIR !== undefined) process.env.GIT_COMMON_DIR = GIT_COMMON_DIR
   if (GIT_DIR !== GIT_COMMON_DIR)
     run('git', ['config', '--unset-all', 'core.hooksPath'], 'unchecked')
 } catch (error) {

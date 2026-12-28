@@ -29,7 +29,6 @@ describe('LocaleSwitcher', () => {
       <LocaleSwitcher locales={['fr']} value="fr" onChange={() => undefined} />,
     )
     expect(container).toBeEmptyDOMElement()
-    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('renders a button per locale and calls onChange', async () => {

@@ -22,6 +22,7 @@ import * as betterAuthModule from './lib/better-auth'
 import type { KitDb } from './lib/db-type'
 import { seedDemoDatabase } from './seed/seed-db'
 import { DEMO_EMAIL, DEMO_PASSWORD } from './services/auth'
+import type { ApiApp } from './test/api-fixture'
 import { hashFixtureCredential } from './test/fixture-credential'
 import { createMemoryEnv, type EnvLike } from './test/memory-env'
 
@@ -169,9 +170,9 @@ async function bucketCounts(db: KitDb): Promise<Record<string, number>> {
   return Object.fromEntries(rows.map((r) => [r.bucketKey, r.count]))
 }
 
-function setup() {
+function setup(overrides?: Partial<EnvLike>) {
   const app = createApp()
-  const env = createMemoryEnv(BA_OVERRIDES)
+  const env = createMemoryEnv({ ...BA_OVERRIDES, ...overrides })
   const db = createDb(env.DB as unknown as D1Database, schema)
   return { app, env, db }
 }
@@ -184,6 +185,13 @@ function post(path: string, ip: string, body: unknown, cookie?: string) {
   }
   if (cookie) headers.cookie = cookie
   return { url: `/api/auth${path}`, init: { method: 'POST', headers, body: JSON.stringify(body) } }
+}
+
+/** Signs the demo user in from `ip`; `cookie` is empty when the response set none. */
+async function signInDemo(app: ApiApp, env: EnvLike, ip: string) {
+  const signIn = post('/sign-in/email', ip, { email: DEMO_EMAIL, password: DEMO_PASSWORD })
+  const response = await app.request(signIn.url, signIn.init, env)
+  return { response, cookie: response.headers.get('set-cookie')?.split(';')[0] ?? '' }
 }
 
 type Outcome = 'denied' | 'exempt' | 'throttled'
@@ -380,9 +388,7 @@ describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf
   it('keeps the address charge for a session-issuing public email signup', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(THROTTLE_TEST_NOW)
-    const app = createApp()
-    const env = createMemoryEnv({ ...BA_OVERRIDES, ALLOW_PUBLIC_SIGNUP: 'true' })
-    const db = createDb(env.DB as unknown as D1Database, schema)
+    const { app, env, db } = setup({ ALLOW_PUBLIC_SIGNUP: 'true' })
     const ip = '198.51.100.10'
     const request = post('/sign-up/email', ip, {
       email: 'new-user@example.test',
@@ -455,13 +461,7 @@ describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf
   it('every Better Auth organization route answers the kit 404 and spends nothing', async () => {
     const { app, env, db } = setup()
     await seedDemoDatabase(db, { notes: false, environment: 'test' }, hashFixtureCredential)
-    const signIn = post('/sign-in/email', '203.0.113.210', {
-      email: DEMO_EMAIL,
-      password: DEMO_PASSWORD,
-    })
-    const cookie = (await app.request(signIn.url, signIn.init, env)).headers
-      .get('set-cookie')
-      ?.split(';')[0]
+    const { cookie } = await signInDemo(app, env, '203.0.113.210')
     expect(cookie).toBeTruthy()
     await db.delete(rateLimitBuckets)
 
@@ -494,7 +494,7 @@ describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf
       const headers: Record<string, string> = {
         Origin: ORIGIN,
         'cf-connecting-ip': '203.0.113.210',
-        cookie: cookie!,
+        cookie,
       }
       if (hasBody) headers['content-type'] = 'application/json'
       const res = await app.request(
@@ -515,13 +515,8 @@ describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf
 
     const { app, env, db } = setup()
     await seedDemoDatabase(db, { notes: false, environment: 'test' }, hashFixtureCredential)
-    const signIn = post('/sign-in/email', '203.0.113.200', {
-      email: DEMO_EMAIL,
-      password: DEMO_PASSWORD,
-    })
-    const signed = await app.request(signIn.url, signIn.init, env)
+    const { response: signed, cookie } = await signInDemo(app, env, '203.0.113.200')
     expect(signed.status).toBe(200)
-    const cookie = signed.headers.get('set-cookie')?.split(';')[0]
     expect(cookie).toBeTruthy()
 
     const statuses: number[] = []
@@ -534,7 +529,6 @@ describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf
       statuses.push(last.status)
     }
     expect(statuses).toEqual([200, ...Array(BA_THROTTLE_LIMIT - 1).fill(400), 429])
-    expect(last?.status).toBe(429)
     const body = (await last?.json()) as { error: { code: string } }
     expect(body.error.code).toBe('RATE_LIMITED')
     expect(last?.headers.get('retry-after')).toBe('840')
@@ -549,12 +543,7 @@ describe('Better Auth throttle — deny by default (Roxabi/roxabi-boilerplate-cf
   it("the throttle's session lookup leaves the refresh, and its cookie, to Better Auth", async () => {
     const { app, env, db } = setup()
     await seedDemoDatabase(db, { notes: false, environment: 'test' }, hashFixtureCredential)
-    const signIn = post('/sign-in/email', '203.0.113.201', {
-      email: DEMO_EMAIL,
-      password: DEMO_PASSWORD,
-    })
-    const signed = await app.request(signIn.url, signIn.init, env)
-    const cookie = signed.headers.get('set-cookie')?.split(';')[0] ?? ''
+    const { cookie } = await signInDemo(app, env, '203.0.113.201')
     const cookieName = cookie.split('=')[0]
     expect(cookieName).toBeTruthy()
     // Better Auth refreshes a session within `expiresIn - updateAge` (7 d - 1 d) of its expiry.

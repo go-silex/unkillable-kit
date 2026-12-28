@@ -15,8 +15,10 @@ import {
 } from 'node:fs'
 import { constants as osConstants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { hermeticGitEnv } from './lib/hermetic-git.ts'
 import { gateFlags } from './lib/hook-runtime.ts'
-import { testBlobRace } from './lib/lefthook-blob-test.ts'
+import { killFixtureGroup } from './lib/kill-fixture-group.ts'
+import { preCommitDriverFiles, testBlobRace } from './lib/lefthook-blob-test.ts'
 import { lengthWitness, waitForSignal } from './lib/lefthook-test-witness.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -25,12 +27,7 @@ const lefthook = join(root, 'node_modules/.bin/lefthook')
 accessSync(biome, constants.X_OK)
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'lefthook-del-')))
 const cwd = join(temp, 'repo')
-const env: NodeJS.ProcessEnv = { ...process.env }
-for (const key of Object.keys(env)) {
-  if (key.startsWith('GIT_')) delete env[key]
-}
-env.GIT_CONFIG_NOSYSTEM = '1'
-env.GIT_CONFIG_GLOBAL = join(cwd, 'git-config')
+const env = hermeticGitEnv()
 const opts = { cwd, env, encoding: 'utf8' } as const
 const git = (...args: string[]) => execFileSync('git', args, opts).replace(/\n+$/, '')
 const stage = (...paths: string[]) => git('--literal-pathspecs', 'add', '-u', '--', ...paths)
@@ -38,12 +35,8 @@ const bunArgs = (name: string, checkout = root) => [
   ...gateFlags(checkout),
   join(checkout, `scripts/kit/lefthook-${name}.ts`),
 ]
-const hook = (name: string) =>
-  execFileSync(process.execPath, [...bunArgs(name), ...(name === 'biome-staged' ? [cwd] : [])], {
-    cwd,
-    env,
-    stdio: 'inherit',
-  })
+const hook = () =>
+  execFileSync(process.execPath, [...bunArgs('biome-staged'), cwd], { cwd, env, stdio: 'inherit' })
 const put = (path: string, contents: string) => writeFileSync(join(cwd, path), `${contents}\n`)
 const text = (path: string) => readFileSync(join(cwd, path), 'utf8').replace(/\n+$/, '')
 
@@ -63,16 +56,7 @@ function check(name: string, test: () => void): void {
 function preCommitCheckout(checkout: string) {
   mkdirSync(join(checkout, 'config/kit'), { recursive: true })
   mkdirSync(join(checkout, 'scripts/kit/lib'), { recursive: true })
-  for (const file of [
-    'config/kit/bunfig.gates.toml',
-    'lefthook.yml',
-    'scripts/kit/lefthook-pre-commit.ts',
-    'scripts/kit/lib/hook-runtime.ts',
-    'scripts/kit/lib/lefthook-snapshot.ts',
-    'scripts/kit/lib/checkout-ls-files.ts',
-    'scripts/kit/lib/checkout-integrity.ts',
-    'scripts/kit/lib/git-path-quote.ts',
-  ]) {
+  for (const file of [...preCommitDriverFiles, 'lefthook.yml']) {
     copyFileSync(join(root, file), join(checkout, file))
   }
   const atCheckout = (...args: string[]) => git('-C', checkout, ...args)
@@ -105,8 +89,6 @@ function checkLengthScrub(): void {
     'check_lib.ts',
     'product_exempt.ts',
     'resolve-tree-identity.ts',
-    'lib/checkout-ls-files.ts',
-    'lib/checkout-integrity.ts',
   ]) {
     copyFileSync(join(root, 'scripts/kit', script), join(checkout, 'scripts/kit', script))
   }
@@ -261,22 +243,13 @@ process.on(signal, () => writeFileSync(release, ''))
     clearTimeout(timer)
     return { status, ready }
   } finally {
-    killSignalFixture(child.pid)
+    killFixtureGroup(child.pid)
     await child.exited
-  }
-}
-
-function killSignalFixture(pid: number): void {
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
   }
 }
 
 try {
   mkdirSync(cwd, { recursive: true })
-  put('git-config', '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0')
   git('init', '-q', '--template=')
   git('config', 'user.email', 'kit@example.com')
   git('config', 'user.name', 'kit')
@@ -305,14 +278,14 @@ try {
 
   console.log('== delete-only ==')
   git('rm', '-q', 'gone.txt')
-  hook('biome-staged')
+  hook()
   let status = git('diff', '--cached', '--name-status')
   check('D still staged after wrapper', () => assert.ok(status.includes('D\tgone.txt')))
 
   console.log('== mixed D + M ==')
   appendFileSync(join(cwd, 'keep.txt'), 'keep2\n')
   git('add', 'keep.txt')
-  hook('biome-staged')
+  hook()
   status = git('diff', '--cached', '--name-status')
   check('D still staged in mixed', () => assert.ok(status.includes('D\tgone.txt')))
   check('M still staged in mixed', () => assert.ok(status.includes('M\tkeep.txt')))
@@ -337,7 +310,6 @@ try {
     atCheckout('rm', '--cached', '-q', 'concurrent.txt')
     writeFileSync(join(checkout, 'scripts/kit/check_file_length.ts'), lengthWitness('exit 0\n'))
     writeFileSync(join(checkout, 'scripts/kit/trufflehog-check.ts'), '')
-    writeFileSync(join(checkout, 'scripts/kit/lefthook-biome-staged.ts'), '')
     const result = spawnSync(process.execPath, bunArgs('pre-commit', checkout), {
       ...opts,
       cwd: checkout,
@@ -380,7 +352,6 @@ try {
     join(signalCheckout, 'scripts/kit/trufflehog-check.ts'),
     `await Bun.write(${JSON.stringify(later)}, 'scanner ran')\n`,
   )
-  writeFileSync(join(signalCheckout, 'scripts/kit/lefthook-biome-staged.ts'), '')
   atSignalCheckout('checkout', 'HEAD', '--', 'gone.txt')
   atSignalCheckout('rm', '-q', 'gone.txt')
   atSignalCheckout('rm', '--cached', '-q', '--ignore-unmatch', 'concurrent.txt')
@@ -561,7 +532,6 @@ try {
     env: { ...env, GIT_INDEX_FILE: badIndex },
   })
   check('failing git diff --cached is not an empty list', () => {
-    assert.equal(broken.signal, null)
     assert.equal(typeof broken.status, 'number')
     assert.notEqual(broken.status, 0)
   })

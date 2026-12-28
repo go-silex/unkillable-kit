@@ -1,18 +1,11 @@
 import { baOrganization } from '@kit/auth/schema'
-import { createDb } from '@kit/db'
 import { describe, expect, it } from 'vitest'
-import { schema } from '../db/schema'
 import { readAdmittedOrganizationDetail } from '../services/orgs'
-import { createMemoryEnv } from './memory-env'
-
-async function db() {
-  const env = createMemoryEnv({ ENVIRONMENT: 'test' })
-  return createDb(env.DB as unknown as D1Database, schema)
-}
+import { createEmptyDb } from './db-only'
 
 describe('readAdmittedOrganizationDetail', () => {
   it('returns product columns and keeps admitted kind, status, role and bypass', async () => {
-    const database = await db()
+    const { db: database } = createEmptyDb()
     await database.insert(baOrganization).values({
       id: 'org_detail',
       name: 'Detail Co',
@@ -49,7 +42,7 @@ describe('readAdmittedOrganizationDetail', () => {
   })
 
   it('returns null updatedAt and refuses a case-different or missing id', async () => {
-    const database = await db()
+    const { db: database } = createEmptyDb()
     await database.insert(baOrganization).values({
       id: 'org_detail',
       name: 'Detail Co',

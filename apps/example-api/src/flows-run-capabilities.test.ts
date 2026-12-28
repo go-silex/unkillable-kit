@@ -1,4 +1,3 @@
-import { baMember } from '@kit/auth/schema'
 import { describe, expect, it } from 'vitest'
 import { sessionHeaders } from './test/api-fixture'
 import {
@@ -10,6 +9,7 @@ import {
   SUPER_EMAIL,
   type seedFlowsApp,
   seedOperatorWriteOnAcme,
+  seedSuperOnAcme,
 } from './test/flows-fixture.test-support'
 
 const APPROVE_YAML = approvalPlanYaml('approve-caps', 'after')
@@ -48,16 +48,7 @@ describe('GET /api/flows/runs/:id allowedOperations.decideApproval', () => {
       decideApproval: false,
     })
 
-    await db
-      .insert(baMember)
-      .values({
-        id: 'mem_super_op_caps',
-        organizationId: ORG_ACME,
-        userId: 'user_super',
-        role: 'operator',
-        createdAt: new Date(),
-      })
-      .run()
+    await seedSuperOnAcme(db)
     const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
     expect((await getRunCaps(app, env, superCookie, runId)).allowedOperations).toEqual({
       decideApproval: false,

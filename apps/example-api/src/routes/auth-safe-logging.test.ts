@@ -18,6 +18,16 @@ async function expectSafeMountedError(response: Response) {
   })
 }
 
+function captureConsole() {
+  const calls: unknown[][] = []
+  const spies = (['log', 'warn', 'error', 'debug'] as const).map((method) =>
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      calls.push(args)
+    }),
+  )
+  return { calls, spies }
+}
+
 it.each(['handler', 'fetch', 'app'] as const)(
   'does not emit the session token when D1 rejects creation via %s',
   async (entry) => {
@@ -34,12 +44,7 @@ it.each(['handler', 'fetch', 'app'] as const)(
       trustedOrigins: [TEST_ORIGIN],
       allowLoopbackOrigins: true,
     })
-    const calls: unknown[][] = []
-    const spies = (['log', 'warn', 'error', 'debug'] as const).map((method) =>
-      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
-        calls.push(args)
-      }),
-    )
+    const { calls, spies } = captureConsole()
     const originalPrepare = env.DB.prepare.bind(env.DB)
     let token: unknown
     let rejected = false
@@ -163,12 +168,7 @@ it('preserves origin rejection and records APIError 5xx responses safely', async
     identity.user.id === 'user_staff'
   expect(baseline.status).toBe(200)
   expect(authenticated).toBe(true)
-  const calls: unknown[][] = []
-  const spies = (['log', 'warn', 'error', 'debug'] as const).map((method) =>
-    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
-      calls.push(args)
-    }),
-  )
+  const { calls, spies } = captureConsole()
   let originStatus = 0
   let sessionStatus = 0
   let mountedCalls: unknown[][] = []
@@ -226,12 +226,7 @@ it('preserves origin rejection and records APIError 5xx responses safely', async
 
 it('fails closed without logging an invalid initialization value', async () => {
   const env = createMemoryEnv()
-  const calls: unknown[][] = []
-  const spies = (['log', 'warn', 'error', 'debug'] as const).map((method) =>
-    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
-      calls.push(args)
-    }),
-  )
+  const { calls, spies } = captureConsole()
   vi.stubEnv('BETTER_AUTH_SECRETS', TENANCY_PASSWORD)
   let status = 0
   try {

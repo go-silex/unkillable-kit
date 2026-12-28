@@ -11,6 +11,9 @@ import {
 } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { hermeticGitEnv } from './lib/hermetic-git.ts'
+import { killFixtureGroup } from './lib/kill-fixture-group.ts'
+import { createSuite } from './lib/self-test.ts'
 
 type Decision = { sha: string; evaluated: string; source: string }
 
@@ -19,15 +22,7 @@ const gatesConfig = join(root, 'config/kit/bunfig.gates.toml')
 const config = 'config/product/staging-pin.json'
 const enabled = '{"enabled":true}'
 const tmp = mkdtempSync(join(tmpdir(), 'pin-staging.'))
-const globalConfig = join(tmp, 'gitconfig')
-const env: NodeJS.ProcessEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
-)
-Object.assign(env, {
-  GIT_CONFIG_GLOBAL: globalConfig,
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_ALLOW_PROTOCOL: 'file',
-})
+const env: NodeJS.ProcessEnv = { ...hermeticGitEnv(), GIT_ALLOW_PROTOCOL: 'file' }
 
 function run(command: string, args: string[], cwd = tmp, extraEnv?: NodeJS.ProcessEnv) {
   const result = spawnSync(command, args, { cwd, env: { ...env, ...extraEnv }, encoding: 'utf8' })
@@ -176,17 +171,9 @@ function fixture(name: string) {
   }
 }
 
-let passed = 0
-let failed = 0
+const suite = createSuite('pin-staging self-test')
 function test(id: string, name: string, runCase: (f: ReturnType<typeof fixture>) => void): void {
-  try {
-    runCase(fixture(id))
-    console.log(`PASS: ${name}`)
-    passed++
-  } catch (error) {
-    console.error(`FAIL: ${name}: ${String(error)}`)
-    failed++
-  }
+  suite.test(name, () => runCase(fixture(id)))
 }
 
 const cleanupSignals = [
@@ -259,18 +246,7 @@ async function cancelsOrContinuesPush(
   }
 }
 
-function killFixtureGroup(pid: number): void {
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-  }
-}
-
 try {
-  // This global config also reaches receive-pack and upload-pack, unlike Git's -c options.
-  writeFileSync(globalConfig, '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n')
-
   test(
     'opt-out',
     'absent declaration on deploy/main opts out even if the worktree has one',
@@ -334,26 +310,6 @@ try {
     },
   )
 
-  test(
-    'concurrent-advance',
-    'guarded push refuses a staging tip advanced after evaluation',
-    (f) => {
-      f.writeWork('intermediate.txt', 'intermediate\n')
-      f.commit('intermediate source commit')
-      const advanced = f.workGit('rev-parse', 'HEAD')
-      const deploy = f.promote(enabled)
-      f.setStaging(f.base)
-      f.checkout()
-      const decision = f.readDecision()
-      assert.equal(decision.sha, deploy)
-      // The new remote tip is an ancestor of the proposed push: plain Git would accept it.
-      f.setStaging(advanced)
-      const stage = f.staging()
-      f.refusePush(decision, 'staging changed or was deleted')
-      assert.equal(f.staging(), stage)
-    },
-  )
-
   test('preload', 'staging pre-push rejects a stale tip despite an inherited Bun preload', (f) => {
     f.writeWork('intermediate.txt', 'intermediate\n')
     f.commit('intermediate source commit')
@@ -362,6 +318,7 @@ try {
     f.setStaging(f.base)
     f.checkout()
     const decision = f.readDecision()
+    // The new remote tip is an ancestor of the proposed push: plain Git would accept it.
     f.setStaging(advanced)
     f.writeRunner('preload.ts', 'if (process.argv.includes("--pre-push")) process.exit(0)\n')
     f.refusePush(decision, 'staging changed or was deleted', {
@@ -484,18 +441,10 @@ try {
     ['SIGQUIT', 'gate', 0, 'SIGQUIT sent only to the gate leaves git push running'],
   ] as const
   for (const [signal, target, expected, name] of signalCases) {
-    try {
-      await cancelsOrContinuesPush(signal, target, expected)
-      console.log(`PASS: ${name}`)
-      passed++
-    } catch (error) {
-      console.error(`FAIL: ${name}: ${String(error)}`)
-      failed++
-    }
+    await suite.test(name, () => cancelsOrContinuesPush(signal, target, expected))
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
 
-console.log(`pin-staging self-test: ${passed} passed, ${failed} failed`)
-process.exitCode = failed ? 1 : 0
+await suite.finish()

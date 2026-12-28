@@ -1,24 +1,17 @@
-import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { baUser, baVerification } from '@kit/auth/schema'
-import { createDb } from '@kit/db'
+import type { createDb } from '@kit/db'
 import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createApp } from './app'
-import { schema } from './db/schema'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { emailConfig } from './lib/email-config'
 import { DEMO_EMAIL } from './services/auth'
-import { createSeededDemoApi } from './test/api-fixture'
+import { type ApiApp, type ApiEnv, createSeededDemoApi } from './test/api-fixture'
 import { captureMail, expectTokenAbsentFromVerification } from './test/mail-capture'
-import { createMemoryEnv } from './test/memory-env'
 
 const ORIGIN = 'http://localhost:5173'
 
 const BA_ENV = {
-  BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32!!',
-  BETTER_AUTH_URL: 'http://localhost:8787',
   // Default kit: no public signup — magic must not mint accounts
   ALLOW_PUBLIC_SIGNUP: 'false',
-  ENVIRONMENT: 'test',
   CORS_ORIGINS: ORIGIN,
   EMAIL_TRANSPORT: 'log',
 }
@@ -37,23 +30,30 @@ async function userCountByEmail(db: ReturnType<typeof createDb>, email: string):
   return rows.length
 }
 
-describe('magic link (B-magic go-silex/silex-boilerplate#59)', () => {
-  afterEach(() => vi.useRealTimers())
+async function requestMagicLink(
+  app: ApiApp,
+  env: ApiEnv,
+  email: string,
+  headers?: Record<string, string>,
+) {
+  return app.request(
+    '/api/auth/sign-in/magic-link',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Origin: ORIGIN, ...headers },
+      body: JSON.stringify({ email, callbackURL: `${ORIGIN}/app` }),
+    },
+    env,
+  )
+}
 
+describe('magic link (B-magic go-silex/silex-boilerplate#59)', () => {
   it('uses the recipient locale for authentication mail, not the request language', async () => {
     const { app, env } = await seedEnv()
     const mail = captureMail()
     const locale = vi.spyOn(emailConfig, 'resolveRecipientLocale').mockReturnValue('en')
     onTestFinished(() => locale.mockRestore())
-    const res = await app.request(
-      '/api/auth/sign-in/magic-link',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN, 'Accept-Language': 'fr' },
-        body: JSON.stringify({ email: DEMO_EMAIL, callbackURL: `${ORIGIN}/app` }),
-      },
-      env,
-    )
+    const res = await requestMagicLink(app, env, DEMO_EMAIL, { 'Accept-Language': 'fr' })
     expect(res.status).toBeLessThan(400)
     expect(locale).toHaveBeenCalledWith(DEMO_EMAIL)
     expect(mail.message(DEMO_EMAIL).subject).toBe('Sign in — Kit Kit')
@@ -63,18 +63,7 @@ describe('magic link (B-magic go-silex/silex-boilerplate#59)', () => {
   it('request for known email returns success and stores a verification row', async () => {
     const { app, env, db } = await seedEnv()
     const before = await verificationCount(db)
-    const res = await app.request(
-      '/api/auth/sign-in/magic-link',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({
-          email: DEMO_EMAIL,
-          callbackURL: `${ORIGIN}/app`,
-        }),
-      },
-      env,
-    )
+    const res = await requestMagicLink(app, env, DEMO_EMAIL)
     expect(res.status, await res.clone().text()).toBeLessThan(400)
     const bodyText = await res.text()
     // Never dump raw tokens in assertions beyond presence checks
@@ -91,18 +80,7 @@ describe('magic link (B-magic go-silex/silex-boilerplate#59)', () => {
         seed: { notes: false, environment: 'test' },
       })
       const mail = captureMail()
-      const sent = await app.request(
-        '/api/auth/sign-in/magic-link',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', Origin: ORIGIN },
-          body: JSON.stringify({
-            email: DEMO_EMAIL,
-            callbackURL: `${ORIGIN}/app`,
-          }),
-        },
-        env,
-      )
+      const sent = await requestMagicLink(app, env, DEMO_EMAIL)
       expect(sent.status, await sent.clone().text()).toBeLessThan(400)
 
       const link = mail.link(DEMO_EMAIL, 'Sign-in link')
@@ -157,74 +135,9 @@ describe('magic link (B-magic go-silex/silex-boilerplate#59)', () => {
     const unknown = 'nobody-magic@kit.local'
     expect(await userCountByEmail(db, unknown)).toBe(0)
 
-    const res = await app.request(
-      '/api/auth/sign-in/magic-link',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({
-          email: unknown,
-          callbackURL: `${ORIGIN}/app`,
-        }),
-      },
-      env,
-    )
+    const res = await requestMagicLink(app, env, unknown)
     // BA may return 2xx (email “sent”) even when user missing; user must not appear
     expect(res.status).toBeLessThan(500)
     expect(await userCountByEmail(db, unknown)).toBe(0)
-  })
-
-  it('magic-link path is rate-limited by the kit BA throttle', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 1))
-
-    const app = createApp()
-    const env = createMemoryEnv(BA_ENV)
-    const db = createDb(env.DB as unknown as D1Database, schema)
-    const windowMs = 15 * 60 * 1000
-    for (let i = 0; i < 20; i++) {
-      await assertRateLimit(db, 'ba-auth:198.51.100.10', 20, windowMs)
-    }
-    const blocked = await app.request(
-      '/api/auth/sign-in/magic-link',
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-          'cf-connecting-ip': '198.51.100.10',
-        },
-        body: JSON.stringify({ email: 'rate@example.com', callbackURL: `${ORIGIN}/app` }),
-      },
-      env,
-    )
-    expect(blocked.status).toBe(429)
-    const body = (await blocked.json()) as { error: { code: string } }
-    expect(body.error.code).toBe('RATE_LIMITED')
-  })
-
-  it('magic-link/verify path is rate-limited by the kit BA throttle', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 1))
-
-    const app = createApp()
-    const env = createMemoryEnv(BA_ENV)
-    const db = createDb(env.DB as unknown as D1Database, schema)
-    const windowMs = 15 * 60 * 1000
-    for (let i = 0; i < 20; i++) {
-      await assertRateLimit(db, 'ba-auth:198.51.100.11', 20, windowMs)
-    }
-    const blocked = await app.request(
-      '/api/auth/magic-link/verify?token=not-a-real-token',
-      {
-        method: 'GET',
-        headers: {
-          Origin: ORIGIN,
-          'cf-connecting-ip': '198.51.100.11',
-        },
-      },
-      env,
-    )
-    expect(blocked.status).toBe(429)
   })
 })

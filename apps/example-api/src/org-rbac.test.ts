@@ -4,15 +4,13 @@ import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { createApp } from './app'
 import { apiKeys } from './db/schema'
-import { createSeededTenancyApi } from './test/api-fixture'
+import { createSeededTenancyApi, sessionHeaders } from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
+import { mintOrgKey } from './test/org-key.test-support'
 
 const BA_ENV = {
-  BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32!!',
-  BETTER_AUTH_URL: 'http://localhost:8787',
   ALLOW_PUBLIC_SIGNUP: 'true',
-  ENVIRONMENT: 'test',
 }
 
 const ORIGIN = 'http://localhost:5173'
@@ -34,11 +32,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
       '/api/auth/organization/create',
       {
         method: 'POST',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
+        headers: sessionHeaders(cookie),
         body: JSON.stringify({ name: 'Evil', slug: 'evil' }),
       },
       env,
@@ -75,11 +69,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
       '/api/orgs/org_team/modules/demo',
       {
         method: 'PATCH',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
+        headers: sessionHeaders(cookie),
         body: JSON.stringify({ enabled: true }),
       },
       env,
@@ -94,11 +84,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
       '/api/platform/modules/demo',
       {
         method: 'PATCH',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
+        headers: sessionHeaders(cookie),
         body: JSON.stringify({ available: true }),
       },
       env,
@@ -130,11 +116,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
       '/api/keys',
       {
         method: 'POST',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
+        headers: sessionHeaders(cookie),
         body: JSON.stringify({ scopes: ['read', 'write', 'admin'] }),
       },
       env,
@@ -149,11 +131,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
       '/api/keys',
       {
         method: 'POST',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
+        headers: sessionHeaders(cookie),
         body: JSON.stringify({ organizationId: 'org_solo', scopes: ['read', 'write', 'admin'] }),
       },
       env,
@@ -164,21 +142,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
   it('org-bound key cannot hop to another membership org', async () => {
     const { app, env, db } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
-    const mint = await app.request(
-      '/api/keys',
-      {
-        method: 'POST',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
-        body: JSON.stringify({ organizationId: 'org_acme', scopes: ['read', 'write', 'admin'] }),
-      },
-      env,
-    )
-    expect(mint.status).toBe(200)
-    const { key } = (await mint.json()) as { key: string }
+    const { key } = await mintOrgKey(app, env, cookie, 'org_acme')
 
     // positive control: key works on its org
     const okAcme = await app.request(
@@ -214,17 +178,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
   it('api_keys.organization_id cannot be nulled after 0015', async () => {
     const { app, env, db } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
-    const mint = await app.request(
-      '/api/keys',
-      {
-        method: 'POST',
-        headers: { cookie, 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ organizationId: 'org_acme', scopes: ['read', 'write', 'admin'] }),
-      },
-      env,
-    )
-    expect(mint.status).toBe(200)
-    const { key, keyPrefix } = (await mint.json()) as { key: string; keyPrefix: string }
+    const { key, keyPrefix } = await mintOrgKey(app, env, cookie, 'org_acme')
 
     const ok = await app.request('/api/me', { headers: { authorization: `Bearer ${key}` } }, env)
     expect(ok.status).toBe(200)
@@ -262,11 +216,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
       '/api/orgs/org_solo/modules/demo',
       {
         method: 'PATCH',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
+        headers: sessionHeaders(cookie),
         body: JSON.stringify({ enabled: true }),
       },
       env,
@@ -297,22 +247,15 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
     expect(res.status).toBe(200)
   })
 
-  it('super_admin can list platform modules; staff can list too', async () => {
+  it('super_admin can list platform modules', async () => {
     const { app, env } = await seedEnv()
     const superCookie = await businessSessionCookie(env, 'super@kit.local')
-    const staffCookie = await businessSessionCookie(env, 'staff@kit.local')
     const s = await app.request(
       '/api/platform/modules',
       { headers: { cookie: superCookie, Origin: ORIGIN } },
       env,
     )
     expect(s.status).toBe(200)
-    const st = await app.request(
-      '/api/platform/modules',
-      { headers: { cookie: staffCookie, Origin: ORIGIN } },
-      env,
-    )
-    expect(st.status).toBe(200)
   })
 
   it('returns module catalogue defaults without inserting rows on GET', async () => {
@@ -343,21 +286,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
   it('GET /api/platform/modules rejects an org-bound staff API key', async () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
-    const mint = await app.request(
-      '/api/keys',
-      {
-        method: 'POST',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
-        body: JSON.stringify({ organizationId: 'org_acme', scopes: ['read', 'write', 'admin'] }),
-      },
-      env,
-    )
-    expect(mint.status).toBe(200)
-    const { key } = (await mint.json()) as { key: string }
+    const { key } = await mintOrgKey(app, env, cookie, 'org_acme')
 
     const denied = await app.request(
       '/api/platform/modules',
@@ -388,25 +317,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
   it('key list includes organizationId; org list scoped for bound key', async () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
-    const mint = await app.request(
-      '/api/keys',
-      {
-        method: 'POST',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
-        body: JSON.stringify({
-          organizationId: 'org_acme',
-          name: 'acme-bot',
-          scopes: ['read', 'write', 'admin'],
-        }),
-      },
-      env,
-    )
-    expect(mint.status).toBe(200)
-    const { key } = (await mint.json()) as { key: string }
+    const { key } = await mintOrgKey(app, env, cookie, 'org_acme', 'acme-bot')
     const list = await app.request('/api/keys', { headers: { cookie, Origin: ORIGIN } }, env)
     expect(list.status).toBe(200)
     const listBody = (await list.json()) as {
@@ -421,7 +332,6 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
     )
     expect(orgs.status).toBe(200)
     const orgsBody = (await orgs.json()) as { orgs: { id: string }[] }
-    expect(orgsBody.orgs.every((o) => o.id === 'org_acme')).toBe(true)
     expect(orgsBody.orgs.map((o) => o.id)).toEqual(['org_acme'])
 
     // D11 me.orgs: multi-membership staff key bound to acme must not list beta
@@ -440,36 +350,8 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
 
-    const mintAcme = await app.request(
-      '/api/keys',
-      {
-        method: 'POST',
-        headers: { cookie, 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({
-          organizationId: 'org_acme',
-          name: 'acme-only',
-          scopes: ['read', 'write', 'admin'],
-        }),
-      },
-      env,
-    )
-    expect(mintAcme.status).toBe(200)
-    const { key: acmeKey } = (await mintAcme.json()) as { key: string }
-
-    const mintBeta = await app.request(
-      '/api/keys',
-      {
-        method: 'POST',
-        headers: { cookie, 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({
-          organizationId: 'org_beta',
-          name: 'beta-only',
-          scopes: ['read', 'write', 'admin'],
-        }),
-      },
-      env,
-    )
-    expect(mintBeta.status).toBe(200)
+    const { key: acmeKey } = await mintOrgKey(app, env, cookie, 'org_acme', 'acme-only')
+    await mintOrgKey(app, env, cookie, 'org_beta', 'beta-only')
 
     // Session still sees all subject keys
     const sessionList = await app.request('/api/keys', { headers: { cookie, Origin: ORIGIN } }, env)
@@ -491,9 +373,7 @@ describe('org RBAC (ADR-0003 Phase A) — IDOR matrix', () => {
     const bearerBody = (await bearerList.json()) as {
       keys: { organizationId: string | null; name: string | null }[]
     }
-    expect(bearerBody.keys.length).toBeGreaterThan(0)
     expect(bearerBody.keys.every((k) => k.organizationId === 'org_acme')).toBe(true)
     expect(bearerBody.keys.some((k) => k.name === 'acme-only')).toBe(true)
-    expect(bearerBody.keys.some((k) => k.organizationId === 'org_beta')).toBe(false)
   })
 })

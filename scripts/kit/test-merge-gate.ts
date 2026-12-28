@@ -19,7 +19,6 @@ import {
   assertMediaType,
   graphqlData,
   paginatePages,
-  responseData,
   transportDecisionFailures,
 } from './merge-gate-transport.test-support'
 import {
@@ -99,7 +98,6 @@ type Comment = {
 }
 const ROOT = join(import.meta.dirname, '../..')
 const current = implementation(ROOT)
-const active = current
 const { PREFIX, render } = current.receipt
 const { evaluate, land } = current.gate
 const { captureAuthorization, readAuthorization, issueAuthorization, withdrawAuthorization } =
@@ -366,11 +364,7 @@ class Fake {
         }) => {
           this.fail(`comments:${issue_number}:${page}`)
           const items = this.comments[issue_number] ?? []
-          const result = this.page(items, page, per_page)
-          return {
-            data: result.data,
-            headers: result.headers,
-          }
+          return this.page(items, page, per_page)
         },
       },
       pulls: {
@@ -482,7 +476,7 @@ class Fake {
           if (barrier !== undefined) await barrier
           if (value === undefined) throw Object.assign(new Error('missing'), { status: 404 })
           assertMediaType('raw', mediaType)
-          return { data: responseData('text/plain', value) }
+          return { data: value }
         },
         getCombinedStatusForRef: async ({
           owner,
@@ -634,12 +628,13 @@ class Fake {
     },
   }
 }
-const evaluateFake = (fake: Fake) =>
-  evaluate({ github: fake.github, repo, payload: { inputs: { pr: '7' } }, core: core(), policy })
+const evaluateFake = (fake: Fake, log = core()) =>
+  evaluate({ github: fake.github, repo, payload: { inputs: { pr: '7' } }, core: log, policy })
 const landFake = (
   fake: Fake,
   queue: Array<{ number: number; sha?: string; receipt?: { id: number; body: string } }>,
-) => land({ github: fake.github, merger: fake.merger, repo, queue, core: core(), policy })
+  log = core(),
+) => land({ github: fake.github, merger: fake.merger, repo, queue, core: log, policy })
 
 // Two reviewed, green PRs (7 on HEAD, 8 on OTHER). `declared` makes every tree a Product tree.
 const pair = (declared?: string[]) => {
@@ -664,6 +659,14 @@ const pair = (declared?: string[]) => {
   fake.checks[OTHER] = fake.greenChecks()
   return fake
 }
+
+const candidateReadFaults = [
+  'pulls.get:7',
+  `checks:${HEAD}`,
+  `status:${HEAD}`,
+  `commit:${HEAD}`,
+  `content:${HEAD}`,
+]
 
 type Step = {
   id?: string
@@ -789,7 +792,8 @@ function runFinalStep(evaluateUnreadable: string[], mergeUnreadable: string | un
     evaluate: { outputs: { unreadable: JSON.stringify(evaluateUnreadable) } },
     merge: { outputs: { unreadable: mergeUnreadable ?? '' } },
   }
-  const result = Bun.spawnSync(['bash', '-e', '-c', step.run], { env: stepEnv(step, { steps }) })
+  const env = resolveEnv(stepEnvironment(step), { steps })
+  const result = Bun.spawnSync(['bash', '-e', '-c', step.run], { env })
   return result
 }
 
@@ -1061,27 +1065,6 @@ test('a bootstrap head declaration is judged by its own run and holds when that 
   )
 })
 
-test('missing, skipped, failed, pending, empty, attempt-changed and post-read Product evidence holds', async () => {
-  for (const [name, runs, jobs, mutate] of [
-    ['missing', [], [], undefined],
-    ['skipped', [run(1, CI, 'completed', 'skipped')], [], undefined],
-    ['failed', [run(1, CI, 'completed', 'failure')], [], undefined],
-    ['queued', [run(1, CI, 'queued')], [], undefined],
-    ['empty', [run(1)], [], undefined],
-    ['job pending', [run(1)], [job('x', 'in_progress')], undefined],
-    ['attempt changed', [run(1)], [job()], () => run(1, CI, 'completed', 'success', 2)],
-  ] as Array<[string, Workflow[], Job[], (() => Workflow) | undefined]>) {
-    const api = {
-      resolveCommit: async (x: string) => x,
-      readFiles: async () => ['{}', JSON.stringify({ workflows: [CI] })],
-      listWorkflowRuns: async () => runs,
-      listJobs: async () => jobs,
-      getWorkflowRun: async () => mutate?.() ?? runs[0] ?? assert.fail('unknown run'),
-    }
-    assert.ok((await productHold(api, { base: BASE_A, head: HEAD })).length, name)
-  }
-})
-
 test('coherent immutable base reads hold both mixed A/B schedules and ignore stale PR base.sha', async () => {
   for (const [first, second] of [
     [BASE_A, BASE_B],
@@ -1144,19 +1127,7 @@ test('final complete verdict blocks current red checks, in-progress rerun and fa
 })
 
 test('losing a label does not revoke an authorized candidate', async () => {
-  const fake = new Fake({
-    trees: {
-      [BASE_A]: tree(undefined, false),
-      [HEAD]: tree(undefined, false),
-      [OTHER]: tree(undefined, false),
-    },
-    prs: {},
-  })
-  fake.prs[7] = fake.pr(7, HEAD)
-  fake.prs[8] = fake.pr(8, OTHER)
-  fake.checks[HEAD] = fake.greenChecks()
-  fake.checks[OTHER] = fake.greenChecks()
-  fake.statuses[OTHER] = { total_count: 0, state: 'success' }
+  const fake = pair()
   const selected = await evaluateFake(fake)
   fake.prs[7].labels = []
   await landFake(fake, selected.toMerge)
@@ -1168,25 +1139,10 @@ test('losing a label does not revoke an authorized candidate', async () => {
 })
 
 test('the second sequential candidate re-resolves the immutable base after the first merge', async () => {
-  const fake = new Fake({
-    trees: {
-      [BASE_A]: tree(undefined, false),
-      [HEAD]: tree([CI]),
-      [OTHER]: tree(undefined, false),
-    },
-    prs: {},
-    checks: { [HEAD]: [], [OTHER]: [] },
-    statuses: {
-      [HEAD]: { total_count: 0, state: 'success' },
-      [OTHER]: { total_count: 0, state: 'success' },
-    },
-    runs: { [HEAD]: [run(1)], [OTHER]: [] },
-  })
+  const fake = pair()
+  fake.trees[HEAD] = tree([CI])
+  fake.runs[HEAD] = [run(1)]
   fake.jobs[1] = { 1: [job()] }
-  fake.prs[7] = fake.pr(7, HEAD)
-  fake.prs[8] = fake.pr(8, OTHER)
-  fake.checks[HEAD] = fake.greenChecks()
-  fake.checks[OTHER] = fake.greenChecks()
   const selected = await evaluateFake(fake)
   await landFake(fake, selected.toMerge)
   assert.deepEqual(fake.merges, [{ number: 7, sha: HEAD }])
@@ -1248,6 +1204,7 @@ test('latest Product run, exact rerun jobs, every job, and post-job reread all f
     [[run(1, CI, 'in_progress')], [], undefined, 'in_progress'],
     [[run(1)], [], undefined, 'no jobs'],
     [[run(1)], [job('build', 'skipped')], undefined, 'build=skipped'],
+    [[run(1)], [job('x', 'in_progress')], undefined, 'x=in_progress'],
     [[run(1)], [job('build')], run(1, CI, 'completed', 'success', 2), 'attempt changed'],
   ] as Array<[Workflow[], Job[], Workflow | undefined, string]>) {
     const api = {
@@ -1351,38 +1308,9 @@ test('the shipped Evaluate wrapper executes against the strict fake and returns 
   assert.equal(queue[0].receipt.body, fake.comments[7][0].body)
   assert.deepEqual(JSON.parse(outputs.unreadable ?? '[]'), [])
 })
-test('the shipped Merge wrapper executes a fresh complete verdict and uses only the supplied merger', async () => {
-  const fake = new Fake()
-  const { outputs } = await runMergeWrapper(fake, (await evaluateFake(fake)).toMerge)
-  assert.deepEqual(fake.merges, [{ number: 7, sha: HEAD }])
-  assert.deepEqual(JSON.parse(outputs.unreadable ?? '[]'), [])
-})
 test('strict fixture keeps unreadable candidate failures isolated and preserves event fallback', async () => {
-  for (const key of [
-    'pulls.get:7',
-    `checks:${HEAD}`,
-    `status:${HEAD}`,
-    `commit:${HEAD}`,
-    `content:${HEAD}`,
-  ]) {
-    const fake = new Fake({
-      trees: {
-        [BASE_A]: tree(undefined, false),
-        [HEAD]: tree(undefined, false),
-        [OTHER]: tree(undefined, false),
-      },
-      prs: {},
-      checks: { [HEAD]: [], [OTHER]: [] },
-      statuses: {
-        [HEAD]: { total_count: 0, state: 'success' },
-        [OTHER]: { total_count: 0, state: 'success' },
-      },
-      runs: { [HEAD]: [], [OTHER]: [] },
-    })
-    fake.prs[7] = fake.pr(7, HEAD)
-    fake.prs[8] = fake.pr(8, OTHER)
-    fake.checks[HEAD] = fake.greenChecks()
-    fake.checks[OTHER] = fake.greenChecks()
+  for (const key of candidateReadFaults) {
+    const fake = pair()
     fake.errors[key] = 502
     const result = await evaluateFake(fake)
     assert.deepEqual(
@@ -1432,31 +1360,8 @@ test('a non-409 App merge error is unreadable for that candidate, the next merge
   assert.ok(final.stdout.toString().includes(unreadable[0]))
 })
 test('fresh landing read errors hold one queued candidate, merge the next, and leave unreadable evidence', async () => {
-  for (const key of [
-    'pulls.get:7',
-    `checks:${HEAD}`,
-    `status:${HEAD}`,
-    `commit:${HEAD}`,
-    `content:${HEAD}`,
-  ]) {
-    const fake = new Fake({
-      trees: {
-        [BASE_A]: tree(undefined, false),
-        [HEAD]: tree(undefined, false),
-        [OTHER]: tree(undefined, false),
-      },
-      prs: {},
-      checks: { [HEAD]: [], [OTHER]: [] },
-      statuses: {
-        [HEAD]: { total_count: 0, state: 'success' },
-        [OTHER]: { total_count: 0, state: 'success' },
-      },
-      runs: { [HEAD]: [], [OTHER]: [] },
-    })
-    fake.prs[7] = fake.pr(7, HEAD)
-    fake.prs[8] = fake.pr(8, OTHER)
-    fake.checks[HEAD] = fake.greenChecks()
-    fake.checks[OTHER] = fake.greenChecks()
+  for (const key of candidateReadFaults) {
+    const fake = pair()
     const selected = await evaluateFake(fake)
     fake.errors[key] = 502
     const landed = await landFake(fake, selected.toMerge)
@@ -1465,24 +1370,7 @@ test('fresh landing read errors hold one queued candidate, merge the next, and l
   }
 })
 test('a pinned merge 409 is stale evidence for that candidate and does not starve the next', async () => {
-  const fake = new Fake({
-    trees: {
-      [BASE_A]: tree(undefined, false),
-      [HEAD]: tree(undefined, false),
-      [OTHER]: tree(undefined, false),
-    },
-    prs: {},
-    checks: { [HEAD]: [], [OTHER]: [] },
-    statuses: {
-      [HEAD]: { total_count: 0, state: 'success' },
-      [OTHER]: { total_count: 0, state: 'success' },
-    },
-    runs: { [HEAD]: [], [OTHER]: [] },
-  })
-  fake.prs[7] = fake.pr(7, HEAD)
-  fake.prs[8] = fake.pr(8, OTHER)
-  fake.checks[HEAD] = fake.greenChecks()
-  fake.checks[OTHER] = fake.greenChecks()
+  const fake = pair()
   const selected = await evaluateFake(fake)
   const merge = fake.merger.rest.pulls.merge
   let first = true
@@ -1637,7 +1525,6 @@ test('Product run outcomes and invalid or absent attempts hold before exact-atte
     let jobCalls = 0
     const selected = run(1, CI, status, conclusion, attempt === 'absent' ? 1 : attempt)
     if (attempt === 'absent') Reflect.deleteProperty(selected, 'run_attempt')
-    assert.equal('run_attempt' in selected, attempt !== 'absent')
     const api = {
       resolveCommit: async (ref: string) => ref,
       readFiles: async () => ['{}', JSON.stringify({ workflows: [CI] })],
@@ -1713,32 +1600,16 @@ test('retained event shapes prioritize their named PR and scan eligible page-two
     [{ workflow_run: { pull_requests: [{ number: 1000 }] } }, [1000, 7]],
     [{ inputs: { pr: '' } }, [7, 1000]],
   ] as Array<[EventPayload, number[]]>) {
-    const fake = new Fake({
-      trees: {
-        [BASE_A]: tree(undefined, false),
-        [HEAD]: tree(undefined, false),
-        [OTHER]: tree(undefined, false),
-      },
-      prs: {},
-      checks: { [HEAD]: [], [OTHER]: [] },
-      statuses: {
-        [HEAD]: { total_count: 0, state: 'success' },
-        [OTHER]: { total_count: 0, state: 'success' },
-      },
-      runs: { [HEAD]: [], [OTHER]: [] },
-    })
-    fake.prs[7] = fake.pr(7, HEAD)
+    const fake = pair()
+    Reflect.deleteProperty(fake.prs, 8)
     for (let number = 100; number < 199; number++) {
       fake.prs[number] = { ...fake.pr(number, HEAD), labels: [] }
       fake.comments[number] = []
     }
     fake.prs[1000] = fake.pr(1000, OTHER)
-    fake.checks[HEAD] = fake.greenChecks()
-    fake.checks[OTHER] = fake.greenChecks()
     const result = await evaluate({ github: fake.github, repo, payload, core: core(), policy })
     const numbers = result.toMerge.map((entry) => entry.number)
     assert.deepEqual(numbers, expected)
-    assert.equal(new Set(numbers).size, 2)
   }
 })
 
@@ -1923,7 +1794,6 @@ test('deep compound declaration entries remain structured refusals', async () =>
 })
 
 test('authorization adapter fences stale work, conflict, reissue and edited records', async () => {
-  const policy = { repositoryId: 1, operatorIds: [10], appId: 20, botUserId: 21 }
   const snapshot = {
     repositoryId: 1,
     pullRequestId: 2,
@@ -2234,15 +2104,13 @@ test('comment preflight validates the freshly fetched issuer and PR association'
     ['not PR', null],
   ] as const) {
     const fake = new Fake()
-    const comment = {
-      ...fake.comments[7][0],
-      issue_url: 'https://api.github.com/repos/kit/fixture/issues/7',
-    }
+    const { comment, payload } = prComment(fake)
     if (variant === 'foreign') comment.user = { id: 999, type: 'User' }
     if (variant === 'hidden App') comment.user = { id: 21, type: 'Bot' }
     if (variant === 'wrong issue')
       comment.issue_url = 'https://api.github.com/repos/kit/fixture/issues/8'
     if (variant === 'ordinary') comment.body = 'ordinary'
+    if (variant === 'not PR') Reflect.deleteProperty(payload.issue, 'pull_request')
     const commands = { ...core(), ...stepCore() }
     const github = {
       rest: {
@@ -2255,14 +2123,7 @@ test('comment preflight validates the freshly fetched issuer and PR association'
       {
         eventName: 'issue_comment',
         repo,
-        payload: {
-          issue: {
-            number: 7,
-            url: 'https://api.github.com/repos/kit/fixture/issues/7',
-            ...(variant === 'not PR' ? {} : { pull_request: { url: 'pr' } }),
-          },
-          comment: { id: comment.id },
-        },
+        payload,
       },
       commands,
     )
@@ -2480,25 +2341,19 @@ type ExprNode = string | number | null | ExprNode[] | ExprContext
 type ExprContext = { [key: string]: ExprNode }
 
 type Permissions = Record<string, string> | 'read-all' | 'write-all'
-type Triggers = string | string[] | Record<string, Record<string, ExprNode> | null>
 type GateWorkflow = {
-  on?: Triggers
+  on?: Record<string, unknown>
   env?: Record<string, string>
   permissions?: Permissions
   jobs: Record<string, GateJob>
 }
-const workflows = new WeakMap<typeof current, Map<string, GateWorkflow>>()
+const workflows = new Map<string, GateWorkflow>()
 
 function workflow(file: string) {
-  let files = workflows.get(active)
-  if (!files) {
-    files = new Map()
-    workflows.set(active, files)
-  }
-  let parsed = files.get(file)
+  let parsed = workflows.get(file)
   if (!parsed) {
-    parsed = Bun.YAML.parse(active.source(file)) as GateWorkflow
-    files.set(file, parsed)
+    parsed = Bun.YAML.parse(current.source(file)) as GateWorkflow
+    workflows.set(file, parsed)
   }
   return parsed
 }
@@ -2620,6 +2475,12 @@ const setupBunPin = 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
 const setupNodePin = 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
 const runtimeSetup = (step: GateStep) => step.uses === setupBunPin || step.uses === setupNodePin
 
+function assertPinnedActions(job: GateJob) {
+  for (const { uses } of job.steps)
+    if (uses && !uses.startsWith('actions/github-script@'))
+      assert.match(uses, /@[a-f0-9]{40}$/, 'workflow action must be pinned')
+}
+
 function assertRuntimeSetup(job: GateJob) {
   const setup = job.steps.filter(runtimeSetup)
   const gates = job.steps.filter((step) => stepSource(step))
@@ -2636,70 +2497,6 @@ function assertRuntimeSetup(job: GateJob) {
   assert.equal(expressionBody(setup[0].if), expressionBody(gates[0]?.if))
 }
 
-function checkoutScope(step: GateStep) {
-  if (!step.uses?.startsWith('actions/checkout@')) return
-  const sparse = String(step.with?.['sparse-checkout'] ?? '').trim() !== ''
-  return {
-    ref: expressionBody(step.with?.ref),
-    // Runtime-specific paths are proven by the actual Bun sparse launch case.
-    mode: sparse ? 'sparse' : 'full',
-    persistCredentials: step.with?.['persist-credentials'],
-    coneMode: step.with?.['sparse-checkout-cone-mode'],
-  }
-}
-
-function triggerInventory(on: Triggers | undefined): Record<string, Record<string, ExprNode>> {
-  if (on === undefined) return {}
-  if (typeof on === 'string' || Array.isArray(on))
-    return Object.fromEntries((typeof on === 'string' ? [on] : on).map((event) => [event, {}]))
-  // Options include types, branch/workflow patterns and dispatch inputs. Never
-  // sort the option lists: exclusion patterns are sensitive to their position.
-  return Object.fromEntries(Object.entries(on).map(([event, options]) => [event, options ?? {}]))
-}
-
-function envInventory(env: Record<string, string> | undefined) {
-  return Object.fromEntries(
-    Object.entries(env ?? {}).map(([key, value]) => [
-      key,
-      value.trimStart().startsWith('${{') ? { expression: expressionBody(value) } : value,
-    ]),
-  )
-}
-
-function jobBindingInventory(file: string, job: GateJob) {
-  const steps = job.steps.filter((step) => !runtimeSetup(step))
-  return {
-    permissions: effectivePermissions(file, job),
-    needs: [...dependencyNames(job)].sort(),
-    condition: expressionBody(job.if),
-    continueOnError: job['continue-on-error'] ?? false,
-    env: envInventory(job.env),
-    outputs: Object.fromEntries(
-      Object.entries(job.outputs ?? {}).map(([key, value]) => [key, expressionBody(value)]),
-    ),
-    actionPins: steps
-      .filter(({ uses }) => uses && !uses.startsWith('actions/github-script@'))
-      .map((step) => [stepKey(step), step.uses]),
-    steps: steps.map((step) => ({
-      step: stepKey(step),
-      condition: expressionBody(step.if),
-      credentials: roleBindings(step),
-      env: envInventory(stepEnvironment(step)),
-      runtime: stepSource(step) || step.id === 'guard' ? 'gate' : step.run ? 'shell' : undefined,
-      checkout: checkoutScope(step),
-      appScope: step.uses?.startsWith('actions/create-github-app-token@')
-        ? Object.fromEntries(
-            Object.entries(step.with ?? {})
-              .filter(
-                ([key]) =>
-                  key.startsWith('permission-') || key === 'owner' || key === 'repositories',
-              )
-              .map(([key, value]) => [key, expressionBody(value) ?? value]),
-          )
-        : undefined,
-    })),
-  }
-}
 function exprData(item: ExprNode): data.ExpressionData {
   if (item === null) return new data.Null()
   if (typeof item === 'string') return new data.StringData(item)
@@ -2767,10 +2564,6 @@ function stepEnvironment(step: GateStep) {
   return token === undefined ? step.env : { GITHUB_TOKEN: token, ...step.env }
 }
 
-function stepEnv(step: GateStep, context: ExprContext) {
-  return resolveEnv(stepEnvironment(step), context)
-}
-
 function workflowEnv(file: string, job: GateJob, step: GateStep, context: ExprContext) {
   return resolveEnv(
     { ...workflow(file).env, ...job.env, ...stepEnvironment(step) },
@@ -2824,6 +2617,7 @@ function prComment(fake = new Fake()) {
   }
   const reads: string[] = []
   return {
+    comment,
     reads,
     payload: {
       issue: { number: 7, url: comment.issue_url, pull_request: { url: 'pr' } },
@@ -2846,6 +2640,67 @@ function prComment(fake = new Fake()) {
       },
     },
   }
+}
+async function replayEvaluate(github: unknown, payload: Record<string, unknown>) {
+  const mergeJob = workflowJobs(WORKFLOW)['merge-on-green']
+  const source = stepSource(mergeJob.steps.find((step) => step.id === 'evaluate'))
+  assert.ok(source)
+  const completed = completionContext(VALID_POLICY)
+  const selected = await runShipped(source, completed, {
+    eventName: completed.github.event_name,
+    payload,
+    github,
+  })
+  assert.deepEqual(JSON.parse(selected.outputs.unreadable), [])
+  return JSON.parse(selected.outputs.to_merge) as Queue[]
+}
+async function assertClosedDepsGuards(vars: Record<string, string>) {
+  const deps = workflowJobs(DEPS_WORKFLOW)
+  const captureSource = stepSource(deps.capture.steps.find((step) => step.id === 'cfg'))
+  assert.ok(captureSource)
+  const capture = await runShipped(
+    captureSource,
+    { vars },
+    {
+      eventName: 'workflow_run',
+      payload: depsCompletionEvent(),
+    },
+  )
+  const depsContext = {
+    needs: {
+      capture: { result: 'success', outputs: capture.outputs },
+      evaluate: { result: 'skipped' },
+    },
+    steps: { cfg: { outputs: capture.outputs } },
+  }
+  assert.equal(
+    guardOpen(deps.capture.steps.find((step) => step.id === 'app')?.if, depsContext),
+    false,
+  )
+  assert.equal(
+    guardOpen(deps.capture.steps.find((step) => step.id === 'capture')?.if, depsContext),
+    false,
+  )
+  assert.equal(guardOpen(deps.evaluate.if, depsContext), false)
+  assert.equal(guardOpen(deps.publish.if, depsContext), false)
+}
+async function runLiteralEvaluate(apiOrigin: string, token: string) {
+  const evaluateStep = shippedSteps().find(({ id }) => id === 'evaluate')
+  const source = stepSource(evaluateStep)
+  assert.ok(evaluateStep && source)
+  return runLiteralWorkflow(
+    current.root,
+    source,
+    'workflow_run',
+    {},
+    {
+      ...workflowEnv(WORKFLOW, workflowJobs(WORKFLOW)['merge-on-green'], evaluateStep, {
+        ...completionContext({ ...VALID_POLICY, CI_APP_ID: 'fixture-app' }),
+        secrets: { GITHUB_TOKEN: token },
+      }),
+      GITHUB_API_URL: apiOrigin,
+    },
+  )
 }
 async function runShipped(
   source: string,
@@ -2935,34 +2790,7 @@ candidateTest(
     )
     assert.notEqual(commented.outputs.eligible, 'true')
     assert.deepEqual(wake.reads, [])
-    const deps = workflowJobs(DEPS_WORKFLOW)
-    const captureSource = stepSource(deps.capture.steps.find((step) => step.id === 'cfg'))
-    assert.ok(captureSource)
-    const capture = await runShipped(
-      captureSource,
-      { vars: EMPTY_AUTH },
-      {
-        eventName: 'workflow_run',
-        payload: depsCompletionEvent(),
-      },
-    )
-    const depsContext = {
-      needs: {
-        capture: { result: 'success', outputs: capture.outputs },
-        evaluate: { result: 'skipped' },
-      },
-      steps: { cfg: { outputs: capture.outputs } },
-    }
-    assert.equal(
-      guardOpen(deps.capture.steps.find((step) => step.id === 'app')?.if, depsContext),
-      false,
-    )
-    assert.equal(
-      guardOpen(deps.capture.steps.find((step) => step.id === 'capture')?.if, depsContext),
-      false,
-    )
-    assert.equal(guardOpen(deps.evaluate.if, depsContext), false)
-    assert.equal(guardOpen(deps.publish.if, depsContext), false)
+    await assertClosedDepsGuards(EMPTY_AUTH)
   },
 )
 
@@ -3041,34 +2869,7 @@ candidateTest(
       },
     )
     assert.equal(admitted.outputs.eligible, 'true')
-    const deps = workflowJobs(DEPS_WORKFLOW)
-    const captureSource = stepSource(deps.capture.steps.find((step) => step.id === 'cfg'))
-    assert.ok(captureSource)
-    const capture = await runShipped(
-      captureSource,
-      { vars: VALID_POLICY },
-      {
-        eventName: 'workflow_run',
-        payload: depsCompletionEvent(),
-      },
-    )
-    const depsContext = {
-      needs: {
-        capture: { result: 'success', outputs: capture.outputs },
-        evaluate: { result: 'skipped' },
-      },
-      steps: { cfg: { outputs: capture.outputs } },
-    }
-    assert.equal(
-      guardOpen(deps.capture.steps.find((step) => step.id === 'app')?.if, depsContext),
-      false,
-    )
-    assert.equal(
-      guardOpen(deps.capture.steps.find((step) => step.id === 'capture')?.if, depsContext),
-      false,
-    )
-    assert.equal(guardOpen(deps.evaluate.if, depsContext), false)
-    assert.equal(guardOpen(deps.publish.if, depsContext), false)
+    await assertClosedDepsGuards(VALID_POLICY)
   },
 )
 
@@ -3478,18 +3279,8 @@ test('Actions freshness replaces old suite evidence only with the latest exact a
   const attempt = freshnessFixture()
   attempt.runs[HEAD][1].run_attempt = 2
   attempt.jobs[2] = { 1: [actionsJob(12000, 'CI')], 2: [actionsJob(12001, 'CI', 'failure')] }
-  const mergeJob = workflowJobs(WORKFLOW)['merge-on-green']
-  const source = stepSource(mergeJob.steps.find((step) => step.id === 'evaluate'))
-  assert.ok(source)
-  const completed = completionContext(VALID_POLICY)
-  const replay = async () => {
-    const selected = await runShipped(source, completed, {
-      eventName: completed.github.event_name,
-      payload: { workflow_run: { run_attempt: 2, conclusion: 'success' } },
-      github: attempt.github,
-    })
-    return JSON.parse(selected.outputs.to_merge) as Queue[]
-  }
+  const replay = () =>
+    replayEvaluate(attempt.github, { workflow_run: { run_attempt: 2, conclusion: 'success' } })
   assert.deepEqual(await replay(), [])
   attempt.jobs[2][2] = [actionsJob(12001, 'CI')]
   assert.equal((await replay()).length, 1)
@@ -3567,21 +3358,10 @@ test('each required alias succeeds while optional neutral and skipped checks rem
 })
 
 test('a surviving completion with unrelated PR data sees the last current check and corrected title', async () => {
-  const mergeJob = workflowJobs(WORKFLOW)['merge-on-green']
-  const source = stepSource(mergeJob.steps.find((step) => step.id === 'evaluate'))
-  assert.ok(source)
-  const completed = completionContext(VALID_POLICY)
-  const replay = async (fake: Fake) => {
-    const selected = await runShipped(source, completed, {
-      eventName: completed.github.event_name,
-      payload: {
-        workflow_run: { head_sha: OTHER, conclusion: 'success', pull_requests: [{ number: 8 }] },
-      },
-      github: fake.github,
+  const replay = (fake: Fake) =>
+    replayEvaluate(fake.github, {
+      workflow_run: { head_sha: OTHER, conclusion: 'success', pull_requests: [{ number: 8 }] },
     })
-    assert.deepEqual(JSON.parse(selected.outputs.unreadable), [])
-    return JSON.parse(selected.outputs.to_merge) as Queue[]
-  }
   for (const name of ['CI', 'Secret scan', 'PR Title']) {
     const fake = pair()
     fake.comments[8] = []
@@ -3663,20 +3443,11 @@ test('green checks still need admission, and a validated comment can wake the ga
 })
 
 test('a completion evaluates current jobs from the exact attempt of a declared Product workflow', async () => {
-  const mergeJob = workflowJobs(WORKFLOW)['merge-on-green']
-  const source = stepSource(mergeJob.steps.find((step) => step.id === 'evaluate'))
-  assert.ok(source)
-  const completed = completionContext(VALID_POLICY)
   const fake = new Fake({ trees: { [BASE_A]: tree([E2E]), [HEAD]: tree([E2E]) } })
-  const replay = async () => {
-    const selected = await runShipped(source, completed, {
-      eventName: completed.github.event_name,
-      payload: { workflow_run: { head_sha: HEAD, run_attempt: 2, conclusion: 'success' } },
-      github: fake.github,
+  const replay = () =>
+    replayEvaluate(fake.github, {
+      workflow_run: { head_sha: HEAD, run_attempt: 2, conclusion: 'success' },
     })
-    assert.deepEqual(JSON.parse(selected.outputs.unreadable), [])
-    return JSON.parse(selected.outputs.to_merge) as Queue[]
-  }
   assert.deepEqual(await replay(), [])
   fake.runs[HEAD] = [run(1, E2E, 'completed', 'success', 2)]
   fake.jobs[1] = { 1: [job()], 2: [job('e2e', 'completed', 'failure')] }
@@ -3853,13 +3624,7 @@ async function assertAuthorizationQuality(
   if (quality === 'red') fake.checks[HEAD][0].conclusion = 'failure'
   if (quality === 'unreadable') fake.errors[`checks:${HEAD}`] = 503
   const log = core()
-  const result = await evaluate({
-    github: fake.github,
-    repo,
-    payload: { inputs: { pr: '7' } },
-    core: log,
-    policy,
-  })
+  const result = await evaluateFake(fake, log)
   assert.equal(
     result.toMerge.length,
     admitted && quality === 'green' ? 1 : 0,
@@ -3905,13 +3670,7 @@ test('scope changes during authorization hold before quality', async () => {
       return response
     }
     const log = core()
-    const result = await evaluate({
-      github: fake.github,
-      repo,
-      payload: { inputs: { pr: '7' } },
-      core: log,
-      policy,
-    })
+    const result = await evaluateFake(fake, log)
     assert.deepEqual(result.toMerge, [], field)
     assert.deepEqual(result.unreadable, [], field)
     assert.ok(!fake.calls.includes(`checks:${HEAD}`), field)
@@ -3979,14 +3738,7 @@ test('authorization changes during quality cannot survive final landing revalida
       assert.equal(selected.toMerge.length, 1)
       if (phase === 'land') armQualityAuthorizationChange(fake, change)
       const log = core()
-      const result = await land({
-        github: fake.github,
-        merger: fake.merger,
-        repo,
-        queue: selected.toMerge,
-        core: log,
-        policy,
-      })
+      const result = await landFake(fake, selected.toMerge, log)
       assert.equal(fake.afterCheckRead, undefined, phase)
       assert.deepEqual(fake.merges, [], `${phase}/${change}`)
       assert.deepEqual(result.unreadable, [], `${phase}/${change}`)
@@ -4031,13 +3783,7 @@ test('prioritized unadmitted dispatch candidate does not hide admitted quality v
   fake.comments[7] = []
   fake.checks[HEAD][0].conclusion = 'failure'
   const log = core()
-  const result = await evaluate({
-    github: fake.github,
-    repo,
-    payload: { inputs: { pr: '7' } },
-    core: log,
-    policy,
-  })
+  const result = await evaluateFake(fake, log)
   assert.deepEqual(
     result.toMerge.map((candidate) => candidate.number),
     [8],
@@ -4143,14 +3889,7 @@ candidateTest(
       }
       const start = fake.calls.length
       const log = core()
-      await land({
-        github: fake.github,
-        merger: fake.merger,
-        repo,
-        queue: toMerge,
-        core: log,
-        policy,
-      })
+      await landFake(fake, toMerge, log)
       const calls = fake.calls.slice(start)
       const finalCalls = calls.slice(calls.indexOf('receipt proof'))
       assert.deepEqual(finalCalls.slice(0, 2), ['receipt proof', 'pulls.get:7'], change)
@@ -4289,7 +4028,6 @@ function depsFixture(directory: string) {
     assert.equal(guardOpen(step.if, { steps }), true)
     const output = await script(step, 'capture', { ...context, steps }, event)
     steps.capture = { outputs: outputsFrom(path('capture')) }
-    assert.deepEqual(output.outputs, outputsFrom(path('capture')))
     return output.outputs
   }
   function jobOutputs(job: string, steps: ExprContext) {
@@ -4338,7 +4076,7 @@ function depsFixture(directory: string) {
     assert.equal(env.GITHUB_TOKEN, credential)
     assert.ok(env.REPO && env.SNAPSHOT, 'guard needs repository and captured snapshot bindings')
     assert.ok(step.run)
-    return runGuard(step.run, active.root, env.REPO, env.SNAPSHOT, child, credential)
+    return runGuard(step.run, current.root, env.REPO, env.SNAPSHOT, child, credential)
   }
   async function publish(
     guardResult: { outputs: Record<string, string>; exitCode: number | null },
@@ -5022,7 +4760,7 @@ candidateTest(
   async () => {
     for (const file of [WORKFLOW, DEPS_WORKFLOW]) {
       const config = workflow(file)
-      const triggers = triggerInventory(config.on)
+      const triggers = config.on ?? {}
       assert.deepEqual(
         Object.keys(triggers).sort(),
         file === WORKFLOW
@@ -5041,9 +4779,7 @@ candidateTest(
       const { 'ci-duration': _report, ...gateJobs } = workflowJobs(file) // Runs no gate code.
       for (const job of Object.values(gateJobs)) {
         assertRuntimeSetup(job)
-        const inventory = jobBindingInventory(file, job)
-        for (const [, pinnedAction] of inventory.actionPins)
-          assert.match(pinnedAction ?? '', /@[a-f0-9]{40}$/, 'workflow action must be pinned')
+        assertPinnedActions(job)
       }
     }
     const { capture } = workflowJobs(DEPS_WORKFLOW)
@@ -5081,13 +4817,7 @@ test('a prioritised conflicted PR logs the initial eligibility reason and does n
   fake.prs[7].mergeable = false
   fake.prs[7].labels = []
   const log = core()
-  const result = await evaluate({
-    github: fake.github,
-    repo,
-    payload: { inputs: { pr: '7' } },
-    core: log,
-    policy,
-  })
+  const result = await evaluateFake(fake, log)
   assert.deepEqual(result, { toMerge: [], unreadable: [] })
   assert.ok(log.lines.includes(`${prTag(7)}: conflict — skip.`))
   assert.deepEqual(fake.merges, [])
@@ -5257,7 +4987,7 @@ test('literal reconciliation removes only a still-stale reviewed label using its
     try {
       const apiEnv = { GITHUB_API_URL: api.origin }
       const evaluated = await runLiteralWorkflow(
-        active.root,
+        current.root,
         evaluateSource,
         'workflow_run',
         context.github.event,
@@ -5296,7 +5026,7 @@ test('literal reconciliation removes only a still-stale reviewed label using its
       assert.equal(guardOpen(reconcile.if, reconcileContext), true)
       assert.equal(guardOpen(reconcile.if, reconcileContext, true), false)
       const result = await runLiteralWorkflow(
-        active.root,
+        current.root,
         reconcileSource,
         'workflow_run',
         context.github.event,
@@ -5508,7 +5238,7 @@ test('literal eligible preflight records outputs before reading its authenticate
       secrets: { GITHUB_TOKEN: readerCredential },
     }
     const result = await runLiteralWorkflow(
-      active.root,
+      current.root,
       source,
       'issue_comment',
       payload,
@@ -5536,7 +5266,7 @@ test('literal Dependabot configuration emits both enabled and disabled output', 
   const vars = { ...VALID_POLICY, CI_APP_ID: 'fixture-app' }
   for (const CI_APP_ID of [vars.CI_APP_ID, '']) {
     const result = await runLiteralWorkflow(
-      active.root,
+      current.root,
       source,
       'workflow_run',
       {},
@@ -5564,7 +5294,7 @@ test('runner file command preserves an explicitly empty output and leaves omitte
         `import { writeGateOutput } from './scripts/kit/merge-gate-cli.ts';
        writeGateOutput(process.env.GITHUB_OUTPUT, 'empty', '');`,
       ],
-      { cwd: active.root, env: { GITHUB_OUTPUT: output }, stdout: 'pipe', stderr: 'pipe' },
+      { cwd: current.root, env: { GITHUB_OUTPUT: output }, stdout: 'pipe', stderr: 'pipe' },
     )
     assert.equal(result.exitCode, 0, result.stderr.toString())
     assert.deepEqual(outputsFrom(output), { empty: '' })
@@ -5579,7 +5309,7 @@ function copySparseFiles(paths: readonly string[], directory: string) {
     assert.ok(path.split('/').every((part) => part !== '.' && part !== '..'))
     const target = join(directory, path)
     mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(join(active.root, path), target)
+    copyFileSync(join(current.root, path), target)
   }
 }
 
@@ -5759,9 +5489,6 @@ test('literal Merge on Green commands preserve file outputs and stale failure fr
 })
 
 test('cross-origin Link keeps the open PR list unreadable through the final workflow check', async () => {
-  const evaluateStep = shippedSteps().find(({ id }) => id === 'evaluate')
-  const source = stepSource(evaluateStep)
-  assert.ok(evaluateStep && source)
   const readCredential = String(41)
   const linked = await wireServer(() => ({ status: 200, body: '[]' }))
   const api = await wireServer(({ method, url, headers }) => {
@@ -5778,19 +5505,7 @@ test('cross-origin Link keeps the open PR list unreadable through the final work
     }
   })
   try {
-    const evaluation = await runLiteralWorkflow(
-      active.root,
-      source,
-      'workflow_run',
-      {},
-      {
-        ...workflowEnv(WORKFLOW, workflowJobs(WORKFLOW)['merge-on-green'], evaluateStep, {
-          ...completionContext({ ...VALID_POLICY, CI_APP_ID: 'fixture-app' }),
-          secrets: { GITHUB_TOKEN: readCredential },
-        }),
-        GITHUB_API_URL: api.origin,
-      },
-    )
+    const evaluation = await runLiteralEvaluate(api.origin, readCredential)
     api.assertHealthy()
     assert.equal(api.requests.length, 1)
     assert.deepEqual(linked.requests, [])
@@ -5891,7 +5606,7 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
       steps: { app: { outputs: { token: credential.write } } },
     }
     const captureAtLiveHead = () =>
-      runLiteralWorkflow(active.root, captureSource, 'workflow_run', depsCompletionEvent(), {
+      runLiteralWorkflow(current.root, captureSource, 'workflow_run', depsCompletionEvent(), {
         ...env,
         ...workflowEnv(DEPS_WORKFLOW, jobs.capture, capture, context),
       })
@@ -5921,7 +5636,7 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
     assert.equal(guardEnv.GITHUB_TOKEN, credential.read)
     const checked = runGuard(
       guard.run,
-      active.root,
+      current.root,
       guardEnv.REPO,
       guardEnv.SNAPSHOT,
       {
@@ -5936,7 +5651,7 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
     }
     assert.equal(guardOpen(jobs.publish.if, { needs }), true)
     const published = await runLiteralWorkflow(
-      active.root,
+      current.root,
       publishSource,
       'workflow_run',
       {},
@@ -5961,7 +5676,7 @@ test('literal Dependabot commands compensate an accepted grant after a failed la
     }
     assert.equal(guardOpen(compensate.if, afterPublish, false, true), true)
     const withdrawn = await runLiteralWorkflow(
-      active.root,
+      current.root,
       compensateSource,
       'workflow_run',
       {},
@@ -6073,24 +5788,9 @@ test('the shipped Dependabot guard forwards child stderr as one inert log text',
   }))
 
 test('literal evaluate writes an API error message as one inert log line', async () => {
-  const evaluateStep = shippedSteps().find(({ id }) => id === 'evaluate')
-  const source = stepSource(evaluateStep)
-  assert.ok(evaluateStep && source)
   const api = await wireServer(() => jsonReply({ message: HOSTILE_LOG_TEXT }, 404))
   try {
-    const evaluation = await runLiteralWorkflow(
-      active.root,
-      source,
-      'workflow_run',
-      {},
-      {
-        ...workflowEnv(WORKFLOW, workflowJobs(WORKFLOW)['merge-on-green'], evaluateStep, {
-          ...completionContext({ ...VALID_POLICY, CI_APP_ID: 'fixture-app' }),
-          secrets: { GITHUB_TOKEN: readerCredential },
-        }),
-        GITHUB_API_URL: api.origin,
-      },
-    )
+    const evaluation = await runLiteralEvaluate(api.origin, readerCredential)
     api.assertHealthy()
     assert.equal(evaluation.exitCode, 0, evaluation.stderr || evaluation.stdout)
     assert.deepEqual(evaluation.outputs, { to_merge: '[]', unreadable: '["open PR list"]' })

@@ -9,10 +9,11 @@ import { en } from '../../messages/en'
 import { fr } from '../../messages/fr'
 import { routeTree } from '../../routeTree'
 import { createApiDispatcher, failUnexpectedApiRequest } from '../../test/api-mock'
+import { deferred } from '../../test/deferred'
 import { createMe, createMeOrg } from '../../test/factories'
+import { renderAdminFlowRun } from '../../test/flow-run-route'
 import { createTestQueryClient } from '../../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../../test/render'
-import { AdminFlowRunPage } from './flow-run'
 import { AdminFlowsPage } from './flows'
 
 vi.mock('../../lib/api', async () => {
@@ -227,10 +228,7 @@ describe('AdminFlowsPage allowedOperations', () => {
   })
 
   it('switches org in the select and does not keep the previous org rows', async () => {
-    let releaseBeta: (() => void) | undefined
-    const betaGate = new Promise<void>((resolve) => {
-      releaseBeta = resolve
-    })
+    const { promise: betaGate, resolve: releaseBeta } = deferred<void>()
     fetchMock.mockImplementation(
       mockFlowApi(async (path: string, init?: RequestInit) => {
         const org = (init?.headers as Record<string, string> | undefined)?.['X-Org-Id']
@@ -254,16 +252,13 @@ describe('AdminFlowsPage allowedOperations', () => {
     await waitFor(() => {
       expect(screen.queryByText('acme-plan')).toBeNull()
     })
-    releaseBeta?.()
+    releaseBeta()
     expect(await screen.findByText('beta-plan')).toBeTruthy()
     expect(screen.queryByText('acme-plan')).toBeNull()
   })
 
   it('keeps an in-flight toggle on the org it started with', async () => {
-    let releasePatch: (() => void) | undefined
-    const patchGate = new Promise<void>((resolve) => {
-      releasePatch = resolve
-    })
+    const { promise: patchGate, resolve: releasePatch } = deferred<void>()
     const betaFetches: string[] = []
     fetchMock.mockImplementation(mockFlowApi(createToggleFetchMock(patchGate, betaFetches, caps)))
     const user = userEvent.setup()
@@ -272,7 +267,7 @@ describe('AdminFlowsPage allowedOperations', () => {
     await user.click(screen.getByRole('combobox', { name: en.orgPicker }))
     await user.click(await screen.findByRole('option', { name: 'Beta' }))
     const betaBefore = betaFetches.length
-    releasePatch?.()
+    releasePatch()
     await waitFor(() => {
       expect(
         fetchMock.mock.calls.some(
@@ -290,10 +285,7 @@ describe('AdminFlowsPage allowedOperations', () => {
   })
 
   it('keeps an in-flight run on the org it started with', async () => {
-    let releasePost: (() => void) | undefined
-    const postGate = new Promise<void>((resolve) => {
-      releasePost = resolve
-    })
+    const { promise: postGate, resolve: releasePost } = deferred<void>()
     const betaRunFetches: string[] = []
     fetchMock.mockImplementation(mockFlowApi(createRunFetchMock(postGate, betaRunFetches, caps)))
     const user = userEvent.setup()
@@ -302,7 +294,7 @@ describe('AdminFlowsPage allowedOperations', () => {
     await user.click(screen.getByRole('combobox', { name: en.orgPicker }))
     await user.click(await screen.findByRole('option', { name: 'Beta' }))
     const betaBefore = betaRunFetches.length
-    releasePost?.()
+    releasePost()
     await waitFor(() => {
       expect(
         fetchMock.mock.calls.some(
@@ -350,10 +342,7 @@ describe('AdminFlowsPage allowedOperations', () => {
   })
 
   it('hides the previous org runs before the next org resolves', async () => {
-    let releaseBeta: (() => void) | undefined
-    const betaGate = new Promise<void>((resolve) => {
-      releaseBeta = resolve
-    })
+    const { promise: betaGate, resolve: releaseBeta } = deferred<void>()
     fetchMock.mockImplementation(
       mockFlowApi(async (path: string, init?: RequestInit) => {
         const org = (init?.headers as Record<string, string> | undefined)?.['X-Org-Id']
@@ -387,7 +376,7 @@ describe('AdminFlowsPage allowedOperations', () => {
     await waitFor(() => {
       expect(screen.queryByText('run_acme')).toBeNull()
     })
-    releaseBeta?.()
+    releaseBeta()
     expect(await screen.findByText('run_beta')).toBeTruthy()
     expect(screen.queryByText('run_acme')).toBeNull()
   })
@@ -429,25 +418,7 @@ describe('AdminFlowRunPage', () => {
         return failUnexpectedApiRequest(path)
       }),
     )
-    const qc = createTestQueryClient()
-    const root = createRootRoute({
-      component: () => (
-        <OrgProvider me={meWith([acme])}>
-          <Outlet />
-        </OrgProvider>
-      ),
-    })
-    const detail = createRoute({
-      getParentRoute: () => root,
-      path: '/admin/flows/runs/$runId',
-      component: () => <AdminFlowRunPage runId="run_b2d0cdbe1c23499385a2fcf6d84c5628" />,
-    })
-    const router = createTestRouter(
-      root.addChildren([detail]),
-      '/admin/flows/runs/run_b2d0cdbe1c23499385a2fcf6d84c5628',
-      qc,
-    )
-    renderWithAppProviders(<RouterProvider router={router} />, { queryClient: qc })
+    renderAdminFlowRun(meWith([acme]), 'run_b2d0cdbe1c23499385a2fcf6d84c5628')
     expect(await screen.findByText(fr.flowsWaiting)).toBeTruthy()
     expect(screen.getByTestId('flow-run-status').textContent).toBe(fr.flowsStatusRunning)
     expect(screen.getByText(fr.flowsErrApprovalRejected)).toBeTruthy()
@@ -460,10 +431,7 @@ describe('AdminFlowRunPage', () => {
   })
 
   it('hides org A detail before org B resolves', async () => {
-    let releaseBeta: (() => void) | undefined
-    const betaGate = new Promise<void>((resolve) => {
-      releaseBeta = resolve
-    })
+    const { promise: betaGate, resolve: releaseBeta } = deferred<void>()
     fetchMock.mockImplementation(
       mockFlowApi(async (path: string, init?: RequestInit) => {
         const org = (init?.headers as Record<string, string> | undefined)?.['X-Org-Id']
@@ -484,32 +452,13 @@ describe('AdminFlowRunPage', () => {
         return failUnexpectedApiRequest(path, init)
       }),
     )
-    const qc = createTestQueryClient()
-    const root = createRootRoute({
-      component: () => (
-        <OrgProvider me={meWith([acme, beta])}>
-          <Outlet />
-          <OrgFlip />
-        </OrgProvider>
-      ),
-    })
-    const detail = createRoute({
-      getParentRoute: () => root,
-      path: '/admin/flows/runs/$runId',
-      component: () => <AdminFlowRunPage runId="run_b2d0cdbe1c23499385a2fcf6d84c5628" />,
-    })
-    const router = createTestRouter(
-      root.addChildren([detail]),
-      '/admin/flows/runs/run_b2d0cdbe1c23499385a2fcf6d84c5628',
-      qc,
-    )
-    renderWithAppProviders(<RouterProvider router={router} />, { queryClient: qc })
+    renderAdminFlowRun(meWith([acme, beta]), 'run_b2d0cdbe1c23499385a2fcf6d84c5628', <OrgFlip />)
     expect(await screen.findByTestId('flow-run-status')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'flip-org' }))
     await waitFor(() => {
       expect(screen.queryByTestId('flow-run-status')).toBeNull()
     })
-    releaseBeta?.()
+    releaseBeta()
     expect(await screen.findByTestId('flow-run-status')).toBeTruthy()
   })
 })
@@ -635,10 +584,7 @@ describe('run route param', () => {
     renderWithAppProviders(<RouterProvider router={router} />, { queryClient: qc })
     expect(await screen.findByText(en.errNotFound)).toBeTruthy()
     expect(fetchMock.mock.calls.map((call) => String(call[0]))).not.toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('..'),
-        expect.stringContaining('/api/flows/runs/'),
-      ]),
+      expect.arrayContaining([expect.stringContaining('/api/flows/runs/')]),
     )
   })
 })

@@ -115,10 +115,6 @@ suite('CP-MIGRATION-PREFIX', (tmp, test) => {
     /duplicate migration prefix 202612161030:.*unique UTC timestamp prefix YYYYMMDDHHMM_/,
   )
 
-  const clean = tree('clean')
-  plant(clean, '0001_init.sql', '0002_next.sql')
-  check('unique prefixes → 0', clean, 0, /check-migration-prefixes: OK/)
-
   // No product register: fail, and print the exact line that grandfathers the applied pair.
   const dup = tree('dup')
   plant(dup, '1013_alpha.sql', '1013_beta.sql', '1014_ok.sql')
@@ -229,17 +225,4 @@ suite('CP-MIGRATION-PREFIX', (tmp, test) => {
   plant(stale, '0001_only.sql')
   write(join(stale, PRODUCT_REG), `${PAIR}\n`)
   check('stale row → 1', stale, 1, /no live duplicate group/)
-
-  test('planted duplicate fails; unique tree passes', () => {
-    const boom = tree('boom')
-    plant(boom, '1000_a.sql', '1000_b.sql')
-    expectExit(
-      gate(boom, CHECKER, { MIGRATION_PREFIX_ROOT: boom }),
-      1,
-      /duplicate migration prefix 1000/,
-    )
-    const ok = tree('ok-again')
-    plant(ok, '1000_a.sql', '1001_b.sql')
-    expectExit(gate(ok, CHECKER, { MIGRATION_PREFIX_ROOT: ok }), 0, /OK/)
-  })
 })

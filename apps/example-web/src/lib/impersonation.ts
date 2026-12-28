@@ -31,7 +31,6 @@ let revision = 0
 let refresh: Promise<void> | undefined
 const listeners = new Set<() => void>()
 let lifecycle: Promise<void> | undefined
-let finishLifecycle: (() => void) | undefined
 const meReads = createMeReadCoordinator(
   () => revision,
   () => lifecycle,
@@ -205,6 +204,7 @@ export async function switchImpersonation(
 ): Promise<void> {
   while (lifecycle !== undefined) await lifecycle
   // ES2022 does not include Promise.withResolvers.
+  let finishLifecycle!: () => void
   lifecycle = new Promise<void>((resolve) => {
     finishLifecycle = resolve
   })
@@ -254,9 +254,8 @@ export async function switchImpersonation(
   } catch (error) {
     // A notice during POST defers generation invalidation until the POST settles.
     invalidatePrincipalGeneration()
-    finishLifecycle?.()
+    finishLifecycle()
     lifecycle = undefined
-    finishLifecycle = undefined
     notifyPrincipalChange()
     refreshInBackground()
     throw error
@@ -269,9 +268,8 @@ export async function switchImpersonation(
   setImpersonationFence(path === 'start' ? (started?.id ?? null) : null)
   revision += 1
   queryClient?.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
-  finishLifecycle?.()
+  finishLifecycle()
   lifecycle = undefined
-  finishLifecycle = undefined
   notifyPrincipalChange()
   // The POST succeeded. A refresh failure leaves recovery visible, not a false POST error.
   await refreshImpersonation().catch(() => {})

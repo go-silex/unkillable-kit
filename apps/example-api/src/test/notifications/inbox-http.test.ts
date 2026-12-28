@@ -4,7 +4,7 @@ import { baMember } from '@kit/auth/schema'
 import { countD1RoundTrips } from '@kit/db/testing'
 import { kitNotifications } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   inboxBase as base,
   createInboxFixture,
@@ -13,53 +13,45 @@ import {
 } from './fixture.test-support'
 
 let f: InboxFixture
-let insert: typeof f.insert
-let request: typeof f.request
-let page: typeof f.page
-let count: typeof f.count
 async function read(path: string, body = '{}') {
-  return request(path, { method: 'POST', body })
+  return f.request(path, { method: 'POST', body })
 }
 
 beforeEach(async () => {
   f = await createInboxFixture()
-  ;({ insert, request, page, count } = f)
-})
-afterEach(() => {
-  f.env.close()
 })
 
 describe('notification inbox HTTP behavior', () => {
   it('includes retained resolved rows in all but not unread, and paginates deterministically', async () => {
-    await insert('id_a', { createdAt: Number.MAX_SAFE_INTEGER })
-    await insert('id_b', { createdAt: Number.MAX_SAFE_INTEGER })
-    await insert('id_c', { createdAt: 99, resolvedAt: 100 })
-    await insert('id_d', { createdAt: 98, readAt: 101 })
-    const first = await page(`${base}?limit=1`)
+    await f.insert('id_a', { createdAt: Number.MAX_SAFE_INTEGER })
+    await f.insert('id_b', { createdAt: Number.MAX_SAFE_INTEGER })
+    await f.insert('id_c', { createdAt: 99, resolvedAt: 100 })
+    await f.insert('id_d', { createdAt: 98, readAt: 101 })
+    const first = await f.page(`${base}?limit=1`)
     expect(first.items.map((x) => x.id)).toEqual(['id_b'])
     expect(first.nextCursor).toBeTruthy()
-    const second = await page(`${base}?limit=1&cursor=${encodeURIComponent(first.nextCursor!)}`)
+    const second = await f.page(`${base}?limit=1&cursor=${encodeURIComponent(first.nextCursor!)}`)
     expect(second.items.map((x) => x.id)).toEqual(['id_a'])
     expect(second.nextCursor).toBeTruthy()
-    const third = await page(`${base}?limit=2&cursor=${encodeURIComponent(second.nextCursor!)}`)
+    const third = await f.page(`${base}?limit=2&cursor=${encodeURIComponent(second.nextCursor!)}`)
     expect(third.items.map((x) => x.id)).toEqual(['id_c', 'id_d'])
     expect(third.nextCursor).toBeNull()
-    expect((await page(`${base}?filter=unread`)).items.map((x) => x.id)).toEqual(['id_b', 'id_a'])
-    expect(await count()).toBe(2)
+    expect((await f.page(`${base}?filter=unread`)).items.map((x) => x.id)).toEqual(['id_b', 'id_a'])
+    expect(await f.count()).toBe(2)
   })
 
   it('applies live module visibility to pages, count, single read and read-all', async () => {
-    await insert('visible')
-    await insert('other_user', { userId: 'user_team_owner' })
-    expect(await count()).toBe(1)
+    await f.insert('visible')
+    await f.insert('other_user', { userId: 'user_team_owner' })
+    expect(await f.count()).toBe(1)
     await upsertOrgModule(f.db, {
       organizationId: 'org_acme',
       moduleId: 'tasks',
       enabled: false,
       updatedAt: Date.now(),
     })
-    expect((await page()).items).toEqual([])
-    expect(await count()).toBe(0)
+    expect((await f.page()).items).toEqual([])
+    expect(await f.count()).toBe(0)
     expect((await read(`${base}/visible/read`)).status).toBe(404)
     const hiddenReadAll = await read(`${base}/read-all`)
     expect(hiddenReadAll.status).toBe(200)
@@ -70,16 +62,16 @@ describe('notification inbox HTTP behavior', () => {
       enabled: true,
       updatedAt: Date.now(),
     })
-    expect((await page()).items.map((item) => item.id)).toEqual(['visible'])
-    expect(await count()).toBe(1)
+    expect((await f.page()).items.map((item) => item.id)).toEqual(['visible'])
+    expect(await f.count()).toBe(1)
     await upsertPlatformModule(f.db, { moduleId: 'tasks', available: false, updatedAt: Date.now() })
-    expect((await page()).items).toEqual([])
-    expect(await count()).toBe(0)
+    expect((await f.page()).items).toEqual([])
+    expect(await f.count()).toBe(0)
     await upsertPlatformModule(f.db, { moduleId: 'tasks', available: true, updatedAt: Date.now() })
     const all = await read(`${base}/read-all`)
     expect(all.status).toBe(200)
     expect((await all.json()) as object).toMatchObject({ ok: true, updated: 1 })
-    expect(await count()).toBe(0)
+    expect(await f.count()).toBe(0)
     expect(
       (await f.db.select().from(kitNotifications).where(eq(kitNotifications.id, 'other_user')))[0]!
         .readAt,
@@ -87,11 +79,11 @@ describe('notification inbox HTTP behavior', () => {
   })
 
   it('does not read or mark notifications when Module policy is unreadable', async () => {
-    await insert('unread')
+    await f.insert('unread')
     await f.env.DB.prepare(
       "UPDATE organization_modules SET enabled = 2 WHERE module_id = 'tasks'",
     ).run()
-    expect((await request(base)).status).toBe(503)
+    expect((await f.request(base)).status).toBe(503)
     const failed = await read(`${base}/read-all`)
     expect(failed.status).toBe(503)
     expect(await failed.json()).toMatchObject({
@@ -103,7 +95,7 @@ describe('notification inbox HTTP behavior', () => {
 
   it('returns field errors for an out-of-range limit without exposing private input', async () => {
     const privateCursor = 'private-secret'
-    const response = await request(`${base}?limit=101&cursor=${privateCursor}`)
+    const response = await f.request(`${base}?limit=101&cursor=${privateCursor}`)
     expect(response.status).toBe(400)
     const text = await response.text()
     expect(text).not.toContain(privateCursor)
@@ -125,16 +117,15 @@ describe('notification inbox HTTP behavior', () => {
       'filter=all&filter=unread',
       'limit=1&limit=2',
       'limit=0',
-      'limit=101',
       'filter=other',
       'cursor=!',
       'cursor=eyJjcmVhdGVkQXQiOjEsImlkIjoieCIsImV4dHJhIjoxfQ',
       `cursor=${'a'.repeat(513)}`,
     ]) {
-      expect((await request(`${base}?${query}`)).status, query).toBe(400)
+      expect((await f.request(`${base}?${query}`)).status, query).toBe(400)
     }
     for (const suffix of ['/unread-count?limit=1', '/unread-count?x=1', '/unread-count?x=1&x=2'])
-      expect((await request(`${base}${suffix}`)).status).toBe(400)
+      expect((await f.request(`${base}${suffix}`)).status).toBe(400)
     for (const suffix of ['/read-all', '/missing/read']) {
       for (const body of ['{"extra":true}', '{"__proto__":{"admin":true}}', '[]'])
         expect((await read(`${base}${suffix}`, body)).status, `${suffix} ${body}`).toBe(400)
@@ -144,8 +135,8 @@ describe('notification inbox HTTP behavior', () => {
   })
 
   it('captures current custom-role grants with visibility, then observes changes on the next request', async () => {
-    await insert('custom', { userId: 'user_team_owner' })
-    const created = await request('/api/orgs/org_acme/roles', {
+    await f.insert('custom', { userId: 'user_team_owner' })
+    const created = await f.request('/api/orgs/org_acme/roles', {
       method: 'POST',
       body: JSON.stringify({
         key: 'inbox_viewer',
@@ -155,7 +146,6 @@ describe('notification inbox HTTP behavior', () => {
     })
     expect(created.status).toBe(201)
     const role = (await orgRoles.findRoleByKey(f.db, 'org_acme', 'inbox_viewer'))!
-    expect(role).toBeDefined()
     await f.db
       .update(baMember)
       .set({ role: 'inbox_viewer' })
@@ -203,12 +193,12 @@ describe('notification inbox HTTP behavior', () => {
 
   it('round-trips a cursor at the maximum row-id and epoch bounds', async () => {
     const longId = `z${'x'.repeat(255)}`
-    await insert(longId, { createdAt: Number.MAX_SAFE_INTEGER })
-    await insert('a', { createdAt: Number.MAX_SAFE_INTEGER })
-    const first = await page(`${base}?limit=1`)
+    await f.insert(longId, { createdAt: Number.MAX_SAFE_INTEGER })
+    await f.insert('a', { createdAt: Number.MAX_SAFE_INTEGER })
+    const first = await f.page(`${base}?limit=1`)
     expect(first.items.map((item) => item.id)).toEqual([longId])
     expect(first.nextCursor).toBeTruthy()
-    const next = await page(`${base}?limit=1&cursor=${encodeURIComponent(first.nextCursor!)}`)
+    const next = await f.page(`${base}?limit=1&cursor=${encodeURIComponent(first.nextCursor!)}`)
     expect(next.items.map((item) => item.id)).toEqual(['a'])
     expect(next.nextCursor).toBeNull()
   })

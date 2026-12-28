@@ -43,23 +43,19 @@ it('keeps the confirmation on failure and deletes the role on retry', async () =
       })
     throw new Error(`unexpected ${path}`)
   })
-  try {
-    const view = renderWithAppProviders(<Card orgId="a" />)
-    const user = userEvent.setup()
-    await view.findByText('Custom')
-    await user.click(view.getByRole('button', { name: en.delete }))
-    const dialog = view.getByRole('alertdialog')
-    await user.click(within(dialog).getByRole('button', { name: en.delete }))
-    await waitFor(() => expect(errorToast).toHaveBeenCalledTimes(1))
-    expect(view.getByRole('alertdialog')).toBeInTheDocument()
-    expect(view.getAllByText('Custom')).toHaveLength(2)
-    await user.click(within(dialog).getByRole('button', { name: en.delete }))
-    await waitFor(() => expect(view.queryByRole('alertdialog')).not.toBeInTheDocument())
-    expect(view.queryByText('Custom')).not.toBeInTheDocument()
-    expect(view.getByLabelText(en.orgRoleKey)).toHaveFocus()
-  } finally {
-    errorToast.mockRestore()
-  }
+  const view = renderWithAppProviders(<Card orgId="a" />)
+  const user = userEvent.setup()
+  await view.findByText('Custom')
+  await user.click(view.getByRole('button', { name: en.delete }))
+  const dialog = view.getByRole('alertdialog')
+  await user.click(within(dialog).getByRole('button', { name: en.delete }))
+  await waitFor(() => expect(errorToast).toHaveBeenCalledTimes(1))
+  expect(view.getByRole('alertdialog')).toBeInTheDocument()
+  expect(view.getAllByText('Custom')).toHaveLength(2)
+  await user.click(within(dialog).getByRole('button', { name: en.delete }))
+  await waitFor(() => expect(view.queryByRole('alertdialog')).not.toBeInTheDocument())
+  expect(view.queryByText('Custom')).not.toBeInTheDocument()
+  expect(view.getByLabelText(en.orgRoleKey)).toHaveFocus()
 })
 
 it.each(['success', 'failure'] as const)(
@@ -81,32 +77,23 @@ it.each(['success', 'failure'] as const)(
         })
       throw new Error(`unexpected ${path}`)
     })
-    try {
-      const qc = createTestQueryClient()
-      const invalidate = vi.spyOn(qc, 'invalidateQueries')
-      const view = renderWithAppProviders(<Card orgId="a" />, { queryClient: qc })
-      const user = userEvent.setup()
-      await view.findByText('Custom')
-      await user.click(view.getByRole('button', { name: en.delete }))
-      await user.click(
-        within(view.getByRole('alertdialog')).getByRole('button', { name: en.delete }),
-      )
-      view.rerender(<Card orgId="b" />)
-      await view.findByText('Custom')
-      await act(async () => {
-        if (outcome === 'success') resolve({})
-        else reject(new Error('failed'))
-      })
-      if (outcome === 'success')
-        await waitFor(() =>
-          expect(invalidate).toHaveBeenCalledWith({ queryKey: ['org-roles', 'a'] }),
-        )
-      expect(successToast).not.toHaveBeenCalled()
-      expect(errorToast).not.toHaveBeenCalled()
-    } finally {
-      successToast.mockRestore()
-      errorToast.mockRestore()
-    }
+    const qc = createTestQueryClient()
+    const invalidate = vi.spyOn(qc, 'invalidateQueries')
+    const view = renderWithAppProviders(<Card orgId="a" />, { queryClient: qc })
+    const user = userEvent.setup()
+    await view.findByText('Custom')
+    await user.click(view.getByRole('button', { name: en.delete }))
+    await user.click(within(view.getByRole('alertdialog')).getByRole('button', { name: en.delete }))
+    view.rerender(<Card orgId="b" />)
+    await view.findByText('Custom')
+    await act(async () => {
+      if (outcome === 'success') resolve({})
+      else reject(new Error('failed'))
+    })
+    if (outcome === 'success')
+      await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['org-roles', 'a'] }))
+    expect(successToast).not.toHaveBeenCalled()
+    expect(errorToast).not.toHaveBeenCalled()
   },
 )
 

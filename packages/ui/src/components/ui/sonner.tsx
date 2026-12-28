@@ -1,7 +1,3 @@
-import type { CSSProperties } from 'react'
-
-;('use client')
-
 import {
   CircleCheckIcon,
   InfoIcon,
@@ -9,6 +5,7 @@ import {
   OctagonXIcon,
   TriangleAlertIcon,
 } from 'lucide-react'
+import type { CSSProperties } from 'react'
 import { Toaster as Sonner, type ToasterProps } from 'sonner'
 
 function Toaster({ theme = 'system', ...props }: ToasterProps) {

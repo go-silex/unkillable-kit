@@ -181,8 +181,7 @@ async function alreadyReserved({ github, repo, number }: Delivery) {
 
 function repository(value: string): Repo {
   const match = /^([a-z0-9-]+)\/([a-z0-9_.-]+)$/i.exec(value)
-  if (!match || match[0] !== value || match[2] === '.' || match[2] === '..')
-    throw new Error('invalid repository')
+  if (!match || match[2] === '.' || match[2] === '..') throw new Error('invalid repository')
   return { owner: match[1], repo: match[2] }
 }
 
@@ -282,7 +281,6 @@ async function main(mode: string | undefined) {
   if (mode === 'resolve') {
     const pr = await resolveDependabotPull(github, repo, idFromEnv('SOURCE_RUN_ID'), 'all')
     if (pr) {
-      if (!positiveInteger(pr.number)) throw new Error('invalid resolved pull request number')
       const classification = classify(
         pr,
         pr.number,

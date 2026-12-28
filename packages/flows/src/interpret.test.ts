@@ -20,6 +20,21 @@ const grant = minted.grant
 
 const emptyReceipts = { receiptVersion: 1 as const, tokensUsed: 0, tasks: {} }
 
+function seal(tasks: Record<string, unknown>) {
+  return createRunSnapshot({
+    plan: {
+      flows: 'v0',
+      plan: { id: 'p' },
+      permits: { tools: ['echo'] },
+      tasks,
+    },
+    grant,
+    registry,
+    actorId: 'user_1',
+    createdAt: '2026-08-06T00:00:00.000Z',
+  })
+}
+
 function mustView(tasks: Record<string, { after?: string[] }>): RunnerView {
   const planTasks: Record<string, { after?: string[]; invoke: { tool: string } }> = {}
   for (const [id, spec] of Object.entries(tasks)) {
@@ -28,18 +43,7 @@ function mustView(tasks: Record<string, { after?: string[] }>): RunnerView {
       invoke: { tool: 'echo' },
     }
   }
-  const snap = createRunSnapshot({
-    plan: {
-      flows: 'v0',
-      plan: { id: 'p' },
-      permits: { tools: ['echo'] },
-      tasks: planTasks,
-    },
-    grant,
-    registry,
-    actorId: 'user_1',
-    createdAt: '2026-08-06T00:00:00.000Z',
-  })
+  const snap = seal(planTasks)
   if (!snap.ok) {
     throw new Error(`expected legal snapshot: ${JSON.stringify(snap.issues)}`)
   }
@@ -47,20 +51,9 @@ function mustView(tasks: Record<string, { after?: string[] }>): RunnerView {
 }
 
 function mustApproveChain(): RunnerView {
-  const snap = createRunSnapshot({
-    plan: {
-      flows: 'v0',
-      plan: { id: 'p' },
-      permits: { tools: ['echo'] },
-      tasks: {
-        gate: { approve: {} },
-        echo_hello: { after: ['gate'], invoke: { tool: 'echo' } },
-      },
-    },
-    grant,
-    registry,
-    actorId: 'user_1',
-    createdAt: '2026-08-06T00:00:00.000Z',
+  const snap = seal({
+    gate: { approve: {} },
+    echo_hello: { after: ['gate'], invoke: { tool: 'echo' } },
   })
   if (!snap.ok) {
     throw new Error(`expected approve snapshot: ${JSON.stringify(snap.issues)}`)
@@ -104,7 +97,6 @@ describe('interpretRun', () => {
       )
       expect(result.receipts.tasks.a?.outcome).toBe('fail')
       expect(result.receipts.tasks.b?.outcome).toBe('skip')
-      expect(result.readyTaskIds).not.toContain('b')
       expect(result.readyTaskIds).toEqual([])
       expect(result.rollup).toBe('failed')
     })
@@ -117,8 +109,6 @@ describe('interpretRun', () => {
       )
       expect(result.receipts.tasks.b?.outcome).toBe('skip')
       expect(result.readyTaskIds).toEqual(['c'])
-      expect(result.readyTaskIds).not.toContain('a')
-      expect(result.readyTaskIds).not.toContain('b')
       expect(result.rollup).toBe('failed')
     })
   })
@@ -227,7 +217,6 @@ describe('interpretRun', () => {
     it('does not set rollup succeeded when any skip is in the bundle', () => {
       const view = mustView({ a: {}, b: {} })
       const result = interpretRun(view, bundle({ a: { outcome: 'ok' }, b: { outcome: 'skip' } }))
-      expect(result.rollup).not.toBe('succeeded')
       expect(result.rollup).toBe('failed')
       expect(result.readyTaskIds).toEqual([])
     })

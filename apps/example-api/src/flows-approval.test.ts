@@ -1,4 +1,3 @@
-import { baMember } from '@kit/auth/schema'
 import {
   createRunSnapshot,
   createToolRegistry,
@@ -10,13 +9,15 @@ import { driveFlowRun } from '@kit/flows/run'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { flowRunApprovals, flowRuns } from './db/schema'
+import type { KitDb } from './lib/db-type'
 import { mintApiKey } from './services/auth'
 import { decideRunApproval } from './services/flows-approval'
-import { bearerHeaders, sessionHeaders } from './test/api-fixture'
+import { type ApiApp, type ApiEnv, bearerHeaders, sessionHeaders } from './test/api-fixture'
 import {
   approvalPlanYaml,
   expectError,
   flowSessionCookie,
+  gateReceipt,
   insertTeamPlanAndRun,
   MEMBER_EMAIL,
   ORG_ACME,
@@ -24,26 +25,44 @@ import {
   publishWaitingRun,
   SUPER_EMAIL,
   seedOperatorWriteOnAcme,
+  seedSuperOnAcme,
 } from './test/flows-fixture.test-support'
 import { workflowInstanceStub } from './test/memory-env'
 
 const APPROVE_YAML = approvalPlanYaml('approve-then-echo', 'after-approve')
 
-const WAITING = JSON.stringify({
-  receiptVersion: 1,
-  tokensUsed: 0,
-  tasks: { gate: { taskId: 'gate', outcome: 'waiting' } },
-})
+const WAITING = gateReceipt('waiting')
 
 const publishWaiting = () => publishWaitingRun(APPROVE_YAML)
+
+type DecideFixture = { app: ApiApp; env: ApiEnv; headers: Record<string, string>; runId: string }
 
 function approvalUrl(runId: string, taskId = 'gate') {
   return `/api/flows/runs/${runId}/tasks/${taskId}/approval`
 }
 
-async function approvalCount(db: Awaited<ReturnType<typeof publishWaiting>>['db']) {
+async function approvalCount(db: KitDb) {
   const rows = await db.select().from(flowRunApprovals).all()
   return rows.length
+}
+
+function decide({ app, env, headers, runId }: DecideFixture, decision: string) {
+  return app.request(
+    approvalUrl(runId),
+    { method: 'POST', headers, body: JSON.stringify({ decision }) },
+    env,
+  )
+}
+
+/** Decide while the Workflow binding is down: the decision is recorded but the wake fails. */
+async function expectFailedWake(
+  fixture: DecideFixture & { db: KitDb },
+  decision: 'approved' | 'rejected',
+) {
+  const res = await decide(fixture, decision)
+  expect(res.status).toBe(202)
+  expect(await res.json()).toMatchObject({ woken: false, decision })
+  expect(await approvalCount(fixture.db)).toBe(1)
 }
 
 describe('HITL approve route', () => {
@@ -135,11 +154,7 @@ describe('HITL approve route', () => {
     }
     expect(waiting).toBe(true)
 
-    const res = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
-      env,
-    )
+    const res = await decide({ app, env, headers, runId }, 'approved')
     expect(res.status).toBe(202)
     const body = (await res.json()) as {
       runId: string
@@ -151,11 +166,7 @@ describe('HITL approve route', () => {
     expect(instance.sent).toEqual([{ type: await flowApprovalEventType('gate'), payload: {} }])
     expect(await approvalCount(db)).toBe(1)
 
-    const again = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'rejected' }) },
-      env,
-    )
+    const again = await decide({ app, env, headers, runId }, 'rejected')
     await expectError(again, 409, 'CONFLICT')
     expect(instance.sent).toEqual([{ type: await flowApprovalEventType('gate'), payload: {} }])
     expect(await approvalCount(db)).toBe(1)
@@ -179,17 +190,7 @@ describe('HITL approve route', () => {
     })
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      const first = await app.request(
-        approvalUrl(runId),
-        { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
-        env,
-      )
-      expect(first.status).toBe(202)
-      expect((await first.json()) as { woken: boolean; decision: string }).toMatchObject({
-        woken: false,
-        decision: 'approved',
-      })
-      expect(await approvalCount(db)).toBe(1)
+      await expectFailedWake({ app, env, db, headers, runId }, 'approved')
       expect(log.mock.calls.map(([line]) => JSON.parse(line))).toContainEqual({
         level: 'error',
         msg: 'flow_approval_wake_failed',
@@ -206,11 +207,7 @@ describe('HITL approve route', () => {
 
     const instance = workflowInstanceStub(runId)
     env.FLOW_RUN.get = vi.fn(async () => instance)
-    const repeated = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
-      env,
-    )
+    const repeated = await decide({ app, env, headers, runId }, 'approved')
     expect(repeated.status).toBe(200)
     expect((await repeated.json()) as { woken: boolean; decision: string }).toMatchObject({
       woken: true,
@@ -227,27 +224,13 @@ describe('HITL approve route', () => {
       throw new Error('workflow binding down')
     })
     env.FLOW_RUN.get = failedWake
-    const first = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'rejected' }) },
-      env,
-    )
-    expect(first.status).toBe(202)
-    expect((await first.json()) as { woken: boolean; decision: string }).toMatchObject({
-      woken: false,
-      decision: 'rejected',
-    })
+    await expectFailedWake({ app, env, db, headers, runId }, 'rejected')
     expect(failedWake).toHaveBeenCalledOnce()
     expect(failedWake).toHaveBeenCalledWith(runId)
-    expect(await approvalCount(db)).toBe(1)
 
     const instance = workflowInstanceStub(runId)
     env.FLOW_RUN.get = vi.fn(async () => instance)
-    const repeated = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'rejected' }) },
-      env,
-    )
+    const repeated = await decide({ app, env, headers, runId }, 'rejected')
     expect(repeated.status).toBe(200)
     expect((await repeated.json()) as { woken: boolean; decision: string }).toMatchObject({
       woken: true,
@@ -273,11 +256,7 @@ describe('HITL approve route', () => {
     const instance = workflowInstanceStub(runId)
     env.FLOW_RUN.get = vi.fn(async () => instance)
 
-    const repeated = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
-      env,
-    )
+    const repeated = await decide({ app, env, headers, runId }, 'approved')
     await expectError(repeated, 409, 'CONFLICT', 'Approval already decided')
     expect(env.FLOW_RUN.get).not.toHaveBeenCalled()
     expect(instance.sent).toEqual([])
@@ -288,36 +267,16 @@ describe('HITL approve route', () => {
     env.FLOW_RUN.get = vi.fn(async () => {
       throw new Error('workflow binding down')
     })
-    const first = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
-      env,
-    )
-    expect(first.status).toBe(202)
-    expect((await first.json()) as { woken: boolean; decision: string }).toMatchObject({
-      woken: false,
-      decision: 'approved',
-    })
-    expect(await approvalCount(db)).toBe(1)
+    await expectFailedWake({ app, env, db, headers, runId }, 'approved')
     await db
       .update(flowRuns)
-      .set({
-        receiptJson: JSON.stringify({
-          receiptVersion: 1,
-          tokensUsed: 0,
-          tasks: { gate: { taskId: 'gate', outcome: 'ok' } },
-        }),
-      })
+      .set({ receiptJson: gateReceipt('ok') })
       .where(eq(flowRuns.id, runId))
       .run()
     const instance = workflowInstanceStub(runId)
     env.FLOW_RUN.get = vi.fn(async () => instance)
 
-    const repeated = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
-      env,
-    )
+    const repeated = await decide({ app, env, headers, runId }, 'approved')
     await expectError(repeated, 409, 'CONFLICT', 'Task is not waiting for approval')
     expect(env.FLOW_RUN.get).not.toHaveBeenCalled()
     expect(instance.sent).toEqual([])
@@ -328,16 +287,7 @@ describe('HITL approve guards', () => {
   it('denies a super_admin who is only an operator member', async () => {
     const { app, env, db, runId } = await publishWaiting()
     await seedOperatorWriteOnAcme(db)
-    await db
-      .insert(baMember)
-      .values({
-        id: 'mem_super_op',
-        organizationId: ORG_ACME,
-        userId: 'user_super',
-        role: 'operator',
-        createdAt: new Date(),
-      })
-      .run()
+    await seedSuperOnAcme(db)
     const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
     const res = await app.request(
       approvalUrl(runId),
@@ -385,18 +335,10 @@ describe('HITL approve guards', () => {
     const instance = workflowInstanceStub(stolen)
     env.FLOW_RUN.get = vi.fn(async () => instance)
     const teamHeaders = sessionHeaders(await flowSessionCookie(env, MEMBER_EMAIL), ORG_TEAM)
-    const first = await app.request(
-      approvalUrl(stolen),
-      { method: 'POST', headers: teamHeaders, body: JSON.stringify({ decision: 'approved' }) },
-      env,
-    )
+    const first = await decide({ app, env, headers: teamHeaders, runId: stolen }, 'approved')
     expect(first.status).toBe(202)
 
-    const res = await app.request(
-      approvalUrl(stolen),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
-      env,
-    )
+    const res = await decide({ app, env, headers, runId: stolen }, 'approved')
     await expectError(res, 404, 'NOT_FOUND')
     expect(instance.sent).toEqual([{ type: await flowApprovalEventType('gate'), payload: {} }])
     expect(env.FLOW_RUN.get).toHaveBeenCalledTimes(1)
@@ -427,13 +369,7 @@ describe('HITL approve guards', () => {
     )
     await db
       .update(flowRuns)
-      .set({
-        receiptJson: JSON.stringify({
-          receiptVersion: 1,
-          tokensUsed: 0,
-          tasks: { gate: { taskId: 'gate', outcome: 'ok' } },
-        }),
-      })
+      .set({ receiptJson: gateReceipt('ok') })
       .where(eq(flowRuns.id, runId))
       .run()
     await expectError(
@@ -457,11 +393,7 @@ describe('HITL approve guards', () => {
 
   it('rejects a bad decision body with 400 and no row', async () => {
     const { app, env, db, headers, runId } = await publishWaiting()
-    const res = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'yes' }) },
-      env,
-    )
+    const res = await decide({ app, env, headers, runId }, 'yes')
     await expectError(res, 400, 'VALIDATION_ERROR')
     expect(await approvalCount(db)).toBe(0)
   })
@@ -470,11 +402,7 @@ describe('HITL approve guards', () => {
     const { app, env, db, headers, runId } = await publishWaiting()
     const instance = workflowInstanceStub(runId)
     env.FLOW_RUN.get = vi.fn(async () => instance)
-    const res = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'rejected' }) },
-      env,
-    )
+    const res = await decide({ app, env, headers, runId }, 'rejected')
     expect(res.status).toBe(202)
     const rows = await db.select().from(flowRunApprovals).all()
     expect(rows).toHaveLength(1)
@@ -515,11 +443,7 @@ describe('HITL approve guards', () => {
         instanceId: runId,
       }),
     ).rejects.toThrow(/APPROVAL_TIMEOUT/)
-    const res = await app.request(
-      approvalUrl(runId),
-      { method: 'POST', headers, body: JSON.stringify({ decision: 'approved' }) },
-      env,
-    )
+    const res = await decide({ app, env, headers, runId }, 'approved')
     await expectError(res, 409, 'CONFLICT')
     const approvals = await db.select().from(flowRunApprovals).all()
     expect(approvals).toHaveLength(1)

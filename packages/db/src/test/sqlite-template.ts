@@ -75,11 +75,8 @@ export function cloneSqliteTemplate(
   try {
     sqlite.pragma('foreign_keys = ON')
     const d1 = createSqliteD1(sqlite, options)
-    let closed = false
     const close = () => {
-      if (closed) return
-      sqlite.close()
-      closed = true
+      if (sqlite.open) sqlite.close()
     }
     return { sqlite, d1, close }
   } catch (error) {

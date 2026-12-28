@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
+import { begin, complete } from './fixtures'
 import {
   ACTOR,
   createHarness,
   dumpSlackTables,
-  flowParams,
   GENERATED,
   type Harness,
   install,
@@ -14,20 +14,6 @@ import {
 const unavailable = { status: 'permanent', code: 'installation_unavailable' } as const
 const flowInvalid = { status: 'permanent', code: 'flow_invalid' } as const
 const confirmed = { body: { ok: true, revoked: true } } as const
-
-async function begin(h: Harness) {
-  const begun = await h.slack.beginAuthorization({ actor: ACTOR, purpose: 'installation' })
-  if (begun.status !== 'ok') throw new Error(begun.code)
-  return flowParams(begun.value.authorizationUrl).state
-}
-
-function complete(h: Harness, state: string) {
-  return h.slack.completeAuthorization({
-    actor: ACTOR,
-    purpose: 'installation',
-    callback: { state, code: 'older-code' },
-  })
-}
 
 /** Holds the first `oauth.v2.access` exchange until `meanwhile` settles; later ones answer at once. */
 function pauseFirstExchange(h: Harness, meanwhile: () => Promise<void>): void {
@@ -59,9 +45,12 @@ describe('installation callbacks racing a newer installation', () => {
     const h = await createHarness()
     const older = await begin(h)
     pauseFirstExchange(h, async () => disconnect(h, await install(h)))
-    expect(await complete(h, older)).toEqual(unavailable)
+    expect(await complete(h, older, ACTOR, 'stale-code')).toEqual(unavailable)
     expect(rows(h)).toEqual({ installations: [], transactions: [] })
-    expect(h.fake.of('oauth.v2.access')).toHaveLength(2)
+    expect(h.fake.of('oauth.v2.access').map((call) => call.form?.code)).toEqual([
+      'stale-code',
+      'install-code',
+    ])
     expect(h.audit.filter((event) => event.action === 'slack.connected')).toHaveLength(1)
   })
 
@@ -71,15 +60,18 @@ describe('installation callbacks racing a newer installation', () => {
     let newer: Awaited<ReturnType<typeof install>> | undefined
     pauseFirstExchange(h, async () => {
       // Claimed but not committed: the state still cannot be presented again.
-      expect(await complete(h, older)).toEqual(flowInvalid)
+      expect(await complete(h, older, ACTOR, 'stale-code')).toEqual(flowInvalid)
       newer = await install(h)
     })
-    expect(await complete(h, older)).toEqual(unavailable)
+    expect(await complete(h, older, ACTOR, 'stale-code')).toEqual(unavailable)
     expect(rows(h)).toEqual({
       installations: [{ id: newer?.installationId, generation: 1 }],
       transactions: [],
     })
-    expect(h.fake.of('oauth.v2.access')).toHaveLength(2)
+    expect(h.fake.of('oauth.v2.access').map((call) => call.form?.code)).toEqual([
+      'stale-code',
+      'install-code',
+    ])
   })
 
   it('cancels a first-install flow written beside a committed installation once it is disconnected', async () => {
@@ -91,7 +83,7 @@ describe('installation callbacks racing a newer installation', () => {
     h.sqlite.exec('INSERT INTO slack_oauth_transactions SELECT * FROM opened')
     await disconnect(h, newer)
     h.fake.on('oauth.v2.access', oauthAccess())
-    expect(await complete(h, older)).toEqual(flowInvalid)
+    expect(await complete(h, older, ACTOR, 'stale-code')).toEqual(flowInvalid)
     expect(rows(h)).toEqual({ installations: [], transactions: [] })
     expect(h.fake.of('oauth.v2.access')).toHaveLength(1)
   })
@@ -104,9 +96,9 @@ describe('installation callbacks racing a newer installation', () => {
       await disconnect(h, await install(h))
       newer = await begin(h)
     })
-    expect(await complete(h, older)).toEqual(unavailable)
+    expect(await complete(h, older, ACTOR, 'stale-code')).toEqual(unavailable)
     h.fake.on('oauth.v2.access', oauthAccess())
-    expect((await complete(h, newer)).status).toBe('ok')
+    expect((await complete(h, newer, ACTOR, 'newer-code')).status).toBe('ok')
     expect(rows(h).installations).toHaveLength(1)
   })
 
@@ -194,7 +186,7 @@ describe('installation authority lost during OAuth exchange', () => {
       return oauthAccess({ access_token: `${GENERATED.botCredential}-replacement` })
     })
 
-    expect(await complete(h, state)).toEqual({
+    expect(await complete(h, state, ACTOR, 'refused-code')).toEqual({
       status: 'permanent',
       code: 'installer_authority_lost',
     })
@@ -209,7 +201,7 @@ describe('installation authority lost during OAuth exchange', () => {
         meta: { reason: 'installer_authority_lost' },
       },
     ])
-    expect(await complete(h, state)).toEqual(flowInvalid)
+    expect(await complete(h, state, ACTOR, 'refused-code')).toEqual(flowInvalid)
     expect(h.audit).toHaveLength(priorAudit.length + 1)
     expect(h.fake.of('oauth.v2.access')).toHaveLength(reinstalling ? 2 : 1)
     expect(h.fake.of('auth.revoke')).toHaveLength(0)

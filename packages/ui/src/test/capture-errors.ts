@@ -1,5 +1,5 @@
 /**
- * Capture synchronous throws + window error/unhandledrejection during act.
+ * Capture synchronous throws + window errors during act.
  * Used to assert Base UI / React runtime contract errors (missing contexts, etc.).
  */
 export function captureRuntimeErrors(run: () => void): Error[] {
@@ -10,15 +10,8 @@ export function captureRuntimeErrors(run: () => void): Error[] {
     else if (event.message) errors.push(new Error(event.message))
     event.preventDefault()
   }
-  const onRejection = (event: PromiseRejectionEvent) => {
-    const reason = event.reason
-    if (reason instanceof Error) errors.push(reason)
-    else errors.push(new Error(String(reason)))
-    event.preventDefault()
-  }
 
   window.addEventListener('error', onError)
-  window.addEventListener('unhandledrejection', onRejection)
 
   // Base UI often logs + throws via React error boundary path / console
   const prevConsoleError = console.error
@@ -37,7 +30,6 @@ export function captureRuntimeErrors(run: () => void): Error[] {
     else errors.push(new Error(String(e)))
   } finally {
     window.removeEventListener('error', onError)
-    window.removeEventListener('unhandledrejection', onRejection)
     console.error = prevConsoleError
   }
 

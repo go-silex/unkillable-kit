@@ -127,7 +127,6 @@ function collectBunPackages(nodeModulesDir: string): RawPackageInfo[] {
   const results: RawPackageInfo[] = []
   for (const bunEntry of readdirSync(bunDir)) {
     const innerNm = join(bunDir, bunEntry, 'node_modules')
-    if (!existsSync(innerNm)) continue
     results.push(...listPackagesInNodeModules(innerNm))
   }
   return results
@@ -319,11 +318,7 @@ type LicenseFields = Pick<RawPackageInfo, 'license' | 'licenses'>
 /** 2. `license` string field, else 3. first entry of the deprecated `licenses` array, as carried by readPackageInfo. */
 function licenseFromFields(fields: LicenseFields): string | null {
   if (typeof fields.license === 'string' && fields.license.trim()) return fields.license.trim()
-  const first = (Array.isArray(fields.licenses) ? fields.licenses[0] : undefined) as
-    | string
-    | { type?: string }
-    | null
-    | undefined
+  const first = fields.licenses?.[0] as string | { type?: string } | null | undefined
   const licenseStr = typeof first === 'string' ? first : first?.type
   return licenseStr || null
 }
@@ -538,9 +533,7 @@ function checkCompliance(packages: RawPackageInfo[], policy: LicensePolicy): Lic
 
 function writeReport(report: LicenseReport, repoRoot: string): string {
   const reportsDir = join(repoRoot, 'reports')
-  if (!existsSync(reportsDir)) {
-    mkdirSync(reportsDir, { recursive: true })
-  }
+  mkdirSync(reportsDir, { recursive: true })
   const reportPath = join(reportsDir, 'licenses.json')
   writeFileSync(reportPath, JSON.stringify(report, null, 2))
   return reportPath

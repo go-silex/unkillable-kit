@@ -1,47 +1,29 @@
 /** ADR-0032 D7: admission pins, default rows and resolution, on fresh and upgraded stores. */
-import { executeD1Batch, type KitD1Database, prepareD1BatchAssertion } from '@kit/db'
+import { executeD1Batch, prepareD1BatchAssertion } from '@kit/db'
 import { sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   admitInstructionPin,
   interpretAdmitInstructionPinResults,
   planAdmitInstructionPin,
   resolveInstructionPin,
 } from './repos'
-import { captureLogs, noMarker } from './test/inference'
-import { activate, admit, resolve, rows, tested } from './test/selection'
+import { day, freezeDay } from './test/frozen-day'
+import { captureLogs, faultyD1, noMarker } from './test/inference'
+import { activate, admit, planned, resolve, rows, tested } from './test/selection'
 import {
   fixtureDefinitions,
   orgA,
   orgATitle,
   orgB,
-  type Store,
   stores,
   storeWithoutInstructions,
 } from './test/stores'
 
-const day = Date.parse('2026-03-10T09:00:00.000Z')
-
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(day)
-})
-afterEach(() => {
-  vi.useRealTimers()
-})
+freezeDay()
 
 const definitions = fixtureDefinitions()
 const defaultPin = (defaultVersion = 'v1') => ({ source: 'default' as const, defaultVersion })
-
-async function planned(store: Store, admissionKey: string, defs = definitions) {
-  const plan = await planAdmitInstructionPin(store.d1, {
-    scope: orgA,
-    admissionKey,
-    definitions: defs,
-  })
-  if (!plan.ok) throw new Error(`expected a plan, got ${plan.reason}`)
-  return plan
-}
 
 describe.each(stores)('admission pins on a %s store', (_, open) => {
   it('pins the default while none is active, then the Active revision at commit', async () => {
@@ -285,15 +267,10 @@ describe.each(stores)('admission pins on a %s store', (_, open) => {
         expect.objectContaining({ code: 'INPUT_INVALID', message: 'INPUT_INVALID' }),
       )
 
-    const rejected: KitD1Database = {
-      prepare: store.d1.prepare,
-      batch: async () => {
-        throw new Error('batch rejected')
-      },
-    }
+    const rejected = faultyD1(store, () => 'rollback')
     await expect(
       admitInstructionPin(rejected, { scope: orgA, admissionKey: 'job-2', definitions }),
-    ).rejects.toThrow('batch rejected')
+    ).rejects.toThrow('marker-batch-rolled-back')
     expect(await resolve(store, orgA, 'job-2')).toEqual({ ok: false, reason: 'pin-not-found' })
   })
 })

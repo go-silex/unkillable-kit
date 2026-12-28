@@ -5,7 +5,6 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -193,8 +192,6 @@ const target = join(auth, targetName)
 const testFile = join(auth, oracleFile)
 
 async function falsify() {
-  assert.ok(statSync(target).isFile(), `missing ${target}`)
-  assert.ok(statSync(testFile).isFile(), `no oracle test file found (${testFile})`)
   assert.ok(
     readFileSync(testFile, 'utf8').includes('assertTrustedOrigins'),
     `${testFile} does not exercise assertTrustedOrigins`,
@@ -248,7 +245,6 @@ async function falsify() {
         { cwd, env },
       )
       const raw = chomp(decoder.decode(readFileSync(json)))
-      rmSync(json)
       return { code: result.code, raw }
     }
 

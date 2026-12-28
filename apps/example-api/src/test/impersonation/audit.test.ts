@@ -6,25 +6,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { authorization } from '../../middleware/authorization'
 import { onError } from '../../middleware/error-handler'
 import { TENANCY_PASSWORD } from '../../seed/tenancy-data'
-import { createSeededDemoApi, loginCookie, sessionHeaders } from '../api-fixture'
+import { createSeededDemoApi, fencedRequester, loginCookie } from '../api-fixture'
 
 async function setup() {
   const ctx = await createSeededDemoApi({ seed: { environment: 'test', notes: false } })
   const admin = await loginCookie(ctx.app, ctx.env, 'super@kit.local', TENANCY_PASSWORD)
   const actor = await loginCookie(ctx.app, ctx.env, 'staff@kit.local', TENANCY_PASSWORD)
-  const request = (cookie: string, path: string, method = 'GET', body?: object, fence?: string) =>
-    ctx.app.request(
-      path,
-      {
-        method,
-        headers: {
-          ...sessionHeaders(cookie, 'org_acme'),
-          ...(fence === undefined ? {} : { 'X-Impersonation-Id': fence }),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      },
-      ctx.env,
-    )
+  const request = fencedRequester(ctx, 'org_acme')
   expect(
     (
       await request(
@@ -115,7 +103,7 @@ describe('impersonation audit and request fencing', () => {
     expect((await request(actor, '/api/tasks', 'GET', undefined, impersonation.id)).status).toBe(
       200,
     )
-    const me = await request(actor, '/api/me')
+    const me = await request(actor, '/api/me', 'GET', undefined, null)
     expect(me.status).toBe(200)
     expect(await me.json()).toMatchObject({ impersonation: { id: impersonation.id, startedAt: 1 } })
   })
@@ -127,7 +115,7 @@ describe('impersonation audit and request fencing', () => {
     ).run()
     expect((await start('write')).status).toBeGreaterThanOrEqual(500)
     expect(await db.select().from(impersonationSessions)).toEqual([])
-    const me = (await (await request(actor, '/api/me')).json()) as {
+    const me = (await (await request(actor, '/api/me', 'GET', undefined, null)).json()) as {
       subject: string
       impersonation: unknown
     }
@@ -199,7 +187,7 @@ describe('impersonation audit and request fencing', () => {
     const first = await start('write')
     expect(first.status).toBe(200)
     const { impersonation: old } = (await first.json()) as { impersonation: { id: string } }
-    for (const fence of [undefined, 'none', 'old-id']) {
+    for (const fence of [null, 'none', 'old-id']) {
       expect((await request(actor, '/api/tasks', 'POST', task, fence)).status).toBe(409)
     }
     expect((await stop(old.id)).status).toBe(200)

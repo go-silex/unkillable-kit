@@ -2,7 +2,7 @@
 /**
  * Print a table from coverage/<pkg>/coverage-summary.json (Vitest json-summary).
  */
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 
 const root = path.resolve(import.meta.dir, '../..')
@@ -18,7 +18,6 @@ try {
   for (const name of await readdir(covRoot)) {
     const summaryPath = path.join(covRoot, name, 'coverage-summary.json')
     try {
-      await stat(summaryPath)
       const json: { total: Record<string, { pct?: unknown } | undefined> } = JSON.parse(
         await readFile(summaryPath, 'utf8'),
       )

@@ -10,6 +10,7 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createAppNotificationService } from '../../services/notifications/app'
 import { createSeededTenancyDb } from '../db-only'
+import { enableFlowsForOrgs } from '../flows-fixture.test-support'
 import { createRecordingNotificationRuntime } from '../notification-runtime'
 
 describe('notification configuration pagination', () => {
@@ -99,18 +100,7 @@ describe('notification configuration pagination', () => {
 
   it('loads a matching destination beyond page one without any users', async () => {
     const { db } = createSeededTenancyDb()
-    await upsertPlatformModule(db, {
-      moduleId: 'flows',
-      available: true,
-      configJson: null,
-      updatedAt: 1,
-    })
-    await upsertOrgModule(db, {
-      organizationId: 'org_team',
-      moduleId: 'flows',
-      enabled: true,
-      updatedAt: 1,
-    })
+    await enableFlowsForOrgs(db, ['org_team'])
     for (let i = 0; i < 100; i++) {
       await db.insert(kitNotificationDestinations).values({
         id: `dest${i}`,

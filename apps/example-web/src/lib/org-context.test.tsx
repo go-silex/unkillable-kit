@@ -1,13 +1,8 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { useRef } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
-import type { MeResponse } from './auth'
+import { describe, expect, it } from 'vitest'
+import { createMe, createMeOrg } from '../test/factories'
 import { OrgProvider, useOrgContext } from './org-context'
-
-afterEach(() => {
-  cleanup()
-  localStorage.clear()
-})
 
 function Probe() {
   const { activeOrgId } = useOrgContext()
@@ -22,32 +17,9 @@ function Probe() {
   )
 }
 
-const meWithOrgs: MeResponse = {
-  subject: 'user_x',
-  authMethod: 'session',
-  platformRole: null,
-  impersonation: null,
-  impersonationPermissions: { read: false, write: false },
-  requestId: 'r',
-  orgs: [
-    {
-      id: 'org_a',
-      name: 'A',
-      slug: 'a',
-      kind: 'client',
-      status: 'active',
-      role: 'owner',
-    },
-    {
-      id: 'org_b',
-      name: 'B',
-      slug: 'b',
-      kind: 'client',
-      status: 'active',
-      role: 'member',
-    },
-  ],
-}
+const meWithOrgs = createMe({
+  orgs: [createMeOrg({ id: 'org_a', role: 'owner' }), createMeOrg({ id: 'org_b' })],
+})
 
 describe('OrgProvider / useOrgContext', () => {
   it('throws outside provider', () => {
@@ -82,7 +54,5 @@ describe('OrgProvider / useOrgContext', () => {
       </OrgProvider>,
     )
     expect(screen.getByTestId('seen').textContent).toBe('org_a')
-    expect(screen.getByTestId('active').textContent).toBe('org_a')
-    expect(screen.getByTestId('seen').textContent).not.toContain('org_gone')
   })
 })

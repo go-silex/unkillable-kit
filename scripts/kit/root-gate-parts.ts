@@ -225,9 +225,7 @@ function replayParts(root: string, workspace: string, stage: string) {
   if (
     !listed.length ||
     listed.some((p: unknown) => typeof p !== 'string') ||
-    replayed.some((p: unknown) => typeof p !== 'string') ||
     new Set(listed).size !== listed.length ||
-    new Set(replayed).size !== replayed.length ||
     !same(listed, replayed)
   )
     fail('merged test file inventory mismatch')

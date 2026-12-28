@@ -1,12 +1,4 @@
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import type { MeOrg, MeResponse } from './auth'
 
 const STORAGE_KEY = 'kit.activeOrgId'
@@ -58,10 +50,6 @@ export function OrgProvider({ me, children }: { me: MeResponse | undefined; chil
     [orgs, activeOrgId],
   )
 
-  const setActiveOrgId = useCallback((id: string | null) => {
-    setPicked(id)
-  }, [])
-
   useEffect(() => {
     if (delegation) return
     writeStoredOrgId(activeOrgId)
@@ -69,8 +57,8 @@ export function OrgProvider({ me, children }: { me: MeResponse | undefined; chil
   }, [activeOrgId, picked, delegation])
 
   const value = useMemo(
-    () => ({ orgs, activeOrgId, activeOrg, setActiveOrgId }),
-    [orgs, activeOrgId, activeOrg, setActiveOrgId],
+    () => ({ orgs, activeOrgId, activeOrg, setActiveOrgId: setPicked }),
+    [orgs, activeOrgId, activeOrg],
   )
 
   return <OrgContext.Provider value={value}>{children}</OrgContext.Provider>

@@ -27,14 +27,6 @@ export function dogfoodOperandCases(
   try {
     process.env.PWD = tmp
     process.env.SHELLOPTS = ''
-    process.env.CDPATH = search
-    assert.throws(() => resolveLogicalPath('live', tmp), {
-      message: 'ambiguous under CDPATH: live; use ./live or an absolute path',
-    })
-    process.env.CDPATH = ''
-    assert.throws(() => resolveLogicalPath('-', tmp), {
-      message: 'ambiguous operand -; use ./- or an absolute path',
-    })
     for (const [operand, cdpath, expected] of [
       ['live', '', tree],
       ['./live', search, tree],

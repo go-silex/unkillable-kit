@@ -7,7 +7,11 @@ import { notifyTaskMutation } from '../../services/notifications/task-producer'
 import { createTaskNotificationService } from '../../services/notifications/task-service'
 import { recordTaskLinkMutation, recordTaskMutation } from '../../services/task-audit'
 import { createRecordingNotificationRuntime } from '../notification-runtime'
-import { createNotificationFixture, type NotificationFixture } from './fixture.test-support'
+import {
+  createNotificationFixture,
+  holdResolve,
+  type NotificationFixture,
+} from './fixture.test-support'
 
 let f: NotificationFixture
 const orgId = 'org_acme'
@@ -66,36 +70,18 @@ describe('task mutation event races', () => {
     await tasksRepo.replaceAssignees(f.db, orgId, id, [], Date.now())
     expect(await rows(id)).toEqual([])
 
-    let resume!: () => void
-    let reachedResolve!: () => void
-    const blocked = new Promise<void>((resolve) => {
-      resume = resolve
-    })
-    const atResolve = new Promise<void>((resolve) => {
-      reachedResolve = resolve
-    })
     const real = createTaskNotificationService(f.db, createRecordingNotificationRuntime().runtime)
+    const { service, entered, resume } = holdResolve(real)
     let deliveries: (typeof kitNotificationDeliveries.$inferSelect)[] = []
-    const removal = notifyTaskMutation(
-      f.db,
-      {
-        ...real,
-        async resolve(input) {
-          reachedResolve()
-          await blocked
-          return real.resolve(input)
-        },
-      },
-      {
-        kind: 'update',
-        orgId,
-        taskId: id,
-        actorId,
-        assignees: { added: [], removed: [recipient] },
-      },
-    )
+    const removal = notifyTaskMutation(f.db, service, {
+      kind: 'update',
+      orgId,
+      taskId: id,
+      actorId,
+      assignees: { added: [], removed: [recipient] },
+    })
     try {
-      await atResolve
+      await entered
       const response = await f.app.request(
         `/api/tasks/${id}`,
         {

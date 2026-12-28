@@ -41,27 +41,12 @@ async function createMode(runtime: Miniflare, name: string, oidc: boolean) {
       "SELECT name FROM sqlite_schema WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_' AND substr(name, 1, 4) != '_cf_'",
     )
     .all<{ name: string }>()
-  const names = new Set(tables.results.map(({ name }) => name))
-  const ordered: string[] = []
-  const visited = new Set<string>()
-  const visiting = new Set<string>()
   const quote = (table: string) => '"' + table.replaceAll('"', '""') + '"'
-  async function visit(table: string): Promise<void> {
-    if (visited.has(table)) return
-    if (visiting.has(table)) throw new Error('Cyclic foreign keys involving ' + table)
-    visiting.add(table)
-    const keys = await db
-      .prepare('PRAGMA foreign_key_list(' + quote(table) + ')')
-      .all<{ table: string }>()
-    for (const key of keys.results) {
-      if (key.table !== table && names.has(key.table)) await visit(key.table)
-    }
-    visiting.delete(table)
-    visited.add(table)
-    ordered.push(table)
-  }
-  for (const table of names) await visit(table)
-  const deletes = ordered.reverse().map((table) => 'DELETE FROM ' + quote(table))
+  // Delete order is free: keys here cascade or set null, and deferral also covers NO ACTION.
+  const deletes = [
+    'PRAGMA defer_foreign_keys = ON',
+    ...tables.results.map(({ name }) => 'DELETE FROM ' + quote(name)),
+  ]
   const reset = databases.map((database) => ({
     database,
     statements: deletes.map((sql) => database.prepare(sql)),
@@ -137,9 +122,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   if (!dirty) return
-  for (const { database, statements } of dirty.reset) {
-    if (statements.length) await database.batch(statements)
-  }
+  for (const { database, statements } of dirty.reset) await database.batch(statements)
   dirty = undefined
 }, 30_000)
 
@@ -315,16 +298,11 @@ it('delivers signed back-channel logout and revokes legacy BLOB-scoped refresh t
       expect(logoutToken).toBeTruthy()
       const jwksResponse = await miniflare.dispatchFetch(`${ISSUER}/jwks`)
       const jwks = (await jwksResponse.json()) as JSONWebKeySet
-      const { payload, protectedHeader } = await jwtVerify(
-        logoutToken as string,
-        createLocalJWKSet(jwks),
-        {
-          issuer: ISSUER,
-          audience: client.client_id,
-          algorithms: ['RS256'],
-        },
-      )
-      expect(protectedHeader.alg).toBe('RS256')
+      const { payload } = await jwtVerify(logoutToken as string, createLocalJWKSet(jwks), {
+        issuer: ISSUER,
+        audience: client.client_id,
+        algorithms: ['RS256'],
+      })
       expect(payload).toMatchObject({
         sub: user.id,
         events: { 'http://schemas.openid.net/event/backchannel-logout': {} },

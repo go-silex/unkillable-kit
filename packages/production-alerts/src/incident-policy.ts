@@ -253,10 +253,9 @@ export function evaluateRecurrence(
   const invocations = series && series.coverage !== 'missing' ? series.invocations : null
   if (occurrences >= policy.exceptions.minOccurrences)
     return { status: 'breach', count: occurrences, invocations }
-  const coverage = measurement?.exceptions ?? (occurrences ? 'partial' : 'missing')
-  if (coverage === 'missing' || !series || series.coverage === 'missing')
+  if (measurement?.exceptions === 'missing' || !series || series.coverage === 'missing')
     return { status: 'missing', count: occurrences || null, invocations }
-  if (coverage === 'partial' || series.coverage === 'partial')
+  if (measurement?.exceptions === 'partial' || series.coverage === 'partial')
     return { status: 'partial', count: occurrences, invocations }
   return {
     status: series.invocations === 0 ? 'no-traffic' : 'healthy',

@@ -5,7 +5,7 @@ import Database from 'better-sqlite3'
 import { expect, type Mock, onTestFinished, vi } from 'vitest'
 import type { AuthEmailPort } from '../auth-email'
 import { createBetterAuth, type KitBetterAuth } from '../better-auth-factory'
-import { GOOGLE_CLIENT, googleIdToken, googleJwk } from './oidc-google.fixture'
+import { GOOGLE_CLIENT, googleBoundary } from './oidc-google.fixture'
 import { createOidcProvider, registerOidcClient } from './oidc-provider'
 import { cookies, oidcMigrations, pkceFields } from './oidc-test.fixture'
 
@@ -192,26 +192,6 @@ async function complete(
   return tokens
 }
 
-function googleBoundary(emailVerified: boolean) {
-  const token = googleIdToken(emailVerified)
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: string | URL | Request) => {
-      const url = input instanceof Request ? input.url : String(input)
-      if (url === 'https://oauth2.googleapis.com/token')
-        return Response.json({
-          access_token: 'google-access-token',
-          token_type: 'Bearer',
-          expires_in: 3600,
-          id_token: token,
-        })
-      if (url === 'https://www.googleapis.com/oauth2/v3/certs')
-        return Response.json({ keys: [googleJwk] })
-      throw new Error(`Unexpected external request: ${url}`)
-    }),
-  )
-}
-
 function startGoogleLogin(auth: KitBetterAuth, oauthQuery: unknown) {
   return request(auth, '/api/auth/sign-in/social', {
     method: 'POST',
@@ -259,12 +239,20 @@ function codeCount(sqlite: Database.Database) {
 
 const PASSWORD = ['example', 'password', '123'].join('-')
 
+function fakeDate(now: number | string) {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  vi.setSystemTime(new Date(now))
+}
+
 export {
   codeCount,
   complete,
-  complete as exchange,
   continuation,
   cookies,
+  fakeDate,
   googleBoundary,
   googleLogin,
   login,

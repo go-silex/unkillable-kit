@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import type { KitBetterAuth } from '../better-auth-factory'
 import { createRequestAuthorization } from '../request/request-authorization'
-import { continuation, exchange, login, request, setup, start } from './oidc-login-flow.fixture'
+import { complete, continuation, login, request, setup, start } from './oidc-login-flow.fixture'
 
 // The Example key and Platform Role columns the Kit core reads; the OIDC fixture omits them.
 const KEY_SCHEMA = `
@@ -33,7 +33,7 @@ describe('Better Auth OIDC through the guarded mount', () => {
     const mounted: KitBetterAuth = { ...fixture.auth, handler: (raw: Request) => app.fetch(raw) }
 
     const oauthQuery = await start(mounted, fixture.client.client_id, 'GET')
-    const tokens = await exchange(
+    const tokens = await complete(
       mounted,
       fixture.client,
       await continuation(await login(mounted, oauthQuery)),

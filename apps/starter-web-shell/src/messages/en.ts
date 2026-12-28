@@ -39,7 +39,6 @@ export const en = {
   memberColumn: 'Member',
   roleColumn: 'Role',
   you: 'you',
-  preferences: 'Preferences',
   theme: 'Theme',
   themeLight: 'Light',
   themeDark: 'Dark',

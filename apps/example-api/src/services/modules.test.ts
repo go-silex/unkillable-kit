@@ -3,7 +3,7 @@ import { createDb } from '@kit/db'
 import { describe, expect, it } from 'vitest'
 import { schema } from '../db/schema'
 import { createMemoryEnv } from '../test/memory-env'
-import { getModulesState, isModuleEnabled, setModuleEnabled } from './modules'
+import { getModulesState, setModuleEnabled } from './modules'
 import { ensurePlatformModules } from './platform-modules'
 
 describe('kit modules service', () => {
@@ -34,6 +34,6 @@ describe('kit modules service', () => {
     const env = createMemoryEnv()
     const db = createDb(env.DB, schema)
     await setModuleEnabled(db, 'demo', true)
-    expect(await isModuleEnabled(db, 'demo')).toBe(true)
+    expect((await getModulesState(db)).demo.enabled).toBe(true)
   })
 })

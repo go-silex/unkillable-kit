@@ -14,7 +14,6 @@ type Mark = (
   ref: DeliveryRef,
   workflowId: string,
   kind: 'unknown' | 'expired' | 'admitted',
-  proof?: 'created' | 'instance_present',
 ) => Promise<DeliveryAdmissionWriteResult>
 
 type Outcome = { status: 'sent' | 'failed' | 'skipped'; code: string | null }

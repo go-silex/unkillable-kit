@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../lib/api'
@@ -62,10 +62,6 @@ afterEach(() => {
   finishExpiredMock.mockReset()
 })
 
-function wrap(ui: ReactElement) {
-  return renderWithAppProviders(ui)
-}
-
 function AccountView({ onMount }: { onMount: () => void }) {
   onMount()
   return <div>personal journal</div>
@@ -94,7 +90,7 @@ describe('AuthGate', () => {
       error: null,
       refetch: vi.fn(),
     })
-    wrap(
+    renderWithAppProviders(
       <AuthGate>
         <div>secret-child</div>
       </AuthGate>,
@@ -107,7 +103,7 @@ describe('AuthGate', () => {
     expiredMock.mockReturnValue(true)
     useRecoveryMock.mockReturnValue({ id: 'old' })
     useMeMock.mockReturnValue({ isLoading: false, isError: false, data: okMe, error: null })
-    wrap(
+    renderWithAppProviders(
       <AuthGate>
         <div>secret-child</div>
       </AuthGate>,
@@ -128,7 +124,7 @@ describe('AuthGate', () => {
       }),
       refetch: vi.fn(),
     })
-    wrap(
+    renderWithAppProviders(
       <AuthGate>
         <div>secret-child</div>
       </AuthGate>,
@@ -150,7 +146,7 @@ describe('AuthGate', () => {
       }),
       refetch,
     })
-    wrap(
+    renderWithAppProviders(
       <AuthGate>
         <div>secret-child</div>
       </AuthGate>,
@@ -187,7 +183,7 @@ describe('AuthGate', () => {
         }),
         refetch: vi.fn(),
       })
-      wrap(
+      renderWithAppProviders(
         <AuthGate>
           <div>secret-child</div>
         </AuthGate>,
@@ -227,7 +223,7 @@ describe('AuthGate', () => {
         }),
         refetch: vi.fn(),
       })
-      wrap(
+      renderWithAppProviders(
         <AuthGate>
           <div>secret-child</div>
         </AuthGate>,
@@ -279,7 +275,7 @@ describe('AuthGate', () => {
       error: null,
       refetch: vi.fn(),
     })
-    wrap(
+    renderWithAppProviders(
       <AuthGate>
         <AccountView onMount={accountQuery} />
       </AuthGate>,
@@ -312,7 +308,7 @@ describe('AuthGate', () => {
       refetch: vi.fn(),
     })
     switchMock.mockResolvedValue(undefined)
-    wrap(
+    renderWithAppProviders(
       <AuthGate>
         <div>secret-child</div>
       </AuthGate>,
@@ -335,7 +331,7 @@ describe('AuthGate', () => {
       error: null,
       refetch: vi.fn(),
     })
-    wrap(
+    renderWithAppProviders(
       <AuthGate>
         <div>secret-child</div>
       </AuthGate>,
@@ -359,32 +355,15 @@ describe('PlatformGate', () => {
     platformRole: 'super_admin',
   }
 
-  it('renders children for platform staff', () => {
+  it.each([staffMe, superMe])('renders children for $platformRole', (data) => {
     useMeMock.mockReturnValue({
       isLoading: false,
       isError: false,
-      data: staffMe,
+      data,
       error: null,
       refetch: vi.fn(),
     })
-    wrap(
-      <PlatformGate>
-        <div>bo-child</div>
-      </PlatformGate>,
-    )
-    expect(screen.getByText('bo-child')).toBeTruthy()
-    expect(navigate).not.toHaveBeenCalled()
-  })
-
-  it('renders children for super_admin', () => {
-    useMeMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      data: superMe,
-      error: null,
-      refetch: vi.fn(),
-    })
-    wrap(
+    renderWithAppProviders(
       <PlatformGate>
         <div>bo-child</div>
       </PlatformGate>,
@@ -413,7 +392,7 @@ describe('PlatformGate', () => {
       error: null,
       refetch: vi.fn(),
     })
-    wrap(
+    renderWithAppProviders(
       <PlatformGate>
         <div>bo-child</div>
       </PlatformGate>,
@@ -421,7 +400,6 @@ describe('PlatformGate', () => {
     expect(screen.queryByText('bo-child')).toBeNull()
     expect(navigate).toHaveBeenCalledWith({ to: '/app/tasks', replace: true })
     expect(toastError).not.toHaveBeenCalled()
-    toastError.mockRestore()
   })
 
   it('shows loading and no children while me is loading', () => {
@@ -432,7 +410,7 @@ describe('PlatformGate', () => {
       error: null,
       refetch: vi.fn(),
     })
-    wrap(
+    renderWithAppProviders(
       <PlatformGate>
         <div>bo-child</div>
       </PlatformGate>,
@@ -450,7 +428,7 @@ describe('PlatformGate', () => {
       error: null,
       refetch: vi.fn(),
     })
-    wrap(
+    renderWithAppProviders(
       <PlatformGate>
         <div>bo-child</div>
       </PlatformGate>,

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
+import { workflowValue } from './workflow-expressions'
 
 type Run = {
   code: number
@@ -44,20 +44,7 @@ esac
 `
 
 function guard(expression: string, configured: string): boolean {
-  const steps = new data.Dictionary({
-    key: 'cfg',
-    value: new data.Dictionary({
-      key: 'outputs',
-      value: new data.Dictionary({ key: 'configured', value: new data.StringData(configured) }),
-    }),
-  })
-  const context = new data.Dictionary({ key: 'steps', value: steps })
-  const source = expression.trim().replace(/^\$\{\{\s*|\s*\}\}$/g, '')
-  return (
-    new Evaluator(new Parser(new Lexer(source).lex().tokens, ['steps'], []).parse(), context)
-      .evaluate()
-      .coerceString() === 'true'
-  )
+  return workflowValue(expression, { steps: { cfg: { outputs: { configured } } } }) === 'true'
 }
 
 export async function verifyConfigCliCases(

@@ -129,15 +129,6 @@ function unionRequired(
 }
 
 const cache = new Map<string, WorkflowRun[]>()
-const declarations = new Map<string, RevisionDeclaration>()
-
-function candidateDeclaration(sha: string): RevisionDeclaration {
-  const hit = declarations.get(sha)
-  if (hit) return hit
-  const loaded = readDeclarationAt(sha)
-  declarations.set(sha, loaded)
-  return loaded
-}
 
 /** Push runs of `sha` on `branch` (all workflows), one API page, cached per SHA. */
 function pushRuns(repo: string, branch: string, sha: string): WorkflowRun[] {
@@ -271,7 +262,7 @@ function candidateVerdict(
   baseline: { paths: string[]; product: string[] },
 ): { green: boolean; detail: string } {
   try {
-    const decl = candidateDeclaration(sha)
+    const decl = readDeclarationAt(sha)
     const first = decl.findings[0]
     if (first)
       return { green: false, detail: `${first.file}@${sha.slice(0, 12)}: ${first.finding}` }

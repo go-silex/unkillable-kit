@@ -467,8 +467,7 @@ async function proveUniqueHead(
     page: 1,
   })
   if (!Array.isArray(response.data)) throw new Error('invalid head PR listing')
-  if (response.data.length >= 100 || /rel="next"/.test(response.headers?.link || '')) return false
-  if (response.data.length !== 1) return false
+  if (response.data.length !== 1 || /rel="next"/.test(response.headers?.link || '')) return false
   const only = response.data[0]
   return (
     only.number === pr.number &&

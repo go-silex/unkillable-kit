@@ -10,6 +10,7 @@ import {
   complete,
   continuation,
   cookies,
+  fakeDate,
   googleBoundary,
   googleLogin,
   login,
@@ -48,11 +49,7 @@ describe('OIDC login method guidance', () => {
     })
 
     it('completes authorization after password sign-in', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] })
-      vi.setSystemTime(new Date('2026-11-22T12:00:00Z'))
-      onTestFinished(() => {
-        vi.useRealTimers()
-      })
+      fakeDate('2026-11-22T12:00:00Z')
       const { auth, client } = await setup(true)
       const oauthQuery = await start(auth, client.client_id, 'GET', freshness)
       vi.setSystemTime(new Date('2026-11-22T12:00:02Z'))
@@ -99,11 +96,7 @@ describe('OIDC login method guidance', () => {
 })
 
 it('restarts expired REST continuations without changing consent denial', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  onTestFinished(() => {
-    vi.useRealTimers()
-  })
-  vi.setSystemTime(new Date('2026-11-01T12:00:00Z'))
+  fakeDate('2026-11-01T12:00:00Z')
   const { auth, client, secret, signupCookie, sqlite } = await setup(true)
   const pending = await start(auth, client.client_id, 'GET')
   vi.setSystemTime((Number(new URLSearchParams(pending).get('exp')) + 1) * 1000)
@@ -214,11 +207,7 @@ describe('signed-out OIDC authorization', () => {
 })
 
 it('discards earlier authorization output and verification rows if final renewal eligibility is denied', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  onTestFinished(() => {
-    vi.useRealTimers()
-  })
-  vi.setSystemTime(new Date('2026-11-01T12:00:00.000Z'))
+  fakeDate('2026-11-01T12:00:00.000Z')
   const { auth, client, sqlite, database } = await setup(true)
   const password = await login(auth)
   expect(password.status).toBe(200)
@@ -265,11 +254,7 @@ it('discards earlier authorization output and verification rows if final renewal
 })
 
 it('returns a restart signal on the mounted handler before distinguishing credentials', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  onTestFinished(() => {
-    vi.useRealTimers()
-  })
-  vi.setSystemTime(new Date('2026-11-01T12:00:00Z'))
+  fakeDate('2026-11-01T12:00:00Z')
   const { auth, client, database, sqlite } = await setup(true)
   const pending = await start(auth, client.client_id, 'GET', { prompt: 'login' })
   const app = new Hono<BetterAuthHandlerEnv>()
@@ -299,12 +284,8 @@ it('returns a restart signal on the mounted handler before distinguishing creden
 it.each([ORIGIN, `${ORIGIN}/api/auth`])(
   'uses the form body and tracks an independently constructed Request at %s',
   async (baseURL) => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    onTestFinished(() => {
-      vi.useRealTimers()
-    })
     const epoch = Date.UTC(2026, 10, 1)
-    vi.setSystemTime(epoch)
+    fakeDate(epoch)
     const { auth, client, sqlite, signupCookie } = await setup(true, baseURL)
     const query = new URLSearchParams(await start(auth, client.client_id, 'GET'))
     for (const name of ['kit_authn_v1', 'sig', 'exp', 'ba_iat', 'ba_param']) query.delete(name)
@@ -377,11 +358,7 @@ it('allows verified consent through the server API but does not admit raw API au
 })
 
 it('requires password eligibility when a Google session reaches constrained consent', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  onTestFinished(() => {
-    vi.useRealTimers()
-  })
-  vi.setSystemTime(new Date('2026-11-01T12:00:00Z'))
+  fakeDate('2026-11-01T12:00:00Z')
   const { auth, client, sqlite } = await setup(false)
   const googleStart = await start(auth, client.client_id, 'GET')
   const constrained = await start(auth, client.client_id, 'GET', { max_age: '60' })
@@ -427,11 +404,7 @@ it('keeps whole-envelope replay distinct from current-key rotation', async () =>
 })
 
 it('uses the final successful proof read as the authorization decision', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  onTestFinished(() => {
-    vi.useRealTimers()
-  })
-  vi.setSystemTime(new Date('2026-11-01T12:00:00Z'))
+  fakeDate('2026-11-01T12:00:00Z')
   const { auth, client, sqlite, database } = await setup(true)
   const password = await login(auth)
   const query = new URLSearchParams(await start(auth, client.client_id, 'GET'))
@@ -459,11 +432,7 @@ it('uses the final successful proof read as the authorization decision', async (
 })
 
 it('fails a password proof write and never attributes proof to another session of the same user', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  onTestFinished(() => {
-    vi.useRealTimers()
-  })
-  vi.setSystemTime(new Date('2026-11-01T12:00:00Z'))
+  fakeDate('2026-11-01T12:00:00Z')
   const { auth, client, sqlite, database, signupCookie } = await setup(true)
   const pending = await start(auth, client.client_id, 'GET', { max_age: '60' })
   const prepare = database.prepare
@@ -496,11 +465,7 @@ it('fails a password proof write and never attributes proof to another session o
 })
 
 it('does not renew the capsule lifetime when Better Auth re-signs consent', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  onTestFinished(() => {
-    vi.useRealTimers()
-  })
-  vi.setSystemTime(new Date('2026-11-01T12:00:00Z'))
+  fakeDate('2026-11-01T12:00:00Z')
   const { auth, client, sqlite } = await setup(false)
   const pending = await start(auth, client.client_id, 'GET', { max_age: '60' })
   vi.setSystemTime(new Date('2026-11-01T12:09:55Z'))

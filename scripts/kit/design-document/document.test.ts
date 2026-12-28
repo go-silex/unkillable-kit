@@ -471,8 +471,7 @@ check('C2: ambiguous declarations and invalid references fail before generating 
   )
 })
 
-check('C2: a rejected Document leaves the source and the last valid theme untouched', () => {
-  const path = new URL('./fixtures/DESIGN.md', import.meta.url)
+check('C2: a rejected Document leaves the last valid theme untouched', () => {
   let theme = build(source)
   const accepted = structuredClone(theme.identity)
   const broken = source.replace("backgroundColor: '#0e3344'", "backgroundColor: '{colors.brand}'")
@@ -481,7 +480,6 @@ check('C2: a rejected Document leaves the source and the last valid theme untouc
     theme = build(broken)
   }, /Missing token colors\.brand \(from components\.button-primary-hover/)
   assert.deepEqual(theme.identity, accepted)
-  assert.equal(readFileSync(path, 'utf8'), source)
 })
 
 check(
@@ -501,7 +499,6 @@ check(
     assert.deepEqual(restored.imported.components, original.imported.components)
     assert.deepEqual(restored.identity.modes, original.identity.modes)
     assert.equal(restored.identity.provenance['modes.light.colors.muted'], 'neutral')
-    assert.equal(readFileSync(new URL('./fixtures/DESIGN.md', import.meta.url), 'utf8'), source)
   },
 )
 

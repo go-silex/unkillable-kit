@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import Database from 'better-sqlite3'
+import { cloneSqliteTemplate, createMigratedSqliteTemplate } from '@kit/db/testing'
+import type Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -9,15 +10,8 @@ const journal = join(root, 'migrations')
 const pending = join(root, 'migrations-pending')
 const sql = (dir: string, name: string) => readFileSync(join(dir, name), 'utf8')
 
-function openThrough(last: string) {
-  const db = new Database(':memory:')
-  db.pragma('foreign_keys = ON')
-  for (const name of readdirSync(journal)
-    .filter((f) => f.endsWith('.sql'))
-    .sort()) {
-    if (name <= last) db.exec(sql(journal, name))
-  }
-  return db
+function openThrough(through: string) {
+  return cloneSqliteTemplate(createMigratedSqliteTemplate(journal, { through })).sqlite
 }
 
 function taskData(db: Database.Database) {

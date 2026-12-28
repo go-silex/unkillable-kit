@@ -314,26 +314,23 @@ describe('notification delivery admission', () => {
     expect(f.create).not.toHaveBeenCalled()
   })
 
-  it.each([['organization', 'email']] as const)(
-    'keeps unsupported %s/%s pending until admission expires',
-    async (kind, channel) => {
-      const f = fixture()
-      const ref = await f.seed('unsupported', { kind, channel })
-      await f.admit(ref)
-      expect(await loadDelivery(f.db, ref)).toMatchObject({
-        status: 'pending',
-        admissionStatus: 'unknown',
-      })
-      f.setTime(deadline)
-      await f.admit(ref)
-      expect(await loadDelivery(f.db, ref)).toMatchObject({
-        status: 'pending',
-        admissionStatus: 'expired',
-      })
-      expect(f.get).not.toHaveBeenCalled()
-      expect(f.create).not.toHaveBeenCalled()
-    },
-  )
+  it('keeps unsupported organization/email pending until admission expires', async () => {
+    const f = fixture()
+    const ref = await f.seed('unsupported', { kind: 'organization' })
+    await f.admit(ref)
+    expect(await loadDelivery(f.db, ref)).toMatchObject({
+      status: 'pending',
+      admissionStatus: 'unknown',
+    })
+    f.setTime(deadline)
+    await f.admit(ref)
+    expect(await loadDelivery(f.db, ref)).toMatchObject({
+      status: 'pending',
+      admissionStatus: 'expired',
+    })
+    expect(f.get).not.toHaveBeenCalled()
+    expect(f.create).not.toHaveBeenCalled()
+  })
 
   it.each([['user'], ['organization']] as const)(
     'admits a pending %s Slack delivery',

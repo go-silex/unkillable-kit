@@ -2,23 +2,20 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { hermeticGitEnv } from '../lib/hermetic-git'
 import { resolveBase } from './base'
 import type { Git } from './git-base'
 import { lockPolicy } from './policy'
 import { registryRows } from './selection'
 
 export function fixtureGit(root: string) {
-  const env: NodeJS.ProcessEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !/^(GIT_|GITHUB_)/.test(key)),
-  )
-  Object.assign(env, {
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
+  const env: NodeJS.ProcessEnv = {
+    ...hermeticGitEnv(),
     GIT_AUTHOR_NAME: 'Fixture',
     GIT_AUTHOR_EMAIL: 'lock-provenance@example.invalid',
     GIT_COMMITTER_NAME: 'Fixture',
     GIT_COMMITTER_EMAIL: 'lock-provenance@example.invalid',
-  })
+  }
   const invoke = (args: string[]) =>
     spawnSync('git', ['-C', root, ...args], { env, encoding: 'utf8' })
   const git = (...args: string[]) => {

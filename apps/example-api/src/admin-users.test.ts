@@ -7,7 +7,13 @@ import { emailConfig } from './lib/email-config'
 import * as emailPort from './lib/email-port'
 import { TENANCY_PASSWORD } from './seed/tenancy-data'
 import { issueWelcomeToken } from './services/user-shell'
-import { createSeededDemoApi, sessionHeaders } from './test/api-fixture'
+import {
+  type ApiApp,
+  type ApiEnv,
+  createSeededDemoApi,
+  sessionHeaders,
+  signIn,
+} from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
 import {
   captureMail,
@@ -18,16 +24,21 @@ import {
 const ORIGIN = 'http://localhost:5173'
 
 const BA_ENV = {
-  BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32!!',
-  BETTER_AUTH_URL: 'http://localhost:8787',
   ALLOW_PUBLIC_SIGNUP: 'false',
-  ENVIRONMENT: 'test',
   CORS_ORIGINS: ORIGIN,
   EMAIL_TRANSPORT: 'log',
 }
 
 async function seedEnv() {
   return createSeededDemoApi({ env: BA_ENV, seed: { notes: false, environment: 'test' } })
+}
+
+function postUser(app: ApiApp, env: ApiEnv, cookie: string, body: object) {
+  return app.request(
+    '/api/admin/users',
+    { method: 'POST', headers: sessionHeaders(cookie), body: JSON.stringify(body) },
+    env,
+  )
 }
 
 describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
@@ -40,15 +51,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     onTestFinished(() => locale.mockRestore())
     const cookie = await businessSessionCookie(env, 'super@kit.local')
     for (const email of ['french@kit.local', 'english@kit.local']) {
-      const response = await app.request(
-        '/api/admin/users',
-        {
-          method: 'POST',
-          headers: sessionHeaders(cookie, undefined, ORIGIN),
-          body: JSON.stringify({ email, name: 'Example' }),
-        },
-        env,
-      )
+      const response = await postUser(app, env, cookie, { email, name: 'Example' })
       expect(response.status).toBe(201)
     }
     expect(mail.message('french@kit.local').subject).toBe(
@@ -62,19 +65,11 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('SC1: super_admin creates user + memberships; no password in body', async () => {
     const { app, env, db } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'super@kit.local')
-    const res = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({
-          email: 'client-new@kit.local',
-          name: 'New Client',
-          memberships: [{ orgId: 'org_team', role: 'member' }],
-        }),
-      },
-      env,
-    )
+    const res = await postUser(app, env, cookie, {
+      email: 'client-new@kit.local',
+      name: 'New Client',
+      memberships: [{ orgId: 'org_team', role: 'member' }],
+    })
     expect(res.status).toBe(201)
     const body = (await res.json()) as {
       user: { id: string; email: string; platformRole: string | null }
@@ -94,18 +89,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('SC2: staff cannot assign platformRole super_admin → 403', async () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
-    const res = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({
-          email: 'evil@kit.local',
-          platformRole: 'super_admin',
-        }),
-      },
-      env,
-    )
+    const res = await postUser(app, env, cookie, {
+      email: 'evil@kit.local',
+      platformRole: 'super_admin',
+    })
     expect(res.status).toBe(403)
   })
 
@@ -113,18 +100,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
     // staff is on org_acme + org_beta, not org_team
-    const res = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({
-          email: 'foreign-attach@kit.local',
-          memberships: [{ orgId: 'org_team', role: 'member' }],
-        }),
-      },
-      env,
-    )
+    const res = await postUser(app, env, cookie, {
+      email: 'foreign-attach@kit.local',
+      memberships: [{ orgId: 'org_team', role: 'member' }],
+    })
     expect(res.status).toBe(404)
   })
 
@@ -172,15 +151,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     const { app, env, db } = await seedEnv()
     const mail = captureMail()
     const cookie = await businessSessionCookie(env, 'super@kit.local')
-    const create = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({ email: 'firstlogin@kit.local', name: 'First' }),
-      },
-      env,
-    )
+    const create = await postUser(app, env, cookie, {
+      email: 'firstlogin@kit.local',
+      name: 'First',
+    })
     expect(create.status).toBe(201)
     const token = resetTokenFromLink(mail.link('firstlogin@kit.local', 'Set your password'))
     await expectTokenAbsentFromVerification(db, token)
@@ -208,16 +182,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     )
     expect(reuse.status).toBeGreaterThanOrEqual(400)
 
-    const login = await app.request(
-      '/api/auth/sign-in/email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ email: 'firstlogin@kit.local', password: newPassword }),
-      },
-      env,
-    )
-    expect(login.status).toBeLessThan(400)
+    await signIn(app, env, { email: 'firstlogin@kit.local', password: newPassword })
   })
 
   it('resend invalidates the earlier link and sends only to the intended user', async () => {
@@ -225,11 +190,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     const mail = captureMail()
     const cookie = await businessSessionCookie(env, 'super@kit.local')
     const headers = sessionHeaders(cookie, undefined, ORIGIN)
-    const create = await app.request(
-      '/api/admin/users',
-      { method: 'POST', headers, body: JSON.stringify({ email: 'resend@kit.local' }) },
-      env,
-    )
+    const create = await postUser(app, env, cookie, { email: 'resend@kit.local' })
     expect(create.status).toBe(201)
     const { user } = (await create.json()) as { user: { id: string } }
     const oldToken = resetTokenFromLink(mail.link('resend@kit.local', 'Set your password'))
@@ -263,11 +224,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     const { app, env, db } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'super@kit.local')
     const headers = sessionHeaders(cookie, undefined, ORIGIN)
-    const create = await app.request(
-      '/api/admin/users',
-      { method: 'POST', headers, body: JSON.stringify({ email: 'failed-resend@kit.local' }) },
-      env,
-    )
+    const create = await postUser(app, env, cookie, { email: 'failed-resend@kit.local' })
     expect(create.status).toBe(201)
     const { user } = (await create.json()) as { user: { id: string } }
     let deliveredText = ''
@@ -312,15 +269,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('SC7: existing email → 409', async () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'super@kit.local')
-    const res = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({ email: 'solo@kit.local' }),
-      },
-      env,
-    )
+    const res = await postUser(app, env, cookie, { email: 'solo@kit.local' })
     expect(res.status).toBe(409)
   })
 
@@ -378,15 +327,7 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('CP-IDOR: client-only session create → 403', async () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'solo@kit.local')
-    const res = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({ email: 'nope@kit.local' }),
-      },
-      env,
-    )
+    const res = await postUser(app, env, cookie, { email: 'nope@kit.local' })
     expect(res.status).toBe(403)
   })
 
@@ -407,22 +348,14 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('super_admin can assign staff platformRole', async () => {
     const { app, env, db } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'super@kit.local')
-    const res = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({
-          email: 'new-staff@kit.local',
-          platformRole: 'staff',
-          memberships: [
-            { orgId: 'org_acme', role: 'admin' },
-            { orgId: 'org_beta', role: 'member' },
-          ],
-        }),
-      },
-      env,
-    )
+    const res = await postUser(app, env, cookie, {
+      email: 'new-staff@kit.local',
+      platformRole: 'staff',
+      memberships: [
+        { orgId: 'org_acme', role: 'admin' },
+        { orgId: 'org_beta', role: 'member' },
+      ],
+    })
     expect(res.status).toBe(201)
     const body = (await res.json()) as { user: { id: string; platformRole: string | null } }
     expect(body.user.platformRole).toBe('staff')
@@ -436,18 +369,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('staff can create client on membership org', async () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
-    const res = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({
-          email: 'staff-created@kit.local',
-          memberships: [{ orgId: 'org_acme', role: 'member' }],
-        }),
-      },
-      env,
-    )
+    const res = await postUser(app, env, cookie, {
+      email: 'staff-created@kit.local',
+      memberships: [{ orgId: 'org_acme', role: 'member' }],
+    })
     expect(res.status).toBe(201)
   })
 
@@ -593,7 +518,6 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     expect(new Set(pageIds).size).toBe(pageIds.length)
     for (const user of [...firstBody.items, ...secondBody.items]) {
       expect(['staff@kit.local', 'team-owner@kit.local']).toContain(user.email)
-      expect(user.email).not.toBe('solo@kit.local')
     }
   })
 
@@ -624,18 +548,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
     // team-owner shares org_acme with staff — existence is visible; conflict not 404 oracle
-    const res = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({
-          email: 'team-owner@kit.local',
-          memberships: [{ orgId: 'org_acme', role: 'member' }],
-        }),
-      },
-      env,
-    )
+    const res = await postUser(app, env, cookie, {
+      email: 'team-owner@kit.local',
+      memberships: [{ orgId: 'org_acme', role: 'member' }],
+    })
     expect(res.status).toBe(409)
   })
 
@@ -655,18 +571,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
   it('POST /api/admin/users — staff cannot probe out-of-scope existing email (no 409)', async () => {
     const { app, env } = await seedEnv()
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
-    const res = await app.request(
-      '/api/admin/users',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, undefined, ORIGIN),
-        body: JSON.stringify({
-          email: 'solo@kit.local',
-          memberships: [{ orgId: 'org_acme', role: 'member' }],
-        }),
-      },
-      env,
-    )
+    const res = await postUser(app, env, cookie, {
+      email: 'solo@kit.local',
+      memberships: [{ orgId: 'org_acme', role: 'member' }],
+    })
     // notFound (not conflict) — avoids platform-wide existence oracle matching list privacy
     expect(res.status).toBe(404)
   })

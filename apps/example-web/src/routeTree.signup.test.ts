@@ -37,48 +37,26 @@ describe('/sign-up beforeLoad', () => {
     return router
   }
 
-  it('redirects to /login when allowPublicSignup is false', async () => {
+  function mockAnonymous(health: () => unknown) {
     fetchMock.mockImplementation(
       createApiDispatcher()
-        .on('GET', '/health', () => ({
-          allowPublicSignup: false,
-          ok: true,
-          requestId: 'r',
-        }))
+        .on('GET', '/health', health)
         .on('GET', '/api/me', () => {
           throw unauthenticated
         }).fetch,
     )
-    const router = await renderSignUp()
-    expect(router.state.location.pathname).toBe('/login')
-  })
+  }
 
   it('redirects to /login when /health fetch rejects', async () => {
-    fetchMock.mockImplementation(
-      createApiDispatcher()
-        .on('GET', '/health', () => {
-          throw new Error('down')
-        })
-        .on('GET', '/api/me', () => {
-          throw unauthenticated
-        }).fetch,
-    )
+    mockAnonymous(() => {
+      throw new Error('down')
+    })
     const router = await renderSignUp()
     expect(router.state.location.pathname).toBe('/login')
   })
 
   it('keeps next on the login redirect', async () => {
-    fetchMock.mockImplementation(
-      createApiDispatcher()
-        .on('GET', '/health', () => ({
-          allowPublicSignup: false,
-          ok: true,
-          requestId: 'r',
-        }))
-        .on('GET', '/api/me', () => {
-          throw unauthenticated
-        }).fetch,
-    )
+    mockAnonymous(() => ({ allowPublicSignup: false, ok: true, requestId: 'r' }))
     const router = await renderSignUp('/sign-up?next=/app')
     expect(router.state.location.pathname).toBe('/login')
     expect(router.state.location.search).toEqual({ next: '/app' })

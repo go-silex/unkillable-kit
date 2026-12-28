@@ -1,16 +1,12 @@
-import { createRootRoute, createRoute, Outlet, RouterProvider } from '@tanstack/react-router'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, apiFetch } from '../../lib/api'
 import type { MeResponse } from '../../lib/auth'
-import { OrgProvider } from '../../lib/org-context'
 import { en } from '../../messages/en'
 import { createApiDispatcher } from '../../test/api-mock'
 import { createMe, createMeOrg } from '../../test/factories'
-import { createTestQueryClient } from '../../test/query-client'
-import { createTestRouter, renderWithAppProviders } from '../../test/render'
-import { AdminFlowRunPage } from './flow-run'
+import { renderAdminFlowRun } from '../../test/flow-run-route'
 
 vi.mock('../../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../../lib/api')>('../../lib/api')
@@ -71,24 +67,7 @@ describe('AdminFlowRunPage HITL approve (Roxabi/roxabi-boilerplate-cf#288)', () 
     }
   }
 
-  function renderDetail() {
-    const qc = createTestQueryClient()
-    const root = createRootRoute({
-      component: () => (
-        <OrgProvider me={meWith([acme])}>
-          <Outlet />
-        </OrgProvider>
-      ),
-    })
-    const detail = createRoute({
-      getParentRoute: () => root,
-      path: '/admin/flows/runs/$runId',
-      component: () => <AdminFlowRunPage runId={runId} />,
-    })
-    const router = createTestRouter(root.addChildren([detail]), `/admin/flows/runs/${runId}`, qc)
-    renderWithAppProviders(<RouterProvider router={router} />, { queryClient: qc })
-    return qc
-  }
+  const renderDetail = () => renderAdminFlowRun(meWith([acme]), runId)
 
   it('shows approve/reject only when decideApproval is true', async () => {
     fetchMock.mockImplementation(

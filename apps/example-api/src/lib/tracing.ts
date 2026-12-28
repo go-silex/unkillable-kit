@@ -1,3 +1,4 @@
+import { environmentName } from '@kit/auth'
 import { createLogger } from '@kit/core'
 import { createTracer, type Tracer } from '@kit/observability/server-trace'
 import { hasOtelIngestKeyFormat } from '@kit/otel'
@@ -5,7 +6,6 @@ import type { MiddlewareHandler } from 'hono'
 import type { Env } from '../env'
 import type { AppEnv } from '../types'
 import { afterResponse, EXCEPTION_RELAY_PATH, serviceVersion } from './observability'
-import { environmentName } from './session-env'
 
 const log = createLogger({ service: 'example-api' })
 

@@ -36,6 +36,11 @@ import { DemoBox, Section } from './section'
 
 export function Templates() {
   const { m } = useLocale()
+  const items = [
+    { value: 'member', label: m.roleMember },
+    { value: 'reader', label: m.roleReader },
+    { value: 'admin', label: m.roleAdmin },
+  ]
 
   return (
     <Section id="templates" title={m.dsTemplates} description={m.dsTemplatesDesc}>
@@ -90,29 +95,20 @@ export function Templates() {
 
         {/* Select primitive */}
         <DemoBox title="Select">
-          {(() => {
-            const items = [
-              { value: 'member', label: m.roleMember },
-              { value: 'reader', label: m.roleReader },
-              { value: 'admin', label: m.roleAdmin },
-            ]
-            return (
-              <Select items={items} defaultValue="member">
-                <SelectTrigger aria-label={m.inviteRole}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {items.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            )
-          })()}
+          <Select items={items} defaultValue="member">
+            <SelectTrigger aria-label={m.inviteRole}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {items.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </DemoBox>
 
         {/* Template: settings */}

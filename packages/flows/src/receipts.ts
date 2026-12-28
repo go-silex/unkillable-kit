@@ -53,9 +53,7 @@ const taskReceiptSchema = z
     errorCode: z.string().min(1).max(256).optional(),
     output: z
       .string()
-      .transform((value) =>
-        value.length > RECEIPT_OUTPUT_MAX_CHARS ? value.slice(0, RECEIPT_OUTPUT_MAX_CHARS) : value,
-      )
+      .transform((value) => value.slice(0, RECEIPT_OUTPUT_MAX_CHARS))
       .optional(),
     approval: approvalSchema.optional(),
   })
@@ -153,11 +151,7 @@ export function parseReceipts(input: unknown, taskIds?: readonly string[]): Pars
 
   return {
     ok: true,
-    receipts: {
-      receiptVersion: 1,
-      tokensUsed: parsed.data.tokensUsed,
-      tasks: parsed.data.tasks,
-    },
+    receipts: parsed.data,
   }
 }
 

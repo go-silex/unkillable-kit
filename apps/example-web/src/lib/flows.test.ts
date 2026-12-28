@@ -124,9 +124,7 @@ describe('timelineFromReceipts', () => {
 describe('catalog labels', () => {
   it('does not echo raw wire enums', () => {
     expect(flowOutcomeLabel('waiting', flowsEn)).toBe('Waiting')
-    expect(flowOutcomeLabel('waiting', flowsEn)).not.toBe('waiting')
     expect(flowErrorLabel('APPROVAL_REJECTED', flowsEn)).toBe('Approval rejected')
-    expect(flowErrorLabel('APPROVAL_REJECTED', flowsEn)).not.toBe('APPROVAL_REJECTED')
     expect(flowErrorLabel('NOT_A_CODE', flowsEn)).toBe('Unknown')
   })
 })

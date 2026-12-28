@@ -90,13 +90,12 @@ export function createNotificationDeliveryRuntime(
     ref: DeliveryRef,
     workflowId: string,
     kind: 'unknown' | 'expired' | 'admitted',
-    proof: 'created' | 'instance_present' = 'instance_present',
   ) {
     return recordDeliveryAdmissionObservation(db, {
       ref,
       workflowId,
       observedAt: now(),
-      observation: kind === 'admitted' ? { kind, proof } : { kind },
+      observation: kind === 'admitted' ? { kind, proof: 'instance_present' } : { kind },
     })
   }
 

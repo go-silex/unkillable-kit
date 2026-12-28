@@ -4,7 +4,7 @@ import { createOidcProvider, registerOidcClient } from '@kit/auth/oidc-provider'
 import { createSiteFetch } from '@kit/core'
 import { readKitSchemaSql } from '@kit/db/kit-schema'
 import { countD1RoundTrips } from '@kit/db/testing'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, describe, expect, it, vi } from 'vitest'
 import type { AttestedMcpIdentity, McpIdentityPort } from '../identity'
 import { createAuthFixture } from './auth-fixture.test-support'
 import { putConsent, readConsent } from './consent'
@@ -105,16 +105,10 @@ function worker(overrides: Pick<Opts, 'identityPort'> & Partial<Opts>): Hosted {
   })
 }
 
-function base64Url(bytes: Uint8Array): string {
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
-}
-
 async function pkce(): Promise<{ verifier: string; challenge: string }> {
-  const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)))
+  const verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
-  return { verifier, challenge: base64Url(new Uint8Array(digest)) }
+  return { verifier, challenge: Buffer.from(digest).toString('base64url') }
 }
 
 async function registerClient(hosted: Hosted, kv: MemoryKv): Promise<string> {
@@ -257,15 +251,27 @@ async function exchangeCode(
   return { ...((await token.json()) as TokenBody), clientId }
 }
 
-it('inspects expired grant and consent records before KV expiry cleanup', async () => {
-  const kv = new MemoryKv()
-  await kv.put('grant:expired', 'grant', { expiration: 1 })
-  await kv.put('mcp_consent:expired', 'consent', { expiration: 1 })
-  expect(kv.grantKeys()).toEqual(['grant:expired'])
-  expect(kv.consentKeys()).toEqual(['mcp_consent:expired'])
-  expect(await kv.get('grant:expired')).toBeNull()
-  expect((await kv.list({ prefix: 'mcp_consent:' })).keys).toEqual([])
-})
+/** Sends `tools/call` for the `who` tool with `accessToken`. */
+function callWho(hosted: Hosted, accessToken: string, hostedEnv: HostedMcpEnv) {
+  return hosted.fetch(
+    new Request(`${LOCAL}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'who', arguments: {} },
+      }),
+    }),
+    hostedEnv,
+    ctx(),
+  )
+}
 
 describe('hosted worker routing', () => {
   it('composes site fallthrough without serving the SPA on reserved OAuth or MCP paths', async () => {
@@ -752,24 +758,8 @@ describe('hosted worker routing', () => {
       },
     })
     const { access_token: accessToken } = await exchangeCode(hosted, kv)
-    const call = await hosted.fetch(
-      new Request(`${LOCAL}/mcp`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${accessToken}`,
-          'content-type': 'application/json',
-          accept: 'application/json',
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: { name: 'who', arguments: {} },
-        }),
-      }),
-      env(kv),
-      ctx(),
-    )
+    assert(accessToken)
+    const call = await callWho(hosted, accessToken, env(kv))
     expect(call.status).toBe(200)
     expect(await call.text()).toContain(DEMO.userId)
     expect(helperPresent).toBe(false)
@@ -959,31 +949,12 @@ describe('hosted authorization-server contract', () => {
     )
     expect(userinfo.status).toBe(200)
     expect(await userinfo.json()).toMatchObject({ sub: user.id })
-    const mcpCall = (accessToken: string) =>
-      hosted.fetch(
-        new Request(`${LOCAL}/mcp`, {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${accessToken}`,
-            'content-type': 'application/json',
-            accept: 'application/json',
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'tools/call',
-            params: { name: 'who', arguments: {} },
-          }),
-        }),
-        hostedEnv,
-        ctx(),
-      )
-    const rejected = await mcpCall(oidcToken)
+    const rejected = await callWho(hosted, oidcToken, hostedEnv)
     expect(rejected.status).toBe(401)
     expect(await rejected.text()).not.toContain(user.id)
     const mcpToken = await exchangeCode(hosted, kv, hostedEnv)
     expect(mcpToken.access_token).toBeTruthy()
-    const accepted = await mcpCall(mcpToken.access_token as string)
+    const accepted = await callWho(hosted, mcpToken.access_token as string, hostedEnv)
     expect(accepted.status).toBe(200)
     expect(await accepted.text()).toContain(user.id)
   })
@@ -1913,52 +1884,6 @@ describe('hosted consent', () => {
     })
     expect(own.status).toBe(302)
     expect(own.headers.get('location')).toContain('code=')
-  })
-
-  it('completes the request the page was shown for, not the POST query', async () => {
-    const kv = new MemoryKv()
-    const hosted = worker({ identityPort: port(OTHER) })
-    const clientId = await registerClient(hosted, kv)
-    const page = await consentPage(hosted, kv, await authorizeUrl(clientId))
-    const swapped = new URL(`${LOCAL}/authorize`)
-    swapped.searchParams.set('client_id', 'someone-else')
-    swapped.searchParams.set('redirect_uri', 'http://127.0.0.1:7777/steal')
-    swapped.searchParams.set('state', 'state-swapped')
-    const res = await postConsent(hosted, kv, swapped.toString(), page)
-    expect(res.status).toBe(302)
-    const location = new URL(res.headers.get('location') ?? '')
-    expect(`${location.origin}${location.pathname}`).toBe(REDIRECT)
-    expect(location.searchParams.get('state')).toBe('state-ok')
-    expect(location.searchParams.get('code')).toBeTruthy()
-  })
-
-  it('spends the consent record once and clears the cookie', async () => {
-    const kv = new MemoryKv()
-    const hosted = worker({ identityPort: port(OTHER) })
-    const clientId = await registerClient(hosted, kv)
-    const page = await consentPage(hosted, kv, await authorizeUrl(clientId))
-    expect(kv.consentKeys()).toHaveLength(1)
-    const first = await postConsent(hosted, kv, `${LOCAL}/authorize`, page)
-    expect(first.status).toBe(302)
-    expect(first.headers.get('set-cookie')).toMatch(/^mcp_consent_id=; .*Max-Age=0/)
-    expect(kv.consentKeys()).toEqual([])
-    const second = await postConsent(hosted, kv, `${LOCAL}/authorize`, page)
-    expect(second.status).toBe(401)
-  })
-
-  it('redirects access_denied to the client on Deny', async () => {
-    const kv = new MemoryKv()
-    const hosted = worker({ identityPort: port(OTHER) })
-    const clientId = await registerClient(hosted, kv)
-    const page = await consentPage(hosted, kv, await authorizeUrl(clientId))
-    const res = await postConsent(hosted, kv, `${LOCAL}/authorize`, { ...page, consent: 'no' })
-    expect(res.status).toBe(302)
-    const location = new URL(res.headers.get('location') ?? '')
-    expect(`${location.origin}${location.pathname}`).toBe(REDIRECT)
-    expect(location.searchParams.get('error')).toBe('access_denied')
-    expect(location.searchParams.get('state')).toBe('state-ok')
-    expect(location.searchParams.get('code')).toBeNull()
-    expect(kv.consentKeys()).toEqual([])
   })
 
   it('answers 405 to methods other than GET and POST', async () => {

@@ -4,6 +4,7 @@ import {
   DEMO_ECHO_PLAN_YAML,
   loadPlanFromYaml,
   mintCapabilityGrant,
+  type RunnerView,
   registryHas,
 } from '@kit/flows'
 import {
@@ -59,22 +60,22 @@ const INSTANCE_ID = 'wfinst_infer_v2'
 const ORG = 'org_a'
 
 // createRunSnapshot seals only a kit-minted grant, so the fixture mints instead of asserting one.
-function mintFixtureGrant(orgId: string) {
+function mintFixtureGrant(orgId: string, toolRegistry = registry) {
   const minted = mintCapabilityGrant({
     orgId,
-    registry,
+    registry: toolRegistry,
     facts: { moduleEffective: true, canRead: true, canWrite: true, allowedModels: ['kit-infer'] },
   })
   if (!minted.ok) throw new Error(`fixture grant must mint: ${minted.message}`)
   return minted.grant
 }
 
-function seal(orgId: string) {
-  const plan = loadPlanFromYaml(TWO_INFER_PLAN_YAML)
+function seal(orgId: string, yaml = TWO_INFER_PLAN_YAML, toolRegistry = registry) {
+  const plan = loadPlanFromYaml(yaml)
   const result = createRunSnapshot({
     plan,
-    grant: mintFixtureGrant(orgId),
-    registry,
+    grant: mintFixtureGrant(orgId, toolRegistry),
+    registry: toolRegistry,
     actorId: 'actor_1',
   })
   if (!result.ok) {
@@ -104,7 +105,8 @@ function makeInferPort(firstTokens: number): {
 
 async function insertQueued(
   db: ReturnType<typeof createMemoryEnv>['DB'],
-  opts: { runId: string; orgId: string; snapshotJson: string; planDigest: string },
+  runId: string,
+  runnerView: RunnerView,
 ) {
   const now = Date.now()
   await db
@@ -112,7 +114,7 @@ async function insertQueued(
       `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
        VALUES (?, ?, ?, 1, 1, ?, ?, ?, ?)`,
     )
-    .bind(`plan_${opts.runId}`, opts.orgId, 'two-infer', '{}', opts.planDigest, now, now)
+    .bind(`plan_${runId}`, ORG, 'two-infer', '{}', runnerView.planDigest, now, now)
     .run()
   await db
     .prepare(
@@ -121,13 +123,13 @@ async function insertQueued(
       ) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
     )
     .bind(
-      opts.runId,
-      opts.orgId,
-      `plan_${opts.runId}`,
+      runId,
+      ORG,
+      `plan_${runId}`,
       'two-infer',
       'actor_1',
-      opts.snapshotJson,
-      opts.planDigest,
+      JSON.stringify(runnerView),
+      runnerView.planDigest,
       now,
       now,
     )
@@ -168,12 +170,7 @@ function receiptOf(receiptJson: string | null) {
 async function driveSealed(runId: string, ports: { invoke: InvokePort; infer?: InferPort }) {
   const env = createMemoryEnv()
   const snap = seal(ORG)
-  await insertQueued(env.DB, {
-    runId,
-    orgId: ORG,
-    snapshotJson: JSON.stringify(snap.runnerView),
-    planDigest: snap.runnerView.planDigest,
-  })
+  await insertQueued(env.DB, runId, snap.runnerView)
   await expect(driveFlowRun(driveArgs(env.DB, runId, ports))).rejects.toBeInstanceOf(
     DriveNonRetryableError,
   )
@@ -186,7 +183,6 @@ describe('driveFlowRun infer meter', () => {
     const { snap, row } = await driveSealed('run_token_ceiling', ports)
     expect(snap.runnerView.ceilings.hardMaxTokens).toBe(80)
     expect(snap.runnerView.ceilings.staticTokenBudget).toBe(80)
-    expect(row).toBeTruthy()
     expect(row?.status).toBe('failed')
     const receipt = receiptOf(row?.receipt_json ?? null)
     expect(receipt.tasks.infer_a?.outcome).toBe('ok')
@@ -200,12 +196,7 @@ describe('driveFlowRun infer meter', () => {
     const env = createMemoryEnv()
     const snap = seal(ORG)
     const runId = 'run_infer_missing'
-    await insertQueued(env.DB, {
-      runId,
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await insertQueued(env.DB, runId, snap.runnerView)
     const stepNames: string[] = []
     const step: DriveStep = async (name, fn) => {
       stepNames.push(name)
@@ -213,11 +204,8 @@ describe('driveFlowRun infer meter', () => {
     }
     await expect(
       driveFlowRun({
+        ...driveArgs(env.DB, runId, { invoke: async () => ({ output: 'echo' }) }),
         step,
-        db: env.DB as unknown as D1Database,
-        invoke: async () => ({ output: 'echo' }),
-        payload: { runId, orgId: ORG },
-        instanceId: INSTANCE_ID,
       }),
     ).rejects.toBeInstanceOf(DriveNonRetryableError)
     const row = await loadRun(env.DB, runId, ORG)
@@ -231,7 +219,6 @@ describe('driveFlowRun infer meter', () => {
   it('fails infer_a with TOKEN_CEILING when actual tokens exceed hardMaxTokens and does not keep overflow', async () => {
     const ports = makeInferPort(90)
     const { row } = await driveSealed('run_actual_overflow', ports)
-    expect(row).toBeTruthy()
     expect(row?.status).toBe('failed')
     const receipt = receiptOf(row?.receipt_json ?? null)
     expect(receipt.tasks.infer_a?.outcome).toBe('fail')
@@ -245,42 +232,12 @@ describe('driveFlowRun infer meter', () => {
 describe('driveFlowRun dogfood DEMO_ECHO with InferPort test-double', () => {
   it('succeeds echo then infer when InferPort is bound', async () => {
     const env = createMemoryEnv()
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: (() => {
-        const minted = mintCapabilityGrant({
-          orgId: ORG,
-          registry: dogfoodToolRegistry,
-          facts: {
-            moduleEffective: true,
-            canRead: true,
-            canWrite: true,
-            allowedModels: ['kit-infer'],
-          },
-        })
-        if (!minted.ok) throw new Error(`fixture grant must mint: ${minted.message}`)
-        return minted.grant
-      })(),
-      registry: dogfoodToolRegistry,
-      actorId: 'actor_1',
-    })
-    if (!snap.ok) throw new Error('snapshot failed')
+    const snap = seal(ORG, DEMO_ECHO_PLAN_YAML, dogfoodToolRegistry)
     const runId = 'run_demo_echo_infer_mock'
-    await insertQueued(env.DB, {
-      runId,
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await insertQueued(env.DB, runId, snap.runnerView)
     await driveFlowRun({
-      step: immediateStep,
-      db: env.DB as unknown as D1Database,
-      invoke: invokeEcho,
-      infer: inferMock,
+      ...driveArgs(env.DB, runId, { invoke: invokeEcho, infer: inferMock }),
       hasTool: (name) => registryHas(dogfoodToolRegistry, name),
-      payload: { runId, orgId: ORG },
-      instanceId: INSTANCE_ID,
     })
     const row = await loadRun(env.DB, runId, ORG)
     expect(row?.status).toBe('succeeded')
@@ -292,43 +249,17 @@ describe('driveFlowRun dogfood DEMO_ECHO with InferPort test-double', () => {
 
   it('forwards inherited plan.model to InferPort when the task omits model', async () => {
     const env = createMemoryEnv()
-    const minted = mintCapabilityGrant({
-      orgId: ORG,
-      registry: dogfoodToolRegistry,
-      facts: {
-        moduleEffective: true,
-        canRead: true,
-        canWrite: true,
-        allowedModels: ['kit-infer'],
-      },
-    })
-    if (!minted.ok) throw new Error(`fixture grant must mint: ${minted.message}`)
-    const snap = createRunSnapshot({
-      plan: loadPlanFromYaml(DEMO_ECHO_PLAN_YAML),
-      grant: minted.grant,
-      registry: dogfoodToolRegistry,
-      actorId: 'actor_1',
-    })
-    if (!snap.ok) throw new Error('snapshot failed')
+    const snap = seal(ORG, DEMO_ECHO_PLAN_YAML, dogfoodToolRegistry)
     const seen: Array<string | undefined> = []
     const runId = 'run_inherited_model'
-    await insertQueued(env.DB, {
-      runId,
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await insertQueued(env.DB, runId, snap.runnerView)
+    const infer: InferPort = async (task) => {
+      seen.push(task.model)
+      return { text: 'ok', tokens: 1 }
+    }
     await driveFlowRun({
-      step: immediateStep,
-      db: env.DB as unknown as D1Database,
-      invoke: invokeEcho,
-      infer: async (task) => {
-        seen.push(task.model)
-        return { text: 'ok', tokens: 1 }
-      },
+      ...driveArgs(env.DB, runId, { invoke: invokeEcho, infer }),
       hasTool: (name) => registryHas(dogfoodToolRegistry, name),
-      payload: { runId, orgId: ORG },
-      instanceId: INSTANCE_ID,
     })
     expect(seen).toEqual(['kit-infer'])
   })

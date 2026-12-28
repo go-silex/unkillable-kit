@@ -13,10 +13,9 @@ import * as z from 'zod'
 import { type NotificationLocale, notificationMessages } from '../messages'
 
 type Message = { email: EmailContent; slack: { text: string } }
-type Locale = NotificationLocale
 const assignedParams = z.strictObject({ taskTitle: z.string().min(1).max(MAX_TASK_TITLE_LEN) })
 
-const assigned = defineNotificationType<typeof assignedParams, Message, Locale>({
+const assigned = defineNotificationType<typeof assignedParams, Message, NotificationLocale>({
   category: 'tasks',
   moduleId: 'tasks',
   params: assignedParams,
@@ -39,7 +38,7 @@ const assigned = defineNotificationType<typeof assignedParams, Message, Locale>(
 })
 
 const approvalParams = z.strictObject({})
-const approval = defineNotificationType<typeof approvalParams, Message, Locale>({
+const approval = defineNotificationType<typeof approvalParams, Message, NotificationLocale>({
   category: 'flows',
   moduleId: 'flows',
   params: approvalParams,
@@ -88,7 +87,7 @@ type DispatchInput = Readonly<{
   orgId: string
   source: SourceRef
   params: unknown
-  locale: Locale
+  locale: NotificationLocale
   href: string
 }>
 
@@ -103,7 +102,7 @@ export type NotificationDispatch = Readonly<{
 }>
 
 function dispatch<S extends z.ZodType>(
-  definition: NotificationDefinition<S, Message, Locale> & RegistryEntry,
+  definition: NotificationDefinition<S, Message, NotificationLocale> & RegistryEntry,
   sourcePath: (source: SourceRef) => string,
 ): NotificationDispatch {
   const typed = (input: DispatchInput) => ({
@@ -127,7 +126,7 @@ function dispatch<S extends z.ZodType>(
 }
 
 function register<S extends z.ZodType>(
-  definition: NotificationDefinition<S, Message, Locale> & RegistryEntry,
+  definition: NotificationDefinition<S, Message, NotificationLocale> & RegistryEntry,
   sourcePath: (source: SourceRef) => string,
 ) {
   return { definition, dispatch: dispatch(definition, sourcePath) }

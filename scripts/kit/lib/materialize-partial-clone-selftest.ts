@@ -35,11 +35,9 @@ function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv) {
 
 try {
   // Minimal source with a real lock + packageManager pin.
-  cpSync(join(rootDir, 'package.json'), join(tmp, 'pkg.json'))
-  const pkg = JSON.parse(await Bun.file(join(tmp, 'pkg.json')).text()) as {
+  const pkg = JSON.parse(await Bun.file(join(rootDir, 'package.json')).text()) as {
     packageManager?: string
   }
-  rmSync(src, { recursive: true, force: true })
   spawnSync('mkdir', ['-p', src])
   writeFileSync(
     join(src, 'package.json'),
@@ -101,7 +99,6 @@ try {
     cwd: clone,
     env: {
       ...process.env,
-      PATH: process.env.PATH,
       HOME: join(tmp, 'home'),
       XDG_CONFIG_HOME: join(tmp, 'home'),
     },

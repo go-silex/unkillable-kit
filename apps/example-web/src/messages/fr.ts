@@ -18,7 +18,6 @@ export type Messages = {
   forgotDesc: string
   forgotSubmit: string
   forgotEmailHint: string
-  forgotEmailRequired: string
   forgotSentTitle: string
   forgotSentDesc: string
   resetPasswordTitle: string
@@ -150,7 +149,6 @@ export type Messages = {
   navChangelog: string
   navDesignSystem: string
   navPlatform: string
-  navSecondary: string
   navAdmin: string
   navApp: string
   navOrgs: string
@@ -251,12 +249,10 @@ export type Messages = {
   envBannerLocal: string
   envBannerStaging: string
   envBannerAdmin: string
-  modulesTitle: string
   modulesDesc: string
   moduleOn: string
   moduleOff: string
   moduleNotConfigured: string
-  backToSettings: string
   errIntegrationNotConfigured: string
   inviteTitle: string
   inviteDesc: string
@@ -320,7 +316,6 @@ export const fr: Messages = {
   forgotDesc: 'Entrez votre e-mail — nous enverrons un lien si un compte existe.',
   forgotSubmit: 'Envoyer le lien',
   forgotEmailHint: 'Saisissez l’adresse e-mail associée à votre compte.',
-  forgotEmailRequired: 'E-mail requis',
   forgotSentTitle: 'Demande reçue',
   forgotSentDesc:
     'Si un compte utilise cette adresse, un lien de réinitialisation lui a été envoyé.',
@@ -452,7 +447,6 @@ export const fr: Messages = {
   ...changelogFr,
   navDesignSystem: 'Design system',
   navPlatform: 'Plateforme',
-  navSecondary: 'Plus',
   navAdmin: 'Back-office',
   navApp: 'Espace client',
   navOrgs: 'Organisations',
@@ -549,12 +543,10 @@ export const fr: Messages = {
   envBannerLocal: 'Environnement local — données de démo uniquement',
   envBannerStaging: 'Environnement staging — ne pas utiliser pour de vraies données',
   envBannerAdmin: 'Compte de démonstration',
-  modulesTitle: 'Modules',
   modulesDesc: 'Gérez les fonctionnalités optionnelles.',
   moduleOn: 'Activé',
   moduleOff: 'Désactivé',
   moduleNotConfigured: 'Non configuré',
-  backToSettings: 'Retour paramètres',
   errIntegrationNotConfigured: 'Configure l’intégration avant d’activer ce module',
   inviteTitle: 'Inviter un membre',
   inviteDesc: 'Invitez une personne à rejoindre cette organisation.',

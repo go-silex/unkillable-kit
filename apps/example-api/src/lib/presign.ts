@@ -50,7 +50,6 @@ export async function presignDemoUpload(opts: {
   uploadId: string
   filename: string
   contentType: string
-  expiresIn?: number
 }): Promise<PresignResult & { key: string }> {
   const sanitized = opts.filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120)
   const safeName = !sanitized || sanitized === '.' || sanitized === '..' ? 'file.bin' : sanitized
@@ -58,7 +57,7 @@ export async function presignDemoUpload(opts: {
   const client = new StorageClient({} as KitR2Bucket, 'demo')
   return client.presign(opts.signer, {
     parts: [opts.subject, opts.uploadId, safeName],
-    expiresIn: opts.expiresIn ?? 300,
+    expiresIn: 300,
     contentType: opts.contentType,
   })
 }

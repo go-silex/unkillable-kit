@@ -241,7 +241,6 @@ function Sidebar({
 }
 
 function SidebarTrigger({
-  className,
   onClick,
   toggleLabel = 'Toggle Sidebar',
   ...props
@@ -254,7 +253,6 @@ function SidebarTrigger({
       data-slot="sidebar-trigger"
       variant="ghost"
       size="icon-sm"
-      className={cn(className)}
       onClick={(event) => {
         onClick?.(event)
         toggleSidebar()

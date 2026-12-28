@@ -5,8 +5,10 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type RequestListener, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -292,18 +294,10 @@ const script = async (
 }
 
 async function listen(server: Server) {
-  const { promise, resolve, reject } = Promise.withResolvers<string>()
-  server.once('error', reject)
-  server.once('listening', () => {
-    const address = server.address()
-    if (!address || typeof address === 'string') {
-      reject(new Error('fixture server has no TCP address'))
-      return
-    }
-    resolve(`http://127.0.0.1:${address.port}`)
-  })
   server.listen(0, '127.0.0.1')
-  return promise
+  await once(server, 'listening')
+  const { port } = server.address() as AddressInfo
+  return `http://127.0.0.1:${port}`
 }
 
 const scratch = await mkdtemp(join(tmpdir(), 'record-merge-gate-transport-'))

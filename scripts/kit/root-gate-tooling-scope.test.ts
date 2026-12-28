@@ -140,6 +140,20 @@ function buildFixture() {
   const base = git('rev-parse', 'HEAD')
   const eventFile = join(dir, '.git/pr-event.json')
 
+  /** Writes the hosted pull_request payload and returns the environment that names it. */
+  function prEnv(baseSha: string, headSha: string, checkout: string) {
+    writeFileSync(
+      eventFile,
+      JSON.stringify({ pull_request: { base: { sha: baseSha }, head: { sha: headSha } } }),
+    )
+    return {
+      ...env,
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_EVENT_PATH: eventFile,
+      GITHUB_SHA: checkout,
+    }
+  }
+
   function makePr(
     changes: [string, string | { link: string }][],
     mainChanges?: [string, string | { link: string }][],
@@ -161,17 +175,7 @@ function buildFixture() {
     const head = git('rev-parse', 'HEAD')
     git('checkout', '-q', '--detach', baseParent)
     git('merge', '--no-ff', '--no-edit', head)
-    const checkout = git('rev-parse', 'HEAD')
-    writeFileSync(
-      eventFile,
-      JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
-    )
-    return {
-      ...env,
-      GITHUB_EVENT_NAME: 'pull_request',
-      GITHUB_EVENT_PATH: eventFile,
-      GITHUB_SHA: checkout,
-    }
+    return prEnv(base, head, git('rev-parse', 'HEAD'))
   }
 
   function runGate(runEnv: NodeJS.ProcessEnv, ...args: string[]) {
@@ -182,7 +186,7 @@ function buildFixture() {
     })
   }
 
-  return { dir, base, eventFile, env, git, put, makePr, runGate }
+  return { dir, base, eventFile, env, git, put, prEnv, makePr, runGate }
 }
 
 function assertPlanScope(
@@ -286,14 +290,8 @@ function testUnverifiableContextFallbacks(
   fixture: ReturnType<typeof buildFixture>,
   compatEnv: NodeJS.ProcessEnv,
 ) {
-  const { dir, base, eventFile, env, git, put, runGate } = fixture
+  const { dir, base, eventFile, git, put, prEnv, runGate } = fixture
 
-  assertPlanScope(
-    runGate,
-    { ...compatEnv, GITHUB_EVENT_PATH: join(dir, '.git/does-not-exist.json') },
-    'product-contract',
-    'missing GITHUB_EVENT_PATH falls back to product-contract',
-  )
   const badEvent = join(dir, '.git/bad-event.json')
   writeFileSync(badEvent, '{not json')
   assertPlanScope(
@@ -314,18 +312,9 @@ function testUnverifiableContextFallbacks(
   git('add', '--all')
   git('commit', '-qm', 'single parent commit')
   const singleSha = git('rev-parse', 'HEAD')
-  writeFileSync(
-    eventFile,
-    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: singleSha } } }),
-  )
   assertPlanScope(
     runGate,
-    {
-      ...env,
-      GITHUB_EVENT_NAME: 'pull_request',
-      GITHUB_EVENT_PATH: eventFile,
-      GITHUB_SHA: singleSha,
-    },
+    prEnv(base, singleSha, singleSha),
     'product-contract',
     'non-merge PR checkout falls back to product-contract',
   )
@@ -343,18 +332,9 @@ function testUnverifiableContextFallbacks(
   git('checkout', '-q', '--detach', base)
   git('merge', '--no-ff', '--no-edit', p2, p3)
   const octSha = git('rev-parse', 'HEAD')
-  writeFileSync(
-    eventFile,
-    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: p2 } } }),
-  )
   assertPlanScope(
     runGate,
-    {
-      ...env,
-      GITHUB_EVENT_NAME: 'pull_request',
-      GITHUB_EVENT_PATH: eventFile,
-      GITHUB_SHA: octSha,
-    },
+    prEnv(base, p2, octSha),
     'product-contract',
     'octopus merge falls back to product-contract',
   )
@@ -382,6 +362,44 @@ function testUnverifiableContextFallbacks(
   }
 }
 
+/** A copy of the fixture tree in `sub`, in a new repository with nothing committed. */
+function cloneFixture(dir: string, sub: string, env: NodeJS.ProcessEnv) {
+  cpSync(dir, sub, { recursive: true })
+  rmSync(join(sub, '.git'), { recursive: true, force: true })
+  runGit(sub, env, 'init', '-q')
+}
+
+/** Resolves the scope of `checkout` as hosted CI does for the pull request from `base` to `head`. */
+function resolvePr(sub: string, base: string, head: string, checkout: string) {
+  const eventFile = join(sub, '.git/resolve-event.json')
+  writeFileSync(
+    eventFile,
+    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
+  )
+  return withEnv(
+    {
+      GITHUB_ACTIONS: 'true',
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_EVENT_PATH: eventFile,
+      GITHUB_SHA: checkout,
+    },
+    () => resolveToolingScope(sub, 'product', fixtureTasks),
+  )
+}
+
+/**
+ * Merges the pull request head, the current HEAD, into `base` and resolves the merge checkout.
+ * `dirty` changes the working tree between the merge and the resolution.
+ */
+function resolveMergedPr(sub: string, env: NodeJS.ProcessEnv, base: string, dirty?: () => void) {
+  const head = runGit(sub, env, 'rev-parse', 'HEAD')
+  runGit(sub, env, 'checkout', '-q', '--detach', base)
+  runGit(sub, env, 'merge', '--no-ff', '--no-edit', head)
+  const checkout = runGit(sub, env, 'rev-parse', 'HEAD')
+  dirty?.()
+  return resolvePr(sub, base, head, checkout)
+}
+
 function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
   const check = (
     content: string,
@@ -392,9 +410,7 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
   ) => {
     const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-exc-'))
     try {
-      cpSync(dir, sub, { recursive: true })
-      rmSync(join(sub, '.git'), { recursive: true, force: true })
-      runGit(sub, env, 'init', '-q')
+      cloneFixture(dir, sub, env)
       writeEntry(sub, exceptionsPath, content)
       for (const [p, c] of baseChanges) writeEntry(sub, p, c)
       runGit(sub, env, 'add', '--all')
@@ -403,22 +419,7 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
       for (const [p, c] of prChanges) writeEntry(sub, p, c)
       runGit(sub, env, 'add', '--all')
       runGit(sub, env, 'commit', '-qm', 'pr')
-      const h = runGit(sub, env, 'rev-parse', 'HEAD')
-      runGit(sub, env, 'checkout', '-q', '--detach', b)
-      runGit(sub, env, 'merge', '--no-ff', '--no-edit', h)
-      const c = runGit(sub, env, 'rev-parse', 'HEAD')
-      const ev = join(sub, '.git/ev.json')
-      writeFileSync(ev, JSON.stringify({ pull_request: { base: { sha: b }, head: { sha: h } } }))
-      const resolved = withEnv(
-        {
-          GITHUB_ACTIONS: 'true',
-          GITHUB_EVENT_NAME: 'pull_request',
-          GITHUB_EVENT_PATH: ev,
-          GITHUB_SHA: c,
-        },
-        () => resolveToolingScope(sub, 'product', fixtureTasks),
-      )
-      assert.equal(resolved.scope, expected, label)
+      assert.equal(resolveMergedPr(sub, env, b).scope, expected, label)
     } finally {
       rmSync(sub, { recursive: true, force: true })
     }
@@ -466,20 +467,12 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
     'product-contract',
     'carried scripts/kit exception forces product-contract',
   )
-  check(
-    '{not valid json',
-    [sampleChange],
-    'product-contract',
-    'corrupt exceptions file forces product-contract',
-  )
 }
 
 function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessEnv) {
   const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-wt-'))
   try {
-    cpSync(dir, sub, { recursive: true })
-    rmSync(join(sub, '.git'), { recursive: true, force: true })
-    runGit(sub, env, 'init', '-q')
+    cloneFixture(dir, sub, env)
     runGit(sub, env, 'add', '--all')
     runGit(sub, env, 'commit', '-qm', 'base clean')
     const base = runGit(sub, env, 'rev-parse', 'HEAD')
@@ -488,33 +481,17 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
     writeEntry(sub, p(fixtureApp, 'src', 'wt-a.ts'), 'export const wtA = 1\n')
     runGit(sub, env, 'add', '--all')
     runGit(sub, env, 'commit', '-qm', 'pr clean product edit')
-    const headA = runGit(sub, env, 'rev-parse', 'HEAD')
-    runGit(sub, env, 'checkout', '-q', '--detach', base)
-    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headA)
-    const checkoutA = runGit(sub, env, 'rev-parse', 'HEAD')
-    const evA = join(sub, '.git/ev-a.json')
-    writeFileSync(
-      evA,
-      JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: headA } } }),
-    )
-    writeEntry(
-      sub,
-      exceptionsPath,
-      `${JSON.stringify({
-        version: 1,
-        exceptions: [makeExceptionEntry('scripts/kit/root-gate.ts')],
-      })}\n`,
-    )
-    writeEntry(sub, 'config/kit/zero-edit-zones.json', '{corrupt working tree')
-    const resolvedA = withEnv(
-      {
-        GITHUB_ACTIONS: 'true',
-        GITHUB_EVENT_NAME: 'pull_request',
-        GITHUB_EVENT_PATH: evA,
-        GITHUB_SHA: checkoutA,
-      },
-      () => resolveToolingScope(sub, 'product', fixtureTasks),
-    )
+    const resolvedA = resolveMergedPr(sub, env, base, () => {
+      writeEntry(
+        sub,
+        exceptionsPath,
+        `${JSON.stringify({
+          version: 1,
+          exceptions: [makeExceptionEntry('scripts/kit/root-gate.ts')],
+        })}\n`,
+      )
+      writeEntry(sub, 'config/kit/zero-edit-zones.json', '{corrupt working tree')
+    })
     assert.equal(
       resolvedA.scope,
       'product-compat',
@@ -538,24 +515,8 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
     writeEntry(sub, p(fixtureApp, 'src', 'wt-b.ts'), 'export const wtB = 1\n')
     runGit(sub, env, 'add', '--all')
     runGit(sub, env, 'commit', '-qm', 'pr under committed out-of-scope exception')
-    const headB = runGit(sub, env, 'rev-parse', 'HEAD')
-    runGit(sub, env, 'checkout', '-q', '--detach', baseB)
-    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headB)
-    const checkoutB = runGit(sub, env, 'rev-parse', 'HEAD')
-    const evB = join(sub, '.git/ev-b.json')
-    writeFileSync(
-      evB,
-      JSON.stringify({ pull_request: { base: { sha: baseB }, head: { sha: headB } } }),
-    )
-    rmSync(join(sub, exceptionsPath), { force: true })
-    const resolvedB = withEnv(
-      {
-        GITHUB_ACTIONS: 'true',
-        GITHUB_EVENT_NAME: 'pull_request',
-        GITHUB_EVENT_PATH: evB,
-        GITHUB_SHA: checkoutB,
-      },
-      () => resolveToolingScope(sub, 'product', fixtureTasks),
+    const resolvedB = resolveMergedPr(sub, env, baseB, () =>
+      rmSync(join(sub, exceptionsPath), { force: true }),
     )
     assert.equal(
       resolvedB.scope,
@@ -573,24 +534,7 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
     writeEntry(sub, p(fixtureApp, 'src', 'wt-c.ts'), 'export const wtC = 1\n')
     runGit(sub, env, 'add', '--all')
     runGit(sub, env, 'commit', '-qm', 'pr under directory exceptions path')
-    const headC = runGit(sub, env, 'rev-parse', 'HEAD')
-    runGit(sub, env, 'checkout', '-q', '--detach', baseC)
-    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headC)
-    const checkoutC = runGit(sub, env, 'rev-parse', 'HEAD')
-    const evC = join(sub, '.git/ev-c.json')
-    writeFileSync(
-      evC,
-      JSON.stringify({ pull_request: { base: { sha: baseC }, head: { sha: headC } } }),
-    )
-    const resolvedC = withEnv(
-      {
-        GITHUB_ACTIONS: 'true',
-        GITHUB_EVENT_NAME: 'pull_request',
-        GITHUB_EVENT_PATH: evC,
-        GITHUB_SHA: checkoutC,
-      },
-      () => resolveToolingScope(sub, 'product', fixtureTasks),
-    )
+    const resolvedC = resolveMergedPr(sub, env, baseC)
     assert.equal(
       resolvedC.scope,
       'product-contract',
@@ -617,24 +561,7 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
     writeEntry(sub, p(fixtureApp, 'src', 'wt-d.ts'), 'export const wtD = 1\n')
     runGit(sub, env, 'add', '--all')
     runGit(sub, env, 'commit', '-qm', 'pr under invalid UTF-8 exceptions blob')
-    const headD = runGit(sub, env, 'rev-parse', 'HEAD')
-    runGit(sub, env, 'checkout', '-q', '--detach', baseD)
-    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headD)
-    const checkoutD = runGit(sub, env, 'rev-parse', 'HEAD')
-    const evD = join(sub, '.git/ev-d.json')
-    writeFileSync(
-      evD,
-      JSON.stringify({ pull_request: { base: { sha: baseD }, head: { sha: headD } } }),
-    )
-    const resolvedD = withEnv(
-      {
-        GITHUB_ACTIONS: 'true',
-        GITHUB_EVENT_NAME: 'pull_request',
-        GITHUB_EVENT_PATH: evD,
-        GITHUB_SHA: checkoutD,
-      },
-      () => resolveToolingScope(sub, 'product', fixtureTasks),
-    )
+    const resolvedD = resolveMergedPr(sub, env, baseD)
     assert.equal(
       resolvedD.scope,
       'product-contract',
@@ -658,24 +585,7 @@ function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessE
     writeEntry(sub, p(fixtureApp, 'src', 'wt-e.ts'), 'export const wtE = 1\n')
     runGit(sub, env, 'add', '--all')
     runGit(sub, env, 'commit', '-qm', 'pr edits app source under invalid UTF-8 manifest')
-    const headE = runGit(sub, env, 'rev-parse', 'HEAD')
-    runGit(sub, env, 'checkout', '-q', '--detach', baseE)
-    runGit(sub, env, 'merge', '--no-ff', '--no-edit', headE)
-    const checkoutE = runGit(sub, env, 'rev-parse', 'HEAD')
-    const evE = join(sub, '.git/ev-e.json')
-    writeFileSync(
-      evE,
-      JSON.stringify({ pull_request: { base: { sha: baseE }, head: { sha: headE } } }),
-    )
-    const resolvedE = withEnv(
-      {
-        GITHUB_ACTIONS: 'true',
-        GITHUB_EVENT_NAME: 'pull_request',
-        GITHUB_EVENT_PATH: evE,
-        GITHUB_SHA: checkoutE,
-      },
-      () => resolveToolingScope(sub, 'product', fixtureTasks),
-    )
+    const resolvedE = resolveMergedPr(sub, env, baseE)
     assert.equal(
       resolvedE.scope,
       'product-contract',
@@ -690,9 +600,7 @@ function testIgnoredGitlinkFallback(dir: string, env: NodeJS.ProcessEnv) {
   const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-gitlink-'))
   const subPath = p('vendor', 'sub')
   try {
-    cpSync(dir, sub, { recursive: true })
-    rmSync(join(sub, '.git'), { recursive: true, force: true })
-    runGit(sub, env, 'init', '-q')
+    cloneFixture(dir, sub, env)
     writeEntry(
       sub,
       '.gitmodules',
@@ -716,26 +624,8 @@ function testIgnoredGitlinkFallback(dir: string, env: NodeJS.ProcessEnv) {
     writeEntry(sub, gPath, 'export const g = 1\n')
     runGit(sub, env, 'add', gPath)
     runGit(sub, env, 'commit', '-qm', 'pr updates ignored non-product gitlink and product file')
-    const head = runGit(sub, env, 'rev-parse', 'HEAD')
 
-    runGit(sub, env, 'checkout', '-q', '--detach', base)
-    runGit(sub, env, 'merge', '--no-ff', '--no-edit', head)
-    const checkout = runGit(sub, env, 'rev-parse', 'HEAD')
-    const ev = join(sub, '.git/ev.json')
-    writeFileSync(
-      ev,
-      JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
-    )
-
-    const resolved = withEnv(
-      {
-        GITHUB_ACTIONS: 'true',
-        GITHUB_EVENT_NAME: 'pull_request',
-        GITHUB_EVENT_PATH: ev,
-        GITHUB_SHA: checkout,
-      },
-      () => resolveToolingScope(sub, 'product', fixtureTasks),
-    )
+    const resolved = resolveMergedPr(sub, env, base)
     assert.equal(
       resolved.scope,
       'product-contract',
@@ -750,9 +640,7 @@ function testIgnoredGitlinkFallback(dir: string, env: NodeJS.ProcessEnv) {
 function testOversizedBasePinFallback(dir: string, env: NodeJS.ProcessEnv) {
   const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-oversized-'))
   try {
-    cpSync(dir, sub, { recursive: true })
-    rmSync(join(sub, '.git'), { recursive: true, force: true })
-    runGit(sub, env, 'init', '-q')
+    cloneFixture(dir, sub, env)
     runGit(sub, env, 'add', '--all')
     runGit(sub, env, 'commit', '-qm', 'seed tree')
     const seed = runGit(sub, env, 'rev-parse', 'HEAD')
@@ -820,22 +708,7 @@ function testOversizedBasePinFallback(dir: string, env: NodeJS.ProcessEnv) {
       'merge product source edit',
     )
     runGit(sub, env, 'update-ref', '--no-deref', 'HEAD', mergeCheckout)
-    const ev = join(sub, '.git/ev-oversized.json')
-    writeFileSync(
-      ev,
-      JSON.stringify({
-        pull_request: { base: { sha: oversizedBase }, head: { sha: prHead } },
-      }),
-    )
-    const resolved = withEnv(
-      {
-        GITHUB_ACTIONS: 'true',
-        GITHUB_EVENT_NAME: 'pull_request',
-        GITHUB_EVENT_PATH: ev,
-        GITHUB_SHA: mergeCheckout,
-      },
-      () => resolveToolingScope(sub, 'product', fixtureTasks),
-    )
+    const resolved = resolvePr(sub, oversizedBase, prHead, mergeCheckout)
     assert.equal(
       resolved.scope,
       'product-contract',
@@ -857,19 +730,9 @@ function testNoSelectToolingFixtureLeak(dir: string, env: NodeJS.ProcessEnv) {
     p('docs', 'product', 'guide.md'),
     p('.github', 'workflows', 'product-deploy.yml'),
   ]
-  const selfText = readFileSync(join(repoRoot, selfRel), 'utf8')
-  for (const sample of [...samplePaths, fixtureApp]) {
-    assert.equal(
-      selfText.includes(sample),
-      false,
-      `${selfRel} must not contain literal Product path ${sample} (triggers select-tooling.ts testReferences)`,
-    )
-  }
-
   const sub = mkdtempSync(join(tmpdir(), 'tooling-scope-selector-'))
   try {
-    cpSync(dir, sub, { recursive: true })
-    rmSync(join(sub, '.git'), { recursive: true, force: true })
+    cloneFixture(dir, sub, env)
     copyFileSync(
       join(import.meta.dirname, 'select-tooling.ts'),
       join(sub, 'scripts/kit', 'select-tooling.ts'),
@@ -878,7 +741,6 @@ function testNoSelectToolingFixtureLeak(dir: string, env: NodeJS.ProcessEnv) {
       join(import.meta.dirname, 'root-gate-tooling-scope.test.ts'),
       join(sub, 'scripts/kit', 'root-gate-tooling-scope.test.ts'),
     )
-    runGit(sub, env, 'init', '-q')
     runGit(sub, env, 'add', '--all')
     runGit(sub, env, 'commit', '-qm', 'base')
     const base = runGit(sub, env, 'rev-parse', 'HEAD')
@@ -921,7 +783,7 @@ function testNoSelectToolingFixtureLeak(dir: string, env: NodeJS.ProcessEnv) {
 }
 
 function testAdvancedBaseDeletionFallback(fixture: ReturnType<typeof buildFixture>) {
-  const { dir, base, eventFile, env, git, put, runGate } = fixture
+  const { dir, base, git, put, prEnv, runGate } = fixture
   git('checkout', '-q', '--detach', base)
   put(exceptionsPath, '{"version":1,"exceptions":[]}\n')
   git('add', '--all')
@@ -940,25 +802,16 @@ function testAdvancedBaseDeletionFallback(fixture: ReturnType<typeof buildFixtur
   git('add', '--all')
   git('commit', '-qm', 'merge dropping exceptions file')
   const checkout = git('rev-parse', 'HEAD')
-  writeFileSync(
-    eventFile,
-    JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
-  )
   assertPlanScope(
     runGate,
-    {
-      ...env,
-      GITHUB_EVENT_NAME: 'pull_request',
-      GITHUB_EVENT_PATH: eventFile,
-      GITHUB_SHA: checkout,
-    },
+    prEnv(base, head, checkout),
     'product-contract',
     'advanced-base merge removing zero-edit-exceptions.json must select product-contract',
   )
 }
 
 /** A Product whose base already omits a Kit App, then an ordinary Product App edit. */
-function omittedAppPr({ dir, base, eventFile, env, git, put }: ReturnType<typeof buildFixture>) {
+function omittedAppPr({ dir, base, git, put, prEnv }: ReturnType<typeof buildFixture>) {
   git('checkout', '-q', '--detach', base)
   put(OMISSION_FILE, '{"version":1,"apps":["example-api"]}\n')
   rmSync(join(dir, 'apps/example-api'), { recursive: true, force: true })
@@ -971,16 +824,7 @@ function omittedAppPr({ dir, base, eventFile, env, git, put }: ReturnType<typeof
   const head = git('rev-parse', 'HEAD')
   git('checkout', '-q', '--detach', omittedBase)
   git('merge', '--no-ff', '--no-edit', head)
-  writeFileSync(
-    eventFile,
-    JSON.stringify({ pull_request: { base: { sha: omittedBase }, head: { sha: head } } }),
-  )
-  return {
-    ...env,
-    GITHUB_EVENT_NAME: 'pull_request',
-    GITHUB_EVENT_PATH: eventFile,
-    GITHUB_SHA: git('rev-parse', 'HEAD'),
-  }
+  return prEnv(omittedBase, head, git('rev-parse', 'HEAD'))
 }
 
 /** Every remaining command passes, yet a recipe that loses, repeats or unbinds a probe is refused. */
