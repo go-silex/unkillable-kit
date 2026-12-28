@@ -418,7 +418,7 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   }
   const toolingStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
   assert.ok(toolingStep?.if, 'tooling execution must be conditional')
-  const matrix = { shard: { id: 'tooling-1', index: '1', count: '3' } }
+  const matrix = { shard: { id: 'tooling-1', index: '1', count: '4' } }
   assert.equal(
     evaluate(toolingStep.if, { ...context(event, results, 'true'), matrix }, true),
     'true',
@@ -520,8 +520,8 @@ function replayRun(
 }
 
 const hostedScope = (role: string): ToolingScope => (role === 'kit' ? 'full' : 'product-contract')
-const toolingShards = (role: string, scope: ToolingScope = hostedScope(role)) => {
-  const count = role === 'kit' ? 3 : scope === 'full' ? 4 : 2
+const toolingShards = (role: string) => {
+  const count = role === 'kit' ? 4 : 2
   return Array.from({ length: count }, (_, offset) => ({
     index: offset + 1,
     count,
@@ -587,10 +587,7 @@ function runPlanStep(
         COVERAGE_PARTS: JSON.stringify(parts),
         TOOLING_PLAN: JSON.stringify({
           toolingScope,
-          toolingShards: toolingShards(
-            planRole,
-            toolingScope === 'full' ? 'full' : hostedScope(planRole),
-          ),
+          toolingShards: toolingShards(planRole),
         }),
       },
     })
@@ -627,7 +624,7 @@ function plannedToolingMatrix(
   const expression = jobs.tooling.strategy?.matrix?.shard
   assert.ok(output && expression)
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards(role, toolingScope)))
+  assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards(role)))
   const matrix = evaluate(output, { steps: { plan: { outputs } } }, true)
   const source = expression.match(/^\$\{\{\s*fromJson\(([^)]+)\)\s*\}\}$/i)?.[1]
   assert.ok(source)
@@ -1083,7 +1080,7 @@ function outerProofParticipation() {
   }
   assert.deepEqual(
     plannedToolingMatrix('true', 'product', 'false', 'product-compat'),
-    toolingShards('product', 'product-compat'),
+    toolingShards('product'),
   )
   assert.notEqual(
     runPlanStep('true', 'kit', { event: 'pull_request', toolingScope: 'product-compat' }).result
@@ -1091,6 +1088,10 @@ function outerProofParticipation() {
     0,
   )
   // Hosted Product CI refuses the whole Kit recipe as well as a scope it does not know.
+  assert.notEqual(
+    runPlanStep('true', 'product', { planRole: 'kit', toolingScope: 'full' }).result.status,
+    0,
+  )
   for (const toolingScope of ['full', 'unknown'])
     assert.notEqual(
       runPlanStep('true', 'product', { event: 'pull_request', toolingScope }).result.status,
