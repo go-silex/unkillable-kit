@@ -83,11 +83,15 @@ type Partition = { id: string; workspace: string; count: number; indices: number
 type ToolingPlan = { toolingShards: { index: number; count: number }[] }
 
 async function coverageDiscovery(tree: string) {
-  const kit = await plan<{ workspaces: string[] }[]>(source, full, '--coverage-plan', {
-    ...env,
-    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
-  })
-  const product = await plan<{ workspaces: string[] }[]>(tree, full, '--coverage-plan')
+  const kitEnv = { ...env, GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY }
+  const listings = [
+    plan<{ workspaces: string[] }[]>(source, full, '--coverage-plan', kitEnv),
+    plan<{ workspaces: string[] }[]>(tree, full, '--coverage-plan'),
+    plan<Partition[]>(tree, full, '--coverage-parts-plan'),
+  ] as const
+  // All read-only listings end before a refusal can remove the Product checkout.
+  await Promise.allSettled(listings)
+  const [kit, product, parts] = await Promise.all(listings)
   const kitPackages = kit
     .flatMap(({ workspaces }) => workspaces)
     .filter((ws) => ws.startsWith('packages/'))
@@ -99,7 +103,6 @@ async function coverageDiscovery(tree: string) {
     JSON.stringify([...productWorkspaces].sort()) !== JSON.stringify(kitPackages)
   )
     throw new Error('all-omitted Product coverage inventory differs from Kit packages')
-  const parts = await plan<Partition[]>(tree, full, '--coverage-parts-plan')
   if (!parts.length || parts.some(({ workspace }) => workspace !== PRODUCT_APP))
     throw new Error('all-omitted Product requires its Product App partition')
   console.log(
@@ -137,13 +140,9 @@ async function partitions(tree: string, receipts: string, temp: string) {
   const parts = await plan<Partition[]>(tree, full, '--coverage-parts-plan')
   let ok = true
   for (const part of parts) {
-    const passed = await mergePartition(
-      tree,
-      join(temp, `raw-${part.id}`),
-      join(receipts, receiptName(part.workspace)),
-      part,
-    )
-    if (!passed) ok = false
+    const raw = join(temp, `raw-${part.id}`)
+    const receipt = join(receipts, receiptName(part.workspace))
+    if (!(await mergePartition(tree, raw, receipt, part))) ok = false
   }
   return ok
 }
