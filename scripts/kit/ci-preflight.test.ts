@@ -821,13 +821,8 @@ function kitJobBudget() {
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
   assert.ok(!dependencies(jobs.ci).includes('outer-proof'))
-  const download = jobs.ci.steps?.find(({ name }) => name === 'Download outer proof receipts')
   const join = jobs.ci.steps?.find(({ name }) => name === 'Join outer proof receipts')
-  const tooling = jobs.ci.steps?.find(({ name }) => name === 'Download Tooling receipts')
-  assert.ok(download?.if && join?.if)
-  assert.match(download.with?.pattern ?? '', /^outer-proof-/)
-  assert.match(tooling?.with?.pattern ?? '', /^tooling-/)
-  assert.notEqual(download.with?.path, tooling?.with?.path)
+  assert.ok(join?.if)
   for (const [outerProof, result, runs] of [
     ['true', 'success', 'true'],
     ['true', 'failure', 'false'],
@@ -836,7 +831,6 @@ function outerProofProducer(event: 'push' | 'pull_request', results: Record<stri
     ['false', 'success', 'false'],
   ] as const) {
     const github = context(event, { ...results, tooling: result }, 'false', { outerProof })
-    assert.equal(evaluate(download.if, github, false), runs)
     assert.equal(evaluate(join.if, github, false), runs)
     if (outerProof === 'true') {
       assert.equal(enabled(jobs.tooling, event, results, 'false', { outerProof }), true)
@@ -1445,15 +1439,71 @@ function runDurationWarning() {
 
 function coverageReceiptStaging() {
   const steps = jobs.ci.steps
-  const download = steps?.find((step) => step.name === 'Download Coverage receipts')
-  const staging = steps?.find((step) => step.name === 'Stage Coverage receipts')
-  assert.ok(staging?.run, 'coverage receipts need exclusive staging before the join')
+  const download = steps?.find((step) => step.name === 'Download shard receipts')
+  const staging = steps?.find((step) => step.name === 'Stage shard receipts')
+  assert.ok(staging?.run && staging.env?.SHARD_PATTERN)
+  assert.ok(download?.with?.pattern)
   const stageRun = staging.run
-  function stage(fixture: string, path?: string, bash = 'bash'): SpawnSyncReturns<string> {
+  const stagePattern = staging.env.SHARD_PATTERN
+  const downloadPattern = download.with.pattern
+  function pattern(tooling: string, outerProof: string, role = 'kit', result: Result = 'success') {
+    const scope = context('push', { 'coverage-plan': 'success', tooling: result }, tooling, {
+      outerProof,
+      outerProofRole: role,
+    })
+    scope.github = { event_name: 'push', run_id: '123', run_attempt: '1' }
+    const expand = (input: string) =>
+      input.replace(/\$\{\{.*?\}\}/gs, (expr) => evaluate(expr, scope, false))
+    const value = expand(downloadPattern)
+    assert.equal(expand(stagePattern), value)
+    return value
+  }
+  const coverageOnly = pattern('false', 'false')
+  const full = pattern('true', 'true')
+  for (const [glob, tooling, proof] of [
+    [coverageOnly, false, false],
+    [full, true, true],
+    [pattern('true', 'core'), true, false],
+    [pattern('false', 'true'), false, true],
+    [pattern('true', 'false', 'product', 'skipped'), false, false],
+    [pattern('true', 'true', 'kit', 'failure'), true, false],
+  ] as const) {
+    const mandatory = [
+      'root-core-123-1',
+      'root-coverage-123-1-coverage-1',
+      'root-coverage-123-1-merge-apps__example-api',
+    ]
+    const tool = 'tooling-123-1-1'
+    const outer = 'outer-proof-123-1-core'
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        'glob=$1; shift; for name; do if [[ "$name" == $glob ]]; then echo "$name"; fi; done',
+        'glob',
+        glob,
+        ...mandatory,
+        tool,
+        outer,
+        'root-core-123-1-extra',
+        'root-core-123-2',
+        'root-coverage-123-2-coverage-1',
+        'tooling-1234-1-1',
+        'coverage-raw-123-1-apps__example-api-1-of-4',
+        'coverage-123-1-coverage-1',
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    const expected = [...mandatory, ...(tooling ? [tool] : []), ...(proof ? [outer] : [])]
+    assert.deepEqual(result.stdout.trim().split('\n'), expected, glob)
+  }
+  function stage(fixture: string, path?: string, bash = 'bash', glob = coverageOnly) {
     return spawnSync(bash, ['-euc', stageRun], {
       env: {
         ...invocationEnv(),
         RUNNER_TEMP: fixture,
+        SHARD_PATTERN: glob,
         GITHUB_RUN_ID: '123',
         GITHUB_RUN_ATTEMPT: '1',
         ...(path !== undefined && { PATH: path }),
@@ -1461,11 +1511,6 @@ function coverageReceiptStaging() {
       encoding: 'utf8',
     })
   }
-  assert.ok(download?.with)
-  assert.equal(
-    download.with.pattern,
-    `root-coverage-\${{ github.run_id }}-\${{ github.run_attempt }}-*`,
-  )
   assert.notEqual(String(download.with['merge-multiple']), 'true')
   assert.equal(
     evaluate(
@@ -1480,9 +1525,49 @@ function coverageReceiptStaging() {
   const partitioned = 'root-coverage-apps__example-api.json'
   const group = 'root-coverage-123-1-coverage-1'
   const merge = 'root-coverage-123-1-merge-apps__example-api'
+  function core(fixture: string, single = false) {
+    const target = join(fixture, 'root-receipts')
+    const copy = join(fixture, 'shard-receipts', single ? '' : 'root-core-123-1')
+    for (const dir of [target, copy]) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'root-core.json'), 'core')
+    }
+    return target
+  }
+  const mixed = mkdtempSync(join(tmpdir(), 'ci-mixed-receipts-'))
+  try {
+    const families = [
+      ['tooling-123-1-1/tooling-1.json', 'tooling-receipts'],
+      ['outer-proof-123-1-core/root-receipts/root-core.json', 'outer-proof-downloads'],
+    ] as const
+    for (const [file] of families) {
+      const receipt = join(mixed, 'shard-receipts', file)
+      mkdirSync(resolve(receipt, '..'), { recursive: true })
+      writeFileSync(receipt, file)
+    }
+    // Even selected names inside one flattened archive cannot stand in for missing shards.
+    const target = join(mixed, 'root-receipts')
+    mkdirSync(target)
+    writeFileSync(join(target, 'root-core.json'), 'core')
+    assert.equal(stage(mixed, undefined, 'bash', full).status, 1)
+    assert.equal(existsSync(join(mixed, 'tooling-receipts')), false)
+    core(mixed)
+    writeFileSync(join(target, 'root-core.json'), 'other')
+    assert.equal(stage(mixed, undefined, 'bash', full).status, 1)
+    writeFileSync(join(target, 'root-core.json'), 'core')
+    assert.equal(stage(mixed).status, 1)
+    const result = stage(mixed, undefined, 'bash', full)
+    assert.equal(result.status, 0, result.stderr)
+    for (const [file, dest] of families) {
+      assert.equal(readFileSync(join(mixed, dest, file), 'utf8'), file)
+    }
+    assert.deepEqual(readdirSync(target), ['root-core.json'])
+  } finally {
+    rmSync(mixed, { recursive: true, force: true })
+  }
   for (const [inputs, expected] of [
     [[], []],
-    [[ordinary], [ordinary]],
+    [[`${group}/${ordinary}`], [ordinary]],
     [
       [`${group}/${ordinary}`, `${merge}/${partitioned}`],
       [ordinary, partitioned],
@@ -1493,11 +1578,9 @@ function coverageReceiptStaging() {
     function assertLayout() {
       const fixture = mkdtempSync(join(tmpdir(), 'ci-receipt-staging-'))
       try {
-        const target = join(fixture, 'root-receipts')
-        mkdirSync(target)
-        writeFileSync(join(target, 'root-core.json'), 'core')
+        const target = core(fixture, inputs.length === 0)
         for (const file of inputs) {
-          const receipt = join(fixture, 'coverage-receipts', file)
+          const receipt = join(fixture, 'shard-receipts', file)
           mkdirSync(resolve(receipt, '..'), { recursive: true })
           writeFileSync(receipt, file)
         }
@@ -1532,13 +1615,15 @@ function coverageReceiptStaging() {
   }
   function assertStagingFailures() {
     for (const [program, status, message] of [
-      ['mkdir', 127, 'Cannot create coverage receipt directory\n'],
+      ['mkdir', 127, 'Cannot create shard receipt directory\n'],
+      ['mv', 43, 'Cannot stage shard artifact\n'],
       ['ln', 37, 'Cannot link coverage receipt\n'],
     ] as const) {
       const fixture = mkdtempSync(join(tmpdir(), 'ci-stage-failure-'))
       try {
         const bin = join(fixture, 'bin')
-        const source = join(fixture, 'coverage-receipts')
+        core(fixture)
+        const source = join(fixture, 'shard-receipts', program === 'ln' ? group : 'tooling-123-1-1')
         mkdirSync(bin)
         mkdirSync(source)
         writeFileSync(join(source, ordinary), 'receipt')
@@ -1549,7 +1634,7 @@ function coverageReceiptStaging() {
             mode: 0o755,
           },
         )
-        const result = stage(fixture, `${bin}:${process.env.PATH}`)
+        const result = stage(fixture, `${bin}:${process.env.PATH}`, 'bash', full)
         assert.equal(result.status, status)
         assert.equal(result.stderr, message)
         assert.equal(existsSync(join(fixture, 'root-receipts', ordinary)), false)
@@ -1563,16 +1648,15 @@ function coverageReceiptStaging() {
     const fixture = mkdtempSync(join(tmpdir(), 'ci-stage-no-ln-'))
     try {
       const bin = join(fixture, 'bin')
-      const source = join(fixture, 'coverage-receipts')
-      const target = join(fixture, 'root-receipts')
+      const source = join(fixture, 'shard-receipts', group)
+      const target = core(fixture)
       mkdirSync(bin)
       mkdirSync(source)
-      mkdirSync(target)
-      const mkdir = Bun.which('mkdir')
-      assert.ok(mkdir)
+      const cmp = Bun.which('cmp')
+      assert.ok(cmp)
       const bash = Bun.which('bash')
       assert.ok(bash)
-      symlinkSync(mkdir, join(bin, 'mkdir'))
+      symlinkSync(cmp, join(bin, 'cmp'))
       writeFileSync(join(source, ordinary), 'new receipt')
       writeFileSync(join(target, ordinary), 'original receipt')
       const duplicate = stage(fixture, undefined, bash)
@@ -1595,13 +1679,14 @@ function coverageReceiptStaging() {
   assertMissingLinkWithDuplicate()
   const fixture = mkdtempSync(join(tmpdir(), 'ci-receipt-inert-'))
   try {
-    const source = join(fixture, 'coverage-receipts')
+    const target = core(fixture)
+    const source = join(fixture, 'shard-receipts', group)
     mkdirSync(source)
     writeFileSync(join(source, '::sample%##[text\r\nnext'), '')
     const result = stage(fixture)
     assert.equal(result.status, 1)
     assert.equal(result.stderr, 'Unexpected coverage receipt\n')
-    assert.deepEqual(readdirSync(join(fixture, 'root-receipts')), [])
+    assert.deepEqual(readdirSync(target), ['root-core.json'])
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }

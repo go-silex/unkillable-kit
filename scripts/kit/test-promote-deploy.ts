@@ -970,6 +970,10 @@ process.exit(1)
       'missing receipt step',
       kitCi.replace(/\n {6}- name: Join Root receipts\n[\s\S]*?\n {2}# Showcase/, '\n  # Showcase'),
     ],
+    [
+      'overwriting duplicate receipts',
+      kitCi.replace(/\/shard-receipts$/m, '/shard-receipts\n          merge-multiple: true'),
+    ],
     ['workflow name', kitCi.replace('name: CI\n', 'name: Other\n')],
     ['plan check name', kitCi.replace('name: Coverage plan', 'name: Other')],
     ['core check name', kitCi.replace('name: Root core', 'name: Other')],
