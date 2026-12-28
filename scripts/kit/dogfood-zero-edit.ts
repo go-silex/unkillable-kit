@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   bunFlags,
@@ -35,11 +35,20 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
     `== dogfood chain (${label}): source=${await f.git(source, 'rev-parse', '--short', 'HEAD')} ==`,
   )
   const wantHead = await f.git(source, 'rev-parse', 'HEAD')
-  mkdirSync(kit, { recursive: true })
-  await f.git(kit, 'init', '-q')
-  await f.git(kit, 'remote', 'add', 'kit-seed', `file://${source}`)
-  await f.git(kit, 'fetch', '-q', 'kit-seed', 'HEAD')
-  await f.git(kit, 'checkout', '-q', '-B', 'main', 'FETCH_HEAD')
+  // The source outlives both chains. Borrow its objects, but check out its HEAD even if detached.
+  await f.git(
+    '.',
+    'clone',
+    '--shared',
+    '--no-checkout',
+    '--single-branch',
+    '--no-tags',
+    '--origin',
+    'kit-seed',
+    source,
+    kit,
+  )
+  await f.git(kit, 'checkout', '-q', '-B', 'main', 'HEAD')
   const kitTip = await f.git(kit, 'rev-parse', 'HEAD')
   requireCase(kitTip === wantHead, `kit seed HEAD mismatch (want ${wantHead}, got ${kitTip})`)
 
