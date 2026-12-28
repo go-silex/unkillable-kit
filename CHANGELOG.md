@@ -4,6 +4,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+### Auth
+
+- `@kit/auth/oidc-client` adds an optional confidential OpenID client for Worker Apps: pinned
+  issuer, exact callback URL, PKCE S256 and an allowed local return destination. It returns a
+  verified identity to an App policy and creates no User, session or grant. It requires the
+  `openid-client` peer; Apps that do not import it are unchanged
+  ([OpenID client](packages/auth/README.md#openid-client-opt-in),
+  go-silex/unkillable-kit#1042).
+
 ### Tasks and items
 
 - **Product action:** `@kit/tasks` no longer defaults an omitted `CreateTaskInput.done` to `false`.

@@ -24,7 +24,7 @@ function relativeLeavesOrigin(target: string, base: URL) {
 }
 
 /** A redirect can be built from the normalized target; a browser then resolves that form. */
-function callerTargetLeavesOrigin(target: string) {
+export function callerTargetLeavesOrigin(target: string) {
   if (URL.canParse(target)) return false
   return REFERENCES.some((base) => {
     const resolved = URL.parse(target, base)

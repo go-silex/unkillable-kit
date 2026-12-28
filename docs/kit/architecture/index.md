@@ -55,6 +55,7 @@ The table is generated from each ADR's `summary` and status; regenerate it with 
 | [ADR-0032](./adr/0032-tested-automation-instructions.md)                   | Tested automation instructions: immutable history, capped trials, pinned selection                         |
 | [ADR-0033](./adr/0033-typed-visual-identity.md)                            | One typed visual identity resolves to standalone data and CSS at build time                                |
 | [ADR-0034](./adr/0034-public-kit-contract-vs-internal-delivery-tooling.md) | Separate the public Kit quality contract from internal delivery tooling and define a contributor fast path |
+| [ADR-0035](./adr/0035-optional-oidc-client.md)                             | Optional confidential OpenID client in @kit/auth returns a verified identity to App policy                 |
 <!-- ADR-INDEX:END -->
 
 ## Reading an ADR
