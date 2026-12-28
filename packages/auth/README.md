@@ -708,11 +708,16 @@ sign-in to the existing account during the same visit when its email is verified
 not proof. Nor is a session of a User with an unverified email: anyone could have registered that
 address, and the binding would remain after its owner proves it.
 
-| Outcome      | Meaning                                                                                                               |
-| ------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `bound`      | The subject belongs to this User; repeating the call is safe                                                          |
-| `conflict`   | The subject is bound or linked through Google to another User, or this User has another bound subject from the issuer |
-| `ineligible` | The User is missing or disabled                                                                                       |
+| Outcome      | Meaning                                                                               |
+| ------------ | ------------------------------------------------------------------------------------- |
+| `bound`      | The subject belongs to this User; repeating the call is safe                          |
+| `conflict`   | The subject belongs to another User, or this User has another subject from the issuer |
+| `ineligible` | The User is missing or disabled                                                       |
+
+Subjects issued by Google itself (`https://accounts.google.com`) cannot be bound: the call throws
+and names the `oidc_subject_google_uses_native_sign_in` constraint. To sign in with Google directly,
+use [Google sign-in](#google-sign-in-opt-in). Another issuer is accepted even if the person signs in
+there with Google.
 
 Each App keeps its own Users, bindings, cookies and Organization memberships. A binding grants none
 of them. Apps on one hostname also need a different `cookieName` each, or signing in to one replaces
@@ -721,10 +726,9 @@ the browser's session cookie for the other.
 Other sign-in methods neither create nor remove a binding, and `unlink-account` does not count it as
 a way to sign in. The Kit has no call to remove one; to end access, disable the User.
 
-Once the set is applied, its trigger also guards new Google links, with the option on or off. Google
-sign-in fails with `unable_to_link_account` when its subject is bound to another User, or when it
-matches only the unverified email of a bound User. Existing links, passwords and password reset are
-not affected.
+Once the set is applied, a trigger refuses a new Google link to a bound User while its email is
+unverified, with the option on or off: an email match does not claim that User. Existing links,
+passwords and password reset are not affected.
 
 #### Adopt the bindings
 
@@ -736,10 +740,10 @@ not affected.
    throw.
 3. To move from the App's own identity table, pause its changes and call `bindOidcSubject` for each
    reviewed pair of subject and User. Resolve every `conflict` and `ineligible` by hand, then switch
-   reads. Accounts linked by native Google are not bindings and are not copied.
+   reads. Leave out pairs issued by Google; those people use native Google sign-in.
 
 To roll back, deploy without the option and keep the set. Bindings no longer open sessions, but the
-trigger keeps guarding new Google links, so an email match still cannot claim a bound User. Other
+trigger remains, so an email match still cannot claim a bound User whose email is unverified. Other
 sign-in methods work as before. Sessions already open last until they expire or are revoked. An App
 returning to its own table first copies back the bindings made since the switch.
 

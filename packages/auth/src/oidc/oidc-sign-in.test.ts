@@ -5,7 +5,6 @@ import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { describe, expect, it, vi } from 'vitest'
 import { createBetterAuth } from '../better-auth-factory'
-import { baAccount, baUser } from '../better-auth-schema'
 import { disableAccount, enableAccount } from '../repos/account-state'
 import type { KitRepoDb } from '../repos/db-type'
 import { createMemoryD1Binding } from '../repos/memory-d1'
@@ -148,39 +147,6 @@ describe('subject bindings', () => {
     )
     expect(subjects.sort()).toEqual(['bound', 'conflict'])
     expect(await bindings(db)).toHaveLength(2)
-  })
-
-  it('gives a subject one User between a binding and a provider link on workerd D1', async () => {
-    const { worker } = await migrateD1(kitSchemaFiles())
-    const db = repo(await worker.getD1Database('DB'))
-    await insertUsers(db, 'u-ada', 'u-bob')
-    await db.update(baUser).set({ emailVerified: true })
-    const attempt = async (subject: string, bindFirst: boolean) => {
-      const link = async () => {
-        try {
-          await db.insert(baAccount).values({
-            id: subject,
-            accountId: subject,
-            providerId: 'google',
-            issuer: `${issuer}/${subject}`,
-            userId: 'u-bob',
-            updatedAt: new Date(0),
-          })
-          return 'linked'
-        } catch {
-          return 'refused'
-        }
-      }
-      const bind = () =>
-        bindOidcSubject(db, { issuer: `${issuer}/${subject}`, subject, userId: 'u-ada' })
-      const outcomes = await Promise.all(bindFirst ? [bind(), link()] : [link(), bind()])
-      return outcomes.sort().join()
-    }
-    for (const bindFirst of [true, false, true, false]) {
-      expect(['bound,refused', 'conflict,linked']).toContain(
-        await attempt(crypto.randomUUID(), bindFirst),
-      )
-    }
   })
 
   it('fails without the schema set, and leaves nothing after its User is deleted', async () => {
