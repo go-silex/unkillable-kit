@@ -1,51 +1,17 @@
-import { fileURLToPath } from 'node:url'
 import { type CreateBetterAuthOpts, createBetterAuth } from '@kit/auth/factory'
 import { createRequestAuthorization } from '@kit/auth/hono'
 import { createTestSessionCookie } from '@kit/auth/testing'
 import { AppError } from '@kit/core'
 import type { KitD1Database } from '@kit/db'
-import { kitSchemaFiles, readKitSchemaSql } from '@kit/db/kit-schema'
+import { kitSchemaFiles } from '@kit/db/kit-schema'
 import { createMigratedSqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { Hono } from 'hono'
-import { Miniflare } from 'miniflare'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { unstable_splitSqlQuery } from 'wrangler'
+import { migrateD1 } from '../test/local-d1'
 
 const userId = 'fixture-user'
 const organizationId = 'fixture-org'
-
-async function localD1(): Promise<KitD1Database> {
-  const name = 'auth-session-fixture'
-  const worker = new Miniflare({
-    workers: [
-      {
-        config: {
-          name,
-          compatibilityDate: '2026-07-01',
-          env: { DB: { type: 'd1', name, id: '00000000-0000-0000-0000-000000000001' } },
-          manifest: {
-            mainModule: 'worker.mjs',
-            modulesRoot: fileURLToPath(new URL('.', import.meta.url)),
-            modules: {
-              'worker.mjs': {
-                type: 'esm',
-                contents: "export default { fetch() { return new Response('ok') } }",
-              },
-            },
-          },
-        },
-      },
-    ],
-  })
-  onTestFinished(() => worker.dispose())
-  const db = await worker.getD1Database('DB')
-  for (const migration of kitSchemaFiles()) {
-    const statements = unstable_splitSqlQuery(readKitSchemaSql(migration))
-    await db.batch(statements.map((sql) => db.prepare(sql)))
-  }
-  return db
-}
 
 function sqliteD1(): KitD1Database {
   return createMigratedSqliteD1(new Database(':memory:'), onTestFinished).d1
@@ -77,7 +43,10 @@ it.each([
   },
   {
     backend: 'local workerd D1',
-    database: localD1,
+    database: async (): Promise<KitD1Database> => {
+      const { worker } = await migrateD1(kitSchemaFiles())
+      return worker.getD1Database('DB')
+    },
     baseURL: 'https://auth.example.test',
     secure: true,
   },
