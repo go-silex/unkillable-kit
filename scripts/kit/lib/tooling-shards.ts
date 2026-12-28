@@ -6,9 +6,7 @@ export function allowedToolingScopes(role: 'kit' | 'product'): readonly ToolingS
 }
 
 export function toolingShardCount(role: 'kit' | 'product', scope: ToolingScope = 'full'): number {
-  if (role === 'kit') {
-    if (scope !== 'full') throw new Error('Kit mode only supports full tooling scope')
-    return 3
-  }
+  if (role === 'kit' && scope !== 'full')
+    throw new Error('Kit mode only supports full tooling scope')
   return scope === 'full' ? 4 : 2
 }

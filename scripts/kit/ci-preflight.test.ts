@@ -418,7 +418,7 @@ function toolingProducer(event: 'push' | 'pull_request', results: Record<string,
   }
   const toolingStep = jobs.tooling.steps?.find((step) => step.name === 'Validate tooling')
   assert.ok(toolingStep?.if, 'tooling execution must be conditional')
-  const matrix = { shard: { id: 'tooling-1', index: '1', count: '3' } }
+  const matrix = { shard: { id: 'tooling-1', index: '1', count: '4' } }
   assert.equal(
     evaluate(toolingStep.if, { ...context(event, results, 'true'), matrix }, true),
     'true',
@@ -470,14 +470,14 @@ function toolingLaneCommands(event: 'push' | 'pull_request', results: Record<str
     const receipts = join(runnerTemp, 'tooling-receipts')
     const shard = {
       ...context(event, results, 'true'),
-      matrix: { shard: { index: '2', count: '3' } },
+      matrix: { shard: { index: '2', count: '4' } },
     }
     assert.deepEqual(replayRun(shardStep.run, shard, runnerTemp), [
       'run',
       'validate:tooling',
       '--',
       '--ci-tooling-shard',
-      '2/3',
+      '2/4',
       '--receipt',
       join(receipts, 'tooling-2.json'),
     ])
@@ -520,8 +520,8 @@ function replayRun(
 }
 
 const hostedScope = (role: string): ToolingScope => (role === 'kit' ? 'full' : 'product-contract')
-const toolingShards = (role: string, scope: ToolingScope = hostedScope(role)) => {
-  const count = role === 'kit' ? 3 : scope === 'full' ? 4 : 2
+const toolingShards = (role: string) => {
+  const count = role === 'kit' ? 4 : 2
   return Array.from({ length: count }, (_, offset) => ({
     index: offset + 1,
     count,
@@ -587,10 +587,7 @@ function runPlanStep(
         COVERAGE_PARTS: JSON.stringify(parts),
         TOOLING_PLAN: JSON.stringify({
           toolingScope,
-          toolingShards: toolingShards(
-            planRole,
-            toolingScope === 'full' ? 'full' : hostedScope(planRole),
-          ),
+          toolingShards: toolingShards(planRole),
         }),
       },
     })
@@ -627,7 +624,7 @@ function plannedToolingMatrix(
   const expression = jobs.tooling.strategy?.matrix?.shard
   assert.ok(output && expression)
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards(role, toolingScope)))
+  assert.equal(outputs['tooling-shards'], JSON.stringify(toolingShards(role)))
   const matrix = evaluate(output, { steps: { plan: { outputs } } }, true)
   const source = expression.match(/^\$\{\{\s*fromJson\(([^)]+)\)\s*\}\}$/i)?.[1]
   assert.ok(source)
@@ -755,7 +752,7 @@ function kitJobBudget() {
     shard: `\${{ fromJson(needs.coverage-plan.outputs.tooling-matrix) }}`,
   })
 
-  // Synthetic boundary: four groups and a two-part App fill the Kit job budget.
+  // Synthetic boundary: four groups and a two-part App fill the 20-job Kit budget exactly.
   const groups = (count: number) =>
     Array.from({ length: count }, (_, index) => ({
       id: `coverage-${index + 1}`,
@@ -773,16 +770,16 @@ function kitJobBudget() {
   })
   assert.equal(dispatch.result.status, 0, dispatch.result.stderr)
   assert.equal(dispatch.outputs['outer-proof'], 'true')
-  assert.equal(full.stdout.trim(), 'CI job budget: 19 jobs')
-  const overLimit = runPlanStep('true', 'kit', { groups: groups(6), parts }).result
+  assert.equal(full.stdout.trim(), 'CI job budget: 20 jobs')
+  const overLimit = runPlanStep('true', 'kit', { groups: groups(5), parts }).result
   assert.equal(overLimit.status, 1, overLimit.stderr)
   assert.match(overLimit.stderr, /21 jobs.*limit of 20/)
   for (const kind of [
     'coverage-plan=1',
     'quality=1',
-    'coverage=6',
+    'coverage=5',
     'coverage-partitions=3',
-    'tooling=9',
+    'tooling=10',
     'ci=1',
   ]) {
     assert.ok(overLimit.stderr.includes(kind), overLimit.stderr)
@@ -836,7 +833,7 @@ function kitJobBudget() {
   }
   const push = runPlanStep('false', 'kit', { groups: groups(3), parts }).result
   assert.equal(push.status, 0, push.stderr)
-  assert.equal(push.stdout.trim(), 'CI job budget: 18 jobs')
+  assert.equal(push.stdout.trim(), 'CI job budget: 19 jobs')
 }
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
@@ -938,12 +935,13 @@ function proofSelectionGuard() {
   for (const [selection, role, id, index, count, proof, expected] of [
     ['true', 'kit', 'proof-core', '', '', 'core', 0],
     ['true', 'kit', 'proof-unexpected', '', '', 'unexpected', 1],
-    ['true', 'kit', 'proof-core', '1', '3', 'core', 1],
+    ['true', 'kit', 'proof-core', '1', '4', 'core', 1],
     ['true', 'kit', 'proof-parts', '', '', 'core', 1],
     ['true', 'product', 'proof-core', '', '', 'core', 1],
     ['false', 'kit', 'proof-core', '', '', 'core', 1],
     ['true', 'kit', 'proof-coverage', '', '', 'coverage', 1],
-    ['false', 'kit', 'tooling-1', '1', '3', '', 0],
+    ['false', 'kit', 'tooling-1', '1', '4', '', 0],
+    ['true', 'kit', 'tooling-4', '4', '4', '', 0],
     ['true', 'product', 'tooling-1', '1', '2', '', 0],
     ['true', 'product', 'tooling-2', '2', '2', '', 0],
     ['true', 'product', 'tooling-1', '1', '4', '', 1],
@@ -951,7 +949,7 @@ function proofSelectionGuard() {
     ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 0],
     ['true', 'kit', 'proof-tooling-3-4', '', '', 'tooling-3-4', 1],
     ['true', 'kit', 'tooling-1', '1', '2', '', 1],
-    ['true', 'kit', 'tooling-1', '1', '4', '', 1],
+    ['true', 'kit', 'tooling-1', '1', '3', '', 1],
     ['true', 'product', 'tooling-1', '1', '3', '', 1],
   ] as const) {
     const result: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', step.run], {
@@ -1082,7 +1080,7 @@ function outerProofParticipation() {
   }
   assert.deepEqual(
     plannedToolingMatrix('true', 'product', 'false', 'product-compat'),
-    toolingShards('product', 'product-compat'),
+    toolingShards('product'),
   )
   assert.notEqual(
     runPlanStep('true', 'kit', { event: 'pull_request', toolingScope: 'product-compat' }).result
@@ -1090,6 +1088,10 @@ function outerProofParticipation() {
     0,
   )
   // Hosted Product CI refuses the whole Kit recipe as well as a scope it does not know.
+  assert.notEqual(
+    runPlanStep('true', 'product', { planRole: 'kit', toolingScope: 'full' }).result.status,
+    0,
+  )
   for (const toolingScope of ['full', 'unknown'])
     assert.notEqual(
       runPlanStep('true', 'product', { event: 'pull_request', toolingScope }).result.status,

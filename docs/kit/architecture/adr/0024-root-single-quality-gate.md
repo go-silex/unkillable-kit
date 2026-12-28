@@ -165,7 +165,7 @@ first two (go-silex/unkillable-kit#938):
   invalid/duplicate/out-of-scope carried exceptions, Kit path edits, empty diffs, or
   missing/unprovable context. `workflow_dispatch` runs it; pushes to `main` and `staging` plan it
   without running it.
-- **`full` (three Kit shards, four Product shards):** the whole `validate:tooling` recipe. Kit mode
+- **`full` (four shards, Kit and Product):** the whole `validate:tooling` recipe. Kit mode
   always runs it. In Product mode it remains the recipe of an explicit local `validate:tooling` and
   of the synthetic all-omitted outer proof; the Product pre-push hook runs `product-contract` plus
   the five opt-in capability suites instead (go-silex/unkillable-kit#939). An event that `ci.yml` does not declare also resolves to it, and the
