@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { banlistSearchCases } from './lib/banlist-search-test-cases'
 import { createGateLaunch } from './lib/gate-launch'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { loadKitApps } from './lib/kit-apps'
@@ -1711,80 +1712,10 @@ printf 'shell fallback ran\\n'
     /^check-banned-strings: OK\n$/,
   )
 
-  const noisyMiss = rgFixture('noisy-miss')
-  writeRg(
-    noisyMiss,
-    'bin/rg',
-    `case " $* " in
-  *" share-mcp packages "*)
-    printf 'stdout context\\n'
-    printf 'warning: incomplete search\\n  detail\\n\\n' >&2
-    ;;
-esac
-exit 1`,
-  )
-  suite.test('banlist refuses an rg no-match status with stderr and retains diagnostics', () => {
-    const result = runBan(noisyMiss, { PATH: `${join(noisyMiss, 'bin')}:${env.PATH}` }, false)
-    assert.equal(result.code, 1, result.stderr)
-    assert.equal(result.stdout, 'stdout context\n')
-    assert.match(
-      result.stderr,
-      /rg failed \(exit 1\) for \/share-mcp\/: warning: incomplete search\n {2}detail\n\ncheck-banned-strings: FAILED\n$/,
-    )
-  })
-
-  const allowed = rgFixture('allowed-hit-with-warning')
-  writeRg(
-    allowed,
-    'bin/rg',
-    `case " $* " in
-  *" /api/me "*)
-    printf 'warning: incomplete /api/me search\\n' >&2
-    printf 'apps/example-web/src/lib/auth.ts\\0001:/api/me'
-    ;;
-  *) exit 1 ;;
-esac`,
-  )
-  suite.test('banlist refuses a warning beside an allowed unterminated /api/me hit', () => {
-    const result = runBan(allowed, { PATH: `${join(allowed, 'bin')}:${env.PATH}` }, false)
-    assert.equal(result.code, 1, result.stdout + result.stderr)
-    assert.equal(result.stdout, '')
-    assert.match(
-      result.stderr,
-      /rg failed \(exit 0\) for \/\/api\/me\/: warning: incomplete \/api\/me search\ncheck-banned-strings: FAILED\n$/,
-    )
-  })
-
-  const largeCapture = join(tmp, 'ban-large-capture')
-  seedAppScopes(largeCapture)
-  mkdirSync(join(largeCapture, 'packages'))
-  const ignored = `apps/example-web/src/page.ts\\0001:// /api/me ${'x'.repeat(1024)}`
-  writeRg(
-    largeCapture,
-    'bin/rg',
-    `case " $* " in
-  *" /api/me "*)
-    printf 'apps/example-web/src/first.ts\\0001:first /api/me\\n'
-    n=0
-    while [ "$n" -lt 1024 ]; do
-      printf '${ignored}\\n'
-      n=$((n + 1))
-    done
-    printf 'second /api/me\\n' >&2
-    printf 'apps/example-web/src/third.ts\\0001:third /api/me\\n'
-    ;;
-  *) exit 1 ;;
-esac`,
-  )
-  suite.test('banlist filters only hits and retains both search streams beyond 1 MiB', () => {
-    const result = runBan(largeCapture, { PATH: `${join(largeCapture, 'bin')}:${env.PATH}` }, false)
-    assert.equal(result.code, 1, result.stderr)
-    assert.equal(
-      result.stdout,
-      'apps/example-web/src/first.ts:1:first /api/me\napps/example-web/src/third.ts:1:third /api/me\n',
-    )
-    assert.match(result.stderr, /rg failed \(exit 0\) for \/\/api\/me\/: second \/api\/me\n/)
-    assert.match(result.stderr, /BANLIST HIT: \/api\/me /)
+  banlistSearchCases(suite, (name, script) => {
+    const dir = rgFixture(name)
+    writeRg(dir, 'bin/rg', script)
+    return () => runBan(dir, { PATH: `${join(dir, 'bin')}:${env.PATH}` }, false)
   })
 }
 

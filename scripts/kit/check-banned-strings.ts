@@ -55,11 +55,11 @@ function stat(path: string) {
   } catch {}
 }
 
-function searchError(tool: string, code: number, pattern: string, output: Buffer | string) {
-  process.stderr.write(`check-banned-strings: ${tool} failed (exit ${code}) for /${pattern}/: `)
+function searchError(tool: string, code: number, patterns: string[], output: Buffer | string) {
+  const label = patterns.join('|')
+  process.stderr.write(`check-banned-strings: ${tool} failed (exit ${code}) for /${label}/: `)
   process.stderr.write(output)
-  if (!(typeof output === 'string' ? output.endsWith('\n') : output.at(-1) === 10))
-    process.stderr.write('\n')
+  if (Buffer.from(output).at(-1) !== 10) process.stderr.write('\n')
 }
 
 function filterMeHits(hits: Buffer) {
@@ -272,7 +272,7 @@ function searchTool(cwd: string, explicit: boolean) {
   return {
     tool: 'grep',
     executable: resolveTool('grep', cwd),
-    baseArgs: explicit ? ['-InHE', '-e'] : [...grepArgs, '-e'],
+    baseArgs: explicit ? ['-InHE'] : grepArgs,
   }
 }
 
@@ -290,12 +290,13 @@ async function scan(carried: string[], cwd: string) {
   const { tool, executable, baseArgs } = runner
   let failed = false
 
-  async function search(pattern: string, paths: string[], framed: boolean) {
+  async function search(patterns: string[], paths: string[], framed: boolean) {
     if (!executable) throw new Error(`Executable not found in $PATH: ${tool}`)
     const operands = files === undefined ? paths : ['--', ...paths]
     // On macOS grep, -Z means decompress, not a NUL after the filename.
     const framing = framed ? ['--null'] : []
-    const child = Bun.spawn([executable, ...framing, ...baseArgs, pattern, ...operands], {
+    const expressions = patterns.flatMap((pattern) => ['-e', pattern])
+    const child = Bun.spawn([executable, ...framing, ...baseArgs, ...expressions, ...operands], {
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
@@ -309,52 +310,63 @@ async function scan(carried: string[], cwd: string) {
     return { exitCode, stdout: Buffer.from(stdout), stderr: Buffer.from(stderr) }
   }
 
+  // Returns the batches with a match or a failure; without a diagnostic, hits are not reported.
   async function check(
-    pattern: string,
+    patterns: string[],
     batches: string[][],
-    diagnostic: string,
+    diagnostic?: string,
     filter?: (hits: Buffer) => Buffer,
   ) {
-    for (const batch of batches) await checkBatch(pattern, batch, diagnostic, filter)
+    const matching: string[][] = []
+    for (const batch of batches) {
+      if (await checkBatch(patterns, batch, diagnostic, filter)) matching.push(batch)
+    }
+    return matching
   }
 
   async function checkBatch(
-    pattern: string,
+    patterns: string[],
     paths: string[],
-    diagnostic: string,
+    diagnostic?: string,
     filter?: (hits: Buffer) => Buffer,
   ) {
-    const result = await search(pattern, paths, filter !== undefined).catch((error: unknown) => {
-      searchError(tool, 2, pattern, (error as Error).message)
+    const result = await search(patterns, paths, filter !== undefined).catch((error: unknown) => {
+      searchError(tool, 2, patterns, (error as Error).message)
       failed = true
     })
-    if (!result) return
+    if (!result) return false
     const { exitCode, stdout, stderr } = result
     const hits = exitCode === 0 && filter ? filter(stdout) : stdout
-    if (hits.length > 0) process.stdout.write(hits)
+    if (diagnostic && hits.length > 0) process.stdout.write(hits)
     if (exitCode !== 0 || stderr.length > 0) {
-      searchError(tool, exitCode, pattern, stderr)
+      searchError(tool, exitCode, patterns, stderr)
       failed = true
     }
-    if (exitCode === 0 && hits.length > 0) {
+    if (diagnostic && exitCode === 0 && hits.length > 0) {
       console.error(diagnostic)
       failed = true
     }
+    return true
   }
 
   const targets = carried.map((app) => `apps/${app}`)
   const packages = stat('packages')
   if (packages?.isDirectory() || packages?.isFile()) targets.unshift('packages')
   for (const target of targets) {
-    const batches = scopedBatches(files, [target])
+    const matching = await check(banned, scopedBatches(files, [target]))
     for (const pattern of banned) {
-      await check(pattern, batches, `BANLIST HIT: pattern /${pattern}/ under ${target}`)
+      await check([pattern], matching, `BANLIST HIT: pattern /${pattern}/ under ${target}`)
+    }
+    // A match the searches per pattern do not reproduce (files changed mid-run) must not pass.
+    if (matching.length > 0 && !failed) {
+      console.error(`check-banned-strings: a match under ${target} did not recur; run again`)
+      failed = true
     }
   }
 
   // The R2 prefix check also applies to Product Apps and requires both roots to exist.
   await check(
-    `joinObjectKey\\(['"]share`,
+    [`joinObjectKey\\(['"]share`],
     scopedBatches(files, ['packages', 'apps']),
     'BANLIST HIT: R2 share/ prefix in code',
   )
@@ -362,7 +374,7 @@ async function scan(carried: string[], cwd: string) {
   const looseScope = 'apps/example-api/src/routes'
   if (carried.includes('example-api')) {
     await check(
-      '\\.loose\\(',
+      ['\\.loose\\('],
       scopedBatches(files, [looseScope]),
       `BANLIST HIT: .loose() under ${looseScope} (ADR-0014 D6). Declare the exact fields the handler returns.`,
     )
@@ -371,7 +383,7 @@ async function scan(carried: string[], cwd: string) {
   const meScope = 'apps/example-web/src'
   if (carried.includes('example-web')) {
     await check(
-      '/api/me',
+      ['/api/me'],
       scopedBatches(files, [meScope]),
       `BANLIST HIT: /api/me under ${meScope} outside lib/auth.ts (M-14). Use fetchMe.`,
       filterMeHits,
