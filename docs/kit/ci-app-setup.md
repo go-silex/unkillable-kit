@@ -157,6 +157,33 @@ Compare both returned definitions and the effective rules with the reviewed JSON
 
 A ruleset read is not behavioral proof. In an explicitly authorized controlled exercise with a non-bypass writer credential, attempt a fast-forward direct push of a disposable commit to `main` and attempt to merge a disposable, green, non-draft PR with no receipt. Both must be refused by GitHub, including the green PR: a failed check alone does not prove the update restriction. These are real write attempts: if either unexpectedly succeeds, stop, contain and restore through a reviewed PR; do not assume rejection. Separately exercise an authorized gate merge and a Dependabot lane, verifying exact head, checks and receipt. Do not use the App credential for the refusal tests.
 
+### Protect a deploy branch
+
+The `main` rulesets do not cover `deploy/*`: a writer can still push `deploy/main` and ship without green CI. Where the plan supports rulesets for the repository's visibility, add a separate one per deployed branch. This is the same kind of operator-only rollout: obtain approval, then create it as an administrator.
+
+```json
+{
+  "name": "deploy-main-ci-app-update",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    { "actor_id": 123456, "actor_type": "Integration", "bypass_mode": "always" },
+    { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }
+  ],
+  "conditions": { "ref_name": { "include": ["refs/heads/deploy/main"], "exclude": [] } },
+  "rules": [{ "type": "update" }, { "type": "deletion" }, { "type": "creation" }]
+}
+```
+
+- Replace `123456` with the target's `HEAD_AUTH_APP_ID`, after confirming that it is the App whose token the Deploy gate uses.
+- The App needs `always`, not `pull_request`: the Deploy gate pushes the ref directly.
+- `5` is the repository administrator role. It keeps [bootstrap, restore and break-glass](./deploy-cloudflare.md#break-glass) possible.
+- `deletion` and `creation` stop a writer from replacing the branch instead of updating it.
+
+Read back `repos/OWNER/REPO/rules/branches/deploy/main`, then confirm that a non-bypass writer's push is refused and that the next Deploy gate run still moves the branch. Until both are observed, enforcement is configured, not demonstrated.
+
+The ruleset does not stop a writer who changes a workflow or a repository variable to misuse the App. Limit write access accordingly.
+
 ### Manual landing with an App-only ruleset
 
 The update ruleset blocks **all** human landings, including verified inactive-App fallback and the manual cutover landings, even for administrators. Before those operations, obtain operator approval for a bounded disable window, pause new admissions, drain gate jobs, and record both ruleset IDs and the other effective protections. Disable only the update ruleset using the rollback block below, which refuses any ruleset other than `main-ci-app-update` on `main` with the configured App as sole bypass; verify it is disabled. The base ruleset stays active, so these landings still need a pull request and green required checks. During the window ordinary writers may merge green PRs without the gate: restrict and monitor writers and perform only the separately authorized, independently reviewed, unchanged green heads required by the procedure. This is a mitigation, not equivalent enforcement; if the risk is unacceptable, do not proceed.
