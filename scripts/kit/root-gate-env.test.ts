@@ -617,6 +617,7 @@ const scannerFiles = [
   'check-lock-ranges.ts',
   'lib/omitted-lock-rows.ts',
   'lib/materialize-tree.ts',
+  'lib/stack-bun-keys.ts',
   'lib/stack-doc-status.ts',
   'check_file_length.ts',
   'check_folder_size.ts',
@@ -908,10 +909,13 @@ async function scannerOverridesDoNotReachTasks() {
       { ZERO_EDIT_MODE: 'kit', ZERO_EDIT_HARNESS_SENTINEL: empty },
     ])
     await zeroEditIdentityParity(fixture, env)
-    // Link the pinned parser first: Bun would otherwise fetch it from the registry.
+    // Resolve both parsers locally before the first scanner that uses them.
     mkdirSync(join(fixture, 'node_modules'))
-    const oxc = createRequire(join(kitRoot, 'package.json')).resolve('oxc-parser/package.json')
-    symlinkSync(dirname(oxc), join(fixture, 'node_modules/oxc-parser'), 'dir')
+    const local = createRequire(join(kitRoot, 'package.json'))
+    for (const name of ['oxc-parser', 'yaml']) {
+      const dir = dirname(local.resolve(`${name}/package.json`))
+      symlinkSync(dir, join(fixture, 'node_modules', name), 'dir')
+    }
     await scannerParity(fixture, env, 'debt:check', /FAIL: 1 untagged suppression/, [
       { DEBT_ROOT: empty },
       { DEBT_UNTAGGED_MODE: 'warn' },
@@ -956,10 +960,6 @@ async function scannerOverridesDoNotReachTasks() {
       { IMPORT_BOUNDARY_ROOT: empty },
     ])
     writeFileSync(join(fixture, '.github/workflows/ci.yml'), 'jobs: {}\n')
-    const yaml = createRequire(join(kitRoot, 'packages/flows/package.json')).resolve(
-      'yaml/package.json',
-    )
-    symlinkSync(dirname(yaml), join(fixture, 'node_modules/yaml'), 'dir')
     await scannerParity(
       fixture,
       env,

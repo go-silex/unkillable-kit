@@ -28,9 +28,14 @@ const rows = ['a', 'b'].map((id) => ({
 function OrgSwitch() {
   const { setActiveOrgId } = useOrgContext()
   return (
-    <button type="button" onClick={() => setActiveOrgId('org-b')}>
-      Switch organization
-    </button>
+    <>
+      <button type="button" onClick={() => setActiveOrgId('org-b')}>
+        Switch organization
+      </button>
+      <button type="button" onClick={() => setActiveOrgId('org-a')}>
+        Return organization
+      </button>
+    </>
   )
 }
 
@@ -113,7 +118,7 @@ it('separates drafts for the same task across organizations', async () => {
   await user.click(await screen.findByText('Task a'))
   fireEvent.change(commentBox(), { target: { value: 'org a draft' } })
   await user.click(screen.getByRole('button', { name: 'Switch organization' }))
-  await screen.findByText('Task a')
+  await user.click(await screen.findByText('Task a'))
   expect(commentBox()).toHaveValue('')
   fireEvent.change(commentBox(), { target: { value: 'org b draft' } })
   await user.click(screen.getByRole('button', { name: en.taskCommentAdd }))
@@ -150,4 +155,57 @@ it('refreshes only the submitted target and preserves a draft written after swit
   expect(commentBox()).toHaveValue('draft b')
   await user.click(screen.getByText('Task a'))
   await waitFor(() => expect(commentBox()).toHaveValue(''))
+})
+
+it('does not open a reused task id when switching organizations and back', async () => {
+  const { user } = setup()
+  await screen.findByText('Task a')
+  await user.click(screen.getByRole('button', { name: 'Switch organization' }))
+  await screen.findByText('Task a')
+  await user.click(screen.getByRole('button', { name: 'Return organization' }))
+  await user.click(await screen.findByText('Task a'))
+  fireEvent.change(commentBox(), { target: { value: 'org a draft' } })
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith('/api/tasks/a/comments', {
+      headers: { 'X-Org-Id': 'org-a' },
+    }),
+  )
+  vi.mocked(apiFetch).mockClear()
+
+  await user.click(screen.getByRole('button', { name: 'Switch organization' }))
+  expect(await screen.findByText(en.taskSelectForComments)).toBeInTheDocument()
+  expect(screen.queryByLabelText(en.taskCommentPlaceholder)).toBeNull()
+  expect(screen.getByText('Task a').closest('tr')).not.toHaveAttribute('aria-current', 'true')
+  expect(
+    vi.mocked(apiFetch).mock.calls.filter(([path]) => String(path).includes('/comments')),
+  ).toEqual([])
+
+  await user.click(screen.getByText('Task b'))
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith('/api/tasks/b/comments', {
+      headers: { 'X-Org-Id': 'org-b' },
+    }),
+  )
+  expect(apiFetch).not.toHaveBeenCalledWith('/api/tasks/a/comments', {
+    headers: { 'X-Org-Id': 'org-b' },
+  })
+  vi.mocked(apiFetch).mockClear()
+
+  await user.click(screen.getByRole('button', { name: 'Return organization' }))
+  expect(await screen.findByText(en.taskSelectForComments)).toBeInTheDocument()
+  expect(screen.queryByLabelText(en.taskCommentPlaceholder)).toBeNull()
+  expect(screen.getByText('Task a').closest('tr')).not.toHaveAttribute('aria-current', 'true')
+  expect(screen.getByText('Task b').closest('tr')).not.toHaveAttribute('aria-current', 'true')
+  expect(
+    vi.mocked(apiFetch).mock.calls.filter(([path]) => String(path).includes('/comments')),
+  ).toEqual([])
+
+  await user.click(screen.getByText('Task a'))
+  expect(commentBox()).toHaveValue('org a draft')
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith('/api/tasks/a/comments', {
+      headers: { 'X-Org-Id': 'org-a' },
+    }),
+  )
+  expect(apiFetch).not.toHaveBeenCalledWith('/api/tasks/b/comments', expect.anything())
 })

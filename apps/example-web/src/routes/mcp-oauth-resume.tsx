@@ -1,6 +1,6 @@
+import { parseMcpAuthorizeResumeUrl } from '@kit/auth'
 import { type AnyRoute, createRoute, useSearch } from '@tanstack/react-router'
 import { useEffect } from 'react'
-import { parseMcpAuthorizeResumeUrl } from '../lib/safe-return-path'
 
 /**
  * Public bounce after Better Auth login. `r` is a loopback `/authorize` URL
@@ -11,7 +11,7 @@ function McpOAuthResumePage() {
   useEffect(() => {
     const resume = parseMcpAuthorizeResumeUrl(typeof r === 'string' ? r : '')
     if (!resume) return
-    window.location.assign(`/api/mcp-identity/ticket?resume=${encodeURIComponent(resume)}`)
+    window.location.assign(`/api/mcp-identity/ticket?resume=${encodeURIComponent(resume.href)}`)
   }, [r])
   return <p>Returning to MCP authorize…</p>
 }

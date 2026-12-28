@@ -443,18 +443,18 @@ function main(): void {
   if (reportGitFailures(gitFailures)) hardFail = true
   if (reportUntagged(untagged, untaggedMode)) hardFail = true
   if (reportStale(stale, expiryMode)) hardFail = true
+  if (hardFail) process.exit(1)
 
-  if (untagged.length === 0 && stale.length === 0 && gitFailures.length === 0) {
+  if (untagged.length === 0 && stale.length === 0) {
     console.log(
       `check-debt: clean (untagged=${untaggedMode}, expiry=${expiryMode}, months=${EXPIRY_MONTHS}) — OK`,
     )
-  } else if (!hardFail) {
+  } else {
     console.log(
       `check-debt: ${untagged.length} untagged, ${stale.length} stale (warn only) — exit 0`,
     )
   }
-
-  process.exit(hardFail ? 1 : 0)
+  process.exit(0)
 }
 
 main()

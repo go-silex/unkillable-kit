@@ -16,8 +16,19 @@ export type NavUserData = {
   name: string
   email: string
   avatar?: string
-  /** Initials when no avatar — defaults to first 2 chars of name/email */
+  /**
+   * Exact initials. Wins over derivation and is not rewritten.
+   * When omitted: first two letters or digits of the name, otherwise the email.
+   */
   fallback?: string
+}
+
+function defaultInitials(name: string, email: string): string {
+  const source = name || email || 'U'
+  const kept = Array.from(source.replace(/[^\p{L}\p{N}]/gu, '').toUpperCase())
+    .slice(0, 2)
+    .join('')
+  return kept || 'U'
 }
 
 /**
@@ -36,13 +47,7 @@ export function NavUser({
   logoutLabel?: string
 }) {
   const { isMobile } = useSidebar()
-  const fallback =
-    user.fallback ??
-    ((user.name || user.email || 'U')
-      .replace(/[^a-zA-Z0-9]/g, '')
-      .slice(0, 2)
-      .toUpperCase() ||
-      'U')
+  const fallback = user.fallback ?? defaultInitials(user.name, user.email)
 
   const identity = (
     <>

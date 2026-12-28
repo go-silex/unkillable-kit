@@ -389,18 +389,19 @@ function readCandidateLockBlob(root: string, tree: string): string {
     env: gitNoLazyEnv(),
     maxBuffer: 64 * 1024 * 1024,
   })
-  if (result.status !== 0) {
-    const detail = `${result.stderr || result.stdout || ''}`.toString().trim()
-    if (/lazy|partial|promisor|filter|not a valid object/i.test(detail)) {
-      fail(
-        detail
-          ? `cannot read candidate bun.lock without fetching (partial clone); ${detail}`
-          : 'cannot read candidate bun.lock without fetching (partial clone)',
-      )
-    }
-    fail('missing candidate bun.lock')
+  if (result.status === 0) return Buffer.from(result.stdout).toString('utf8')
+  const detail = `${result.stderr || result.stdout || ''}`.toString().trim()
+  const why = /lazy|partial|promisor|filter|not a valid object/i.test(detail)
+    ? 'cannot read candidate bun.lock without fetching (partial clone)'
+    : ''
+  throw new Error(why ? (detail ? `${why}; ${detail}` : why) : 'missing candidate bun.lock')
+}
+function requireCandidateLockBlob(root: string, tree: string): string {
+  try {
+    return readCandidateLockBlob(root, tree)
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
   }
-  return Buffer.from(result.stdout).toString('utf8')
 }
 
 function runOfflineInstall(snapshot: string, cacheDir: string, home: string) {
@@ -523,15 +524,11 @@ async function checkStability(root: string, tree: string): Promise<void> {
     if (manifest.packageManager !== `bun@${Bun.version}`) {
       throw new Error('cannot verify lock stability without the pinned Bun version')
     }
-    // Shape already checked on the candidate blob in main; re-check snapshot bytes.
     const lockText = readFileSync(join(snapshot, 'bun.lock'), 'utf8')
     assertLockShape(lockText)
     const before = Buffer.from(lockText)
     probeOfflineInstall(snapshot, cacheDir, home, before, omission)
     assertLockWritesEnabled(snapshot, cacheDir, home, before)
-  } catch (error) {
-    rmSync(dir, { recursive: true, force: true })
-    fail(error instanceof Error ? error.message : String(error))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -541,9 +538,8 @@ async function main(): Promise<void> {
   const root = treeRoot()
   const tree = process.env.LOCK_RANGES_ROOT === undefined ? candidateTree(root) : undefined
   // Range scan: staged blob during merge; working lock outside a merge (unchanged).
-  const lockText = tree && tree !== 'HEAD' ? readCandidateLockBlob(root, tree) : readLock(root)
-  // Shape checks always use the raw candidate blob when stability applies.
-  if (tree) assertLockShape(readCandidateLockBlob(root, tree))
+  const lockText = tree && tree !== 'HEAD' ? requireCandidateLockBlob(root, tree) : readLock(root)
+  if (tree) assertLockShape(tree === 'HEAD' ? requireCandidateLockBlob(root, tree) : lockText)
   const lock = parseLock(lockText)
   const tally: Tally = { checked: 0, skipped: 0, findings: [] }
   const keys = Object.keys(lock.workspaces).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
@@ -556,10 +552,14 @@ async function main(): Promise<void> {
     console.error(`check-lock-ranges: FAIL (${tally.findings.length} finding(s))`)
     process.exit(1)
   }
-  if (tree) await checkStability(root, tree)
-  console.log(
-    `check-lock-ranges: OK (${keys.length} workspace(s), ${tally.checked} range(s) checked, ${tally.skipped} skipped)`,
-  )
+  try {
+    if (tree) await checkStability(root, tree)
+    console.log(
+      `check-lock-ranges: OK (${keys.length} workspace(s), ${tally.checked} range(s) checked, ${tally.skipped} skipped)`,
+    )
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
+  }
 }
 
 await main()

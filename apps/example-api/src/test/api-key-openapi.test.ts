@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { keyScopeRoutes } from '../middleware/authorization'
 import { mintApiKey } from '../services/auth'
-import { bearerHeaders, createSeededDemoApi } from './api-fixture'
+import { bearerHeaders, createSeededDemoApi, sessionHeaders } from './api-fixture'
+import { businessSessionCookie } from './business-session.test-support'
 
 const ORG = 'org_acme'
 const methods = ['get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'trace'] as const
@@ -57,5 +58,33 @@ describe('API key route contract', () => {
         )
       ).status,
     ).toBe(200)
+  })
+
+  it('prefers body organization over a different header and refuses none', async () => {
+    const { app, env } = await createSeededDemoApi({ seed: { notes: false, environment: 'test' } })
+    const cookie = await businessSessionCookie(env, 'staff@kit.local')
+    const cases = [
+      {
+        header: 'org_solo',
+        body: { organizationId: ORG, scopes: ['read'] },
+        status: 200,
+        org: ORG,
+      },
+      { header: 'org_beta', body: { scopes: ['read'] }, status: 200, org: 'org_beta' },
+      { header: undefined, body: { scopes: ['read'] }, status: 400 },
+    ] as const
+    for (const row of cases) {
+      const response = await app.request(
+        '/api/keys',
+        {
+          method: 'POST',
+          headers: sessionHeaders(cookie, row.header),
+          body: JSON.stringify(row.body),
+        },
+        env,
+      )
+      expect(response.status).toBe(row.status)
+      if ('org' in row) expect(await response.json()).toMatchObject({ organizationId: row.org })
+    }
   })
 })

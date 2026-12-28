@@ -134,8 +134,7 @@ function isDirectory(file: string): boolean {
 
 function fileSha256(file: string): string {
   if (!isFile(file)) die(`sha256 failed for ${file}`)
-  // GNU sha256sum escapes backslashes in its filename column and prefixes the output with '\\'.
-  return `${file.includes('\\') ? '\\' : ''}${createHash('sha256').update(readFileSync(file)).digest('hex')}`
+  return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
 
 function payload(file: string, refusal: string): string {

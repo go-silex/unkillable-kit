@@ -69,6 +69,7 @@ export {
   type ResetPasswordValues,
   resetPasswordSchema,
 } from './password-schemas'
+export { parseMcpAuthorizeResumeUrl } from './policy/mcp-authorize-resume'
 export {
   type ApiKeyAuthIdentity,
   type ApiKeyScope,

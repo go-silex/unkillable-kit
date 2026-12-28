@@ -1,6 +1,7 @@
-import { and, eq, like, or } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { demoItems } from '../db/schema'
 import type { KitDb as Db } from '../lib/db-type'
+import { literalContains } from './literal-contains'
 
 export type DemoItemRow = {
   id: string
@@ -14,14 +15,10 @@ export type DemoItemRow = {
 }
 
 export async function listItems(db: Db, subject: string, q?: string) {
-  const trimmed = q?.trim()
-  const match = trimmed
-    ? or(like(demoItems.code, `%${trimmed}%`), like(demoItems.label, `%${trimmed}%`))
-    : undefined
   return db
     .select()
     .from(demoItems)
-    .where(and(eq(demoItems.subject, subject), match))
+    .where(and(eq(demoItems.subject, subject), literalContains(q, demoItems.code, demoItems.label)))
     .all()
 }
 

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { pinRepeats } from './lib/action-pin-cases'
 import { createSuite, run, tempDir } from './lib/self-test'
 
 const scanner = resolve(import.meta.dir, 'check-actions-pin.ts')
@@ -157,7 +158,9 @@ jobs:
 `,
     '.github/workflows/pin-case.yml:5: SHA pin needs a trailing version comment',
   )
-
+  for (const [dir, title, body, marker, expected] of pinRepeats(checkout)) {
+    workflowCase(dir, title, body, marker, { expected })
+  }
   workflowCase(
     'drift',
     'half-applied bump (two SHAs for one action)',

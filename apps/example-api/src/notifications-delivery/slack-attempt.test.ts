@@ -18,7 +18,7 @@ import {
   scriptedFetch,
   slackTestEnv,
 } from '../test/slack/fixture.test-support'
-import { sendSlackAttempt } from './slack-attempt'
+import { sendNotificationAttempt } from './attempt'
 
 const ORIGIN = 'http://localhost:5173'
 const USER_ID = 'user_staff'
@@ -134,10 +134,22 @@ describe('App Slack identity boundary', () => {
       calls.length = 0
       queues.set('conversations.open', [{ ok: true, channel: { id: 'D987' } }])
       queues.set('chat.postMessage', [{ ok: true, channel: 'D987', ts: '1712345678.012345' }])
-      const { slack } = await userDeliveries(db)
-      expect(await sendSlackAttempt(db, appEnv(env), slack.ref, slack.row)).toEqual({
+      const { slack, email } = await userDeliveries(db)
+      const now = 1_700_000_000_000
+      expect(
+        await sendNotificationAttempt(db, appEnv(env), slack.ref, slack.row.workflowId, () => now),
+      ).toEqual({
         status: 'sent',
         code: null,
+      })
+      expect(await loadDelivery(db, slack.ref)).toMatchObject({
+        status: 'pending',
+        attemptCount: 1,
+        lastAttemptAt: now,
+      })
+      expect(await loadDelivery(db, email.ref)).toMatchObject({
+        status: email.status,
+        attemptCount: 0,
       })
       expect(calls.map((call) => call.method)).toEqual(['conversations.open', 'chat.postMessage'])
       const posted = postedMessage.parse(JSON.parse(calls[1]?.body ?? 'null'))
@@ -176,12 +188,23 @@ describe('App Slack identity boundary', () => {
       await db.update(baUser).set({ emailVerified: false }).where(eq(baUser.id, USER_ID))
       calls.length = 0
       const { slack, email } = await userDeliveries(db)
-      expect(await sendSlackAttempt(db, appEnv(env), slack.ref, slack.row)).toEqual({
+      const now = 1_700_000_000_000
+      expect(
+        await sendNotificationAttempt(db, appEnv(env), slack.ref, slack.row.workflowId, () => now),
+      ).toEqual({
         status: 'skipped',
         code: 'identity_unavailable',
       })
       expect(calls).toEqual([])
-      expect((await loadDelivery(db, email.ref))?.status).toBe(email.status)
+      expect(await loadDelivery(db, slack.ref)).toMatchObject({
+        status: 'pending',
+        attemptCount: 1,
+        lastAttemptAt: now,
+      })
+      expect(await loadDelivery(db, email.ref)).toMatchObject({
+        status: email.status,
+        attemptCount: 0,
+      })
     } finally {
       restore()
       env.close()

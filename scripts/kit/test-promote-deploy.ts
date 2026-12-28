@@ -209,7 +209,7 @@ function remoteRef(branch: string) {
   return result.code === 0 ? chomp(result.stdout) : 'none'
 }
 
-function gate(source = 'main', split = false) {
+function gate(source = 'main', split = false, extra: NodeJS.ProcessEnv = {}) {
   const output = join(tmp, 'gh-output')
   writeFileSync(output, '')
   const result = invoke(
@@ -223,6 +223,7 @@ function gate(source = 'main', split = false) {
       GITHUB_REPOSITORY: 'example/kit',
       SOURCE_BRANCH: source,
       GITHUB_OUTPUT: output,
+      ...extra,
     },
     split,
   )
@@ -301,6 +302,42 @@ process.stdout.write(existsSync(file) ? readFileSync(file) : '{"total_count":0,"
     'missing deploy/main is refused (bootstrap)',
     rc !== 0 && remoteRef('deploy/main') === 'none' && out.includes('bootstrap'),
   )
+  // Off the shared bin: only these two calls see a git that fails ls-remote.
+  const lsBin = join(tmp, 'ls-remote-bin')
+  mkdir(lsBin)
+  shim(
+    join(lsBin, 'git'),
+    `
+if (process.argv[2] === 'ls-remote') {
+  console.error('fatal: Authentication failed for ghs_fixtureLeak9')
+  process.exit(Number(process.env.PROMOTE_LS_REMOTE_CODE))
+}
+const git = Bun.spawnSync([process.env.REAL_GIT_BIN, ...process.argv.slice(2)], {
+  stdout: 'inherit',
+  stderr: 'inherit',
+})
+process.exit(git.exitCode ?? 1)
+`,
+  )
+  for (const code of [128, 1]) {
+    gate('main', false, {
+      PATH: `${lsBin}:${bin}:${env.PATH}`,
+      REAL_GIT_BIN: which('git'),
+      PROMOTE_LS_REMOTE_CODE: String(code),
+    })
+    expect(
+      `ls-remote exit ${code} is a read failure, not a missing branch`,
+      rc !== 0 &&
+        !promoted &&
+        remoteRef('deploy/main') === 'none' &&
+        out
+          .split('\n')
+          .some((line) => line.endsWith(`cannot read refs/heads/deploy/main: exit ${code}`)) &&
+        !out.includes('bootstrap') &&
+        !out.includes('ghs_fixtureLeak9') &&
+        !out.includes('Authentication failed'),
+    )
+  }
   gitWork('push', '-q', 'origin', `${A}:refs/heads/deploy/main`)
 
   // 2 — green: promoted to exactly that SHA.

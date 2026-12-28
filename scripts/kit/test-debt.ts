@@ -40,6 +40,10 @@ function scan(
     assert.equal(code, expected, stdout)
     assert.match(stdout, marker)
     if (options.forbidden) assert.doesNotMatch(stdout, options.forbidden)
+    const clean = stdout.includes('check-debt: clean')
+    const warnOnly = stdout.includes('warn only')
+    assert.equal(clean || warnOnly, code === 0, stdout)
+    assert.equal(clean && warnOnly, false, stdout)
   })
 }
 
@@ -371,7 +375,7 @@ try {
   const gitMissing = fixture('git-missing')
   mkdirSync(gitMissing)
 
-  scan('clean tree', 0, seedClean(fixture('clean')), 'fail', 'off', /clean/)
+  scan('clean tree', 0, seedClean(fixture('clean')), 'fail', 'off', /check-debt: clean/)
   scan('untagged fail', 1, seedUntagged(fixture('untagged')), 'fail', 'off', /untagged/)
   scan(
     'untagged default',
@@ -381,7 +385,14 @@ try {
     'off',
     /untagged/,
   )
-  scan('untagged warn', 0, seedUntagged(fixture('untagged-warn')), 'warn', 'off', /untagged/)
+  scan(
+    'untagged warn',
+    0,
+    seedUntagged(fixture('untagged-warn')),
+    'warn',
+    'off',
+    /1 untagged, 0 stale/,
+  )
 
   const tagged = seedClean(fixture('tagged'))
   coreFixture(
@@ -413,7 +424,14 @@ try {
 
   const stale = '// biome-ignore lint/suspicious/noExplicitAny: old — DEBT:stale-demo'
   scan('stale expiry fail', 1, seedOld(fixture('stale-fail'), stale), 'fail', 'fail', /stale/)
-  scan('stale expiry warn', 0, seedOld(fixture('stale-warn'), stale), 'fail', 'warn', /stale/)
+  scan(
+    'stale expiry warn',
+    0,
+    seedOld(fixture('stale-warn'), stale),
+    'fail',
+    'warn',
+    /0 untagged, 1 stale/,
+  )
   const pinned = seedOld(fixture('stale-pin'), `${stale} #42`) // qualified-refs:ignore — fixture data
   scan('stale with pin exempt', 0, pinned, 'fail', 'fail', /clean/, { path: gitFailure })
   const falsePin = seedOld(
@@ -431,7 +449,6 @@ try {
     fixture('no-git'),
     '// biome-ignore lint/suspicious/noExplicitAny: no repository — DEBT:no-git-demo',
   )
-  const notClean = /check-debt: clean/
   scan(
     'non-repository Git failure',
     1,
@@ -439,9 +456,6 @@ try {
     'fail',
     'fail',
     /Git failure.*packages\/core\/src\/debt.ts/,
-    {
-      forbidden: notClean,
-    },
   )
   scan('expiry off skips Git', 0, noGit, 'fail', 'off', /clean/)
 
@@ -456,10 +470,7 @@ try {
     'fail',
     'warn',
     /Git failure for packages\/core\/src\/debt.ts: .*git/,
-    {
-      forbidden: notClean,
-      path: gitMissing,
-    },
+    { path: gitMissing },
   )
   const failing = seedOld(
     fixture('git-128'),
@@ -472,10 +483,7 @@ try {
     'fail',
     'fail',
     /Git failure.*packages\/core\/src\/debt.ts.*fatal: injected Git failure/,
-    {
-      forbidden: notClean,
-      path: gitFailure,
-    },
+    { path: gitFailure },
   )
   scan(
     'Git status failure fallback',
@@ -484,10 +492,7 @@ try {
     'fail',
     'fail',
     /Git failure.*packages\/core\/src\/debt.ts.*status 128/,
-    {
-      forbidden: notClean,
-      path: gitEmptyFailure,
-    },
+    { path: gitEmptyFailure },
   )
   const malformed = seedOld(
     fixture('git-malformed'),
@@ -500,10 +505,7 @@ try {
     'fail',
     'fail',
     /Git failure.*packages\/core\/src\/debt.ts.*invalid date/,
-    {
-      forbidden: notClean,
-      path: gitMalformed,
-    },
+    { path: gitMalformed },
   )
   scan(
     'no eligible debt skips Git',
@@ -540,9 +542,12 @@ try {
     'cog.ts',
     `// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: spec — DEBT:${slug}\nexport const cog = 1`,
   )
+  const badCeiling = seedClean(fixture('ceil-bad'))
+  writeFileSync(join(badCeiling, 'config/kit/debt-ceilings.json'), '{')
   checkScriptsKitBypass(fixture)
   checkMixedOmission(fixture('mixed-omission'))
   scan('ceiling file missing', 1, missingCeiling, 'fail', 'off', /debt-ceilings.json/)
+  scan('ceiling file malformed', 1, badCeiling, 'fail', 'off', /not a families list/)
   await suite.finish()
 } finally {
   rmSync(tmp, { recursive: true, force: true })

@@ -18,7 +18,8 @@ const createItemSchema = z.object({
     .string()
     .min(1)
     .max(64)
-    .regex(/^[a-z0-9][a-z0-9_-]*$/i, 'code must be alphanumeric with _-'),
+    // Ranges, not /i: OpenAPI copies the regex source and keeps flags.
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, 'code must be alphanumeric with _-'),
   label: z.string().min(1).max(200),
   description: z.string().max(2000).optional(),
   active: z.boolean().optional(),

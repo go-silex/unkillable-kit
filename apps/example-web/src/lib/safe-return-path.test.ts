@@ -74,13 +74,14 @@ describe('safePostAuthPath', () => {
 })
 
 describe('safeMcpOAuthResumePath', () => {
-  const authorize = 'http://127.0.0.1:8788/authorize?client_id=c1&state=s1'
-
-  it('allows loopback authorize in r', () => {
-    const next = `/mcp-oauth/resume?r=${encodeURIComponent(authorize)}`
-    expect(safeMcpOAuthResumePath(next)).toBe(next)
-    expect(safePostAuthPath(next)).toBe(next)
-  })
+  it.each(['http://[::1]:8788/authorize?client_id=c1&state=s1'])(
+    'allows loopback authorize in r (%s)',
+    (authorize) => {
+      const next = `/mcp-oauth/resume?r=${encodeURIComponent(authorize)}`
+      expect(safeMcpOAuthResumePath(next)).toBe(next)
+      expect(safePostAuthPath(next)).toBe(next)
+    },
+  )
 
   it('rejects missing r, open redirects, and non-authorize paths', () => {
     expect(safeMcpOAuthResumePath('/mcp-oauth/resume')).toBeNull()

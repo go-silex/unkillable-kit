@@ -29,7 +29,7 @@ function OrgMembersManagedBody({
   roles: ReturnType<typeof useOrgRoles>
   roleNameByKey: Map<string, string>
 }) {
-  const { m } = useLocale()
+  const { m, locale } = useLocale()
   const members = useOrgMembers(orgId, true)
   const invitations = useOrgInvitations(orgId, true)
 
@@ -62,9 +62,12 @@ function OrgMembersManagedBody({
                     <div className="font-medium">{inv.email}</div>
                     <div className="text-xs text-muted-foreground">
                       {orgRoleLabel(inv.role, m, roleNameByKey)}
-                      {inv.expiresAt
-                        ? ` · ${m.inviteExpires} ${new Date(inv.expiresAt).toLocaleDateString()}`
-                        : ''}
+                      {inv.expiresAt ? (
+                        <>
+                          {` · ${m.inviteExpires} `}
+                          {new Date(inv.expiresAt).toLocaleDateString(locale)}
+                        </>
+                      ) : null}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

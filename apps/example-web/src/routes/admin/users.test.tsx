@@ -86,7 +86,7 @@ describe('AdminUsersPage', () => {
     })
 
     expect(await screen.findByText(pageFailure.message)).toBeInTheDocument()
-    expect(screen.getByText('0 user(s)')).toBeInTheDocument()
+    expect(screen.queryByText('0 user(s)')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: en.retry })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: en.adminUserLoadMore })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: en.adminUserResend })).not.toBeInTheDocument()

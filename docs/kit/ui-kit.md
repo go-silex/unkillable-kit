@@ -275,7 +275,9 @@ Keep branding and shells in the App; release notes use `@kit/changelog` behind A
   short forms, a Sheet for long forms, and a Popover only for tiny anchored actions. Exceptions:
   public sign-up, emailed invitation acceptance, and immediate actions.
 - i18n: App catalogs (`src/messages/*`); `LocaleSwitcher` uses `createI18n` locales and hides for one locale.
-- Local D1 seed: `bun run db:seed` after `db:migrate`; reapplies SQL only if `d1_migrations` is missing.
+- Local D1 seed: run `bun run db:seed` after `bun run db:migrate`. On an empty store, the seed
+  asks Wrangler to apply the migrations. It refuses to replay them over tables with no
+  `d1_migrations` history.
 
 ## Exports
 

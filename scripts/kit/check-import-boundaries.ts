@@ -41,6 +41,7 @@ import {
   statSync,
 } from 'node:fs'
 import { basename, dirname, join, normalize, posix, relative, resolve, sep } from 'node:path'
+import { parseSync, Visitor } from 'oxc-parser'
 import { checkoutInventory, gitOutput, isOverlayLive } from './lib/checkout-ls-files.ts'
 import { kitAppNames, LEFTOVER_DIRECTORIES } from './lib/kit-apps'
 import { isProductApp } from './product_exempt'
@@ -214,75 +215,6 @@ function zoneOfPath(absPath: string, root: string): Zone {
   return 'outside'
 }
 
-/**
- * Strip line and block comments so regex extractors do not treat prose as imports.
- * Does not fully parse strings (template literals with nested quotes remain best-effort).
- */
-type CommentScan = { source: string; out: string; i: number }
-
-function skipLineComment(s: CommentScan): void {
-  s.out += ' '
-  s.i += 2
-  while (s.i < s.source.length && s.source[s.i] !== '\n') {
-    s.out += ' '
-    s.i++
-  }
-}
-
-function skipBlockComment(s: CommentScan): void {
-  s.out += '  '
-  s.i += 2
-  while (s.i < s.source.length && !(s.source[s.i] === '*' && s.source[s.i + 1] === '/')) {
-    s.out += s.source[s.i] === '\n' ? '\n' : ' '
-    s.i++
-  }
-  if (s.i < s.source.length) {
-    s.out += '  '
-    s.i += 2
-  }
-}
-
-function copyQuotedLiteral(s: CommentScan, quote: "'" | '"'): void {
-  s.out += quote
-  s.i++
-  while (s.i < s.source.length) {
-    s.out += s.source[s.i]
-    if (s.source[s.i] === '\\' && s.i + 1 < s.source.length) {
-      s.out += s.source[s.i + 1]
-      s.i += 2
-      continue
-    }
-    if (s.source[s.i] === quote) {
-      s.i++
-      break
-    }
-    s.i++
-  }
-}
-
-function stripComments(source: string): string {
-  const s: CommentScan = { source, out: '', i: 0 }
-  while (s.i < source.length) {
-    const c = source[s.i]
-    const n = source[s.i + 1]
-    if (c === '/' && n === '/') {
-      skipLineComment(s)
-      continue
-    }
-    if (c === '/' && n === '*') {
-      skipBlockComment(s)
-      continue
-    }
-    if (c === "'" || c === '"') {
-      copyQuotedLiteral(s, c)
-      continue
-    }
-    s.out += c
-    s.i++
-  }
-  return s.out
-}
-
 /** Drop Vite-style query/hash so `@kit/example-api?raw` still maps to workspace. */
 function stripSpecifierSuffix(specifier: string): string {
   const q = specifier.indexOf('?')
@@ -293,57 +225,55 @@ function stripSpecifierSuffix(specifier: string): string {
   return specifier.slice(0, end)
 }
 
-/** True if `index` sits inside a single- or double-quoted string on `line`. */
-function isInsideQuotes(line: string, index: number): boolean {
-  let inS = false
-  let inD = false
-  let esc = false
-  for (let i = 0; i < index; i++) {
-    const c = line[i]
-    if (esc) {
-      esc = false
-      continue
-    }
-    if ((inS || inD) && c === '\\') {
-      esc = true
-      continue
-    }
-    if (!inD && c === "'") inS = !inS
-    else if (!inS && c === '"') inD = !inD
-  }
-  return inS || inD
+function lineAt(content: string, offset: number): number {
+  let line = 1
+  for (let i = 0; i < offset && i < content.length; i++) if (content[i] === '\n') line++
+  return line
 }
 
-/** Extract static import/export/require string literals (line best-effort). */
+/**
+ * String-literal import, export-from, require() and import() edges.
+ * The parser owns this: a `/*` inside a template is not a comment, and a
+ * specifier built by interpolation is not an edge.
+ */
 function extractImports(content: string, file: string): ImportHit[] {
+  const { program } = parseSync(file, content)
   const hits: ImportHit[] = []
-  // Comment-stripped so "// import from '@kit/…'" is not an edge; newlines preserved for line nos.
-  const scan = stripComments(content)
-  // from '…' / from "…" (import and export … from)
-  const fromRe = /\bfrom\s+['"]([^'"]+)['"]/g
-  // side-effect import '…'
-  const sideRe = /\bimport\s+['"]([^'"]+)['"]/g
-  // require('…') / import('…')
-  const callRe = /\b(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g
-
-  const lines = scan.split('\n')
-  const pushOnLine = (line: string, lineNo: number, re: RegExp) => {
-    re.lastIndex = 0
-    while (true) {
-      const m = re.exec(line)
-      if (m === null) break
-      if (isInsideQuotes(line, m.index)) continue
-      hits.push({ file, line: lineNo, specifier: m[1] })
-    }
+  const push = (specifier: string, offset: number) => {
+    hits.push({ file, line: lineAt(content, offset), specifier })
   }
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    const lineNo = i + 1
-    pushOnLine(line, lineNo, fromRe)
-    pushOnLine(line, lineNo, sideRe)
-    pushOnLine(line, lineNo, callRe)
-  }
+  new Visitor({
+    ImportDeclaration(node) {
+      push(node.source.value, node.source.start)
+    },
+    ExportNamedDeclaration(node) {
+      if (node.source) push(node.source.value, node.source.start)
+    },
+    ExportAllDeclaration(node) {
+      push(node.source.value, node.source.start)
+    },
+    ImportExpression(node) {
+      if (node.source.type === 'Literal' && typeof node.source.value === 'string')
+        push(node.source.value, node.source.start)
+    },
+    CallExpression(node) {
+      const arg = node.arguments[0]
+      if (
+        node.callee.type === 'Identifier' &&
+        node.callee.name === 'require' &&
+        arg?.type === 'Literal' &&
+        typeof arg.value === 'string'
+      )
+        push(arg.value, arg.start)
+    },
+    TSImportEqualsDeclaration(node) {
+      const ref = node.moduleReference
+      if (ref.type !== 'TSExternalModuleReference') return
+      const expression = ref.expression
+      if (expression.type === 'Literal' && typeof expression.value === 'string')
+        push(expression.value, expression.start)
+    },
+  }).visit(program)
   return hits
 }
 

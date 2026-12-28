@@ -17,6 +17,7 @@ import { join, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { kitAppNames } from './lib/kit-apps'
 import { testOptInSets } from './lib/kit-schema-opt-in-cases'
+import { testSchemaPathDigest } from './lib/kit-schema-path-cases'
 import {
   editManifest,
   expectedSql,
@@ -811,4 +812,5 @@ exec "$@"`,
     assert.equal(current.modules.init.note, 'updated module note')
     assert.equal(current.modules.init.productFile, 'migrations/0001_kit_init.sql')
   })
+  testSchemaPathDigest(suite, fixtures)
 })

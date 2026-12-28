@@ -7919,7 +7919,7 @@
           "me"
         ],
         "summary": "Mint an organization-bound API key",
-        "description": "Org isolation: `{orgId}` path param (preferred) or `X-Org-Id` header, enforced by requireOrgContext. Mismatch → 403. Header is not a request schema field so missing/optional headers keep today's validation behaviour.",
+        "description": "Organization is the JSON body `organizationId` when present, otherwise a non-empty `X-Org-Id` header. There is no `{orgId}` path param and no requireOrgContext, so a body/header mismatch is not rejected. The header is not a request schema field. A missing organization is a validation error (ADR-0003 D11).",
         "security": [
           {
             "session": []
@@ -10673,7 +10673,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64,
-                    "pattern": "^[a-z0-9][a-z0-9_-]*$/i"
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
                   },
                   "label": {
                     "type": "string",

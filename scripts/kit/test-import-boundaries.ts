@@ -406,6 +406,29 @@ import '@kit/core/tool/exact'
   put(comment, 'packages/core/src/ok-comment.ts', "// import { api } from '@kit/example-api'\n")
   assertCase('0b comment is not an edge → 0', 0, comment)
 
+  // A `/*` inside a template is not a comment. Interpolation and quoted prose are not edges.
+  const templateLiteral = join(tmp, 'template-literal')
+  seedWorkspace(templateLiteral)
+  put(
+    templateLiteral,
+    'packages/core/src/after-template.ts',
+    [
+      'const note = `/* not a comment`',
+      "const name = 'example-api'",
+      `import(\`@kit/\${name}\`)`,
+      "import('@kit/example-api')",
+      `const quoted = "import { api } from '@kit/example-api'"`,
+      "const templated = `require('@kit/example-api')`",
+      '',
+    ].join('\n'),
+  )
+  suite.test('0c template /*, interpolation and strings keep only the literal import()', () => {
+    const { code, output } = scan(templateLiteral)
+    assert.equal(code, 1, output)
+    assert.match(output, /^R1 packages\/core\/src\/after-template\.ts:4 /m)
+    assert.equal(output.split('\n').filter((line) => line.startsWith('R1 ')).length, 1, output)
+  })
+
   // --- exemption without reason (missing #) → exit 2 ---
   const e2 = join(tmp, 'e2')
   seedWorkspace(e2)

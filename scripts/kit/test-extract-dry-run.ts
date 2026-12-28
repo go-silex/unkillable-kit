@@ -175,6 +175,38 @@ function identityCases(tmp: string, expect: Expect) {
   )
   expect('residency passes once apps own no kit table', runResidency, 0)
 
+  write(
+    residency,
+    'apps/example-api/src/local-org-policy.ts',
+    `export function requireOrgContext(load: (id: string) => string): { id: string } {
+  return findOrgById(load('x'))
+}
+`,
+  )
+  expect(
+    'residency rejects requireOrgContext with an arrow param and object return',
+    runResidency,
+    1,
+    /local-org-policy\.ts: requireOrgContext must delegate/,
+  )
+  rmSync(join(residency, 'apps/example-api/src/local-org-policy.ts'))
+  write(
+    residency,
+    'apps/example-api/src/thin-org-policy.ts',
+    `export function requireOrgContext(load: (id: string) => string): { id: string } {
+  // findOrgById stays in @kit/auth
+  const label = 'findOrgById'
+  return authorization.requireOrgContext()
+}
+`,
+  )
+  expect(
+    'residency ignores braces, comments and strings when requireOrgContext only delegates',
+    runResidency,
+    0,
+  )
+  rmSync(join(residency, 'apps/example-api/src/thin-org-policy.ts'))
+
   const live = existsSync(join(root, 'config/product/inheritance.json')) ? 'product' : 'kit'
   expect(`live tree classifies ${live}`, () => mode(root), 0, new RegExp(`^mode=${live}`))
   const productOrigin = 'acme/product-consumer'

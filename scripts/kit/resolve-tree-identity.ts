@@ -49,16 +49,21 @@ function git(root: string, args: string[], { allowFail = false, env = process.en
   }
 }
 
-function normalizeOriginUrl(url: string) {
-  let u = (url || '').trim()
-  if (!u) return ''
+// GitHub owner/repo. ssh://git@github.com/o/r.git is the same slug as git@github.com:o/r.git.
+// Cleartext http and any other host stay unclassifiable.
+const githubOrigin =
+  /^(?:https:\/\/github\.com\/|ssh:\/\/(?:git@)?github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/
+
+function normalizeOriginUrl(url: string): string {
+  const raw = (url || '').trim()
+  if (!raw) return ''
   // Credentials in a remote URL never reach an identity or a diagnostic.
-  u = u.replace(/\.git$/, '').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1')
-  const ssh = u.match(/^git@github\.com:(.+)$/)
-  if (ssh) return ssh[1]
-  const https = u.match(/^https:\/\/github\.com\/(.+)$/)
-  if (https) return https[1]
-  return u
+  const stripped = raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1')
+  return (
+    githubOrigin.exec(raw)?.[1] ??
+    githubOrigin.exec(stripped)?.[1] ??
+    stripped.replace(/\.git$/, '')
+  )
 }
 
 function classifyFromMarkers({

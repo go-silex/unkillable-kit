@@ -1,41 +1,17 @@
 /**
- * License Checker — Dependency License Compliance (Chemin A kit)
- *
- * Scans all monorepo dependencies (direct and transitive) across workspace packages,
- * checks each license against `.license-policy.json`, and produces a human-readable
- * CLI summary plus a machine-readable JSON report (`reports/licenses.json`).
- *
- * Usage: bun run license:check   (live scan, then --self-test)
- *        bun scripts/kit/licenseChecker.ts              live scan only
- *        bun scripts/kit/licenseChecker.ts --self-test  gate self-test only
- *
- * Compliance hygiene — not a security/malware scan. See docs/kit/testing/critical-path.md CP-LICENSE.
- * Exit codes: 0 clean (UNKNOWN licenses only warn); 1 disallowed SPDX expression or
- * missing node_modules; 2 unusable scan (empty scan, bad policy, `--root` misuse).
- *
- * --self-test proves the gate fails on each planted disallowed shape: a `license`
- * string, its `{ type }` object form, a `licenses` array of objects or of strings,
- * an AND expression, and malformed expressions whose first operand is allowed
- * (lowercase or unknown operator, juxtaposed atoms, stray parenthesis). Each temp
- * tree holds that one package under an MIT-only policy; the scan must exit 1 and
- * report exactly that package as the single violation. It also proves the
- * live-path guards below: an empty scan exits 2, `--root` outside a child exits 2,
- * and QG_LICENSE_ROOT does not move the root.
- * The work tree is never modified. A package whose licence the scan cannot read
- * stays a warning (UNKNOWN) (CP-LICENSE): no package.json field and
- * no LICENSE text it recognises (the patterns are permissive licences only, so a
- * GPL-only LICENSE file is UNKNOWN too).
- *
- * The scan root is the repo root, two levels up. Only a --self-test child takes
- * another one, by argv (`--self-test-child --root <tmp>`); no environment
- * variable can move it. A live scan that finds zero packages exits 2.
- *
- * A missing node_modules is a hard failure (exit 1). There is no
- * directory-absent skip in this checker.
- *
- * Zero external dependencies — uses only Bun built-ins and Node.js fs/path.
- *
- * Ported from kit-boilerplate tools/licenseChecker.ts (Bun-aware walker).
+ * License Checker — dependency SPDX compliance (Chemin A kit). Not a malware scan (CP-LICENSE).
+ * Scans workspace deps against `.license-policy.json`; CLI summary and `reports/licenses.json`.
+ * `bun run license:check` is the live scan then `--self-test` (or run this file directly).
+ * Exit 0: clean (unreadable licence warns). Exit 1: disallowed SPDX or missing node_modules
+ * (no directory-absent skip). Exit 2: empty scan, bad policy, or `--root` misuse. Root is two
+ * levels up; only `--self-test-child --root <tmp>` moves it (`QG_LICENSE_ROOT` cannot). Zero
+ * packages exits 2. Work tree is never modified. Bun and Node built-ins only (kit-boilerplate).
+ * `--self-test`: one disallowed shape per MIT-only tree (license string, `{ type }`, licenses
+ * array of objects or strings, AND, malformed first-operand-allowed) must exit 1 naming it.
+ * Empty scan and `--root` outside a child exit 2. Unreadable text stays unknown (permissive
+ * patterns only; a GPL-only LICENSE is unknown). Canonical MIT-0 beats the MIT grant. Apache-2.0
+ * and Blue Oak match when only whitespace or a comma separates title and version. Plain MIT stays
+ * MIT; ambiguous text stays unknown. Each warning line is name@version plus its existing reason.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -281,10 +257,10 @@ const LICENSE_FILE_NAMES = [
 ]
 
 const LICENSE_PATTERNS: Array<[RegExp, string]> = [
+  [/MIT No Attribution/i, 'MIT-0'], // before the MIT grant; canonical text contains both
   [/MIT License/i, 'MIT'],
   [/Permission is hereby granted, free of charge/i, 'MIT'],
-  [/MIT No Attribution/i, 'MIT-0'],
-  [/Apache License.*Version 2\.0/i, 'Apache-2.0'],
+  [/Apache License[,\s]{1,80}Version 2\.0/i, 'Apache-2.0'],
   [/BSD 3-Clause/i, 'BSD-3-Clause'],
   [/BSD 2-Clause/i, 'BSD-2-Clause'],
   [/BSD Zero Clause/i, '0BSD'],
@@ -293,7 +269,7 @@ const LICENSE_PATTERNS: Array<[RegExp, string]> = [
   [/The Unlicense/i, 'Unlicense'],
   [/CC0 1\.0 Universal/i, 'CC0-1.0'],
   [/Creative Commons Attribution 4\.0/i, 'CC-BY-4.0'],
-  [/Blue Oak Model License.*1\.0\.0/i, 'BlueOak-1.0.0'],
+  [/Blue Oak Model License[,\s]{1,80}(?:Version\s+)?1\.0\.0/i, 'BlueOak-1.0.0'],
   [/Mozilla Public License.*Version 2\.0/i, 'MPL-2.0'],
   [/Python Software Foundation License/i, 'Python-2.0'],
   [/PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2/i, 'Python-2.0'],
@@ -346,10 +322,7 @@ function detectLicense(
   return { license: null, source: null }
 }
 
-// ─── SPDX Expression Evaluator ───────────────────────────────────────────────
-// Tokenizes the expression into: atoms (including "A WITH B" as one unit),
-// parentheses, and AND/OR operators. Then evaluates with correct precedence:
-// AND binds tighter than OR (SPDX spec §4.1).
+// SPDX: WITH joins two atoms; AND binds tighter than OR. Malformed expressions fail closed.
 
 type SpdxToken = '(' | ')' | 'AND' | 'OR' | string
 
@@ -386,14 +359,10 @@ function tokenizeSpdx(expr: string): SpdxToken[] {
 }
 
 function isAtomAllowed(atom: string, allowedLicenses: string[]): boolean {
-  // Strip trailing '+' (e.g. GPL-2.0+ → GPL-2.0)
   const normalized = atom.endsWith('+') ? atom.slice(0, -1) : atom
   return allowedLicenses.includes(normalized)
 }
 
-// Recursive-descent: OR → AND → primary. Fails closed on anything malformed: an operator or ')'
-// where a licence belongs, an unclosed '(', or tokens left once the expression ends — otherwise
-// "MIT and GPL-3.0-only" or "MIT) AND GPL-3.0-only" would evaluate as their first operand.
 function evaluateSpdxExpression(expr: string, allowedLicenses: string[]): boolean {
   const tokens = tokenizeSpdx(expr)
   let pos = 0
@@ -441,14 +410,9 @@ function evaluateSpdxExpression(expr: string, allowedLicenses: string[]): boolea
 
 function isLicenseAllowed(license: string | null, allowedLicenses: string[]): boolean {
   if (!license) return false
-
-  // Direct match (fast path — also handles simple atoms with no operators)
   if (allowedLicenses.includes(license)) return true
 
-  // Guard against pathologically large or deeply nested expressions from untrusted
-  // package.json data (e.g. 50 000 nested parens → stack overflow in the evaluator).
-  // Real SPDX expressions are short; 512 chars and 20 open-parens are well above any
-  // legitimate expression seen in the wild.
+  // Untrusted package.json: 512 chars or 20 parens is past any real SPDX expression.
   const openParenCount = (license.match(/\(/g) ?? []).length
   if (license.length > 512 || openParenCount > 20) {
     process.stderr.write(
@@ -457,7 +421,6 @@ function isLicenseAllowed(license: string | null, allowedLicenses: string[]): bo
     return false
   }
 
-  // Evaluate as SPDX expression with correct precedence and grouping
   return evaluateSpdxExpression(license, allowedLicenses)
 }
 
@@ -567,10 +530,8 @@ function formatViolations(violations: PackageEntry[]): string {
 function formatWarnings(warnings: LicenseReport['warnings']): string {
   if (warnings.length === 0) return ''
   const s = warnings.length > 1 ? 's' : ''
-  const lines = [`\u26a0  ${warnings.length} package${s} with unknown license (see report)`]
-  for (const w of warnings) {
-    lines.push(`  ${w.name}@${w.version}    UNKNOWN`)
-  }
+  const lines = [`\u26a0  ${warnings.length} license warning${s}`]
+  for (const w of warnings) lines.push(`  ${w.name}@${w.version}    ${w.reason}`)
   lines.push('')
   return lines.join('\n')
 }
@@ -753,6 +714,46 @@ function withTree<T>(fields: Record<string, unknown> | null, run: (tmp: string) 
   }
 }
 
+function licenseTextFailure(): string | null {
+  return withTree(null, (tmp) => {
+    const spec: Array<[string, string, string | null]> = [
+      ['mit0', 'MIT No Attribution\nPermission is hereby granted, free of charge', 'MIT-0'],
+      ['mit', 'Permission is hereby granted, free of charge, to any person.', 'MIT'],
+      ['apache', 'Apache License\nVersion 2.0, January 2004', 'Apache-2.0'],
+      ['oneline', 'Apache License, Version 2.0', 'Apache-2.0'],
+      ['oak', 'Blue Oak Model License\n\nVersion 1.0.0', 'BlueOak-1.0.0'],
+      ['bare', 'MIT', null],
+      ['apart', 'Apache License\nSee the bundled tool.\nVersion 2.0 is unrelated.', null],
+      ['oakfar', 'Blue Oak Model License\nSee Version 1.0.0 of another notice.', null],
+    ]
+    for (const [name, text] of spec) {
+      const dir = join(tmp, 'node_modules', name)
+      mkdirSync(dir)
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version: '1.0.0' }))
+      writeFileSync(join(dir, 'LICENSE'), text)
+    }
+    writeFileSync(
+      join(tmp, '.license-policy.json'),
+      JSON.stringify({ allowedLicenses: ['MIT'], overrides: { 'missing-pkg@9.9.9': 'MIT' } }),
+    )
+    const report = checkCompliance(scanDependencies(tmp), loadPolicy(tmp))
+    for (const [name, , license] of spec) {
+      const got = report.packages.find((pkg) => pkg.name === name)
+      if (got?.license !== license || (license !== null && got.source !== 'LICENSE file')) {
+        return `${name}: expected ${String(license)} from LICENSE file, got ${got?.license}`
+      }
+    }
+    const rendered = formatWarnings(report.warnings).split('\n')
+    const unknown = 'No license field or LICENSE file found'
+    const stale = 'Override "missing-pkg@9.9.9" does not match any installed package'
+    const bare = rendered.find((line) => line.includes('bare@1.0.0'))
+    const missing = rendered.find((line) => line.includes('missing-pkg@9.9.9'))
+    if (bare !== `  bare@1.0.0    ${unknown}`) return `warnings:\n${rendered.join('\n')}`
+    if (missing !== `  missing-pkg@9.9.9    ${stale}`) return `warnings:\n${rendered.join('\n')}`
+    return null
+  })
+}
+
 function selfTest(): never {
   const failures: string[] = []
   for (const { shape, fields, license } of SELF_TEST_CASES) {
@@ -795,6 +796,8 @@ function selfTest(): never {
     const failure = withTree(planted ? { license: 'GPL-3.0-only' } : null, check)
     if (failure) failures.push(`(${guard}): ${failure}`)
   }
+  const textFailure = licenseTextFailure()
+  if (textFailure) failures.push(`(license text): ${textFailure}`)
   for (const failure of failures)
     process.stderr.write(`ERROR: licenseChecker --self-test ${failure}\n`)
   process.exit(failures.length ? 1 : 0)

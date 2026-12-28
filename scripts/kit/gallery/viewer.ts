@@ -14,7 +14,18 @@ export function mountGallery(
 ) {
   const policy =
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"
-  const viewports: Record<string, number> = { 390: 844, 768: 1024, 1440: 900 }
+  // Width order is the choice order: the first row is the canonical viewport.
+  const viewportSizes = [
+    ['390', 844],
+    ['768', 1024],
+    ['1440', 900],
+  ] as const
+  const viewportChoices = viewportSizes.map(([value]): [string, string] => [value, `${value} px`])
+  const viewportHeight: Record<string, number> = Object.fromEntries(viewportSizes)
+  const locales: [string, string][] = [
+    ['en', 'English'],
+    ['fr', 'Français'],
+  ]
   const doc = container.ownerDocument
   const element = <K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -34,16 +45,9 @@ export function mountGallery(
   }
 
   const [surfaceLabel, surface] = select('Surface')
-  const [viewportLabel, viewport] = select('Viewport', [
-    ['390', '390 px'],
-    ['768', '768 px'],
-    ['1440', '1440 px'],
-  ])
+  const [viewportLabel, viewport] = select('Viewport', viewportChoices)
   const [modeLabel, mode] = select('Mode')
-  const [localeLabel, locale] = select('Language', [
-    ['en', 'English'],
-    ['fr', 'Français'],
-  ])
+  const [localeLabel, locale] = select('Language', locales)
   const [contextLabel, context] = select('Visual context')
   const [formatLabel, format] = select('Format')
   const controls = { surface, viewport, mode, locale, context, format }
@@ -152,12 +156,18 @@ export function mountGallery(
 
   const update = () => {
     const entry = data.entries.find(({ id }) => id === surface.value) ?? data.entries[0]!
+    for (const option of [...surface.options]) {
+      if (!data.entries.some(({ id }) => id === option.value)) option.remove()
+    }
     surface.value = entry.id
+    // A hash value is kept only when it is already a choice; otherwise the first choice.
+    fill(viewport, viewportChoices, viewport.value)
     const modes = entry.modes.map((value): [string, string] => [
       value,
       value === 'light' ? 'Light' : 'Dark',
     ])
     fill(mode, modes, mode.value)
+    fill(locale, locales, locale.value)
     fill(
       context,
       entry.contexts.map(({ id, label }) => [id, label]),
@@ -190,7 +200,7 @@ export function mountGallery(
     const frame = element('iframe', {
       title: `${entry.title}: preview`,
       width: viewport.value,
-      height: String(viewports[viewport.value]),
+      height: String(viewportHeight[viewport.value]),
       srcdoc: withPolicy(data.documents[variant.html]!, variant.stylesheet),
     })
     frame.setAttribute('sandbox', 'allow-scripts')
@@ -198,6 +208,8 @@ export function mountGallery(
     stage.replaceChildren(frame)
   }
 
+  // Stage every hash value, including one the current options do not list yet. update() keeps it
+  // only when it is a choice of the resolved surface, so a guidance link can still change context.
   const fromHash = () => {
     const wanted = new URLSearchParams(location.hash.slice(1))
     for (const [name, control] of Object.entries(controls)) {

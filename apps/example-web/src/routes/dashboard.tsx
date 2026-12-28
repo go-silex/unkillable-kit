@@ -13,6 +13,7 @@ import { Link } from '@tanstack/react-router'
 import { Activity, FileText, KeyRound, Mail } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '../components/app-shell'
+import { LoadError } from '../components/load-error'
 import { apiErrorToMessage, apiFetch } from '../lib/api'
 import { useMe } from '../lib/auth'
 import { useLocale } from '../lib/locale'
@@ -67,15 +68,18 @@ export function DashboardPage() {
               <FileText className="size-4" />
               {m.notes}
             </CardDescription>
-            <CardTitle className="text-3xl tabular-nums">
-              {notes.isLoading ? (
+            {notes.data ? (
+              <CardTitle className="text-3xl tabular-nums">{notes.data.notes.length}</CardTitle>
+            ) : notes.isLoading ? (
+              <CardTitle className="text-3xl tabular-nums">
                 <Skeleton className="h-9 w-12" />
-              ) : (
-                (notes.data?.notes.length ?? 0)
-              )}
-            </CardTitle>
+              </CardTitle>
+            ) : null}
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-3">
+            {notes.isLoadingError ? (
+              <LoadError m={m} error={notes.error} compact onRetry={() => void notes.refetch()} />
+            ) : null}
             <Link to="/app/notes" className="text-sm font-medium text-primary hover:underline">
               {m.navNotes} →
             </Link>

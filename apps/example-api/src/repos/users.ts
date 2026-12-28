@@ -1,8 +1,9 @@
 import { resetPasswordIdentifier } from '@kit/auth/factory'
 import { baAccount, baMember, baUser, baVerification } from '@kit/auth/schema'
-import { and, desc, eq, like, lt, or, sql } from 'drizzle-orm'
+import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import { type schema, userPlatformRoles } from '../db/schema'
+import { literalContains } from './literal-contains'
 
 type Db = DrizzleD1Database<typeof schema>
 
@@ -60,7 +61,6 @@ export type ListBaUsersOpts = {
 /** List BA users (newest first). Optional email/name `q` and/or id allowlist. */
 export async function listBaUsers(db: Db, opts?: ListBaUsersOpts) {
   const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 101)
-  const q = opts?.q?.trim()
   const userIds = opts?.userIds
   const cursor = opts?.cursor
 
@@ -73,10 +73,8 @@ export async function listBaUsers(db: Db, opts?: ListBaUsersOpts) {
     // One bound JSON list: a per-id IN exceeds D1's param cap, and a chunked LIMIT splits the page.
     filters.push(sql`${baUser.id} IN (SELECT value FROM json_each(${JSON.stringify(userIds)}))`)
   }
-  if (q) {
-    const pattern = `%${q}%`
-    filters.push(or(like(baUser.email, pattern), like(baUser.name, pattern)))
-  }
+  const match = literalContains(opts?.q, baUser.email, baUser.name)
+  if (match) filters.push(match)
   if (cursor) {
     const cursorDate = new Date(cursor.createdAt)
     filters.push(

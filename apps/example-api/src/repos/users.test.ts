@@ -3,9 +3,10 @@ import { createDb } from '@kit/db'
 import { createMigratedSqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { schema } from '../db/schema'
+import { demoItems, schema } from '../db/schema'
 import type { KitDb } from '../lib/db-type'
 import { listAdminUsers } from '../services/admin-users-list'
+import { listItems } from './items'
 import { listBaUsers } from './users'
 
 /** D1 rejects a statement with more than 100 bound parameters. */
@@ -25,12 +26,15 @@ function createCountingDb() {
   return { db: createDb(d1 as unknown as D1Database, schema), boundParams }
 }
 
-async function insertUser(db: KitDb, row: { id: string; createdAt: number; name?: string }) {
+async function insertUser(
+  db: KitDb,
+  row: { id: string; createdAt: number; name?: string; email?: string },
+) {
   const at = new Date(row.createdAt)
   await db.insert(baUser).values({
     id: row.id,
     name: row.name ?? row.id,
-    email: `${row.id}@example.test`,
+    email: row.email ?? `${row.id}@example.test`,
     emailVerified: true,
     createdAt: at,
     updatedAt: at,
@@ -186,5 +190,75 @@ describe('staff admin directory past the D1 bind cap', () => {
       limit: 1,
     })
     expect(catalogue.items.map((item) => item.id)).toEqual(['outsider'])
+  })
+})
+
+/** Same rows and expected ids for both substring entry points. `out` is outside scope. */
+const LITERAL_ROWS = [
+  { id: 'out', text: '10%', createdAt: 500 },
+  { id: 'plain', text: 'aXb', createdAt: 400 },
+  { id: 'pct', text: '10%', createdAt: 300 },
+  { id: 'under', text: 'a_b', createdAt: 200 },
+  { id: 'bang', text: '!%', createdAt: 100 },
+  { id: 'cased', text: 'Alpha', createdAt: 50 },
+] as const
+
+const LITERAL_HITS = [
+  { q: '_', ids: ['under'] },
+  { q: '10%', ids: ['pct'] },
+  { q: '!%', ids: ['bang'] },
+  { q: 'alpha', ids: ['cased'] },
+  { q: '%', ids: ['bang', 'pct'] },
+] as const
+
+const IN_SCOPE = ['plain', 'pct', 'under', 'bang', 'cased']
+
+async function seedLiteralRows(db: KitDb) {
+  for (const row of LITERAL_ROWS) {
+    await insertUser(db, { id: row.id, createdAt: row.createdAt, name: row.text })
+    await db.insert(demoItems).values({
+      id: row.id,
+      subject: row.id === 'out' ? 'other' : 'mine',
+      code: `sku-${row.id}`,
+      label: row.text,
+      description: '',
+      active: true,
+      createdAt: row.createdAt,
+      updatedAt: row.createdAt,
+    })
+  }
+}
+
+function sortedIds(rows: { id: string }[]): string[] {
+  return rows.map((row) => row.id).sort()
+}
+
+describe('literal substring', () => {
+  it('listItems keeps % _ and ! literal inside the subject', async () => {
+    const { db } = createCountingDb()
+    await seedLiteralRows(db)
+    for (const hit of LITERAL_HITS) {
+      expect(sortedIds(await listItems(db, 'mine', hit.q))).toEqual([...hit.ids].sort())
+    }
+    expect(sortedIds(await listItems(db, 'other', '10%'))).toEqual(['out'])
+  })
+
+  it('listBaUsers keeps the same hits inside the allowlist and the keyset', async () => {
+    const { db } = createCountingDb()
+    await seedLiteralRows(db)
+    for (const hit of LITERAL_HITS) {
+      expect(sortedIds(await listBaUsers(db, { userIds: IN_SCOPE, q: hit.q, limit: 10 }))).toEqual(
+        [...hit.ids].sort(),
+      )
+    }
+    const page = await listBaUsers(db, { userIds: IN_SCOPE, q: '%', limit: 1 })
+    expect(page.map((row) => row.id)).toEqual(['pct'])
+    const next = await listBaUsers(db, {
+      userIds: IN_SCOPE,
+      q: '%',
+      limit: 1,
+      cursor: { createdAt: page[0]!.createdAt.getTime(), id: page[0]!.id },
+    })
+    expect(next.map((row) => row.id)).toEqual(['bang'])
   })
 })

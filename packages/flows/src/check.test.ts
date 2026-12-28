@@ -50,10 +50,10 @@ const mintFrom = (source: ToolRegistry, canWrite = true) => {
   return minted.grant
 }
 
-/** Seals the demo echo plan under `source`'s grant; `wire` is the stored-JSON round trip. */
-function sealedBlob(source = echoOnlyRegistry) {
+/** Seals `plan` (demo echo by default) under `source`'s grant; `wire` is the stored-JSON round trip. */
+function sealedBlob(source = echoOnlyRegistry, plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)) {
   const snap = createRunSnapshot({
-    plan: loadPlanFromYaml(DEMO_ECHO_PLAN_YAML),
+    plan,
     grant: mintFrom(source),
     registry,
     actorId: 'user_1',
@@ -612,6 +612,38 @@ describe('createRunSnapshot + parseRunnerView', () => {
     if (!re.ok) {
       expect(re.issues.some((i) => i.code === 'PLAN_DIGEST_MISMATCH')).toBe(true)
     }
+  })
+
+  it('JSON storage treats explicit undefined optional keys as absent', () => {
+    const absent = structuredClone(loadPlanFromYaml(DEMO_ECHO_PLAN_YAML))
+    delete absent.plan.description
+    delete absent.tasks.echo_hello.invoke!.args
+    const explicit = structuredClone(absent)
+    explicit.plan.description = undefined
+    explicit.tasks.echo_hello.invoke!.args = undefined
+
+    const dropped = sealedBlob(echoOnlyRegistry, explicit)
+    const missing = sealedBlob(echoOnlyRegistry, absent)
+    const re = parseRunnerView(dropped.wire)
+    expect(re.ok).toBe(true)
+    if (!re.ok) return
+    expect(dropped.wire.planDigest).toBe(missing.wire.planDigest)
+    expect(re.runnerView.planDigest).toBe(missing.wire.planDigest)
+    expect(re.runnerView.sealedPlan.plan).not.toHaveProperty('description')
+    expect(re.runnerView.sealedPlan.tasks.echo_hello.invoke).not.toHaveProperty('args')
+
+    const changed = structuredClone(absent)
+    changed.plan.description = 'other'
+    expect(sealedBlob(echoOnlyRegistry, changed).wire.planDigest).not.toBe(missing.wire.planDigest)
+
+    const withNull = structuredClone(absent)
+    withNull.tasks.echo_hello.invoke!.args = { text: null }
+    const nulled = sealedBlob(echoOnlyRegistry, withNull)
+    const nullRe = parseRunnerView(nulled.wire)
+    expect(nullRe.ok).toBe(true)
+    if (!nullRe.ok) return
+    expect(nulled.wire.planDigest).not.toBe(missing.wire.planDigest)
+    expect(nullRe.runnerView.sealedPlan.tasks.echo_hello.invoke?.args).toEqual({ text: null })
   })
 
   it('parseRunnerView rejects forged ceilings', () => {

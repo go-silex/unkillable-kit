@@ -38,12 +38,16 @@ export default {
     } else if (controller.cron === '*/5 * * * *') {
       // Independent jobs: a failure of one neither skips nor hides the other. Maintenance runs
       // first so the opt-in alerts never take its share of the invocation's D1 query limit.
+      // One rejection is rethrown unchanged; both stay on one AggregateError, still one failure.
       const [maintenance] = await Promise.allSettled([runNotificationMaintenance(env)])
       const [alerts] = await Promise.allSettled([
         scheduledApplicationAlerts(controller, env.DB, env),
       ])
-      if (maintenance.status === 'rejected') throw maintenance.reason
-      if (alerts.status === 'rejected') throw alerts.reason
+      const reasons = [maintenance, alerts].flatMap((result) =>
+        result.status === 'rejected' ? [result.reason] : [],
+      )
+      if (reasons.length === 1) throw reasons[0]
+      if (reasons.length > 1) throw new AggregateError(reasons, 'scheduled jobs failed')
     }
   },
 }
