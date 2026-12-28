@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
+import { type SpawnSyncReturns, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import {
   chmodSync,
   closeSync,
@@ -3361,7 +3362,7 @@ fi
   })
 }
 
-try {
+function otherGroups() {
   sameRunJoin()
   inertJoinDiagnostics()
   console.log('PASS same-run Core and Coverage join; missing Coverage refused')
@@ -3391,9 +3392,30 @@ try {
   weightedPartitionPlanning()
   skippedFileWeights()
   partialRerunRaw()
-  partitionVitest()
+}
+
+// partitionVitest runs real Vitest about as long as all the other groups together, on a fixture
+// none of them reads: a second process of this file runs it meanwhile.
+const vitestLane = '--partition-vitest'
+if (process.argv.includes(vitestLane)) {
+  try {
+    partitionVitest()
+  } finally {
+    cleanupTemplates()
+  }
+} else {
+  const lane = spawn(process.execPath, [...process.execArgv, import.meta.filename, vitestLane], {
+    stdio: 'inherit',
+  })
+  const exited = once(lane, 'exit')
+  try {
+    otherGroups()
+  } finally {
+    cleanupTemplates()
+    // A failure above still waits for the lane, which removes its own fixtures.
+    await exited
+  }
+  assert.deepEqual(await exited, [0, null], 'the partitionVitest process failed')
   console.log('PASS full execution, plan, fail-fast and join admission guards')
   console.log('PASS coverage listing modes refused in full and Coverage group')
-} finally {
-  cleanupTemplates()
 }
