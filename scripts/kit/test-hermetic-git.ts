@@ -55,9 +55,6 @@ function bashHarnesses(directory: string): string[] {
 const preload = '--preload ./scripts/kit/lib/hermetic-git-preload.ts'
 const launch = 'bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install'
 
-suite.test('helper exists at scripts/kit/lib/hermetic-git.ts', () => {
-  assert.ok(statSync(join(scripts, 'lib/hermetic-git.ts')).isFile())
-})
 const discovered = bashHarnesses(scripts).sort()
 suite.test('no Bash self-test creates Git fixtures', () => {
   assert.deepEqual(

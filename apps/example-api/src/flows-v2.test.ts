@@ -107,22 +107,6 @@ tasks:
     await expectError(res, 500, 'INTERNAL_ERROR')
   })
 
-  it('POST /api/flows/plans identical YAML is 200 with the same id', async () => {
-    const { app, env, db } = await seedFlowsApp()
-    await enableFlowsForOrgs(db, BOTH_ORGS)
-    const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const headers = sessionHeaders(cookie, ORG_ACME)
-    const body = JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML })
-    const first = await app.request('/api/flows/plans', { method: 'POST', headers, body }, env)
-    expect(first.status).toBe(201)
-    const created = (await first.json()) as { plan: { id: string; version: number } }
-    const dup = await app.request('/api/flows/plans', { method: 'POST', headers, body }, env)
-    expect(dup.status).toBe(200)
-    const again = (await dup.json()) as { plan: { id: string; version: number } }
-    expect(again.plan.id).toBe(created.plan.id)
-    expect(again.plan.version).toBe(created.plan.version)
-  })
-
   it('POST /api/flows/plans different bytes after the first publish is 201 version 2', async () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)

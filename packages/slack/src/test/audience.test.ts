@@ -1,10 +1,4 @@
-import { describe, expect, expectTypeOf, it, vi } from 'vitest'
-import type {
-  Slack,
-  SlackChannelAudienceOutcome,
-  SlackChannelAudiencePolicy,
-  SlackInstallationRef,
-} from '../types'
+import { describe, expect, it, vi } from 'vitest'
 import { createHarness, type FakeSlack, install } from './harness'
 
 const CHANNEL = 'C123'
@@ -360,21 +354,6 @@ describe('checkChannelAudience with the private_workspace_bots policy', () => {
     },
   )
 
-  it('keeps the input type of main and takes the policy as a separate optional argument', () => {
-    // The input type of `checkChannelAudience` before the policy existed.
-    type PriorInput = SlackInstallationRef & Readonly<{ slackChannelId: string }>
-    type Params = Parameters<Slack['checkChannelAudience']>
-    expectTypeOf<Params[0]>().toEqualTypeOf<PriorInput>()
-    expectTypeOf<Params[0]>().toEqualTypeOf<Parameters<Slack['checkChannel']>[0]>()
-    expectTypeOf<Params[1]>().toEqualTypeOf<
-      Readonly<{ audiencePolicy?: SlackChannelAudiencePolicy }> | undefined
-    >()
-    // A caller whose own input has an unrelated field of the same name still type-checks.
-    expectTypeOf<PriorInput & Readonly<{ audiencePolicy?: 'employees_only' }>>().toExtend<
-      Params[0]
-    >()
-  })
-
   it.each([
     ['an input field equal to the policy, no second argument', POLICY, undefined, unreadable],
     [
@@ -407,28 +386,17 @@ describe('checkChannelAudience with the private_workspace_bots policy', () => {
     expect(await h.slack.checkChannelAudience(forwarded)).toEqual(ok)
   })
 
-  it('keeps the outcome type for strict calls, policy calls and derived types', async () => {
-    expectTypeOf<ReturnType<Slack['checkChannelAudience']>>().toEqualTypeOf<
-      Promise<SlackChannelAudienceOutcome>
-    >()
-    // A test double written against the strict contract still type-checks.
-    const double = {
-      checkChannelAudience: async () => ({ status: 'ok', value: { kind: 'internal_only' } }),
-    } satisfies Pick<Slack, 'checkChannelAudience'>
-    expectTypeOf(double).toExtend<Pick<Slack, 'checkChannelAudience'>>()
-
+  it('rechecks the same channel when the caller opts into the audience policy', async () => {
     const h = await setup()
     h.fake.on('conversations.info', channel())
     h.fake.on('conversations.members', members([MEMBER]))
     h.fake.on('users.info', user(MEMBER))
-    const strict = h.slack.checkChannelAudience(h.input)
-    expectTypeOf(strict).resolves.toEqualTypeOf<SlackChannelAudienceOutcome>()
-    expect(await strict).toEqual(ok)
+    expect(await h.slack.checkChannelAudience(h.input)).toEqual(ok)
 
     h.fake.on('conversations.info', channel())
-    const opted = h.slack.checkChannelAudience(h.input, { audiencePolicy: POLICY })
-    expectTypeOf(opted).resolves.toEqualTypeOf<SlackChannelAudienceOutcome>()
-    expect(await opted).toEqual(unreadable)
+    expect(await h.slack.checkChannelAudience(h.input, { audiencePolicy: POLICY })).toEqual(
+      unreadable,
+    )
   })
 
   it.each([

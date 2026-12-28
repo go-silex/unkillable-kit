@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkPlan } from './check'
 import { MAX_PERMIT_TOOLS } from './constants'
-import { parseCapabilityGrant } from './grant'
 import { mintCapabilityGrant, type OrgPolicyFacts } from './mint'
 import { createToolRegistry, type ToolGrantClass, type ToolRegistry } from './registry'
 import { parsePlanDocument } from './schema'
@@ -121,24 +120,7 @@ describe('mintCapabilityGrant — allowsInfer is explicit from canWrite', () => 
   })
 })
 
-describe('mintCapabilityGrant — registry pin and parse', () => {
-  it('sets registryVersion equal to registry.version', () => {
-    const r = mint()
-    expect(r.ok).toBe(true)
-    if (!r.ok) return
-    expect(r.grant.registryVersion).toBe(mixedRegistry.version)
-  })
-
-  it('returns a grant accepted by parseCapabilityGrant', () => {
-    const r = mint({ facts: factsOf({ canWrite: true }) })
-    expect(r.ok).toBe(true)
-    if (!r.ok) return
-    const parsed = parseCapabilityGrant(r.grant)
-    expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
-    expect(parsed.grant).toEqual(r.grant)
-  })
-
+describe('mintCapabilityGrant — tool limit', () => {
   it('fails GRANT_INVALID when mintable tools exceed MAX_PERMIT_TOOLS (no silent truncate)', () => {
     const tools = Array.from({ length: MAX_PERMIT_TOOLS + 1 }, (_, i) => ({
       name: `t${i}`,

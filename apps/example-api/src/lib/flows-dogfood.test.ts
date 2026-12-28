@@ -2,18 +2,13 @@ import {
   type CapabilityGrant,
   createRunSnapshot,
   createToolRegistry,
+  DEMO_ECHO_PLAN_YAML,
   loadPlanFromYaml,
   mintCapabilityGrant,
   registryToolNames,
 } from '@kit/flows'
 import { describe, expect, it } from 'vitest'
-import {
-  canDogfoodCreateRun,
-  DEMO_ECHO_PLAN_YAML,
-  dogfoodToolRegistry,
-  FLOWS_MODULE_ID,
-  isFlowsAdmin,
-} from './flows-dogfood'
+import { dogfoodToolRegistry } from './flows-dogfood'
 
 /**
  * Sealing requires a kit-minted grant, so the fixture mints from the dogfood registry with the
@@ -30,10 +25,6 @@ function mintFixtureGrant(orgId: string, registry = dogfoodToolRegistry): Capabi
 }
 
 describe('flows dogfood call site', () => {
-  it('exports flows module id', () => {
-    expect(FLOWS_MODULE_ID).toBe('flows')
-  })
-
   it("dogfood registry is echo-only (grantClass 'mintable')", () => {
     expect(registryToolNames(dogfoodToolRegistry)).toEqual(['echo'])
     expect(dogfoodToolRegistry.tools.get('echo')?.grantClass).toBe('mintable')
@@ -75,19 +66,5 @@ describe('flows dogfood call site', () => {
     if (!result.ok) {
       expect(result.issues.some((i) => i.code === 'TOOL_NOT_GRANTED')).toBe(true)
     }
-  })
-
-  it('admin gate matches V0', () => {
-    expect(isFlowsAdmin({ orgRole: 'admin' })).toBe(true)
-    expect(isFlowsAdmin({ orgRole: 'member' })).toBe(false)
-    expect(isFlowsAdmin({ orgRole: 'operator' })).toBe(false)
-  })
-
-  it('create-run requires session', () => {
-    expect(canDogfoodCreateRun({ orgRole: 'admin', authMethod: 'session' })).toBe(true)
-    expect(canDogfoodCreateRun({ orgRole: 'admin', authMethod: 'api_key' })).toBe(false)
-    expect(canDogfoodCreateRun({ orgRole: 'admin', authMethod: undefined })).toBe(false)
-    expect(canDogfoodCreateRun({ orgRole: 'admin', authMethod: null })).toBe(false)
-    expect(canDogfoodCreateRun({ orgRole: 'member', authMethod: 'session' })).toBe(false)
   })
 })

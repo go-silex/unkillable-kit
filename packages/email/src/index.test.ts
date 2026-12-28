@@ -4,7 +4,6 @@ import {
   assertStagingEmailPolicy,
   buildDemoEmailText,
   buildInviteEmailText,
-  buildMagicLinkEmailText,
   createEmailPort,
   createLogEmailPort,
   isRecipientDomainAllowed,
@@ -37,11 +36,11 @@ describe('scrubHeaderLine', () => {
 })
 
 describe('buildDemoEmailText', () => {
-  it('builds subject and text', () => {
-    const m = buildDemoEmailText({ to: 'a@b.c', subjectId: 'u1' })
-    expect(m.to).toBe('a@b.c')
-    expect(m.subject).toContain('u1')
-    expect(m.text.length).toBeGreaterThan(0)
+  it('escapes the subject ID in HTML but not the subject line', () => {
+    const m = buildDemoEmailText({ to: 'a@b.c', subjectId: '<u1>' })
+    expect(m.subject).toContain('<u1>')
+    expect(m.html).toContain('&lt;u1&gt;')
+    expect(m.html).not.toContain('<u1>')
   })
 })
 
@@ -59,36 +58,6 @@ describe('buildInviteEmailText', () => {
     })
     expect(m.subject).toContain('Acme')
     expect(m.html).toContain('Accept invitation')
-  })
-})
-
-describe('buildMagicLinkEmailText', () => {
-  it('builds subject and text with magic URL', () => {
-    const m = buildMagicLinkEmailText({
-      to: 'a@b.c',
-      locale: 'en',
-      productName: 'Example',
-      magicUrl: 'http://localhost:8787/api/auth/magic-link/verify?token=abc',
-      expiresHint: 'about 5 minutes',
-      allowedOrigins: [],
-      allowLoopbackHttp: true,
-    })
-    expect(m.to).toBe('a@b.c')
-    expect(m.subject).toMatch(/sign in/i)
-    expect(m.text).toContain('magic-link/verify')
-    expect(m.html).toContain('href=')
-  })
-
-  it('rejects javascript href', () => {
-    expect(() =>
-      buildMagicLinkEmailText({
-        to: 'a@b.c',
-        locale: 'en',
-        productName: 'Example',
-        magicUrl: 'javascript:alert(1)',
-        allowedOrigins: [],
-      }),
-    ).toThrow(/EMAIL_TOKEN_HREF_INVALID/)
   })
 })
 

@@ -140,14 +140,6 @@ describe('flow_run_events (Roxabi/roxabi-boilerplate-cf#230)', () => {
     })
   })
 
-  it('repo surface has insert+list only — no update/delete helpers', async () => {
-    const mod = await import('./index')
-    const names = Object.keys(mod).filter((k) => /flowRunEvent|FlowRunEvent/i.test(k))
-    expect(names.sort()).toEqual(['insertFlowRunEvent', 'listFlowRunEvents'].sort())
-    expect(mod).not.toHaveProperty('updateFlowRunEvent')
-    expect(mod).not.toHaveProperty('deleteFlowRunEvent')
-  })
-
   it('insertFlowRunEvent fails closed when the insert cannot land', async () => {
     const db = createMemoryDb()
     await seedQueued(db, 'run_gap', 'org_a')

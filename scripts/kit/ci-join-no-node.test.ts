@@ -873,7 +873,8 @@ function declareReplacementPartition(singleton: boolean, commit: (name: string) 
         ),
       )
     }
-    for (const count of [2, 4, 5, 6, 8]) {
+    // Exercise omission at both bounds. product-root-gate covers the full range.
+    for (const count of [2, 8]) {
       write(partitions, `${productApp} ${count}\n`)
       const vars = { GITHUB_SHA: commit(`Product partitions into ${count}`) }
       const result = runRoot(vars, '--coverage-parts-plan')

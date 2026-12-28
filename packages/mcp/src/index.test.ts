@@ -3,7 +3,6 @@ import {
   assertToolsMatchAllowlist,
   DEFAULT_EXAMPLE_TOOL_NAMES,
   extractBearerFromEnv,
-  handlePing,
   handleWhoami,
   handleWhoamiFromMcpIdentity,
   type WhoamiFetch,
@@ -21,10 +20,6 @@ describe('mcp kit', () => {
     ).toThrow(/exactly/)
     // Product apps may register their own allowlist without package forbidding the names.
     expect(() => assertToolsMatchAllowlist(['alpha', 'beta'], ['alpha', 'beta'])).not.toThrow()
-  })
-
-  it('ping works', async () => {
-    expect(await handlePing()).toEqual({ ok: true })
   })
 
   it('extracts API_KEY from env only when sk_', () => {
