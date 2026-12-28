@@ -279,15 +279,15 @@ exec "$REAL_BUN" "$@"
 
     const copies = () =>
       readdirSync(scratch).filter((name) => name.startsWith('create-product-identity-'))
+    const pristine = snapshotProductFixture(tree, git)
     function refuse(label: string, expected: string, options: string[]) {
       suite.test(`refused without a write: ${label}`, () => {
-        const before = snapshotProductFixture(tree, git)
         const result = generate(options)
         assert.notEqual(result.code, 0, `accepted ${label}`)
         assert.ok(result.stdout.includes(expected), result.stdout)
         assert.ok(!result.stdout.includes('0'.repeat(48)), 'printed the rejected value')
         assert.ok(!result.stdout.includes('fixture-gh-boundary'), 'reached the remote rewrite')
-        assert.deepEqual(snapshotProductFixture(tree, git), before)
+        assert.deepEqual(snapshotProductFixture(tree, git), pristine)
         assert.deepEqual(copies(), [])
       })
     }
