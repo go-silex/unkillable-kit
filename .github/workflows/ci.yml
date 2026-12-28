@@ -12,7 +12,11 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Distinct pushes to Kit main validate independent commits. Keep PR and Product queues by ref.
+  group: >-
+    ${{ format('ci-{0}-{1}', github.workflow,
+      github.repository == 'go-silex/unkillable-kit' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' && github.sha || github.ref) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Least privilege.

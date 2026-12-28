@@ -102,6 +102,9 @@ does a local `validate:tooling`.
 Quality jobs and `ci` are cancelled at eight minutes; the target stays 300 seconds. `ci` ends with one warning for each job of the run that lasted longer, itself and cancelled jobs included, and the warning never changes the verdict. A warning is the signal to shorten that job before it reaches the cut-off. For coverage, raise the App's part count (up to 8, one per test file) or recalibrate the weights; at that ceiling, shorten or split the slowest test files. These timeouts neither prove the budget nor change Product timeouts. Root `package.json` owns the gate. Never remove controls, lower floors or weaken isolation to meet the budget.
 
 The Kit plan refuses over 20 jobs, GitHub Free's organization-wide concurrency limit; Products are exempt.
+On Kit `main`, push CI groups by commit, so a newer commit can start while the previous one is
+running. The limit applies across runs: overlapping pushes may still wait for runners. Pull
+requests, manual runs and inherited Product workflows keep their per-ref groups.
 
 Measurement includes queueing, checkout, install, controls, reports, artifacts, receipts, join and cleanup. Cancellation, `always()` and cleanup can outlive timeouts; only hosted job and workflow timestamps with complete success prove ≤300 seconds.
 

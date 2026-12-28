@@ -34,6 +34,7 @@ import { toolingPlan } from './root-gate-tooling.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const workflow = Bun.YAML.parse(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8')) as {
+  concurrency: { group: string; 'cancel-in-progress': string }
   jobs: Record<string, Job>
 }
 const jobs = workflow.jobs
@@ -634,6 +635,39 @@ function plannedToolingMatrix(
     true,
   )
   return JSON.parse(matrixInput) as unknown
+}
+
+function ciConcurrency() {
+  const kit = 'go-silex/unkillable-kit'
+  const main = 'refs/heads/main'
+  const queue = (repository: string, event: string, ref: string, sha: string) => {
+    const context = { github: { workflow: 'CI', repository, event_name: event, ref, sha } }
+    return {
+      group: evaluate(workflow.concurrency.group, context, true),
+      cancel: evaluate(workflow.concurrency['cancel-in-progress'], context, true),
+    }
+  }
+  const first = 'a'.repeat(40)
+  const next = 'b'.repeat(40)
+  const push = queue(kit, 'push', main, first)
+  assert.equal(push.cancel, 'false')
+  assert.notEqual(push.group, queue(kit, 'push', main, next).group)
+
+  for (const [repo, event, ref, cancel] of [
+    [kit, 'pull_request', 'refs/pull/7/merge', 'true'],
+    [kit, 'workflow_dispatch', main, 'false'],
+    [kit, 'push', 'refs/heads/staging', 'true'],
+    ['org/product', 'push', main, 'false'],
+    ['org/product', 'push', 'refs/heads/staging', 'true'],
+  ]) {
+    const before = queue(repo, event, ref, first)
+    assert.equal(before.cancel, cancel)
+    assert.equal(before.group, queue(repo, event, ref, next).group)
+  }
+  assert.notEqual(
+    queue(kit, 'pull_request', 'refs/pull/7/merge', first).group,
+    queue(kit, 'pull_request', 'refs/pull/8/merge', first).group,
+  )
 }
 
 function kitJobBudget() {
@@ -1767,6 +1801,7 @@ hookLauncherInventory()
 coverageReceiptStaging()
 coverageParticipation()
 gitSentinelPreflight()
+ciConcurrency()
 kitJobBudget()
 outerProofParticipation()
 appIsolation()
