@@ -6,16 +6,14 @@ import { createMemoryD1 } from './memory-d1'
 async function setup() {
   const db = createMemoryD1()
   await db.run(
-    sql`CREATE TABLE user (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, email_verified INTEGER NOT NULL DEFAULT 0, image TEXT, disabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
-  )
-  await db.run(sql`CREATE TABLE session (id TEXT PRIMARY KEY, user_id TEXT NOT NULL)`)
-  await db.run(
     sql`INSERT INTO user (id, name, email, created_at, updated_at) VALUES ('actor', 'Actor', 'a@example.test', 0, 0), ('target', 'Target', 't@example.test', 0, 0), ('outsider', 'Outsider', 'o@example.test', 0, 0)`,
   )
   await db.run(
     sql`INSERT INTO member (id, organization_id, user_id, created_at) VALUES ('a', 'org', 'actor', 0), ('t', 'org', 'target', 0), ('o', 'other', 'outsider', 0)`,
   )
-  await db.run(sql`INSERT INTO session (id, user_id) VALUES ('session', 'target')`)
+  await db.run(
+    sql`INSERT INTO session (id, user_id, token, expires_at, created_at, updated_at) VALUES ('session', 'target', 'token', 0, 0, 0)`,
+  )
   return db
 }
 

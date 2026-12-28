@@ -1,7 +1,8 @@
-import { prepareD1BatchAssertion } from '@kit/db'
+import { type KitD1Database, prepareD1BatchAssertion } from '@kit/db'
 import { sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { listInstructionTrials, readInstructionTrial, runInstructionTrial } from './repos'
+import { freezeDay } from './test/frozen-day'
 import {
   edit,
   exhausted,
@@ -26,15 +27,7 @@ import {
   storeWithoutInstructions,
 } from './test/stores'
 
-const day = Date.parse('2026-03-10T09:00:00.000Z')
-
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(day)
-})
-afterEach(() => {
-  vi.useRealTimers()
-})
+freezeDay()
 
 async function revisionOf(store: Store) {
   return edit(store, orgA, null, 'marker-r1')
@@ -243,9 +236,9 @@ describe.each(stores)('reservation precondition on a %s store', (_, open) => {
     const store = open()
     store.sqlite.exec('CREATE TABLE app_grants (org_id TEXT NOT NULL, actor_id TEXT NOT NULL)')
     store.sqlite.prepare('INSERT INTO app_grants VALUES (?, ?)').run('org-a', 'actor-1')
-    const guard = () =>
+    const guard = (db: KitD1Database = store.d1) =>
       prepareD1BatchAssertion(
-        store.d1,
+        db,
         sql`NOT EXISTS (SELECT 1 FROM app_grants WHERE org_id = ${'org-a'} AND actor_id = ${'actor-1'})`,
       )
     const revoke = () => store.sqlite.prepare('DELETE FROM app_grants').run()
@@ -260,10 +253,7 @@ describe.each(stores)('reservation precondition on a %s store', (_, open) => {
     const db = faultyD1(store, (statements) => {
       batches.push([...statements])
     })
-    const precondition = prepareD1BatchAssertion(
-      db,
-      sql`NOT EXISTS (SELECT 1 FROM app_grants WHERE org_id = ${'org-a'} AND actor_id = ${'actor-1'})`,
-    )
+    const precondition = guard(db)
     const ai = scriptedInference([valid()])
     expect(
       await tryRevision(store, { db, scope: orgA, revisionId, ai, precondition }),

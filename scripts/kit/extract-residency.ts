@@ -26,14 +26,13 @@ const SQLITE_TABLE_RE = /sqliteTable\s*\(\s*['"]([^'"]+)['"]/g
 const POLICY_MARKERS = ['findOrgById', 'findMembership', 'AppError.notFound']
 
 function rel(path: string): string {
-  return relative(ROOT, path).split(sep).join('/') || '.'
+  return relative(ROOT, path).split(sep).join('/')
 }
 
 function isSourceFile(name: string): boolean {
   if (name.endsWith('.d.ts')) return false
   if (/\.(test|spec)\.(ts|tsx)$/.test(name)) return false
   const dot = name.lastIndexOf('.')
-  if (dot < 0) return false
   return SOURCE_EXT.has(name.slice(dot))
 }
 
@@ -56,7 +55,6 @@ function walkSources(dir: string, out: string[]): void {
 function collectKitGenericTables(): Set<string> {
   const names = new Set<string>()
   const pkgDir = join(ROOT, 'packages')
-  if (!existsSync(pkgDir)) return names
   const files: string[] = []
   walkSources(pkgDir, files)
   for (const file of files) {

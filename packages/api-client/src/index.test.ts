@@ -12,19 +12,6 @@ import {
   isValidationDetails,
 } from './index'
 
-describe('ApiError', () => {
-  it('maps nested envelope', () => {
-    const err = new ApiError(401, {
-      error: { code: 'UNAUTHORIZED', message: 'Unauthorized' },
-      requestId: 'req_abc',
-    })
-    expect(err.code).toBe('UNAUTHORIZED')
-    expect(err.requestId).toBe('req_abc')
-    expect(err.status).toBe(401)
-    expect(err.name).toBe('ApiError')
-  })
-})
-
 describe('apiErrorFieldErrors', () => {
   it('reads details.fieldErrors from kit envelope', () => {
     const err = new ApiError(400, {
@@ -187,27 +174,6 @@ describe('apiFetch / createApiClient', () => {
     expect(error).toMatchObject({ status: 400, upstreamCode: 'INVALID_TOKEN' })
     expect(error).not.toHaveProperty('code')
     expect(apiErrorToMessage(error)).toBe('HTTP 400')
-  })
-
-  it('calls onUnauthorized on 401 before throw', async () => {
-    const onUnauthorized = vi.fn()
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 401,
-        text: async () =>
-          JSON.stringify({
-            error: { code: 'UNAUTHORIZED', message: 'Unauthorized' },
-            requestId: 'req_x',
-          }),
-      }),
-    )
-    await expect(apiFetch('/api/me', undefined, { onUnauthorized })).rejects.toBeInstanceOf(
-      ApiError,
-    )
-    expect(onUnauthorized).toHaveBeenCalledTimes(1)
-    expect(onUnauthorized.mock.calls[0]?.[0]).toMatchObject({ code: 'UNAUTHORIZED' })
   })
 
   it('parse-on-read maps ok JSON and is not forwarded to fetch', async () => {

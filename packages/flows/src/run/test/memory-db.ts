@@ -7,10 +7,7 @@ import { createMigratedSqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { onTestFinished } from 'vitest'
 
-type MemoryDb = D1Database & { close(): void }
-
-export function createMemoryDb(): MemoryDb {
-  const sqlite = new Database(':memory:')
-  const { d1, close } = createMigratedSqliteD1(sqlite, onTestFinished)
-  return Object.assign(d1, { close }) as unknown as MemoryDb
+export function createMemoryDb(): D1Database {
+  const { d1 } = createMigratedSqliteD1(new Database(':memory:'), onTestFinished)
+  return d1 as unknown as D1Database
 }

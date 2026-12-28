@@ -83,7 +83,6 @@ export async function completeUpload(opts: {
       return { ok: true as const, key: opts.key, exists: true, mock: true }
     }
   } catch (err) {
-    if (err instanceof AppError) throw err
     if (err instanceof StorageError) {
       throw AppError.validation('invalid object key')
     }

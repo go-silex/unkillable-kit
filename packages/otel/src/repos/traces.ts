@@ -14,7 +14,7 @@ import {
 } from '../trace-types'
 import type { OtelPurgeQuery } from '../types'
 import { runBatch, runChangesBatch } from './d1-batch'
-import { jsonChunks, jsonProjection, keyAdmitted } from './ingest'
+import { admittedOf, jsonChunks, jsonProjection, keyAdmitted } from './ingest'
 import { assertOrgId, type MatchedOtelIngestKey, otelIngestKeyUsageStatement } from './keys'
 import { purgeScope, purgeStatement } from './purge'
 
@@ -50,8 +50,7 @@ export async function insertOtelSpans(
     ...inserts,
     ...(usage ? [usage] : []),
   ])
-  const row = admission?.results[0] as { admitted?: unknown } | undefined
-  return row?.admitted === 1
+  return admittedOf(admission)
 }
 
 function assertTraceId(traceId: string): string {

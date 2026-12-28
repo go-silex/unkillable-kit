@@ -7,11 +7,7 @@ import { schema } from '../db/schema'
 import { type ApiEnv, TEST_ORIGIN } from './api-fixture'
 
 /** Issue a real signed session for a seeded user without exercising sign-in. */
-export async function businessSessionCookie(
-  env: ApiEnv,
-  email: string,
-  activeOrganizationId?: string,
-): Promise<string> {
+export async function businessSessionCookie(env: ApiEnv, email: string): Promise<string> {
   const db = createDb(env.DB as unknown as D1Database, schema)
   const [user] = await db
     .select({ id: baUser.id })
@@ -22,6 +18,6 @@ export async function businessSessionCookie(
   const baseURL = betterAuthBaseURL(env, TEST_ORIGIN)
   return createTestSessionCookie(
     { database: env.DB, ...betterAuthOptionsFromEnv(env, baseURL) },
-    { userId: user.id, activeOrganizationId },
+    { userId: user.id },
   )
 }

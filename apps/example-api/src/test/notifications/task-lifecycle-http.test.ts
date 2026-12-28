@@ -142,17 +142,6 @@ describe('task lifecycle HTTP fixture', () => {
       expect(response.status).toBe(400)
     })
   })
-})
-
-describe('task producer HTTP fixture', () => {
-  let f: NotificationFixture
-
-  beforeEach(async () => {
-    f = await createNotificationFixture()
-  })
-  afterEach(() => {
-    f.env.close()
-  })
 
   describe('task assignment notifications over HTTP', () => {
     it('creates an inbox notification for the assigned recipient', async () => {

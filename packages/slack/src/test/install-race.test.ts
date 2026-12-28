@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
+import { begin, complete } from './fixtures'
 import {
   ACTOR,
   createHarness,
   dumpSlackTables,
-  flowParams,
   GENERATED,
   type Harness,
   install,
@@ -14,20 +14,6 @@ import {
 const unavailable = { status: 'permanent', code: 'installation_unavailable' } as const
 const flowInvalid = { status: 'permanent', code: 'flow_invalid' } as const
 const confirmed = { body: { ok: true, revoked: true } } as const
-
-async function begin(h: Harness) {
-  const begun = await h.slack.beginAuthorization({ actor: ACTOR, purpose: 'installation' })
-  if (begun.status !== 'ok') throw new Error(begun.code)
-  return flowParams(begun.value.authorizationUrl).state
-}
-
-function complete(h: Harness, state: string) {
-  return h.slack.completeAuthorization({
-    actor: ACTOR,
-    purpose: 'installation',
-    callback: { state, code: 'older-code' },
-  })
-}
 
 /** Holds the first `oauth.v2.access` exchange until `meanwhile` settles; later ones answer at once. */
 function pauseFirstExchange(h: Harness, meanwhile: () => Promise<void>): void {

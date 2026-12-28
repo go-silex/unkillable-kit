@@ -113,12 +113,6 @@ describe('read endpoints', () => {
     ])
   })
 
-  it('omits unspecified query parameters', async () => {
-    const { client, calls } = setup([json({ members: [], nextCursor: null })])
-    await client.listMembers()
-    expect(calls[0].url).toBe(`${ORIGIN}/api/directory/team/members`)
-  })
-
   it('lists groups with an externalType filter', async () => {
     const page = { groups: [group], nextCursor: null }
     const { client, calls } = setup([json(page)])

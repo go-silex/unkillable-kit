@@ -282,18 +282,7 @@ export async function readChannelHistory(
     value: {
       messages: messages.value,
       nextCursor:
-        providerCursor === ''
-          ? null
-          : await sealCursor(
-              ctx,
-              {
-                orgId: input.orgId,
-                installationId: input.installationId,
-                generation: input.generation,
-              },
-              providerCursor,
-              'history',
-            ),
+        providerCursor === '' ? null : await sealCursor(ctx, input, providerCursor, 'history'),
     },
   }
 }

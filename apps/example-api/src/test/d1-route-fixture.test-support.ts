@@ -1,7 +1,14 @@
 import { countD1RoundTrips } from '@kit/db/testing'
 import { expect } from 'vitest'
 import { DEMO_EMAIL, DEMO_PASSWORD } from '../services/auth'
-import { createSeededDemoApi, loginCookie, sessionHeaders, TEST_ORIGIN } from './api-fixture'
+import {
+  type ApiApp,
+  type ApiEnv,
+  createSeededDemoApi,
+  loginCookie,
+  sessionHeaders,
+  TEST_ORIGIN,
+} from './api-fixture'
 import { businessSessionCookie } from './business-session.test-support'
 
 type Route = `${string} /${string}`
@@ -19,16 +26,13 @@ export type Probe = (
   },
 ) => Promise<Response>
 
-export async function createRouteFixture(record?: Set<string>, authentication = false) {
-  const { app, env, db } = await createSeededDemoApi({
-    env: { CORS_ORIGINS: TEST_ORIGIN },
-    seed: { environment: 'test' },
-  })
-  const cookie = authentication
-    ? await loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD)
-    : await businessSessionCookie(env, DEMO_EMAIL)
-  const headers = sessionHeaders(cookie)
-  const probe: Probe = async (route, ceiling, options = {}) => {
+/** Probes one route on a seeded app, asserting its status and D1 round-trip budget. */
+export function createProbe(
+  { app, env }: { app: ApiApp; env: ApiEnv },
+  headers: HeadersInit,
+  record?: Set<string>,
+): Probe {
+  return async (route, ceiling, options = {}) => {
     const space = route.indexOf(' ')
     const requestHeaders = new Headers(headers)
     for (const [name, value] of new Headers(options.headers)) requestHeaders.set(name, value)
@@ -50,5 +54,16 @@ export async function createRouteFixture(record?: Set<string>, authentication = 
     record?.add(label)
     return response
   }
+}
+
+export async function createRouteFixture(record?: Set<string>, authentication = false) {
+  const { app, env, db } = await createSeededDemoApi({
+    env: { CORS_ORIGINS: TEST_ORIGIN },
+    seed: { environment: 'test' },
+  })
+  const cookie = authentication
+    ? await loginCookie(app, env, DEMO_EMAIL, DEMO_PASSWORD)
+    : await businessSessionCookie(env, DEMO_EMAIL)
+  const probe = createProbe({ app, env }, sessionHeaders(cookie), record)
   return { app, env, db, cookie, probe }
 }

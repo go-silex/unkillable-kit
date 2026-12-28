@@ -6,9 +6,10 @@ import {
   resolveEffectiveAuthority,
 } from './authority'
 import { collectInvokeBindingIssues } from './bindings'
-import { hardMaxTokens, staticTokenBudget } from './budget'
+import { staticTokenBudget } from './budget'
 import type { CheckIssue } from './check'
 import { MAX_PLAN_TASKS, MAX_PLAN_TOTAL_TOKENS } from './constants'
+import { type AfterGraph, graphHasCycle } from './graph'
 import type { ToolRegistry } from './registry'
 import type { PlanDocument } from './schema'
 
@@ -97,10 +98,7 @@ export function collectModelIssues(plan: PlanDocument, grant: CapabilityGrant): 
   return issues
 }
 
-export function collectGraphShapeIssues(
-  plan: PlanDocument,
-  findCycle: (plan: PlanDocument) => string | null,
-): CheckIssue[] {
+export function collectGraphShapeIssues(plan: PlanDocument, graph: AfterGraph): CheckIssue[] {
   const issues: CheckIssue[] = []
   const taskCount = Object.keys(plan.tasks).length
   if (taskCount > MAX_PLAN_TASKS) {
@@ -123,8 +121,9 @@ export function collectGraphShapeIssues(
   for (const issue of collectInvokeBindingIssues(plan.tasks)) {
     issues.push(issue)
   }
-  const cycle = findCycle(plan)
-  if (cycle) issues.push({ code: 'CYCLE', message: cycle })
+  if (graphHasCycle(graph)) {
+    issues.push({ code: 'CYCLE', message: 'task graph contains a cycle' })
+  }
   return issues
 }
 
@@ -225,7 +224,6 @@ export function collectTokenBudgetIssues(plan: PlanDocument): CheckIssue[] {
       message: `static infer token budget ${tokenBudget} exceeds ${MAX_PLAN_TOTAL_TOKENS}`,
     })
   }
-  const hard = hardMaxTokens(plan)
   if (plan.plan.max_tokens !== undefined && tokenBudget > plan.plan.max_tokens) {
     issues.push({
       code: 'TOKEN_CEILING',
@@ -233,6 +231,5 @@ export function collectTokenBudgetIssues(plan: PlanDocument): CheckIssue[] {
       path: 'plan.max_tokens',
     })
   }
-  void hard
   return issues
 }

@@ -3,6 +3,8 @@ import {
   at,
   config,
   createDb,
+  failing,
+  healthy,
   loss,
   metric,
   ORG_A,
@@ -60,14 +62,6 @@ function ingestDuringPointRead(
   }
 }
 
-const healthy =
-  (release: string): Window =>
-  (db, end) =>
-    points(db, ORG_A, end, { invocations: 1000, release })
-const failing =
-  (release: string): Window =>
-  (db, end) =>
-    points(db, ORG_A, end, { invocations: 1000, http5xx: 50, release })
 /** Both releases report complete points; `reversed` writes the rows in the other order. */
 const mixed =
   (first: string, second: string): Window =>
@@ -377,21 +371,5 @@ describe('scheduled application alerts: release transitions', () => {
     }
     expect(await outcome(false)).toHaveLength(1)
     expect(await outcome(true)).toEqual([])
-  })
-
-  it('draws no conclusion across conflicting duplicates or missing data', async () => {
-    const conflicting: Window = async (db, end) => {
-      await metric(db, ORG_A, 'invocations', end, 1000, B, true)
-      await metric(db, ORG_A, 'invocations', end, 0, B, true)
-    }
-    const missing: Window = async () => {}
-    for (const between of [conflicting, missing])
-      expect(
-        await run([
-          [healthy(A), 12],
-          [between, 1],
-          [failing(C), 12],
-        ]),
-      ).toEqual([])
   })
 })

@@ -8,6 +8,7 @@ import {
   PUBLIC_TOOL_ERROR_MESSAGES,
   PublicToolError,
   type PublicToolErrorCode,
+  type ToolCatalogue,
   toolRefusal,
   WHOAMI_STATUS,
 } from './index'
@@ -25,10 +26,8 @@ function errorResult(code: PublicToolErrorCode) {
 describe('createToolCatalogue', () => {
   const emptyIn = z.object({})
 
-  function registerResult(execute: () => Promise<unknown>, output?: z.ZodTypeAny) {
-    const catalogue = createToolCatalogue([
-      { name: 'test_result', description: 'test', input: emptyIn, output, execute },
-    ])
+  /** The `execute` of the last tool the catalogue registers. */
+  function capture(catalogue: ToolCatalogue) {
     let handler: (args: unknown) => Promise<unknown> = async () => {
       throw new Error('tool was not registered')
     }
@@ -37,6 +36,15 @@ describe('createToolCatalogue', () => {
         handler = tool.execute
       },
     })
+    return handler
+  }
+
+  function registerResult(execute: () => Promise<unknown>, output?: z.ZodTypeAny) {
+    const handler = capture(
+      createToolCatalogue([
+        { name: 'test_result', description: 'test', input: emptyIn, output, execute },
+      ]),
+    )
     return () => handler({})
   }
 
@@ -148,18 +156,13 @@ describe('createToolCatalogue', () => {
       },
     ] as const)
 
-    let handler: ((args: unknown) => Promise<unknown>) | undefined
-    catalogue.registerAll({
-      addTool(t) {
-        handler = t.execute
-      },
-    })
+    const handler = capture(catalogue)
 
     let nested: unknown = null
     for (let i = 0; i < INPUT_BUDGET.maxDepth + 5; i++) {
       nested = { a: nested }
     }
-    expect(await handler?.(nested)).toEqual(errorResult('INVALID_ARGUMENTS'))
+    expect(await handler(nested)).toEqual(errorResult('INVALID_ARGUMENTS'))
     expect(execute).not.toHaveBeenCalled()
   })
 
@@ -174,15 +177,10 @@ describe('createToolCatalogue', () => {
       },
     ] as const)
 
-    let handler: ((args: unknown) => Promise<unknown>) | undefined
-    catalogue.registerAll({
-      addTool(t) {
-        handler = t.execute
-      },
-    })
+    const handler = capture(catalogue)
 
     for (const args of [{ n: 'not-a-number' }, {}, null]) {
-      expect(await handler?.(args)).toEqual(errorResult('INVALID_ARGUMENTS'))
+      expect(await handler(args)).toEqual(errorResult('INVALID_ARGUMENTS'))
     }
     expect(execute).not.toHaveBeenCalled()
   })
@@ -198,14 +196,7 @@ describe('createToolCatalogue', () => {
       },
     ] as const)
 
-    let handler: ((args: unknown) => Promise<unknown>) | undefined
-    catalogue.registerAll({
-      addTool(t) {
-        handler = t.execute
-      },
-    })
-
-    const out = await handler?.({ n: '42' })
+    const out = await capture(catalogue)({ n: '42' })
     expect(execute).toHaveBeenCalledOnce()
     expect(execute).toHaveBeenCalledWith({ n: 42 }, expect.any(Object))
     expect(String(out)).toContain('42')
@@ -213,25 +204,10 @@ describe('createToolCatalogue', () => {
 
   it('registerAll wrap maps throw with sk_ to INTERNAL_ERROR without secret leak', async () => {
     const secret = 'sk_test_high_entropy_leak_probe_xyz'
-    const catalogue = createToolCatalogue([
-      {
-        name: 'boom',
-        description: 'b',
-        input: emptyIn,
-        execute: async () => {
-          throw new Error(`failed for ${secret}`)
-        },
-      },
-    ] as const)
-
-    let handler: ((args: unknown) => Promise<unknown>) | undefined
-    catalogue.registerAll({
-      addTool(t) {
-        handler = t.execute
-      },
+    const run = registerResult(async () => {
+      throw new Error(`failed for ${secret}`)
     })
-
-    expect(await handler?.({})).toEqual(errorResult('INTERNAL_ERROR'))
+    expect(await run()).toEqual(errorResult('INTERNAL_ERROR'))
   })
 
   it('does not authorize by effect/auth annotations (SC12)', async () => {
@@ -247,36 +223,14 @@ describe('createToolCatalogue', () => {
       },
     ] as const)
 
-    let handler: ((args: unknown) => Promise<unknown>) | undefined
-    catalogue.registerAll({
-      addTool(t) {
-        handler = t.execute
-      },
-    })
-
-    const out = await handler?.({})
+    const out = await capture(catalogue)({})
     expect(execute).toHaveBeenCalledOnce()
     expect(String(out)).toContain('ran')
   })
 
   it('output schema fail → INTERNAL_ERROR', async () => {
-    const catalogue = createToolCatalogue([
-      {
-        name: 'bad_out',
-        description: 'b',
-        input: emptyIn,
-        output: z.object({ ok: z.literal(true) }),
-        execute: async () => ({ ok: false }),
-      },
-    ] as const)
-
-    let handler: ((args: unknown) => Promise<unknown>) | undefined
-    catalogue.registerAll({
-      addTool(t) {
-        handler = t.execute
-      },
-    })
-    expect(await handler?.({})).toEqual(errorResult('INTERNAL_ERROR'))
+    const run = registerResult(async () => ({ ok: false }), z.object({ ok: z.literal(true) }))
+    expect(await run()).toEqual(errorResult('INTERNAL_ERROR'))
   })
 })
 

@@ -14,16 +14,11 @@ export type OrgRoleMessages = {
 export function orgRoleLabel(
   role: string,
   m: OrgRoleMessages,
-  nameByKey?: ReadonlyMap<string, string> | Readonly<Record<string, string>>,
+  nameByKey?: ReadonlyMap<string, string>,
 ): string {
   if (role === 'owner') return m.roleOwner
   if (role === 'admin') return m.roleAdmin
   if (role === 'reader') return m.roleReader
   if (role === 'member') return m.roleMember
-  if (!nameByKey) return role
-  if (nameByKey instanceof Map) {
-    return nameByKey.get(role) ?? role
-  }
-  const record = nameByKey as Readonly<Record<string, string>>
-  return record[role] ?? role
+  return nameByKey?.get(role) ?? role
 }

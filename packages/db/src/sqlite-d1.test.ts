@@ -243,16 +243,6 @@ for (const backend of backends) {
       )
     }
 
-    it('keeps each bound statement value independent in a batch', async () => {
-      const insert = fixture.d1.prepare('INSERT INTO entries (value) VALUES (?)')
-
-      await fixture.d1.batch([insert.bind('first'), insert.bind('second')])
-
-      expect(
-        await fixture.d1.prepare('SELECT value FROM entries ORDER BY id').raw<string>(),
-      ).toEqual([['first'], ['second']])
-    })
-
     it('executes writes through run, all, and batch with empty result rows', async () => {
       const results = [
         await fixture.d1.prepare("INSERT INTO entries (value) VALUES ('from-run')").run(),

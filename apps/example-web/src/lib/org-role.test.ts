@@ -18,7 +18,6 @@ describe('orgRoleLabel', () => {
 
   it('returns raw key for unknown role without name map (not Member)', () => {
     expect(orgRoleLabel('lead', m)).toBe('lead')
-    expect(orgRoleLabel('lead', m)).not.toBe('Member')
   })
 
   it('uses Map nameByKey for custom roles', () => {
@@ -26,11 +25,7 @@ describe('orgRoleLabel', () => {
     expect(orgRoleLabel('lead', m, map)).toBe('Lead')
   })
 
-  it('uses Record nameByKey for custom roles', () => {
-    expect(orgRoleLabel('lead', m, { lead: 'Lead' })).toBe('Lead')
-  })
-
   it('falls back to raw key when map misses entry', () => {
-    expect(orgRoleLabel('ghost', m, { lead: 'Lead' })).toBe('ghost')
+    expect(orgRoleLabel('ghost', m, new Map([['lead', 'Lead']]))).toBe('ghost')
   })
 })

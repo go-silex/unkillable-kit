@@ -2,6 +2,7 @@ import { act, fireEvent, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../../lib/api'
 import { OrgProvider, useOrgContext } from '../../lib/org-context'
+import { deferred } from '../../test/deferred'
 import { createMe, createMeOrg } from '../../test/factories'
 import { createTestQueryClient } from '../../test/query-client'
 import { renderWithAppProviders } from '../../test/render'
@@ -29,10 +30,7 @@ function SwitchOrg() {
 it.each(['save', 'check'] as const)(
   'keeps B editor independent after A %s completes',
   async (action) => {
-    let finish!: (value: unknown) => void
-    const pending = new Promise<unknown>((resolve) => {
-      finish = resolve
-    })
+    const { promise: pending, resolve: finish } = deferred<unknown>()
     const plans = {
       plans: [],
       allowedOperations: { setPlanEnabled: true, createPlan: true, createRun: true },

@@ -1,5 +1,4 @@
 import type { MeOrg, MeResponse } from '@kit/api-client/me'
-import type { QueryClient } from '@tanstack/react-query'
 import { render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
@@ -56,8 +55,8 @@ export function stubApi(handler: Handler) {
 export function mount(
   path: string,
   router: ReturnType<typeof createAppRouter> = createAppRouter(),
-  queryClient: QueryClient = createAppQueryClient(),
 ) {
+  const queryClient = createAppQueryClient()
   window.history.replaceState(null, '', path)
   const user = userEvent.setup()
   render(<App router={router} queryClient={queryClient} />)

@@ -162,8 +162,7 @@ function readRegression(value: unknown): RegressionThresholds | null {
   if (!record(value) || Array.isArray(value)) throw new ConfigError('regression must be an object')
   try {
     return regressionThresholds(value as Parameters<typeof regressionThresholds>[0])
-  } catch (error) {
-    if (error instanceof ConfigError) throw error
+  } catch {
     throw new ConfigError('regression thresholds are invalid')
   }
 }

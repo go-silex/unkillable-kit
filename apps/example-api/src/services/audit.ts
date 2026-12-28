@@ -3,24 +3,6 @@ import { clampListLimit, takeListPage } from '@kit/core'
 import type { KitDb } from '../lib/db-type'
 import { parseCreatedAtIdKeyset } from './list-cursor'
 
-const AUDIT_ACTIONS = [
-  'user.created',
-  'platform_role.set',
-  'membership.add',
-  'first_login',
-  'invite.accept',
-  'api_key.create',
-  'task.create',
-  'task.update',
-  'task.delete',
-  'task.link_create',
-  'task.link_delete',
-  'notification.rule.set',
-  'notification.rule.delete',
-] as const
-
-type AuditAction = (typeof AUDIT_ACTIONS)[number]
-
 const DENY_KEY = /token|password|secret|authorization|cookie|rawbody/i
 const URL_TOKEN_QUERY = /[?&](token|code|key|secret)=/i
 
@@ -83,7 +65,7 @@ export function sanitizeAuditMeta(
 }
 
 export type AppendAuditInput = {
-  action: AuditAction | string
+  action: string
   actorUserId?: string | null
   targetType?: string | null
   targetId?: string | null
@@ -223,18 +205,12 @@ export async function listRecentAuditEvents(
   opts: { limit?: number; cursor?: string | null },
 ): Promise<{ items: ListedAuditEvent[]; nextCursor: string | null }> {
   const limit = clampListLimit(opts.limit)
-  let cursorCreatedAt: number | undefined
-  let cursorId: string | undefined
-  if (opts.cursor) {
-    const keyset = parseCreatedAtIdKeyset(opts.cursor)
-    cursorCreatedAt = keyset.createdAt
-    cursorId = keyset.id
-  }
+  const keyset = opts.cursor ? parseCreatedAtIdKeyset(opts.cursor) : undefined
 
   const rows = await auditRepo.listAuditEvents(db, {
     limit: limit + 1,
-    cursorCreatedAt,
-    cursorId,
+    cursorCreatedAt: keyset?.createdAt,
+    cursorId: keyset?.id,
   })
 
   const page = takeListPage(rows, limit, (r) => ({

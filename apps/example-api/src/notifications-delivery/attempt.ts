@@ -1,3 +1,4 @@
+import { corsAllowlist } from '@kit/auth'
 import { assertSafeTokenHref } from '@kit/email'
 import {
   type DeliveryRef,
@@ -10,7 +11,6 @@ import type { Env } from '../env'
 import type { KitDb } from '../lib/db-type'
 import { resolveEmailPort } from '../lib/email-port'
 import { type NotificationDispatch, notificationDispatch } from '../lib/notifications-dogfood'
-import { corsAllowlist } from '../lib/session-env'
 import { notificationMessages } from '../messages'
 import { findBaUserById } from '../repos/users'
 import { createAppNotificationPersistencePorts } from '../services/notifications/app'

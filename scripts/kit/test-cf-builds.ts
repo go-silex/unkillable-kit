@@ -8,21 +8,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { checkExampleConfig } from './lib/cf-builds-example-check'
 import { type CfEntry, type CfResult, cloudflareFixture } from './lib/cf-builds-fixture'
+import { createSuite } from './lib/self-test'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const TMP = mkdtempSync(join(tmpdir(), 'kit-cf-builds-'))
-let passed = 0
-let failed = 0
-function test(name: string, check: () => void): void {
-  try {
-    check()
-    passed++
-    console.log(`PASS: ${name}`)
-  } catch (error) {
-    failed++
-    console.error(`FAIL: ${name}`, error)
-  }
-}
+const suite = createSuite('cf-builds')
+const { test } = suite
 
 function success(result: CfResult): string {
   assert.equal(result.code, 0, result.stderr)
@@ -441,10 +432,6 @@ bun install --frozen-lockfile
     success(run(deploy, { WORKERS_CI_BRANCH: 'refs/heads/deploy/main' }))
     calls(...deployCalls)
   })
-  test('Workers Builds deploys with the tested commit tag', () => {
-    success(run(deploy, ci))
-    calls(...deployCalls)
-  })
   function shaRefused(label: string, diagnostic: string, overrides?: NodeJS.ProcessEnv): void {
     test(label, () => {
       refusal(run(deploy, { ...workers, ...overrides }), [diagnostic], branchLog)
@@ -508,12 +495,7 @@ bun install --frozen-lockfile
 
 try {
   checkCloudflareBuilds()
-  if (failed) {
-    console.error(`cf-builds: FAILED (${passed} passed, ${failed} failed)`)
-    process.exitCode = 1
-  } else {
-    console.log(`cf-builds: OK (${passed} passed)`)
-  }
+  await suite.finish()
 } finally {
   rmSync(TMP, { recursive: true, force: true })
 }

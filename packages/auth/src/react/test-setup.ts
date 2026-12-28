@@ -2,11 +2,7 @@ import { afterEach, vi } from 'vitest'
 
 let cleanup: undefined | (() => void)
 // The Node test environment must not load browser-only test setup.
-if (
-  typeof window !== 'undefined' &&
-  typeof document !== 'undefined' &&
-  typeof document.createElement === 'function'
-) {
+if (typeof window !== 'undefined') {
   await import('@testing-library/jest-dom/vitest')
   const reactTestingLibrary = await import('@testing-library/react')
   cleanup = reactTestingLibrary.cleanup

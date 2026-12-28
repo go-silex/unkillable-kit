@@ -436,7 +436,6 @@ async function syncSchema(args: SyncArgs): Promise<number> {
   function selectDefaultSets() {
     if (!exists) {
       if (!validSets.has('audit')) die('catalog has no audit set')
-      wanted.add('audit')
       remember('core')
       remember('audit')
     }

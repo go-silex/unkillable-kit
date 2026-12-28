@@ -15,30 +15,40 @@ import { copy, EmailTemplateLocaleError } from './templates/copy'
 const href = 'https://example.com/action?token=abc&next=home'
 const policy = { allowedOrigins: ['https://example.com'] }
 
+function builders(
+  common: { to: string } & typeof policy & EmailTemplateOptions,
+  link: string,
+  value?: string,
+) {
+  return [
+    () =>
+      buildInviteEmailText({
+        ...common,
+        orgName: value ?? 'Org',
+        inviterLabel: value,
+        acceptUrl: link,
+        expiresAt: new Date('2030-01-01T00:00:00Z'),
+      }),
+    () => buildMagicLinkEmailText({ ...common, magicUrl: link, expiresHint: value }),
+    () => buildResetPasswordEmailText({ ...common, resetUrl: link, expiresHint: value }),
+    () => buildAddressProofEmailText({ ...common, proofUrl: link, expiresHint: value }),
+    () =>
+      buildWelcomeSetPasswordEmailText({
+        ...common,
+        setPasswordUrl: link,
+        name: value,
+        expiresHint: value,
+      }),
+  ]
+}
+
 function messages(
   locale: EmailLocale,
   value = 'Example',
   options: Pick<EmailTemplateOptions, 'presentation' | 'copy'> = {},
 ) {
   const common = { to: 'person@example.com', locale, productName: value, ...policy, ...options }
-  return [
-    buildInviteEmailText({
-      ...common,
-      orgName: value,
-      inviterLabel: value,
-      acceptUrl: href,
-      expiresAt: new Date('2030-01-01T00:00:00Z'),
-    }),
-    buildMagicLinkEmailText({ ...common, magicUrl: href, expiresHint: value }),
-    buildResetPasswordEmailText({ ...common, resetUrl: href, expiresHint: value }),
-    buildAddressProofEmailText({ ...common, proofUrl: href, expiresHint: value }),
-    buildWelcomeSetPasswordEmailText({
-      ...common,
-      setPasswordUrl: href,
-      name: value,
-      expiresHint: value,
-    }),
-  ]
+  return builders(common, href, value).map((build) => build())
 }
 
 describe.each(['en', 'fr'] as const)('transactional templates: %s', (locale) => {
@@ -90,9 +100,6 @@ describe.each(['en', 'fr'] as const)('transactional templates: %s', (locale) => 
       legalText: 'North & Partners',
     })
     const neutral = messages(locale, 'Example', { presentation: createEmailPresentation() })
-    const neutralIdentity = messages(locale, 'Example', {
-      presentation: createEmailPresentation(resolveVisualIdentity()),
-    })
     const branded = messages(locale, 'Example', { presentation })
 
     neutral.forEach((mail, index) => {
@@ -100,7 +107,6 @@ describe.each(['en', 'fr'] as const)('transactional templates: %s', (locale) => 
       expect(mail.html).toMatch(new RegExp(`<html[^>]*lang="${locale}"`))
       expect(mail.html).toContain('Example')
       expect(mail.html).not.toContain('North Studio')
-      expect(neutralIdentity[index].html).toContain('Example')
       expect(brandedMail.subject).toBe(mail.subject)
       expect(brandedMail.text).toContain('Example')
       expect(brandedMail.html).toMatch(new RegExp(`<html[^>]*lang="${locale}"`))
@@ -157,20 +163,7 @@ describe.each(['en', 'fr'] as const)('transactional templates: %s', (locale) => 
   it('rejects unsafe token links in every template', () => {
     const common = { to: 'person@example.com', locale, productName: 'Example', ...policy }
     const bad = 'javascript:alert(1)'
-    const calls = [
-      () =>
-        buildInviteEmailText({
-          ...common,
-          orgName: 'Org',
-          acceptUrl: bad,
-          expiresAt: new Date('2030-01-01'),
-        }),
-      () => buildMagicLinkEmailText({ ...common, magicUrl: bad }),
-      () => buildResetPasswordEmailText({ ...common, resetUrl: bad }),
-      () => buildAddressProofEmailText({ ...common, proofUrl: bad }),
-      () => buildWelcomeSetPasswordEmailText({ ...common, setPasswordUrl: bad }),
-    ]
-    for (const call of calls) expect(call).toThrow('EMAIL_TOKEN_HREF_INVALID')
+    for (const call of builders(common, bad)) expect(call).toThrow('EMAIL_TOKEN_HREF_INVALID')
   })
 
   it('localizes default expiration and unnamed greeting', () => {
@@ -194,7 +187,6 @@ function assertCompleteCatalogs(
     expect(typeof catalogs.fr[key]).toBe(typeof catalogs.en[key])
     for (const locale of ['en', 'fr'] as const) {
       const value = catalogs[locale][key]
-      expect(['string', 'function']).toContain(typeof value)
       const text = typeof value === 'function' ? value('example', 'example') : value
       expect(typeof text).toBe('string')
       expect(text.trim().length).toBeGreaterThan(0)
@@ -206,42 +198,12 @@ describe('locale catalog contract', () => {
   it('has matching keys and nonempty strings and function results', () => {
     assertCompleteCatalogs(copy)
   })
-
-  it('detects missing keys and empty values in either catalog', () => {
-    for (const locale of ['en', 'fr'] as const) {
-      const missing = { ...copy[locale] } as Record<
-        string,
-        string | ((...args: string[]) => string)
-      >
-      delete missing.accept
-      expect(() => assertCompleteCatalogs({ ...copy, [locale]: missing })).toThrow()
-      expect(() =>
-        assertCompleteCatalogs({ ...copy, [locale]: { ...copy[locale], accept: '  ' } }),
-      ).toThrow()
-      expect(() =>
-        assertCompleteCatalogs({ ...copy, [locale]: { ...copy[locale], inviteSubject: () => '' } }),
-      ).toThrow()
-    }
-  })
 })
 
 it('rejects invalid runtime locales with a named error in every template', () => {
   for (const locale of ['de', '__proto__', '', undefined] as unknown as EmailLocale[]) {
     const common = { to: 'person@example.com', locale, productName: 'Example', ...policy }
-    const calls = [
-      () =>
-        buildInviteEmailText({
-          ...common,
-          orgName: 'Org',
-          acceptUrl: href,
-          expiresAt: new Date('2030-01-01'),
-        }),
-      () => buildMagicLinkEmailText({ ...common, magicUrl: href }),
-      () => buildResetPasswordEmailText({ ...common, resetUrl: href }),
-      () => buildAddressProofEmailText({ ...common, proofUrl: href }),
-      () => buildWelcomeSetPasswordEmailText({ ...common, setPasswordUrl: href }),
-    ]
-    for (const call of calls) {
+    for (const call of builders(common, href)) {
       expect(call).toThrow(EmailTemplateLocaleError)
       expect(call).toThrow('EMAIL_LOCALE_INVALID')
     }

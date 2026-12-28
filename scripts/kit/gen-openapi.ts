@@ -27,23 +27,16 @@ if (!loadKitApps(ROOT).carried.includes(EXAMPLE_API_APP)) {
   process.exit(1)
 }
 
-const appModule: unknown = await import(
+const appModule: object = await import(
   pathToFileURL(join(ROOT, 'apps/example-api/src/app.ts')).href
 )
-const apiModule: unknown = await import(
+const apiModule: object = await import(
   pathToFileURL(join(ROOT, 'apps/example-api/src/lib/openapi.ts')).href
 )
-if (
-  !appModule ||
-  typeof appModule !== 'object' ||
-  !('createApp' in appModule) ||
-  typeof appModule.createApp !== 'function'
-) {
+if (!('createApp' in appModule) || typeof appModule.createApp !== 'function') {
   throw new Error('gen-openapi: example-api did not export createApp')
 }
 if (
-  !apiModule ||
-  typeof apiModule !== 'object' ||
   !('openApiInfo' in apiModule) ||
   !apiModule.openApiInfo ||
   typeof apiModule.openApiInfo !== 'object'

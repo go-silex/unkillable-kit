@@ -39,6 +39,19 @@ function dictionary(input: Record<string, Value>): data.Dictionary {
     })),
   )
 }
+
+/** Evaluates one expression over exactly the context names given, without status functions. */
+export function workflowValue(
+  expression: string,
+  context: Record<string, Value>,
+  json = false,
+): string {
+  const source = expression.trim().replace(/^\$\{\{\s*|\s*\}\}$/g, '')
+  const tokens = new Lexer(json ? `toJSON(${source})` : source).lex().tokens
+  const parsed = new Parser(tokens, Object.keys(context), []).parse()
+  return new Evaluator(parsed, dictionary(context)).evaluate().coerceString()
+}
+
 export function evaluate(
   expression: string,
   context: Record<string, Value>,

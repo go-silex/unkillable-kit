@@ -416,7 +416,6 @@ describe('sign-in principal boundary', () => {
     })
     expect(await screen.findByRole('heading', { name: 'Back-office' })).toBeVisible()
     expect(screen.queryByText(/Something went wrong|Une erreur est survenue/)).toBeNull()
-    expect(screen.queryByText('Accès back-office refusé')).toBeNull()
   })
 
   it('drops cached flows on a protected 401 and ignores the me bootstrap 401', () => {

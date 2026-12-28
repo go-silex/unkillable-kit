@@ -13,9 +13,6 @@ const LEGACY_PASSWORD = 'legacy-password'
 
 const BA_ENV = {
   through: '0013_tasks_comments.sql',
-  BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32!!',
-  BETTER_AUTH_URL: 'http://localhost:8787',
-  ENVIRONMENT: 'test',
   CORS_ORIGINS: ORIGIN,
 } as const
 

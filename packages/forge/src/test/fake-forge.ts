@@ -23,10 +23,6 @@ interface Group {
 
 const groupKey = (type: string, id: string) => `${type}/${id}`
 
-async function* items<T>(values: T[]): AsyncGenerator<T> {
-  for (const value of values) yield value
-}
-
 export function createFakeForge() {
   const members = new Map<string, ForgeDirectoryMember>()
   const groups = new Map<string, Group>()
@@ -77,17 +73,23 @@ export function createFakeForge() {
 
     async *listAllMembers() {
       read()
-      yield* items([...members.values()].sort((a, b) => (a.subject < b.subject ? -1 : 1)))
+      yield* [...members.values()].sort((a, b) => (a.subject < b.subject ? -1 : 1))
     },
+    // memberCount mirrors the listed set: active same-source humans of the group's affiliation.
     async *listAllGroups() {
       read()
-      yield* items([...groups.values()].map((group) => group.record))
+      for (const group of groups.values()) {
+        yield {
+          ...group.record,
+          memberCount: group.record.status === 'active' ? listed(group).length : 0,
+        }
+      }
     },
     async *listAllGroupMembers(type, id) {
       read()
       const group = groups.get(groupKey(type, id))
       if (!group) throw new ForgeNotFoundError('GET', 404, 'not_found', null)
-      yield* items(group.record.status === 'active' ? listed(group) : [])
+      yield* group.record.status === 'active' ? listed(group) : []
     },
 
     async upsertMember(subject, input: ForgeMemberInput) {
@@ -175,22 +177,8 @@ export function createFakeForge() {
     },
   }
 
-  // memberCount mirrors the listed set: active same-source humans of the group's affiliation.
-  const countingClient: ForgeDirectoryClient = {
-    ...client,
-    async *listAllGroups(options) {
-      for await (const record of client.listAllGroups(options)) {
-        const group = groups.get(groupKey(record.binding.externalType, record.binding.externalId))
-        yield {
-          ...record,
-          memberCount: record.status === 'active' && group ? listed(group).length : 0,
-        }
-      }
-    },
-  }
-
   return {
-    client: countingClient,
+    client,
     members,
     groups,
     writes,

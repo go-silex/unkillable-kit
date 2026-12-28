@@ -74,10 +74,9 @@ export interface OtelIngestWrite {
   admitted: boolean
 }
 
-function admittedOf(result: object | undefined): boolean {
-  const rows: unknown = result && 'results' in result ? result.results : undefined
-  const row: unknown = Array.isArray(rows) ? rows[0] : undefined
-  return Boolean(row && typeof row === 'object' && 'admitted' in row && row.admitted === 1)
+/** Reads the `SELECT ... AS admitted` slot of an admission batch. */
+export function admittedOf(result: { results: Record<string, unknown>[] } | undefined): boolean {
+  return result?.results[0]?.admitted === 1
 }
 
 /**

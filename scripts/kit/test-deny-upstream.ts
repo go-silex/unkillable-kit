@@ -8,11 +8,10 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
-import { createSuite, run, tempDir } from './lib/self-test'
+import { createSuite, run, tempDir, write } from './lib/self-test'
 
 const root = resolve(import.meta.dir, '../..')
 const script = join(import.meta.dir, 'deny-upstream-push.ts')
@@ -26,12 +25,6 @@ const marker = 'config/product/inheritance.json'
 const kitPolicy = 'config/kit/deny-upstream-remotes.json'
 const productPolicy = 'docs/product/deny-upstream.json'
 const env = hermeticGitEnv()
-
-function write(tree: string, path: string, contents: string | Buffer) {
-  const file = join(tree, path)
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, contents)
-}
 
 function probe(
   label: string,
@@ -399,19 +392,7 @@ exec "$@" origin 'https://example.com/é.git'`,
       ],
     ] as const
     for (const [label, shell, input] of invalidInputs) {
-      suite.test(label, () => {
-        const result = run(
-          'sh',
-          ['-ec', shell, 'test-deny-upstream', process.execPath, ...bunFlags, script],
-          { cwd: product, env },
-        )
-        assert.equal(
-          result.stderr,
-          `deny-upstream-push: blocked push: ${input} is not valid UTF-8\n`,
-        )
-        assert.equal(result.code, 1)
-        assert.equal(result.stdout, '')
-      })
+      blockedDiscovery(label, `${input} is not valid UTF-8`, [], product, { shell })
     }
     probe(
       'literal U+FFFD in the name, URL and env retains normal JSON matching',
@@ -428,8 +409,6 @@ exec "$@" origin 'https://example.com/é.git'`,
       product,
       'unrelated\uFFFD',
     )
-  }
-  if (process.platform === 'linux') {
     blockedDiscovery(
       'undecodable bytes in the actual cwd → deny',
       'non-UTF-8 path in .',

@@ -83,11 +83,7 @@ const CODE_TO_MSG: Record<ErrorCodeName, keyof Messages> = {
  * Prefer ErrorCode → app catalog (`m`); fall back to wire message then code.
  * App-owned i18n bridge over `@kit/api-client`.
  */
-export function apiErrorToMessage(err: unknown, fallback: string | Messages = 'Error'): string {
-  if (typeof fallback === 'string') {
-    return kitApiErrorToMessage(err, fallback)
-  }
-  const m = fallback
+export function apiErrorToMessage(err: unknown, m: Messages): string {
   const messages = Object.fromEntries(
     (Object.keys(CODE_TO_MSG) as ErrorCodeName[]).map((code) => {
       const key = CODE_TO_MSG[code]

@@ -134,7 +134,6 @@ describe('resolveEffectiveAuthority — exhaustive intersection property', () =>
 
   it('equals grant ∩ permits ∩ registry for every combination, and never exceeds the grant', () => {
     const all = subsets(universe)
-    let checked = 0
 
     for (const planTools of all) {
       for (const grantTools of all) {
@@ -148,10 +147,7 @@ describe('resolveEffectiveAuthority — exhaustive intersection property', () =>
         for (const t of eff.tools) {
           expect(grantTools).toContain(t)
         }
-        checked++
       }
     }
-
-    expect(checked).toBe(all.length * all.length)
   })
 })

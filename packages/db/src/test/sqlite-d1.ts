@@ -9,11 +9,8 @@ export function createMigratedSqliteD1(
   onFinished: (close: () => void) => void,
   options: SqliteD1Options = {},
 ) {
-  let closed = false
   const close = () => {
-    if (closed) return
-    closed = true
-    sqlite.close()
+    if (sqlite.open) sqlite.close()
   }
   onFinished(close)
   sqlite.pragma('foreign_keys = ON')

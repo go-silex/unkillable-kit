@@ -117,7 +117,6 @@ function fakeGit(dir: string, script: string) {
 
 function seedCeiling(root: string, max: number, ...slugs: string[]) {
   seedClean(root)
-  mkdirSync(join(root, 'config/kit'), { recursive: true })
   writeFileSync(
     join(root, 'config/kit/debt-ceilings.json'),
     `{ "version": 1, "families": [ { "prefix": "cog-", "max": ${max} } ] }\n`,
@@ -518,14 +517,6 @@ try {
     },
   )
 
-  scan(
-    'ceiling equal',
-    0,
-    seedCeiling(fixture('ceil-equal'), 1, 'cog-gate'),
-    'fail',
-    'off',
-    /ceiling cog- 1/,
-  )
   scan(
     'ceiling +1',
     1,

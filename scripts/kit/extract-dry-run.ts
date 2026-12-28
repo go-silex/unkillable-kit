@@ -200,11 +200,8 @@ async function classifyTree() {
       `${process.argv[1]}: line 18: cd: ${root}: ${(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'No such file or directory' : (error as Error).message}`,
     )
   }
-  process.env.OLDPWD = process.env.PWD || previousDir
   process.env.PWD = resolve(previousDir, root)
   process.env.ROOT = root
-  process.env.EXTRACT_MODE ||= ''
-  process.env.EXTRACT_HARNESS_SENTINEL ||= ''
   // Resolve the classifier from the selected tree, not from the gate tooling.
   const classified = await command('bun', [...bunFlags, '-'], {
     output: 'capture',
@@ -220,11 +217,7 @@ console.log(\`mode=\${mode} identity=\${identity || '(none)'} classified=\${clas
   if (classified.code !== 0) fail('extract-dry-run: tree identity resolution failed')
   const identityLine = classified.bytes.toString().replace(/\n+$/, '')
   const mode = /^mode=([^ ]*)/.exec(identityLine)?.[1] ?? ''
-  const identity = /.*identity=([^ ]*)/.exec(identityLine)?.[1] ?? ''
-  const classifiedMode = /.*classified=([^ ]*)/.exec(identityLine)?.[1] ?? ''
-  console.log(
-    `== extract-dry-run: mode=${mode} identity=${identity} classified=${classifiedMode} ==`,
-  )
+  console.log(`== extract-dry-run: ${identityLine} ==`)
   return mode
 }
 

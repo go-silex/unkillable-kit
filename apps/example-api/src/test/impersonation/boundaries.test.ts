@@ -13,29 +13,13 @@ import { kitTasks } from '@kit/tasks/schema'
 import { and, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { TENANCY_PASSWORD } from '../../seed/tenancy-data'
-import { bearerHeaders, createSeededDemoApi, loginCookie, sessionHeaders } from '../api-fixture'
+import { bearerHeaders, createSeededDemoApi, fencedRequester, loginCookie } from '../api-fixture'
 
 async function setup() {
   const ctx = await createSeededDemoApi({ seed: { environment: 'test', notes: false } })
   const admin = await loginCookie(ctx.app, ctx.env, 'super@kit.local', TENANCY_PASSWORD)
   const actor = await loginCookie(ctx.app, ctx.env, 'staff@kit.local', TENANCY_PASSWORD)
-  const request = (
-    cookie: string,
-    path: string,
-    method = 'GET',
-    body?: object,
-    fence = 'none',
-    extra: Record<string, string> = {},
-  ) =>
-    ctx.app.request(
-      path,
-      {
-        method,
-        headers: { ...sessionHeaders(cookie, 'org_acme'), 'X-Impersonation-Id': fence, ...extra },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      },
-      ctx.env,
-    )
+  const request = fencedRequester(ctx, 'org_acme')
   const grant = (read: boolean, write: boolean) =>
     request(admin, '/api/admin/impersonation/permissions', 'PATCH', { role: 'staff', read, write })
   expect((await grant(true, true)).status).toBe(200)

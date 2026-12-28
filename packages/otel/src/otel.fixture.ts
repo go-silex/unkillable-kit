@@ -1,5 +1,6 @@
 import type { KitD1Database } from '@kit/db'
-import { createMigratedSqliteD1 } from '@kit/db/testing'
+import { kitSchemaFiles, readKitSchemaSql } from '@kit/db/kit-schema'
+import { createMigratedSqliteD1, createSqliteD1 } from '@kit/db/testing'
 import Database from 'better-sqlite3'
 import { expect, onTestFinished } from 'vitest'
 import type { OtlpKeyValueInput } from './sanitize'
@@ -26,6 +27,28 @@ export async function createOtelTestDb(
       .run()
   }
   return d1
+}
+
+/**
+ * In-memory D1 without one Kit schema file, as before that set is applied, with active org-a and
+ * org-b. The raw database lets a test apply the skipped file later.
+ */
+export function createOtelTestDbWithout(skipped: string): {
+  sqlite: Database.Database
+  d1: KitD1Database
+} {
+  const sqlite = new Database(':memory:')
+  onTestFinished(() => {
+    sqlite.close()
+  })
+  for (const file of kitSchemaFiles()) {
+    if (file !== skipped) sqlite.exec(readKitSchemaSql(file))
+  }
+  const insertOrg = sqlite.prepare(
+    "INSERT INTO organization (id, name, slug, created_at, status) VALUES (?, ?, ?, 0, 'active')",
+  )
+  for (const orgId of [ORG_A, ORG_B]) insertOrg.run(orgId, orgId, orgId)
+  return { sqlite, d1: createSqliteD1(sqlite) }
 }
 
 export function str(key: string, value: string): OtlpKeyValueInput {

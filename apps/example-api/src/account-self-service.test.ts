@@ -8,13 +8,11 @@ import {
   loginCookie,
   TEST_ORIGIN as ORIGIN,
   sessionHeaders,
+  signIn,
 } from './test/api-fixture'
 
 const BA_ENV = {
-  BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32!!',
-  BETTER_AUTH_URL: 'http://localhost:8787',
   ALLOW_PUBLIC_SIGNUP: 'false',
-  ENVIRONMENT: 'test',
   CORS_ORIGINS: ORIGIN,
   EMAIL_TRANSPORT: 'log',
 }
@@ -73,16 +71,7 @@ describe('account self-service (B-account go-silex/silex-boilerplate#60)', () =>
     expect((await app.request('/api/me', { headers: { cookie: other } }, env)).status).toBe(401)
 
     // Login with new password works
-    const loginNew = await app.request(
-      '/api/auth/sign-in/email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ email, password: newPassword }),
-      },
-      env,
-    )
-    expect(loginNew.status).toBeLessThan(400)
+    await signIn(app, env, { email, password: newPassword })
 
     // Old password no longer works
     const loginOld = await app.request(
@@ -122,16 +111,7 @@ describe('account self-service (B-account go-silex/silex-boilerplate#60)', () =>
     assertNoPasswordMaterial(text, wrongCurrent, attemptedNew)
 
     // Original password still works
-    const stillOld = await app.request(
-      '/api/auth/sign-in/email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ email, password: TENANCY_PASSWORD }),
-      },
-      env,
-    )
-    expect(stillOld.status).toBeLessThan(400)
+    await signIn(app, env, { email, password: TENANCY_PASSWORD })
 
     // Attempted new password must not work
     const notNew = await app.request(

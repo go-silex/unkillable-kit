@@ -186,7 +186,9 @@ function checkSubmodules(c: Context) {
   childGit(child, 'rm', '-q', '-f', '--', 'nested')
   c.git('rm', '-q', '-f', '--', module)
   c.commit()
-  checkUnsafeGitlink(c, source)
+  checkUnsafeGitlink(c, source, (where) =>
+    refusesAll(c, `non-UTF-8 ${where} gitlink`, /non-UTF-8 gitlink/i),
+  )
 }
 
 function checkManifests(c: Context) {

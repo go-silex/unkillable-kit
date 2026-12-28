@@ -11,20 +11,12 @@ type ListBody<R> =
   | { total_count: number; workflow_runs: R[] }
   | { total_count: number; jobs: R[] }
   | { total_count: number; check_runs: R[] }
-  | ''
 
 function unwrap<R>(data: ListBody<R>) {
-  if (data === '') return []
   if (Array.isArray(data)) return data
   if ('workflow_runs' in data) return data.workflow_runs
   if ('jobs' in data) return data.jobs
   return data.check_runs
-}
-
-function firstPage(params: unknown) {
-  if (params && typeof params === 'object' && 'page' in params && typeof params.page === 'number')
-    return params.page
-  return 1
 }
 
 export async function paginatePages<P, R>(
@@ -34,36 +26,25 @@ export async function paginatePages<P, R>(
   }>,
   params: P,
 ): Promise<R[]> {
-  return collectPages(`https://fixture.invalid?page=${firstPage(params)}`, (url) => {
-    const next = new URL(url).searchParams.get('page')
-    assert.ok(next, 'fixture Link must identify the next page')
-    return endpoint({ ...params, page: Number(next) })
-  })
-}
-
-async function collectPages<R>(
-  first: string,
-  request: (url: string) => Promise<{ data: ListBody<R>; headers?: { link?: string } }>,
-) {
   const items: R[] = []
-  let url: string | undefined = first
-  while (url) {
+  let page = 1
+  while (true) {
     try {
-      const { data, headers } = await request(url)
+      const { data, headers } = await endpoint({ ...params, page })
       items.push(...unwrap(data))
-      url = headers?.link?.match(/<([^<>]+)>;\s*rel="next"/)?.[1]
+      const url = headers?.link?.match(/<([^<>]+)>;\s*rel="next"/)?.[1]
+      if (!url) return items
+      const next = new URL(url).searchParams.get('page')
+      assert.ok(next, 'fixture Link must identify the next page')
+      page = Number(next)
     } catch (error) {
       if (error instanceof Error && 'status' in error && error.status === 409) return items
       throw error
     }
   }
-  return items
 }
 
-export function graphqlData<T>(
-  envelope: { data: T; errors?: { message: string }[] },
-  headers?: Record<string, string>,
-) {
+export function graphqlData<T>(envelope: { data: T; errors?: { message: string }[] }) {
   const { data, errors } = envelope
   if (errors) {
     const error = new Error(
@@ -72,26 +53,11 @@ export function graphqlData<T>(
     throw Object.assign(error, {
       name: 'GraphqlResponseError',
       response: envelope,
-      headers,
       errors,
       data,
     })
   }
   return data
-}
-
-export function responseData(contentType: string, body: string): unknown {
-  const mimeType = contentType.split(';', 1)[0].trim().toLowerCase()
-  if (mimeType === 'application/json' || mimeType === 'application/scim+json') {
-    try {
-      return JSON.parse(body)
-    } catch {
-      return body
-    }
-  }
-  if (!mimeType || mimeType.startsWith('text/') || /;\s*charset\s*=\s*"?utf-8/i.test(contentType))
-    return body
-  return new TextEncoder().encode(body).buffer
 }
 
 export function assertMediaType(format: 'raw' | 'sha', mediaType: { format?: string } | undefined) {

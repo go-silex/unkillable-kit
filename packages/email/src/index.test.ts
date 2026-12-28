@@ -211,10 +211,8 @@ describe('createEmailPort (product path — leaves not public)', () => {
       to: string
     }
     expect(logged.subject).toBe('Hi Bcc: evil@x')
-    expect(logged.subject).not.toMatch(/\u2028/)
     // Recipient local-part redacted in log drain
     expect(logged.to).toBe('*@b.c')
-    expect(logged.to).not.toBe('a@b.c')
     spy.mockRestore()
   })
 
@@ -317,32 +315,9 @@ describe('createEmailPort (product path — leaves not public)', () => {
       email: { send },
       from: { email: 'noreply@example.com', name: 'Kit\u2028Bcc' },
     })
-    await port.send({
-      to: 'user@example.com',
-      subject: 'Hi\r\nX:1',
-      text: 'hello',
-    })
-    expect(send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        to: 'user@example.com',
-        from: { email: 'noreply@example.com', name: 'Kit Bcc' },
-        subject: 'Hi X:1',
-      }),
-    )
-  })
-
-  it('cf port calls binding with from.email shape', async () => {
-    const send = cfSendMock()
-    const binding: SendEmailBinding = { send }
-    const port = createEmailPort({
-      transport: 'cf',
-      environment: 'production',
-      email: binding,
-      from: { email: 'noreply@example.com', name: 'Kit' },
-    })
     const r = await port.send({
       to: 'user@example.com',
-      subject: 'Hi',
+      subject: 'Hi\r\nX:1',
       text: 'hello',
       html: '<p>hello</p>',
     })
@@ -351,8 +326,8 @@ describe('createEmailPort (product path — leaves not public)', () => {
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'user@example.com',
-        from: { email: 'noreply@example.com', name: 'Kit' },
-        subject: 'Hi',
+        from: { email: 'noreply@example.com', name: 'Kit Bcc' },
+        subject: 'Hi X:1',
       }),
     )
   })
@@ -402,7 +377,6 @@ describe('createEmailPort (product path — leaves not public)', () => {
       text: 'Proof',
       html: undefined,
     })
-    expect(send.mock.calls[0]?.[0]).not.toHaveProperty('purpose')
   })
 
   it('allowlist runs on scrubbed to (trailing LS still matches allowlist domain)', async () => {
@@ -518,10 +492,8 @@ describe('createEmailPort (product path — leaves not public)', () => {
       }
       expect(body.to).toEqual(['user@example.com'])
       expect(body.subject).toBe('Hi X-Injected: yes more')
-      expect(body.subject).not.toMatch(/[\r\n\u0085\u2028\u2029]/)
       // From display name must go through scrubEmailAddress (fails if Resend drops scrub)
       expect(body.from).toBe('Kit Bcc <noreply@example.com>')
-      expect(body.from).not.toMatch(/[\r\n\u0085\u2028\u2029]/)
     } finally {
       fetchSpy.mockRestore()
     }

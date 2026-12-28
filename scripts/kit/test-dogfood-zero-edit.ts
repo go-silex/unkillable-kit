@@ -30,18 +30,21 @@ function git(tree: string, env: NodeJS.ProcessEnv, ...args: string[]) {
   return result.stdout.trimEnd()
 }
 
-try {
-  const tree = join(tmp, 'live')
-  const gates = join(tree, 'scripts/kit')
-  mkdirSync(gates, { recursive: true })
-  git(tree, fixtureEnv, 'init', '-q')
-  git(tree, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
-  git(tree, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
+function productFixture(tree: string, pushUrl: string, gateSource: (name: string) => string) {
+  mkdirSync(join(tree, 'scripts/kit'), { recursive: true })
   mkdirSync(join(tree, 'config/product'), { recursive: true })
   writeFileSync(join(tree, 'config/product/inheritance.json'), '{}\n')
+  git(tree, fixtureEnv, 'init', '-q')
+  git(tree, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
+  git(tree, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', pushUrl)
   for (const name of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
-    writeFileSync(join(gates, name), `console.log(${JSON.stringify(name)})\n`)
+    writeFileSync(join(tree, 'scripts/kit', name), gateSource(name))
   }
+}
+
+try {
+  const tree = join(tmp, 'live')
+  productFixture(tree, 'no_push', (name) => `console.log(${JSON.stringify(name)})\n`)
 
   suite.test('live no_push proof honors global and numbered Git URL rewrites', () => {
     const runProduct = (env: NodeJS.ProcessEnv) =>
@@ -91,16 +94,11 @@ try {
       ['physical', 'no_push'],
       ['logical', 'https://example.invalid/forbidden'],
     ]) {
-      const product = join(tmp, parent, 'product')
-      mkdirSync(join(product, 'scripts/kit'), { recursive: true })
-      mkdirSync(join(product, 'config/product'), { recursive: true })
-      writeFileSync(join(product, 'config/product/inheritance.json'), '{}\n')
-      git(product, fixtureEnv, 'init', '-q')
-      git(product, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
-      git(product, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', push)
-      for (const name of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
-        writeFileSync(join(product, 'scripts/kit', name), "console.log('wrong-product-gate')\n")
-      }
+      productFixture(
+        join(tmp, parent, 'product'),
+        push,
+        () => "console.log('wrong-product-gate')\n",
+      )
     }
     const inspect = (pwd: string, operand = '../product', shellopts = '') =>
       run(process.execPath, [...entry, '--generated-product', operand], {
@@ -135,15 +133,7 @@ try {
       const cwd = join(tmp, 'raw-pwd')
       const product = join(cwd, 'physical/product')
       mkdirSync(join(cwd, 'physical/working'), { recursive: true })
-      mkdirSync(join(product, 'scripts/kit'), { recursive: true })
-      mkdirSync(join(product, 'config/product'), { recursive: true })
-      writeFileSync(join(product, 'config/product/inheritance.json'), '{}\n')
-      git(product, fixtureEnv, 'init', '-q')
-      git(product, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
-      git(product, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
-      for (const name of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
-        writeFileSync(join(product, 'scripts/kit', name), "await Bun.write('gate-ran', '')\n")
-      }
+      productFixture(product, 'no_push', () => "await Bun.write('gate-ran', '')\n")
       const setup = `
 bad=$'\\xff'
 mkdir -p "$bad"
@@ -186,13 +176,7 @@ exec "$@"`,
     suite.test('relative Product does not resolve into a U+FFFD neighbour', () => {
       const cwd = join(tmp, 'cwd')
       const neighbour = join(cwd, 'bad-\uFFFD/product')
-      mkdirSync(join(neighbour, 'scripts/kit'), { recursive: true })
-      git(neighbour, fixtureEnv, 'init', '-q')
-      git(neighbour, fixtureEnv, 'remote', 'add', 'upstream', 'https://example.invalid/upstream')
-      git(neighbour, fixtureEnv, 'remote', 'set-url', '--push', 'upstream', 'no_push')
-      for (const gate of ['check-zero-edit-zones.ts', 'check-banned-strings.ts']) {
-        writeFileSync(join(neighbour, 'scripts/kit', gate), "console.log('wrong-product-gate')\n")
-      }
+      productFixture(neighbour, 'no_push', () => "console.log('wrong-product-gate')\n")
       const result = run(
         'bash',
         [

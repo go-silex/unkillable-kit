@@ -1,4 +1,4 @@
-import { onlineManager } from '@tanstack/react-query'
+import { onlineManager, type QueryClient } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -44,6 +44,20 @@ function MutationButtons() {
       </button>
     </>
   )
+}
+
+async function startWarmCheck(queryClient: QueryClient) {
+  renderWithAppProviders(
+    <ShellCommandPalette mode="app" delegated={false} onNavigate={vi.fn()} />,
+    { queryClient },
+  )
+  fireEvent.click(screen.getByRole('button', { name: fr.paletteTitle }))
+  const input = screen.getByRole('combobox')
+  fireEvent.change(input, { target: { value: 'private' } })
+  await act(() => vi.advanceTimersByTimeAsync(200))
+  fireEvent.change(input, { target: { value: 'note' } })
+  await act(() => vi.advanceTimersByTimeAsync(200))
+  return input
 }
 
 it('rechecks the session before using warm notes and does not expose a changed principal’s notes', async () => {
@@ -109,16 +123,7 @@ it.each(['supersede', 'escape'] as const)(
       checkSignal = options?.signal ?? undefined
       return new Promise(() => {})
     })
-    renderWithAppProviders(
-      <ShellCommandPalette mode="app" delegated={false} onNavigate={vi.fn()} />,
-      { queryClient },
-    )
-    fireEvent.click(screen.getByRole('button', { name: fr.paletteTitle }))
-    const input = screen.getByRole('combobox')
-    fireEvent.change(input, { target: { value: 'private' } })
-    await act(() => vi.advanceTimersByTimeAsync(200))
-    fireEvent.change(input, { target: { value: 'note' } })
-    await act(() => vi.advanceTimersByTimeAsync(200))
+    const input = await startWarmCheck(queryClient)
     expect(checkSignal?.aborted).toBe(false)
     if (action === 'escape') fireEvent.keyDown(input, { key: 'Escape' })
     else fireEvent.change(input, { target: { value: 'other' } })
@@ -144,16 +149,7 @@ it('does not cancel a concurrent shared session read during a warm check', async
   vi.mocked(apiFetch).mockImplementation(async (path) =>
     path === '/api/me' ? createMe() : { notes: [{ id: 'a', title: 'Private note', body: 'body' }] },
   )
-  renderWithAppProviders(
-    <ShellCommandPalette mode="app" delegated={false} onNavigate={vi.fn()} />,
-    { queryClient },
-  )
-  fireEvent.click(screen.getByRole('button', { name: fr.paletteTitle }))
-  const input = screen.getByRole('combobox')
-  fireEvent.change(input, { target: { value: 'private' } })
-  await act(() => vi.advanceTimersByTimeAsync(200))
-  fireEvent.change(input, { target: { value: 'note' } })
-  await act(() => vi.advanceTimersByTimeAsync(200))
+  await startWarmCheck(queryClient)
   expect(screen.getByRole('option', { name: 'Private note' })).toBeInTheDocument()
   expect(sharedSignal?.aborted).toBe(false)
 })
@@ -170,16 +166,7 @@ it('rejects warm notes when the current principal changes during the check', asy
       finishCheck = resolve
     })
   })
-  renderWithAppProviders(
-    <ShellCommandPalette mode="app" delegated={false} onNavigate={vi.fn()} />,
-    { queryClient },
-  )
-  fireEvent.click(screen.getByRole('button', { name: fr.paletteTitle }))
-  const input = screen.getByRole('combobox')
-  fireEvent.change(input, { target: { value: 'private' } })
-  await act(() => vi.advanceTimersByTimeAsync(200))
-  fireEvent.change(input, { target: { value: 'note' } })
-  await act(() => vi.advanceTimersByTimeAsync(200))
+  await startWarmCheck(queryClient)
   queryClient.setQueryData(meQueryKey, createMe({ subject: 'another-user' }))
   await act(async () => finishCheck(createMe()))
   expect(screen.queryByRole('option', { name: 'Private note' })).not.toBeInTheDocument()
@@ -321,7 +308,6 @@ it('reveals the same note again after filtering it out without leaving Notes', a
   fireEvent.click(screen.getByRole('option', { name: fr.navNotes }))
   expect(navigate).toHaveBeenCalledWith({ href: '/app/notes', resetScroll: true })
   await screen.findByRole('row', { name: /Project kickoff/, current: false })
-  vi.mocked(apiFetch).mockReset()
 })
 
 it('reuses notes while open, then refreshes after invalidation and reopening', async () => {
@@ -402,7 +388,6 @@ it('cancels obsolete downloads and retries a failed search', async () => {
 
 it('does not register notes in the delegated shell', async () => {
   vi.useFakeTimers()
-  vi.mocked(apiFetch).mockClear()
   renderWithAppProviders(<ShellCommandPalette mode="app" delegated onNavigate={vi.fn()} />)
   fireEvent.keyDown(document, { key: 'k', ctrlKey: true })
   expect(screen.getByRole('option', { name: fr.navTasks })).toHaveAttribute('href', '/app/tasks')
@@ -460,5 +445,4 @@ it('goes to login after a confirmed warm 401 despite cancellation and later 503s
   expect(queryClient.getQueryData(meQueryKey)).toBeUndefined()
   expect(queryClient.getQueriesData({ queryKey: ['notes'] })).toEqual([])
   expect(screen.queryByText('Private note')).not.toBeInTheDocument()
-  expect(identityReads).toBeGreaterThanOrEqual(1)
 })

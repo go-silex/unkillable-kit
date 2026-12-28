@@ -1,83 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { createRunSnapshot, createToolRegistry, loadPlanFromYaml, mintCapabilityGrant } from '..'
 import { runApproveStep } from './approve-step'
 import { INVOKE_ONLY_PLAN_YAML } from './fixtures'
 import { runInferStep } from './infer-step'
 import { runInvokeStep } from './invoke-step'
-import { loadRun, persistBundle } from './persist'
+import { loadRun } from './persist'
 import type { DriveStep } from './step-io'
 import { createMemoryDb } from './test/memory-db'
+import { seedRun, stepIo } from './test/seed-run'
 
 const ORG = 'org_a'
 const RUN = 'run_lost'
 const immediate: DriveStep = async (_name, fn) => fn()
 
-const registry = createToolRegistry('example-api-drive-v0', [
-  { name: 'echo', description: 'Echo args (kit dogfood)', grantClass: 'mintable' },
-])
-
-function sealInvoke() {
-  const minted = mintCapabilityGrant({
-    orgId: ORG,
-    registry,
-    facts: { moduleEffective: true, canRead: true, canWrite: false, allowedModels: [] },
-  })
-  if (!minted.ok) throw new Error(minted.message)
-  const snap = createRunSnapshot({
-    plan: loadPlanFromYaml(INVOKE_ONLY_PLAN_YAML),
-    grant: minted.grant,
-    registry,
-    actorId: 'actor_1',
-  })
-  if (!snap.ok) throw new Error(snap.issues.map((issue) => issue.code).join(','))
-  return snap
+function seed(db: D1Database, status: string, tasks?: Record<string, Record<string, unknown>>) {
+  return seedRun(db, { runId: RUN, planYaml: INVOKE_ONLY_PLAN_YAML, status, tasks })
 }
 
-async function seed(db: D1Database, status: string, receiptJson: string) {
-  const snap = sealInvoke()
-  const now = Date.now()
-  await db
-    .prepare(
-      `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
-       VALUES ('plan_lost', ?, 'echo-only', 1, 1, '{}', ?, ?, ?)`,
-    )
-    .bind(ORG, snap.runnerView.planDigest, now, now)
-    .run()
-  await db
-    .prepare(
-      `INSERT INTO flow_runs (
-        id, org_id, plan_id, plan_key, status, actor_id, snapshot_json, plan_digest, receipt_json, created_at, updated_at
-      ) VALUES (?, ?, 'plan_lost', 'echo-only', ?, 'actor_1', ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      RUN,
-      ORG,
-      status,
-      JSON.stringify(snap.runnerView),
-      snap.runnerView.planDigest,
-      receiptJson,
-      now,
-      now,
-    )
-    .run()
-  return snap.runnerView
-}
-
-const started = JSON.stringify({
-  receiptVersion: 1,
-  tokensUsed: 0,
-  tasks: { echo_hello: { taskId: 'echo_hello', outcome: 'started' } },
-})
-
-function io(db: D1Database) {
-  return {
-    persist: persistBundle,
-    load: loadRun,
-    db,
-    ids: { runId: RUN, orgId: ORG },
-    taskIds: ['echo_hello'],
-  }
-}
+const started = { echo_hello: { outcome: 'started' } }
 
 describe('receipt lost re-entry', () => {
   it('does not call invoke when the receipt is already started', async () => {
@@ -93,7 +32,7 @@ describe('receipt lost re-entry', () => {
       view,
       taskId: 'echo_hello',
       tool: 'echo',
-      io: io(db),
+      io: stepIo(db, RUN, ['echo_hello']),
     })
     expect(calls).toBe(0)
     const row = await loadRun(db, RUN, ORG)
@@ -103,11 +42,7 @@ describe('receipt lost re-entry', () => {
 
   it('writes started before the invoke port on first entry', async () => {
     const db = createMemoryDb()
-    const view = await seed(
-      db,
-      'running',
-      JSON.stringify({ receiptVersion: 1, tokensUsed: 0, tasks: {} }),
-    )
+    const view = await seed(db, 'running')
     let sawStarted = false
     await runInvokeStep({
       step: immediate,
@@ -119,7 +54,7 @@ describe('receipt lost re-entry', () => {
       view,
       taskId: 'echo_hello',
       tool: 'echo',
-      io: io(db),
+      io: stepIo(db, RUN, ['echo_hello']),
     })
     expect(sawStarted).toBe(true)
     const row = await loadRun(db, RUN, ORG)
@@ -139,7 +74,7 @@ describe('receipt lost re-entry', () => {
       view,
       taskId: 'echo_hello',
       body: { prompt: 'x' },
-      io: io(db),
+      io: stepIo(db, RUN, ['echo_hello']),
     })
     expect(calls).toBe(0)
     const tasks = JSON.parse((await loadRun(db, RUN, ORG))?.receipt_json ?? '{}').tasks
@@ -160,7 +95,7 @@ describe('receipt lost re-entry', () => {
         view,
         taskId: 'echo_hello',
         tool: 'echo',
-        io: io(db),
+        io: stepIo(db, RUN, ['echo_hello']),
       }),
     ).rejects.toMatchObject({ name: 'DriveNonRetryableError', message: 'RECEIPT_LOST' })
     expect(calls).toBe(0)
@@ -172,14 +107,9 @@ describe('receipt lost re-entry', () => {
 
   it('does not call the approval wait when open re-enters on started', async () => {
     const db = createMemoryDb()
-    const now = Date.now()
-    const minted = mintCapabilityGrant({
-      orgId: ORG,
-      registry,
-      facts: { moduleEffective: true, canRead: true, canWrite: true, allowedModels: [] },
-    })
-    if (!minted.ok) throw new Error(minted.message)
-    const plan = loadPlanFromYaml(`flows: v0
+    await seedRun(db, {
+      runId: 'run_gate',
+      planYaml: `flows: v0
 plan:
   id: approve-lost
 permits:
@@ -188,35 +118,11 @@ tasks:
   gate:
     approve:
       timeout_hours: 1
-`)
-    const snap = createRunSnapshot({ plan, grant: minted.grant, registry, actorId: 'actor_1' })
-    if (!snap.ok) throw new Error(snap.issues.map((issue) => issue.code).join(','))
-    await db
-      .prepare(
-        `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
-         VALUES ('plan_gate', ?, 'approve-lost', 1, 1, '{}', ?, ?, ?)`,
-      )
-      .bind(ORG, snap.runnerView.planDigest, now, now)
-      .run()
-    await db
-      .prepare(
-        `INSERT INTO flow_runs (
-          id, org_id, plan_id, plan_key, status, actor_id, snapshot_json, plan_digest, receipt_json, created_at, updated_at
-        ) VALUES ('run_gate', ?, 'plan_gate', 'approve-lost', 'running', 'actor_1', ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        ORG,
-        JSON.stringify(snap.runnerView),
-        snap.runnerView.planDigest,
-        JSON.stringify({
-          receiptVersion: 1,
-          tokensUsed: 0,
-          tasks: { gate: { taskId: 'gate', outcome: 'started' } },
-        }),
-        now,
-        now,
-      )
-      .run()
+`,
+      status: 'running',
+      tasks: { gate: { outcome: 'started' } },
+      canWrite: true,
+    })
     let waits = 0
     await runApproveStep({
       step: immediate,
@@ -226,13 +132,7 @@ tasks:
       },
       taskId: 'gate',
       timeoutHours: 1,
-      io: {
-        persist: persistBundle,
-        load: loadRun,
-        db,
-        ids: { runId: 'run_gate', orgId: ORG },
-        taskIds: ['gate'],
-      },
+      io: stepIo(db, 'run_gate', ['gate']),
     })
     expect(waits).toBe(0)
     const tasks = JSON.parse((await loadRun(db, 'run_gate', ORG))?.receipt_json ?? '{}').tasks

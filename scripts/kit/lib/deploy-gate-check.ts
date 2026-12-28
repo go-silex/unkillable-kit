@@ -43,15 +43,8 @@ export const PRODUCT_WORKFLOW_NAME = 'Product CI'
 
 export type GateFinding = { file: string; finding: string }
 
-type LoadedWorkflows = {
-  paths: string[]
-  product: string[]
-  /** Promotion refuses on the first; `--check` prints every `finding`. */
-  findings: Array<GateFinding & { refusal: string }>
-}
-
 /** Product workflows declared for this tree. Does not exit — `--check` reports every finding. */
-function loadRequiredWorkflows(root = '.'): LoadedWorkflows {
+function loadRequiredWorkflows(root = '.'): { product: string[]; findings: GateFinding[] } {
   let text: string | null = null
   try {
     text = readFileSync(join(root, PRODUCT_CONFIG), 'utf8')
@@ -59,19 +52,11 @@ function loadRequiredWorkflows(root = '.'): LoadedWorkflows {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       const detail = error instanceof Error ? error.message : String(error)
       const refusal = `${PRODUCT_CONFIG} is not readable: ${detail}`
-      return {
-        paths: [...KIT_WORKFLOWS],
-        product: [],
-        findings: [{ file: PRODUCT_CONFIG, finding: refusal, refusal }],
-      }
+      return { product: [], findings: [{ file: PRODUCT_CONFIG, finding: refusal }] }
     }
   }
   const { product, findings } = parseDeclaration(text, existsSync(join(root, INHERITANCE_MARKER)))
-  return {
-    paths: [...KIT_WORKFLOWS, ...product],
-    product,
-    findings: findings.map((finding) => ({ file: PRODUCT_CONFIG, ...finding })),
-  }
+  return { product, findings: findings.map(({ finding }) => ({ file: PRODUCT_CONFIG, finding })) }
 }
 
 function escapeRegex(ch: string): string {
@@ -605,7 +590,6 @@ function inspectWorkflow(
   const files = new Set<string>()
   const raw =
     typeof doc === 'string' ? [doc] : workflowFindings(doc, branch, root, rel, enforceName, files)
-  if (typeof doc !== 'string') files.add(rel)
   return { findings: raw.map((finding) => ({ file: rel, finding })), files: [...files] }
 }
 
@@ -615,8 +599,7 @@ export function checkDeployGate(
   branch: string,
   retained: readonly string[] = [],
 ): { count: number; findings: GateFinding[]; syntaxFiles: string[] } {
-  const loaded = loadRequiredWorkflows(root)
-  const findings: GateFinding[] = loaded.findings.map(({ file, finding }) => ({ file, finding }))
+  const { product, findings } = loadRequiredWorkflows(root)
   const syntaxFiles = new Set<string>()
   const seen = new Set<string>()
   const inspect = (rel: string, enforceName: boolean) => {
@@ -628,7 +611,7 @@ export function checkDeployGate(
   }
   for (const rel of KIT_WORKFLOWS) inspect(rel, false)
   inspect('docs/kit/templates/product-ci.example.yml', true)
-  for (const rel of loaded.product) inspect(rel, true)
+  for (const rel of product) inspect(rel, true)
   for (const rel of retained) inspect(rel, true)
-  return { count: loaded.product.length, findings, syntaxFiles: [...syntaxFiles] }
+  return { count: product.length, findings, syntaxFiles: [...syntaxFiles] }
 }

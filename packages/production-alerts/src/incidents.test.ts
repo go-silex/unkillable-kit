@@ -73,12 +73,12 @@ function run(
   windows: MeasuredWindow[],
   book: IncidentBook = EMPTY_INCIDENT_BOOK,
   rules = policy,
-  now = NOW,
+  now: string | null = NOW,
 ) {
   const steps: IncidentStep[] = []
   let current = book
   for (const measured of windows) {
-    const step = advanceIncidents(current, measured, rules, now)
+    const step = advanceIncidents(current, measured, rules, now ?? measured.end)
     steps.push(step)
     current = step.book
   }
@@ -683,15 +683,9 @@ test('a policy whose lateness just covers a recovery period confirms recovery on
     maxWindowMs: 10 * 60_000,
     recoveryMs: 30 * 60_000,
   })
-  let book: IncidentBook = EMPTY_INCIDENT_BOOK
-  const kinds = [failing(0, 10), healthy(10, 20), healthy(20, 30), healthy(30, 40)].map(
-    (measured) => {
-      const step = advanceIncidents(book, measured, tight, measured.end)
-      book = step.book
-      return step.transitions.map((t) => t.kind)
-    },
-  )
-  assert.deepEqual(kinds, [['opened'], [], [], ['recovered']])
+  const windows = [failing(0, 10), healthy(10, 20), healthy(20, 30), healthy(30, 40)]
+  const { kinds } = run(windows, EMPTY_INCIDENT_BOOK, tight, null)
+  assert.deepEqual(kinds, [['http5xx:opened'], [], [], ['http5xx:recovered']])
 })
 
 const single = readIncidentPolicy({ maxIncidents: 1, maxIncidentsPerScope: 1 })
@@ -820,17 +814,7 @@ test('a resolved incident keeps its counted occurrences until they can no longer
 
 /** Applies each window when it ends, as a regular poller would. */
 function live(windows: MeasuredWindow[], book: IncidentBook = EMPTY_INCIDENT_BOOK) {
-  let current = book
-  const steps = windows.map((measured) => {
-    const step = advanceIncidents(current, measured, policy, measured.end)
-    current = step.book
-    return step
-  })
-  return {
-    book: current,
-    steps,
-    kinds: steps.map((step) => step.transitions.map((t) => `${t.signal}:${t.kind}`)),
-  }
+  return run(windows, book, policy, null)
 }
 const measured = [scope({ invocations: 10 })]
 const polls = (

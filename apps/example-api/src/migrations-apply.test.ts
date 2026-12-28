@@ -22,11 +22,7 @@ function applyMigration(sqlite: Database.Database, name: string): void {
   sqlite.exec(readFileSync(join(migDir, name), 'utf8'))
 }
 
-function insertLegacyAccount(
-  sqlite: Database.Database,
-  input: { accountId?: string; providerId?: string } = {},
-): void {
-  const accountId = input.accountId ?? 'user_1'
+function insertLegacyAccount(sqlite: Database.Database, input: { providerId?: string } = {}): void {
   const providerId = input.providerId ?? 'credential'
   sqlite
     .prepare(
@@ -38,9 +34,9 @@ function insertLegacyAccount(
     .prepare(
       `INSERT INTO account (
          id, account_id, provider_id, user_id, password, created_at, updated_at
-       ) VALUES ('account_1', ?, ?, 'user_1', 'hash', 1, 1)`,
+       ) VALUES ('account_1', 'user_1', ?, 'user_1', 'hash', 1, 1)`,
     )
-    .run(accountId, providerId)
+    .run(providerId)
 }
 
 describe('D1 migrations', () => {
@@ -48,9 +44,7 @@ describe('D1 migrations', () => {
     const sqlite = new Database(':memory:')
     expect(files).toContain('0001_init.sql')
     expect(files).toContain('0002_api_keys_prefix.sql')
-    expect(files).toContain('0014_better_auth_1_7_additive.sql')
     expect(files).toContain('0015_api_keys_org_not_null.sql')
-    expect(files).toContain(oidcFreshLoginMigration)
     applyThrough(sqlite, files.at(-1)!)
     const cols = sqlite.prepare(`PRAGMA table_info(api_keys)`).all() as {
       name: string

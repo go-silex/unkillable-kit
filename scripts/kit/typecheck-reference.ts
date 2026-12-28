@@ -204,7 +204,6 @@ function referenceProjects(): string[] | undefined {
 async function main(): Promise<void> {
   const projects = referenceProjects()
   if (!projects) return
-  if (projects.length === 0) fail('no type-check projects found')
   try {
     accessSync(TSC, constants.X_OK)
   } catch {

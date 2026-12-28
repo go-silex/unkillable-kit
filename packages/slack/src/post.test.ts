@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { slackUser } from './test/fixtures'
 import { ACTOR, createHarness, GENERATED, install, T0 } from './test/harness'
 
 const address = { kind: 'channel', slackChannelId: 'C123' } as const
@@ -15,22 +16,6 @@ async function setup() {
 }
 
 const delivered = (channel: string) => ({ body: { ok: true, channel, ts: '1712345678.012345' } })
-
-function slackUser(id: string, email: string) {
-  return {
-    body: {
-      ok: true,
-      user: {
-        id,
-        team_id: 'T1',
-        deleted: false,
-        is_bot: false,
-        is_app_user: false,
-        profile: { email },
-      },
-    },
-  }
-}
 
 describe('postMessage', () => {
   it('sends channel posts as JSON with the installation bot and returns the receipt', async () => {
@@ -247,17 +232,8 @@ describe('postMessage', () => {
     h.clock.now = T0 + 500
     h.fake.on('users.info', slackUser('US1', 'new-owner@example.test'))
     h.fake.on('users.lookupByEmail', slackUser('US2', user.email))
-    h.fake.on('conversations.open', (call) => ({
-      body: { ok: true, channel: { id: call.form?.users === 'US1' ? 'D111' : 'D222' } },
-    }))
-    h.fake.on('chat.postMessage', (call) => {
-      const { json } = call
-      return delivered(
-        json && typeof json === 'object' && 'channel' in json && json.channel === 'D111'
-          ? 'D111'
-          : 'D222',
-      )
-    })
+    h.fake.on('conversations.open', { body: { ok: true, channel: { id: 'D222' } } })
+    h.fake.on('chat.postMessage', delivered('D222'))
     expect(await h.slack.postMessage({ ...h.input, address: userAddress })).toEqual({
       status: 'ok',
       value: { channelId: 'D222', ts: '1712345678.012345' },

@@ -13,14 +13,6 @@ import * as platformModulesService from './platform-modules'
 type Db = DrizzleD1Database<typeof schema>
 
 /** platform_modules is the only catalogue (ADR-0003 D7); a missing row is unavailable. */
-async function readModuleRow(db: Db, id: KitModuleId) {
-  const platform = await platformModulesRepo.getPlatformModule(db, id)
-  return {
-    enabled: Boolean(platform?.available),
-    configJson: platform?.configJson ?? null,
-  }
-}
-
 export async function getModulesState(db: Db): Promise<Record<KitModuleId, ModulePublicState>> {
   const rows = await platformModulesService.listPlatformPublic(db)
   return Object.fromEntries(
@@ -31,18 +23,13 @@ export async function getModulesState(db: Db): Promise<Record<KitModuleId, Modul
   ) as Record<KitModuleId, ModulePublicState>
 }
 
-export async function isModuleEnabled(db: Db, id: KitModuleId): Promise<boolean> {
-  const row = await readModuleRow(db, id)
-  return row.enabled
-}
-
 export async function setModuleEnabled(db: Db, id: string, enabled: boolean): Promise<void> {
   if (!isKitModuleId(id)) {
     throw AppError.notFound('Unknown module')
   }
   await platformModulesService.ensurePlatformModules(db)
-  const row = await readModuleRow(db, id)
-  if (enabled && !isModuleConfigured(id, row.configJson)) {
+  const configJson = (await platformModulesRepo.getPlatformModule(db, id))?.configJson ?? null
+  if (enabled && !isModuleConfigured(id, configJson)) {
     throw AppError.integrationNotConfigured(
       'Configure the integration before enabling this module',
       { moduleId: id, configPath: INTEGRATION_CONFIG_PATHS[id] },
@@ -52,7 +39,7 @@ export async function setModuleEnabled(db: Db, id: string, enabled: boolean): Pr
   await platformModulesRepo.upsertPlatformModule(db, {
     moduleId: id,
     available: enabled,
-    configJson: row.configJson,
+    configJson,
     updatedAt: now,
   })
 }

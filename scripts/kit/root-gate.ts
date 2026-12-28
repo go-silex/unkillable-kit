@@ -414,9 +414,6 @@ try {
   const current = recipe(args)
   const toolingSelection = () =>
     resolveToolingScope(root, resolveTreeIdentity({ root, env: gateEnv() }).mode, current.tasks)
-  const provided = args.slice(0, current.tasks.length)
-  if (JSON.stringify(provided) !== JSON.stringify(current.tasks))
-    fail('arguments differ from canonical recipe')
   const options = args
     .slice(current.tasks.length)
     .filter((arg, index) => !(arg === '--' && index === 0))
@@ -479,24 +476,15 @@ try {
         selection = { kind: 'full', reason: 'Kit mode' }
       else {
         const encoded = options[2]
-        if (
-          !(
-            encoded &&
-            /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)
-          )
-        )
-          selection = { kind: 'full', reason: 'invalid push updates' }
-        else {
-          const bytes = Buffer.from(encoded, 'base64')
-          if (bytes.length > 4096 || bytes.toString('base64') !== encoded)
-            selection = { kind: 'full', reason: 'invalid push updates' }
-          else {
-            try {
-              const updates = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-              selection = localCoverageSelection(root, options[1], updates, productApps)
-            } catch {
-              selection = { kind: 'full', reason: 'invalid push updates' }
-            }
+        selection = { kind: 'full', reason: 'invalid push updates' }
+        const bytes = Buffer.from(encoded, 'base64')
+        // Only non-empty, bounded, canonical base64 is decoded.
+        if (encoded && bytes.length <= 4096 && bytes.toString('base64') === encoded) {
+          try {
+            const updates = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+            selection = localCoverageSelection(root, options[1], updates, productApps)
+          } catch {
+            // Undecodable or unreadable push updates keep the full-bar default.
           }
         }
       }

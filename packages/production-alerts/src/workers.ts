@@ -1,5 +1,5 @@
 import { sqlRows } from './sql'
-import { type Cloudflare, MAX_TARGETS, type Window, type WorkerTarget } from './types'
+import { type Cloudflare, MAX_TARGETS, record, type Window, type WorkerTarget } from './types'
 
 // The SQL API binds scalar parameters, not arrays. Pad unused slots with a
 // configured name so the query stays fixed and can only return target groups.
@@ -48,10 +48,7 @@ async function readCounts(
   for (const target of targets) counts.set(target.name, undefined)
   const rows = await sqlRows(cloudflare, window, query, params)
   for (const row of rows) {
-    if (!row || typeof row !== 'object' || !('scriptName' in row) || !('count' in row)) {
-      throw new Error('Invalid Workers Logs result')
-    }
-    const { scriptName, count: value } = row
+    const { scriptName, count: value } = record(row) ?? {}
     const count = typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value) ? Number(value) : value
     if (
       typeof scriptName !== 'string' ||

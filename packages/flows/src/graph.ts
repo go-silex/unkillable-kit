@@ -48,7 +48,3 @@ export function graphHasCycle(tasks: AfterGraph): boolean {
   const maps = buildAdjMaps(tasks)
   return kahnSeenCount(maps) !== maps.ids.length
 }
-
-export function findCycle(tasks: AfterGraph): string | null {
-  return graphHasCycle(tasks) ? 'task graph contains a cycle' : null
-}

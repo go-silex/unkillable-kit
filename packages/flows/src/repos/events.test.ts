@@ -1,7 +1,6 @@
-import { drizzle } from 'drizzle-orm/d1'
 import { describe, expect, it } from 'vitest'
-import { flowsDrizzleSchema } from '../drizzle-schema'
 import { createMemoryDb } from '../run/test/memory-db'
+import { kitDb, seedRunRow as seedQueued } from '../run/test/seed-run'
 import { persistReceiptJson } from './events'
 import {
   claimRun,
@@ -11,29 +10,6 @@ import {
   persistRunBundle,
 } from './index'
 import { closeOwnedRun } from './run-mutations'
-
-async function seedQueued(db: ReturnType<typeof createMemoryDb>, runId: string, orgId: string) {
-  const now = Date.now()
-  await db
-    .prepare(
-      `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
-       VALUES (?, ?, ?, 1, 1, '{}', 'digest', ?, ?)`,
-    )
-    .bind(`plan_${runId}`, orgId, runId, now, now)
-    .run()
-  await db
-    .prepare(
-      `INSERT INTO flow_runs (
-        id, org_id, plan_id, plan_key, status, actor_id, snapshot_json, plan_digest, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'queued', 'actor', '{}', 'digest', ?, ?)`,
-    )
-    .bind(runId, orgId, `plan_${runId}`, runId, now, now)
-    .run()
-}
-
-function kitDb(db: ReturnType<typeof createMemoryDb>) {
-  return drizzle(db, { schema: flowsDrizzleSchema })
-}
 
 describe('flow_run_events (Roxabi/roxabi-boilerplate-cf#230)', () => {
   it('applies 0017 additively — flow_run_events exists and flow_runs is unchanged', async () => {

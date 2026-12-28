@@ -1,7 +1,5 @@
 import * as z from 'zod'
-import { WHOAMI_STATUS, type WhoamiStatus } from './agentWire'
-
-const whoamiStatusTuple = WHOAMI_STATUS as unknown as [WhoamiStatus, ...WhoamiStatus[]]
+import { WHOAMI_STATUS } from './agentWire'
 
 /** Kit ping tool result. */
 export const pingResultSchema = z.object({
@@ -27,7 +25,7 @@ export const whoamiResultSchema = z.object({
   keyPresent: z.boolean(),
   verified: z.boolean(),
   subject: z.string().nullable(),
-  status: z.enum(whoamiStatusTuple),
+  status: z.enum(WHOAMI_STATUS),
   /** Hosted MCP identity (absent on stdio sk_ path). */
   userId: z.string().nullable().optional(),
   email: z.string().nullable().optional(),

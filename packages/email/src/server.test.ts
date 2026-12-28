@@ -66,7 +66,6 @@ describe('email server transport', () => {
       to: string
     }
     expect(logged.subject).toBe('hi X-Injected: yes')
-    expect(logged.subject).not.toMatch(/[\r\n]/)
     expect(logged.to).toBe('*@b.c')
     spy.mockRestore()
   })

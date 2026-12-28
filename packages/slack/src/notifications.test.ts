@@ -61,29 +61,19 @@ describe('slack notification channel', () => {
   })
 
   it('refuses a link outside the allowlist without calling Slack', async () => {
-    let called = false
-    const port = {
-      postMessage: async () => {
-        called = true
-        return { status: 'ok', value: receipt }
-      },
-    } as Pick<Slack, 'postMessage'>
+    const seen: { message?: unknown } = {}
+    const port = slack({ status: 'ok', value: receipt }, seen)
     const result = await channel(port).send({
       ...delivery,
       message: { ...delivery.message, link: { href: 'https://evil.example/x', label: 'Open' } },
     })
     expect(result).toEqual({ status: 'permanent', code: 'payload_invalid' })
-    expect(called).toBe(false)
+    expect(seen.message).toBeUndefined()
   })
 
   it('refuses a header, a field list or an unknown block past its own limit', async () => {
-    let called = false
-    const port = {
-      postMessage: async () => {
-        called = true
-        return { status: 'ok', value: receipt }
-      },
-    } as Pick<Slack, 'postMessage'>
+    const seen: { message?: unknown } = {}
+    const port = slack({ status: 'ok', value: receipt }, seen)
     const overHeader = {
       ...delivery,
       message: {
@@ -134,7 +124,7 @@ describe('slack notification channel', () => {
         },
       }),
     ).toEqual({ status: 'permanent', code: 'payload_invalid' })
-    expect(called).toBe(false)
+    expect(seen.message).toBeUndefined()
   })
 
   it('truncates the fallback without cutting the deeplink and escapes caller text', async () => {
@@ -199,13 +189,8 @@ describe('slack notification channel', () => {
   })
 
   it('refuses a malformed link or block without calling Slack', async () => {
-    let called = false
-    const port = {
-      postMessage: async () => {
-        called = true
-        return { status: 'ok', value: receipt }
-      },
-    } as Pick<Slack, 'postMessage'>
+    const seen: { message?: unknown } = {}
+    const port = slack({ status: 'ok', value: receipt }, seen)
     const refused = { status: 'permanent', code: 'payload_invalid' }
     const send = (message: SlackNotificationDelivery['message']) =>
       channel(port).send({ ...delivery, message })
@@ -240,6 +225,6 @@ describe('slack notification channel', () => {
     ]) {
       expect(await blocks(value)).toEqual(refused)
     }
-    expect(called).toBe(false)
+    expect(seen.message).toBeUndefined()
   })
 })

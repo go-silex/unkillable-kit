@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../../lib/api'
 import { meQueryKey } from '../../lib/auth'
 import { createApiDispatcher } from '../../test/api-mock'
+import { deferred } from '../../test/deferred'
 import { createMe } from '../../test/factories'
 import { createTestQueryClient } from '../../test/query-client'
 import { renderWithAppProviders } from '../../test/render'
@@ -18,6 +19,13 @@ const path = '/api/admin/impersonation/permissions'
 const key = ['admin-impersonation-permissions']
 const response = (read: boolean, write: boolean) => ({
   permissions: [{ role: 'staff', read, write }],
+  requestId: 'test',
+})
+const policies = (staff: boolean, superAdmin: boolean) => ({
+  permissions: [
+    { role: 'staff', read: staff, write: false },
+    { role: 'super_admin', read: superAdmin, write: false },
+  ],
   requestId: 'test',
 })
 
@@ -108,10 +116,7 @@ describe('Impersonation permission drafts', () => {
   })
 
   it('disables editing while a save is pending', async () => {
-    let resolve!: (value: unknown) => void
-    const promise = new Promise<unknown>((done) => {
-      resolve = done
-    })
+    const { promise, resolve } = deferred<unknown>()
     setup(() => promise)
     const user = userEvent.setup()
     const write = await screen.findByRole('checkbox', { name: 'Write' })
@@ -125,14 +130,8 @@ describe('Impersonation permission drafts', () => {
   })
 
   it('does not let an older pending GET undo a confirmed save', async () => {
-    let releaseGet!: (value: unknown) => void
-    let releasePatch!: (value: unknown) => void
-    const oldGet = new Promise<unknown>((resolve) => {
-      releaseGet = resolve
-    })
-    const firstPatch = new Promise<unknown>((resolve) => {
-      releasePatch = resolve
-    })
+    const { promise: oldGet, resolve: releaseGet } = deferred<unknown>()
+    const { promise: firstPatch, resolve: releasePatch } = deferred<unknown>()
     let gets = 0
     let pendingSignal: AbortSignal | null | undefined
     const patch = vi.fn((_body: string) =>
@@ -168,14 +167,8 @@ describe('Impersonation permission drafts', () => {
   })
 
   it('retains a newer observed policy and conflict when an older PATCH arrives', async () => {
-    let releaseGet!: (value: unknown) => void
-    let releasePatch!: (value: unknown) => void
-    const newerGet = new Promise<unknown>((resolve) => {
-      releaseGet = resolve
-    })
-    const firstPatch = new Promise<unknown>((resolve) => {
-      releasePatch = resolve
-    })
+    const { promise: newerGet, resolve: releaseGet } = deferred<unknown>()
+    const { promise: firstPatch, resolve: releasePatch } = deferred<unknown>()
     let gets = 0
     const patch = vi.fn((_body: string) =>
       patch.mock.calls.length === 1 ? firstPatch : response(false, true),
@@ -216,23 +209,12 @@ describe('Impersonation permission drafts', () => {
   it.each(['failure', 'success'] as const)(
     'preserves mounted drafts when a pending refresh is cancelled before save (%s)',
     async (outcome) => {
-      let releaseGet!: (value: unknown) => void
-      let resolvePatch!: (value: unknown) => void
-      let rejectPatch!: (error: Error) => void
-      const oldGet = new Promise<unknown>((resolve) => {
-        releaseGet = resolve
-      })
-      const pendingPatch = new Promise<unknown>((resolve, reject) => {
-        resolvePatch = resolve
-        rejectPatch = reject
-      })
-      const policies = (staff: boolean, superAdmin: boolean) => ({
-        permissions: [
-          { role: 'staff', read: staff, write: false },
-          { role: 'super_admin', read: superAdmin, write: false },
-        ],
-        requestId: 'test',
-      })
+      const { promise: oldGet, resolve: releaseGet } = deferred<unknown>()
+      const {
+        promise: pendingPatch,
+        resolve: resolvePatch,
+        reject: rejectPatch,
+      } = deferred<unknown>()
       let gets = 0
       let signal: AbortSignal | null | undefined
       const patch = vi.fn(() => pendingPatch)
@@ -279,25 +261,9 @@ describe('Impersonation permission drafts', () => {
   )
 
   it('reconciles simultaneous row saves without replacing the other row', async () => {
-    let releaseStaff!: (value: unknown) => void
-    let releaseSuper!: (value: unknown) => void
-    let releaseGet!: (value: unknown) => void
-    const oldGet = new Promise<unknown>((resolve) => {
-      releaseGet = resolve
-    })
-    const staffSave = new Promise<unknown>((resolve) => {
-      releaseStaff = resolve
-    })
-    const superSave = new Promise<unknown>((resolve) => {
-      releaseSuper = resolve
-    })
-    const policies = (staff: boolean, superAdmin: boolean) => ({
-      permissions: [
-        { role: 'staff', read: staff, write: false },
-        { role: 'super_admin', read: superAdmin, write: false },
-      ],
-      requestId: 'test',
-    })
+    const { promise: oldGet, resolve: releaseGet } = deferred<unknown>()
+    const { promise: staffSave, resolve: releaseStaff } = deferred<unknown>()
+    const { promise: superSave, resolve: releaseSuper } = deferred<unknown>()
     let gets = 0
     const patch = vi.fn((body: string) =>
       JSON.parse(body).role === 'staff' ? staffSave : superSave,

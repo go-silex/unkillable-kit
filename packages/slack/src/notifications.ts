@@ -151,10 +151,7 @@ function cutFallback(text: string, room: number): string {
   let end = Math.min(text.length, room)
   const cut = end > 0 ? text.charCodeAt(end - 1) : 0
   if (cut >= 0xd800 && cut <= 0xdbff) end -= 1
-  return text
-    .slice(0, end)
-    .replace(/<[^>]*$/, '')
-    .replace(/&[a-z]*$/, '')
+  return text.slice(0, end).replace(/&[a-z]*$/, '')
 }
 
 /** Keeps the deeplink whole. A link that cannot fit is refused, never cut. */

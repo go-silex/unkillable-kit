@@ -1,38 +1,14 @@
-import {
-  changePasswordErrorMessage as kitChangePasswordErrorMessage,
-  isRateLimited as kitIsRateLimited,
-  isServerError as kitIsServerError,
-} from '@kit/auth/react'
+import { isRateLimited, isServerError } from '@kit/auth/react'
 import type { Messages } from '../messages/fr'
 import { ApiError, apiErrorToMessage, HttpError } from './api'
 
-export function isRateLimited(err: unknown): boolean {
-  return kitIsRateLimited(err)
-}
-
-export function isServerError(err: unknown): boolean {
-  return kitIsServerError(err)
-}
+export { isRateLimited, isServerError }
 
 /** Kit envelope fields and status from any HTTP response. */
 function resolveStatusCode(err: unknown): { status: number | null; code: string | null } {
   if (err instanceof ApiError) return { status: err.status, code: err.code }
   if (err instanceof HttpError) return { status: err.status, code: null }
   return { status: null, code: null }
-}
-
-/**
- * Map BA / kit errors for **change-password** toasts only.
- * BA non-kit responses retain their HTTP status as HttpError.
- *
- * Status policy (MVP):
- * - 401 → re-auth
- * - 429 → rate limited
- * - 400 → wrong current password
- * - 403 → re-auth (future SESSION_NOT_FRESH / forbidden sensitive) — not “wrong password”
- */
-export function changePasswordErrorMessage(err: unknown, m: Messages): string {
-  return kitChangePasswordErrorMessage(err, m, (e) => apiErrorToMessage(e, m))
 }
 
 /**

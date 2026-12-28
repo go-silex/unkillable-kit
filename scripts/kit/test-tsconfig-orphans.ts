@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
-import { chomp, createSuite, run, tempDir } from './lib/self-test'
+import { chomp, createSuite, write as put, run, tempDir } from './lib/self-test'
 import { testCompilerRecords } from './lib/tsconfig-records-selftest'
 import {
   testUnreachedCommands,
@@ -31,12 +31,6 @@ function assertCase(name: string, expected: number, tree: string, marker: string
   })
   if (evidence !== undefined) console.log(`    ${evidence}`)
 }
-function put(base: string, relativePath: string, contents: string) {
-  const path = join(base, relativePath)
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, contents)
-}
-
 function git(tree: string, ...args: string[]) {
   const { code, stderr } = run('git', args, { cwd: tree, env })
   assert.equal(code, 0, stderr)
@@ -99,7 +93,6 @@ function seedTree(tree: string) {
   writeTsconfig(tree, '"scripts/kit/**/*.ts"')
   put(tree, 'scripts/kit/covered.ts', 'export const covered = 1\n')
   seedWorkspace(tree, 'packages/core', 'tsc --noEmit -p tsconfig.json')
-  put(tree, 'packages/core/src/owned.ts', 'export const ownedByWorkspace = 1\n')
   git(tree, '-c', 'init.defaultBranch=main', 'init', '-q')
   stage(tree)
 }
@@ -166,6 +159,7 @@ try {
     '0 orphan(s)',
   )
 
+  // --- bare `tsc --noEmit` runs <cwd>/tsconfig.json: a citation, not a hole ---
   seedWorkspace(workspaceTest, 'packages/core', 'tsc --noEmit')
   writeProject(join(workspaceTest, 'packages/core/tsconfig.json'), '"src", "test/*.test.ts"')
   stage(workspaceTest)
@@ -532,13 +526,6 @@ try {
     unstaged,
     'UNCITED apps/web/tsconfig.test.json',
   )
-
-  // --- bare `tsc --noEmit` runs <cwd>/tsconfig.json: a citation, not a hole ---
-  const implicit = join(tmp, 'implicit')
-  seedTree(implicit)
-  seedWorkspace(implicit, 'apps/web', 'tsc --noEmit')
-  stage(implicit)
-  assertCase('implicit cwd project counted as cited → 0', 0, implicit, 'project(s) all cited')
 
   // --- no `typecheck` script at all → 1 (nothing runs the project) ---
   const noscript = join(tmp, 'noscript')

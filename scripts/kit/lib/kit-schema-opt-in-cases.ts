@@ -11,12 +11,9 @@ export function testOptInSets(
   fx: SchemaFixtures,
   defaultApp: string,
   defaultSeed: string,
+  seed: (dir: string, ...args: string[]) => unknown,
 ) {
-  const { copy, inventory, invoke } = fx
-  const seed = (dir: string, ...args: string[]) => {
-    const result = invoke(dir, args)
-    assert.equal(result.code, 0, result.stdout)
-  }
+  const { copy, inventory } = fx
 
   const oidc = copy(defaultApp, 'case2-oidc')
   suite.test('2o OIDC password evidence omitted by default', () =>

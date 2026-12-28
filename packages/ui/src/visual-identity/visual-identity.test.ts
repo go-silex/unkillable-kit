@@ -161,13 +161,6 @@ describe('visual identity', () => {
     })
     expect(passing.modes.light.colors.foreground).toBe('#767676')
     expect(passing.modes.light.colors.background).toBe('#ffffff')
-    expect(() =>
-      resolveVisualIdentity({
-        document: {
-          modes: { light: { colors: { background: '#ffffff', foreground: '#777777' } } },
-        },
-      }),
-    ).toThrow(/light/i)
     try {
       resolveVisualIdentity({
         document: {
@@ -176,6 +169,7 @@ describe('visual identity', () => {
       })
       expect.fail('Expected a contrast diagnostic')
     } catch (error) {
+      expect(String(error)).toMatch(/light:/)
       expect(String(error)).toMatch(/background/i)
       expect(String(error)).toMatch(/foreground/i)
       expect(String(error)).toMatch(/document/i)

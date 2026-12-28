@@ -123,14 +123,6 @@ function Invitation({ invitationId }: { invitationId: string }) {
     )
   }
 
-  if (me.isLoading) {
-    return (
-      <div className="flex min-h-svh items-center justify-center p-6 text-sm text-muted-foreground">
-        {m.loading}
-      </div>
-    )
-  }
-
   if (me.isError && !isUnauthorized(me.error)) {
     return (
       <div className="flex min-h-svh items-center justify-center p-6">

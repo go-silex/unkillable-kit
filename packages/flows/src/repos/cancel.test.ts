@@ -1,36 +1,7 @@
-import { drizzle } from 'drizzle-orm/d1'
 import { describe, expect, it } from 'vitest'
-import { flowsDrizzleSchema } from '../drizzle-schema'
 import { createMemoryDb } from '../run/test/memory-db'
+import { kitDb, seedRunRow as seedRun } from '../run/test/seed-run'
 import { cancelRun, getRun, persistRunBundle } from './index'
-
-async function seedRun(
-  db: ReturnType<typeof createMemoryDb>,
-  runId: string,
-  orgId: string,
-  status: string,
-) {
-  const now = Date.now()
-  await db
-    .prepare(
-      `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
-       VALUES (?, ?, ?, 1, 1, '{}', 'digest', ?, ?)`,
-    )
-    .bind(`plan_${runId}`, orgId, runId, now, now)
-    .run()
-  await db
-    .prepare(
-      `INSERT INTO flow_runs (
-        id, org_id, plan_id, plan_key, status, actor_id, snapshot_json, plan_digest, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 'actor', '{}', 'digest', ?, ?)`,
-    )
-    .bind(runId, orgId, `plan_${runId}`, runId, status, now, now)
-    .run()
-}
-
-function kitDb(db: ReturnType<typeof createMemoryDb>) {
-  return drizzle(db, { schema: flowsDrizzleSchema })
-}
 
 describe('cancelRun', () => {
   it('CAS queued or running → cancelled and returns 1', async () => {

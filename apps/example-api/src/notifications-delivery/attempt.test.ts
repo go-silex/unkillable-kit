@@ -12,38 +12,48 @@ import { findBaUserById } from '../repos/users'
 import { createAppNotificationService } from '../services/notifications/app'
 import { captureMail } from '../test/mail-capture'
 import { createRecordingNotificationRuntime } from '../test/notification-runtime'
-import { createNotificationFixture } from '../test/notifications/fixture.test-support'
+import {
+  createNotificationFixture,
+  type NotificationFixture,
+} from '../test/notifications/fixture.test-support'
 import { sendNotificationAttempt } from './attempt'
 import { sendSlackAttempt } from './slack-attempt'
+
+// The attempt receives its actual D1-backed KitDb separately; these Worker bindings
+// are intentionally unavailable so an accidental dependency fails the test.
+function detachedEnv(
+  base: NotificationFixture['env'],
+  overrides: Partial<Pick<Env, 'CORS_ORIGINS' | 'BETTER_AUTH_URL'>> = {},
+): Env {
+  return {
+    ...base,
+    get DB(): never {
+      throw new Error('Unexpected Worker DB access')
+    },
+    get BUCKET(): never {
+      throw new Error('Unexpected Worker bucket access')
+    },
+    ...overrides,
+  }
+}
+
+async function enableModule(db: NotificationFixture['db'], moduleId: string) {
+  await upsertPlatformModule(db, { moduleId, available: true, configJson: null, updatedAt: 1 })
+  await upsertOrgModule(db, {
+    organizationId: 'org_team',
+    moduleId,
+    enabled: true,
+    updatedAt: 1,
+  })
+}
 
 describe('live notification attempt', () => {
   it('honors terminal receipts and freshly revoked module access before resolving a port', async () => {
     const f = await createNotificationFixture()
-    // The attempt receives its actual D1-backed KitDb separately; these Worker bindings
-    // are intentionally unavailable so an accidental dependency fails the test.
-    const env: Env = {
-      ...f.env,
-      get DB(): never {
-        throw new Error('Unexpected Worker DB access')
-      },
-      get BUCKET(): never {
-        throw new Error('Unexpected Worker bucket access')
-      },
-    }
+    const env = detachedEnv(f.env)
     const spy = vi.spyOn(emailPort, 'resolveEmailPort')
     try {
-      await upsertPlatformModule(f.db, {
-        moduleId: 'tasks',
-        available: true,
-        configJson: null,
-        updatedAt: 1,
-      })
-      await upsertOrgModule(f.db, {
-        organizationId: 'org_team',
-        moduleId: 'tasks',
-        enabled: true,
-        updatedAt: 1,
-      })
+      await enableModule(f.db, 'tasks')
       const service = createAppNotificationService(
         f.db,
         createRecordingNotificationRuntime().runtime,
@@ -91,30 +101,12 @@ describe('live notification attempt', () => {
 
   it('hands the recipient an absolute source link on the web origin and the rules link on the auth origin', async () => {
     const f = await createNotificationFixture()
-    const env: Env = {
-      ...f.env,
-      get DB(): never {
-        throw new Error('Unexpected Worker DB access')
-      },
-      get BUCKET(): never {
-        throw new Error('Unexpected Worker bucket access')
-      },
+    const env = detachedEnv(f.env, {
       CORS_ORIGINS: 'https://web.example.test,https://other-web.example.test',
       BETTER_AUTH_URL: 'https://auth.example.test/auth',
-    }
+    })
     try {
-      await upsertPlatformModule(f.db, {
-        moduleId: 'tasks',
-        available: true,
-        configJson: null,
-        updatedAt: 1,
-      })
-      await upsertOrgModule(f.db, {
-        organizationId: 'org_team',
-        moduleId: 'tasks',
-        enabled: true,
-        updatedAt: 1,
-      })
+      await enableModule(f.db, 'tasks')
       const created = await createAppNotificationService(
         f.db,
         createRecordingNotificationRuntime().runtime,
@@ -155,28 +147,9 @@ describe('live notification attempt', () => {
 
   it('skips a Slack destination already flagged by destination_invalid', async () => {
     const f = await createNotificationFixture()
-    const env: Env = {
-      ...f.env,
-      get DB(): never {
-        throw new Error('Unexpected Worker DB access')
-      },
-      get BUCKET(): never {
-        throw new Error('Unexpected Worker bucket access')
-      },
-    }
+    const env = detachedEnv(f.env)
     try {
-      await upsertPlatformModule(f.db, {
-        moduleId: 'flows',
-        available: true,
-        configJson: null,
-        updatedAt: 1,
-      })
-      await upsertOrgModule(f.db, {
-        organizationId: 'org_team',
-        moduleId: 'flows',
-        enabled: true,
-        updatedAt: 1,
-      })
+      await enableModule(f.db, 'flows')
       await f.db.insert(kitNotificationDestinations).values({
         id: 'dest-flag',
         orgId: 'org_team',

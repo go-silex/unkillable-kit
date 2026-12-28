@@ -1,8 +1,9 @@
 import { createDb } from '@kit/db'
 import { getTableConfig } from 'drizzle-orm/sqlite-core'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { kitInstructionTrials } from './drizzle-schema'
 import { listInstructionTrials, readInstructionTrial, runInstructionTrial } from './repos'
+import { day, freezeDay } from './test/frozen-day'
 import {
   edit,
   inferConfig,
@@ -23,15 +24,7 @@ import {
   storeWithoutInstructions,
 } from './test/stores'
 
-const day = Date.parse('2026-03-10T09:00:00.000Z')
-
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(day)
-})
-afterEach(() => {
-  vi.useRealTimers()
-})
+freezeDay()
 
 const trialInput = {
   scope: orgA,

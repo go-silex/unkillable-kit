@@ -2,7 +2,7 @@
 
 import { DEFAULT_APPROVE_TIMEOUT_HOURS } from '../constants'
 import { interpretRun } from '../interpret'
-import { type ReceiptBundle, receiptsFromRow } from '../receipts'
+import { receiptsFromRow } from '../receipts'
 import type { PlanTask } from '../schema'
 import type { RunnerView } from '../snapshot'
 import {
@@ -16,11 +16,13 @@ import { runInvokeStep } from './invoke-step'
 import type { FlowRunRow } from './persist'
 import {
   type DriveStep,
+  failClosed,
   failStartedTasks,
   type InferPort,
   type InvokePort,
   noRetry,
   type StepReceiptCtx,
+  writeBundle,
 } from './step-io'
 
 export type DriveWavesInput = {
@@ -71,10 +73,7 @@ async function runApproveReady(
   waitingTaskIds: string[],
   io: StepReceiptCtx,
 ): Promise<void> {
-  for (const taskId of [
-    ...readyTaskIds.filter((id) => view.sealedPlan.tasks[id]?.approve),
-    ...waitingTaskIds,
-  ]) {
+  for (const taskId of [...readyTaskIds, ...waitingTaskIds]) {
     const task = view.sealedPlan.tasks[taskId]
     if (!task) throw new DriveNonRetryableError('TASK_VERB_INVALID')
     const verb = sealedVerb(task)
@@ -139,12 +138,6 @@ async function closeTerminalWave(
   result: ReturnType<typeof interpretRun>,
   step: DriveStep,
   io: StepReceiptCtx,
-  writeBundle: (
-    step: DriveStep,
-    io: StepReceiptCtx,
-    name: string,
-    input: { status: string; bundle: ReceiptBundle; errorCode?: string | null },
-  ) => Promise<void>,
 ): Promise<void> {
   const status = result.rollup === 'succeeded' ? 'succeeded' : 'failed'
   const closed = failStartedTasks(result.receipts)
@@ -164,20 +157,8 @@ export async function driveWaves(ctx: {
   row: FlowRunRow
   io: StepReceiptCtx
   taskIds: string[]
-  writeBundle: (
-    step: DriveStep,
-    io: StepReceiptCtx,
-    name: string,
-    input: { status: string; bundle: ReceiptBundle; errorCode?: string | null },
-  ) => Promise<void>
-  failClosed: (
-    step: DriveStep,
-    io: StepReceiptCtx,
-    name: string,
-    errorCode: string,
-  ) => Promise<never>
 }): Promise<void> {
-  const { input, view, row, io, taskIds, writeBundle, failClosed } = ctx
+  const { input, view, row, io, taskIds } = ctx
   const interpret = input.interpret ?? interpretRun
   const { step } = input
   const { db, load } = io
@@ -199,7 +180,7 @@ export async function driveWaves(ctx: {
     const result = interpret(view, receipts)
     const waitingTaskIds = result.waitingTaskIds ?? []
     if (result.readyTaskIds.length === 0 && waitingTaskIds.length === 0) {
-      return await closeTerminalWave(result, step, io, writeBundle)
+      return await closeTerminalWave(result, step, io)
     }
 
     await runApproveReady(input, view, result.readyTaskIds, waitingTaskIds, io)

@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
+import { corsAllowlist } from '@kit/auth'
 import { AppError } from '@kit/core'
 import * as z from 'zod'
 import { resolveEmailPort } from '../lib/email-port'
@@ -11,7 +12,6 @@ import {
   sessionOnlySecurity,
   validationErrorResponse,
 } from '../lib/openapi'
-import { corsAllowlist } from '../lib/session-env'
 import { requirePlatformRole } from '../middleware/org-context'
 import { requireAuth } from '../middleware/require-auth'
 import * as adminUsersService from '../services/admin-users'

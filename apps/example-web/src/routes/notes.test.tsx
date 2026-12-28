@@ -90,7 +90,6 @@ it('returns focus to the same delete button on cancel', async () => {
   await user.click(opener)
   await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: en.cancel }))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
-  expect(opener.isConnected).toBe(true)
   expect(opener).toHaveFocus()
 })
 

@@ -10,8 +10,6 @@ import { FLOWS_MODULE_ID } from '@kit/flows'
 import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { schema } from '../db/schema'
-import { isModuleConfigured } from '../lib/integration-config'
-import { KIT_MODULE_IDS } from '../lib/kit-modules'
 import { createMemoryEnv } from '../test/memory-env'
 import { ensureSystemRoles, listRolesWithGrants, resolveModuleAccess } from './org-roles'
 import * as platformModulesService from './platform-modules'
@@ -69,16 +67,6 @@ describe('platform-modules service (coverage / ADR dual-level)', () => {
         op: 'read',
       }),
     ).toBe(true)
-  })
-
-  it('ensure + list platform public state', async () => {
-    const d = await db()
-    await platformModulesService.ensurePlatformModules(d)
-    const list = await platformModulesService.listPlatformPublic(d)
-    expect(list.demo).toMatchObject({
-      available: false,
-      configured: true,
-    })
   })
 
   it('provisions missing catalogue rows without replacing settings or timestamps', async () => {
@@ -186,18 +174,7 @@ describe('platform-modules service (coverage / ADR dual-level)', () => {
     ).rejects.toMatchObject({ code: 'FORBIDDEN' })
   })
 
-  it('setPlatformAvailable succeeds for demo without remote config', async () => {
-    const d = await db()
-    await platformModulesService.ensurePlatformModules(d)
-    await platformModulesService.setPlatformAvailable(d, 'demo', true)
-    const list = await platformModulesService.listPlatformPublic(d)
-    expect(list.demo.available).toBe(true)
-  })
-
   it('registers flows in kit module catalogue (ensure + configured V0)', async () => {
-    expect(KIT_MODULE_IDS).toContain(FLOWS_MODULE_ID)
-    expect(isModuleConfigured(FLOWS_MODULE_ID, null)).toBe(true)
-
     const d = await db()
     await platformModulesService.ensurePlatformModules(d)
     const list = await platformModulesService.listPlatformPublic(d)

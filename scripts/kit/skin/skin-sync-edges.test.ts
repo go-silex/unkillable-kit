@@ -50,7 +50,6 @@ const adopt = (
   applySkinChange({
     ...input(manifestPath, target, extra),
     plan: planSkinChange(input(manifestPath, target, extra)).id,
-    ...extra,
   })
 const cliPath = fileURLToPath(import.meta.resolve('./sync-specimen.ts'))
 const cli = (...args: string[]) =>

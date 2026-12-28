@@ -1,23 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { rateLimitBuckets } from '../tenancy-schema'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { counts, emailPost, rejectsWith, req } from '../testing/ba-throttle.test-support'
 import {
   BA_THROTTLE_LIMIT,
   throttleBetterAuthActorRequest,
   throttleBetterAuthRequest,
 } from './ba-throttle'
-import type { KitRepoDb } from './db-type'
 import { createMemoryD1, createMemoryD1Binding } from './memory-d1'
-
-const BASE = 'http://localhost:8787/api/auth'
-
-function req(method: string, path: string, init: { body?: string; type?: string } = {}): Request {
-  const headers = new Headers()
-  if (init.type !== undefined) headers.set('content-type', init.type)
-  return new Request(`${BASE}${path}`, { method, headers, body: init.body })
-}
-
-const emailPost = (path: string, email: unknown) =>
-  req('POST', path, { type: 'application/json', body: JSON.stringify({ email }) })
 
 function input(request: Request, over: { ip?: string | null } = {}) {
   return {
@@ -27,19 +15,11 @@ function input(request: Request, over: { ip?: string | null } = {}) {
   }
 }
 
-async function counts(db: KitRepoDb): Promise<Record<string, number>> {
-  const rows = await db.select().from(rateLimitBuckets)
-  return Object.fromEntries(rows.map((r) => [r.bucketKey, r.count]))
-}
-
-const rejectsWith = (p: Promise<unknown>, code: string, status: number) =>
-  expect(p).rejects.toMatchObject({ code, status })
 describe('throttleBetterAuthActorRequest', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
   })
-  afterEach(() => vi.useRealTimers())
 
   it('isolates actor sources while sharing each actor budget across requests and handles', async () => {
     const binding = createMemoryD1Binding()

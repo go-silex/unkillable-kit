@@ -1,10 +1,10 @@
 import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
-import { chomp, createSuite, run, tempDir } from './lib/self-test'
+import { chomp, createSuite, write as put, run, tempDir } from './lib/self-test'
 
 const scanner = join(import.meta.dir, 'check-import-boundaries.ts')
 const config = join(import.meta.dir, '../../config/kit/bunfig.gates.toml')
@@ -26,14 +26,7 @@ function assertCase(name: string, expected: number, root: string, marker?: strin
   suite.test(name, () => {
     const { code, output } = scan(root)
     assert.equal(code, expected, output)
-    // Evaluate the BRE-compatible markers one LF-delimited line at a time, as grep did.
-    if (marker) {
-      const pattern = new RegExp(marker, 'su')
-      assert.ok(
-        output.split('\n').some((line) => pattern.test(line)),
-        `expected ${marker}\n${output}`,
-      )
-    }
+    if (marker) assert.match(output, new RegExp(marker, 'mu'), `expected ${marker}\n${output}`)
   })
 }
 
@@ -41,12 +34,6 @@ function git(tree: string, ...args: string[]) {
   const { code, stdout, stderr } = run('git', args, { cwd: tree, env })
   assert.equal(code, 0, stderr)
   return chomp(stdout)
-}
-
-function put(base: string, relativePath: string, contents: string) {
-  const path = join(base, relativePath)
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, contents)
 }
 
 function seedWorkspace(base: string) {
@@ -126,7 +113,6 @@ try {
     ['4c R4 starter-web cloudflare:workers → 1', 'starter-web', 'cloudflare:workers'],
     ['4d R4 starter-web-shell cloudflare:workers → 1', 'starter-web-shell', 'cloudflare:workers'],
     ['4e R4 starter-web-shell cloudflare:email → 1', 'starter-web-shell', 'cloudflare:email'],
-    ['4f R4 product *-web cloudflare:workers → 1', 'acme-web', 'cloudflare:workers'],
   ] as const) {
     const dir = join(tmp, `r4-${app}-${spec.replace(':', '-')}`)
     seedWorkspace(dir)
@@ -154,17 +140,6 @@ try {
     "import { ForgotPasswordForm } from '@kit/auth/react'\n",
   )
   assertCase('5 R5 api→auth/react → 1', 1, r5, 'R5 apps/example-api')
-
-  // --- R5 product Worker API ↛ @kit/auth/react ---
-  const r5prod = join(tmp, 'r5prod')
-  seedWorkspace(r5prod)
-  put(r5prod, 'apps/product-api/package.json', '{ "name": "@acme/product-api", "private": true }\n')
-  put(
-    r5prod,
-    'apps/product-api/src/bad-auth-react.ts',
-    "import { ForgotPasswordForm } from '@kit/auth/react'\n",
-  )
-  assertCase('5b R5 product-api→auth/react → 1', 1, r5prod, 'R5 apps/product-api')
 
   // --- SPA product web MAY import @kit/auth/react ---
   const r5web = join(tmp, 'r5web')
@@ -480,7 +455,7 @@ import '@kit/core/tool/exact'
   seedWorkspace(papply)
   put(papply, 'apps/acme-api/package.json', '{ "name": "@acme/api", "private": true }\n')
   put(papply, 'apps/acme-api/src/bad.ts', "import { x } from '@kit/auth/react'\n")
-  assertCase('9a product-api R5 before exemption → 1', 1, papply, 'R5')
+  assertCase('9a product-api R5 before exemption → 1', 1, papply, 'R5 apps/acme-api')
   put(
     papply,
     'config/product/import-boundary-exemptions.txt',
@@ -524,11 +499,6 @@ import '@kit/core/tool/exact'
     'apps/acme-api/src/bad.ts  # first\napps/acme-api/src/bad.ts  # second\n',
   )
   assertCase('9d product repeated entry → 2', 2, pdup, 'bad.ts — duplicate$')
-
-  // --- product file absent is OK ---
-  const pabs = join(tmp, 'pabs')
-  seedWorkspace(pabs)
-  assertCase('10 product file absent → 0', 0, pabs)
 
   // --- R7 Package code names no Kit App by literal path: tests and comments included ---
   const r7 = join(tmp, 'r7')

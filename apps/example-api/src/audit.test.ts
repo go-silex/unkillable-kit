@@ -12,10 +12,7 @@ import { businessSessionCookie } from './test/business-session.test-support'
 const ORIGIN = 'http://localhost:5173'
 
 const BA_ENV = {
-  BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32!!',
-  BETTER_AUTH_URL: 'http://localhost:8787',
   ALLOW_PUBLIC_SIGNUP: 'false',
-  ENVIRONMENT: 'test',
   CORS_ORIGINS: ORIGIN,
   EMAIL_TRANSPORT: 'log',
 }

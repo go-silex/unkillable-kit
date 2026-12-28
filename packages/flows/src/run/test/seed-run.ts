@@ -1,6 +1,8 @@
-/** Seed one sealed flow run in the memory DB. Test-only; not exported from the package. */
+/** Flow-run seeds for the memory DB. Test-only; not exported from the package. */
 
+import { drizzle } from 'drizzle-orm/d1'
 import { createRunSnapshot, createToolRegistry, loadPlanFromYaml, mintCapabilityGrant } from '../..'
+import { flowsDrizzleSchema } from '../../drizzle-schema'
 import type { RunnerView } from '../../snapshot'
 import { loadRun, persistBundle } from '../persist'
 import type { StepReceiptCtx } from '../step-io'
@@ -76,13 +78,38 @@ export async function seedRun(
   return snap.runnerView
 }
 
-export function stepIo(
+/** Unsealed plan and run rows, for repo tests that never read the snapshot. */
+export async function seedRunRow(
   db: D1Database,
   runId: string,
-  taskIds: readonly string[],
-  orgId = SEED_ORG,
-): StepReceiptCtx {
-  return { persist: persistBundle, load: loadRun, db, ids: { runId, orgId }, taskIds }
+  orgId: string,
+  status = 'queued',
+  receiptJson: string | null = null,
+) {
+  const now = Date.now()
+  await db
+    .prepare(
+      `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
+       VALUES (?, ?, ?, 1, 1, '{}', 'digest', ?, ?)`,
+    )
+    .bind(`plan_${runId}`, orgId, runId, now, now)
+    .run()
+  await db
+    .prepare(
+      `INSERT INTO flow_runs (
+        id, org_id, plan_id, plan_key, status, actor_id, snapshot_json, plan_digest, receipt_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'actor', '{}', 'digest', ?, ?, ?)`,
+    )
+    .bind(runId, orgId, `plan_${runId}`, runId, status, receiptJson, now, now)
+    .run()
+}
+
+export function kitDb(db: D1Database) {
+  return drizzle(db, { schema: flowsDrizzleSchema })
+}
+
+export function stepIo(db: D1Database, runId: string, taskIds: readonly string[]): StepReceiptCtx {
+  return { persist: persistBundle, load: loadRun, db, ids: { runId, orgId: SEED_ORG }, taskIds }
 }
 
 export async function taskReceipts(db: D1Database, runId: string, orgId = SEED_ORG) {

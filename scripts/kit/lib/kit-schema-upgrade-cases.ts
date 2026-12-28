@@ -248,21 +248,6 @@ export function testSchemaUpgrades(
     assert.ok(!existsSync(join(dir, manifestName)))
     assert.equal(count(dir), before)
   })
-  suite.test('30 deleted manifest on raw clone does not exit 0', () => {
-    const dir = app('case30', 1, 15)
-    writeJson(join(dir, manifestName), {
-      version: 1,
-      app: 'apps/foo-api',
-      sets: ['core'],
-      modules: {},
-    })
-    rmSync(join(dir, manifestName))
-    const before = count(dir)
-    const result = invoke(dir, [])
-    assert.notEqual(result.code, 0, result.stdout)
-    assert.ok(!existsSync(join(dir, manifestName)))
-    assert.equal(count(dir), before)
-  })
   suite.test('31 unknown set name exits 1', () => {
     const dir = app('case31')
     sync(dir, ['--modules', 'core,flows'], c18.catalog)

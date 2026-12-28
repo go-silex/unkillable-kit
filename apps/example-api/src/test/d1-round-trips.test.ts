@@ -5,7 +5,7 @@ import { measureFlowsAndTasks } from './d1-flows-tasks.test-support'
 import { measureNotificationsAndAdmin } from './d1-notification-admin.test-support'
 import { measureOrganizations } from './d1-organization.test-support'
 import { measureResources } from './d1-resource-routes.test-support'
-import { measureSlack } from './d1-slack.test-support'
+import { measureSlack } from './slack/d1.test-support'
 
 it('classifies the ALL registrations that do not have their own route budget', () => {
   const registrations = new Map<string, number>()

@@ -44,10 +44,9 @@ export function createTicketIdentityPort(opts: { redeem: RedeemIdentityTicket })
         return identity
       }
 
-      const resume = new URL(url.toString())
-      resume.searchParams.delete(IDENTITY_TICKET_QUERY)
+      url.searchParams.delete(IDENTITY_TICKET_QUERY)
       const start = new URL('/api/mcp-identity/ticket', apiBase.origin)
-      start.searchParams.set('resume', resume.toString())
+      start.searchParams.set('resume', url.toString())
       return Response.redirect(start.toString(), 302)
     },
   }

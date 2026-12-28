@@ -11,9 +11,9 @@ export function checkUnsafeGitlink(
     env: NodeJS.ProcessEnv
     git: (...args: string[]) => void
     commit: () => void
-    scan: (file: string, variable: string) => ReturnType<typeof run>
   },
   source: string,
+  refuses: (where: string) => void,
 ) {
   if (process.platform !== 'linux') {
     c.suite.skip('non-UTF-8 gitlinks are refused')
@@ -40,21 +40,6 @@ export function checkUnsafeGitlink(
     ['-z', '--index-info'],
     Buffer.concat([Buffer.from(`160000 ${oid}\t`), path, Buffer.from([0])]),
   )
-  const scanners = [
-    ['check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT'],
-    ['check-tsconfig-orphans.ts', 'TSCONFIG_ORPHANS_ROOT'],
-    ['check-qualified-refs.ts', 'QUALIFIED_REFS_ROOT'],
-    ['check-banned-strings.ts', 'ZERO_EDIT_ROOT'],
-  ] as const
-  const refuses = (where: string) => {
-    for (const [file, variable] of scanners) {
-      c.suite.test(`${file} refuses non-UTF-8 ${where} gitlink`, () => {
-        const result = c.scan(file, variable)
-        assert.notEqual(result.code, 0, result.stdout)
-        assert.match(result.stdout, /non-UTF-8 gitlink/i)
-      })
-    }
-  }
   refuses('index')
   c.commit()
   update(['--force-remove', '-z', '--stdin'], Buffer.concat([path, Buffer.from([0])]))

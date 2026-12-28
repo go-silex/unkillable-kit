@@ -35,7 +35,6 @@ export function parseSmtpReply(
   const normalized = buffer.replace(/\r\n/g, '\n')
   if (!normalized.includes('\n')) return null
   const lines = normalized.split('\n').filter((l) => l.length > 0)
-  if (lines.length === 0) return null
   // Last complete line must be "NNN text" (space) not "NNN-text" (continuation)
   for (let i = lines.length - 1; i >= 0; i--) {
     const m = /^(\d{3})([\s-])(.*)$/.exec(lines[i]!)
@@ -141,7 +140,6 @@ export async function sendSmtp(
       if (!isSuccessCode(reply.code)) {
         throw new Error(`SMTP ${label} failed: ${reply.code} ${reply.text}`)
       }
-      return reply
     }
 
     const write = async (line: string) => {

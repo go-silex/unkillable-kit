@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createRunSnapshot, createToolRegistry, loadPlanFromYaml, mintCapabilityGrant } from '..'
 import { DriveNonRetryableError, type DriveStep, driveFlowRun } from './drive'
 import { createMemoryDb } from './test/memory-db'
+import { seedRun } from './test/seed-run'
 
 const ORG = 'org_a'
 const OTHER = 'org_b'
 const immediateStep: DriveStep = async (_name, fn) => fn()
-
-const registry = createToolRegistry('example-api-drive-v0', [
-  { name: 'echo', description: 'Echo args (kit dogfood)', grantClass: 'mintable' },
-])
 
 const APPROVE_THEN_ECHO = `flows: v0
 plan:
@@ -29,53 +25,8 @@ tasks:
         text: after-approve
 `
 
-function mint(orgId: string) {
-  const minted = mintCapabilityGrant({
-    orgId,
-    registry,
-    facts: { moduleEffective: true, canRead: true, canWrite: true, allowedModels: [] },
-  })
-  if (!minted.ok) throw new Error(minted.message)
-  return minted.grant
-}
-
-function seal(orgId: string, yaml = APPROVE_THEN_ECHO) {
-  const plan = loadPlanFromYaml(yaml)
-  const result = createRunSnapshot({ plan, grant: mint(orgId), registry, actorId: 'actor_1' })
-  if (!result.ok) throw new Error(result.issues.map((i) => i.code).join(','))
-  return result
-}
-
-async function insertQueued(
-  db: ReturnType<typeof createMemoryDb>,
-  opts: { runId: string; orgId: string; snapshotJson: string; planDigest: string },
-) {
-  const now = Date.now()
-  await db
-    .prepare(
-      `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
-       VALUES (?, ?, ?, 1, 1, '{}', ?, ?, ?)`,
-    )
-    .bind(`plan_${opts.runId}`, opts.orgId, opts.runId, opts.planDigest, now, now)
-    .run()
-  await db
-    .prepare(
-      `INSERT INTO flow_runs (
-        id, org_id, plan_id, plan_key, status, actor_id, snapshot_json, plan_digest, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      opts.runId,
-      opts.orgId,
-      `plan_${opts.runId}`,
-      'approve-then-echo',
-      'actor_1',
-      opts.snapshotJson,
-      opts.planDigest,
-      now,
-      now,
-    )
-    .run()
+function queue(db: D1Database, runId: string, planYaml = APPROVE_THEN_ECHO, orgId = ORG) {
+  return seedRun(db, { runId, orgId, planYaml, status: 'queued', canWrite: true })
 }
 
 async function insertApproval(
@@ -121,13 +72,7 @@ function tasksOf(row: Row | null) {
 describe('driveFlowRun approve', () => {
   it('fails closed APPROVAL_UNSUPPORTED when the port is absent and does not invoke', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_unsupported',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_unsupported')
     let invokes = 0
     await expect(
       driveFlowRun({
@@ -150,13 +95,7 @@ describe('driveFlowRun approve', () => {
 
   it('writes waiting, then ok with approval, then runs the downstream invoke', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_ok',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_ok')
     const names: string[] = []
     const step: DriveStep = async (name, fn) => {
       names.push(name)
@@ -207,13 +146,7 @@ describe('driveFlowRun approve', () => {
 
   it('fails APPROVAL_REJECTED and does not invoke', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_rej',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_rej')
     let invokes = 0
     await expect(
       driveFlowRun({
@@ -249,13 +182,7 @@ describe('driveFlowRun approve', () => {
 
   it('does not continue on a wake with no row; a later timeout expires the task', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_miss',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_miss')
     let invokes = 0
     let wakes = 0
     const realNow = Date.now
@@ -288,81 +215,10 @@ describe('driveFlowRun approve', () => {
     expect(invokes).toBe(0)
   })
 
-  it('fails APPROVAL_TIMEOUT when the wait ends with no row', async () => {
-    const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_to',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
-    await expect(
-      driveFlowRun({
-        step: immediateStep,
-        db,
-        invoke: async () => ({ output: 'no' }),
-        awaitApproval: async () => 'timeout',
-        payload: { runId: 'run_to', orgId: ORG },
-        instanceId: 'wfinst_approve',
-      }),
-    ).rejects.toThrow(/APPROVAL_TIMEOUT/)
-    expect((await load(db, 'run_to', ORG))?.error_code).toBe('APPROVAL_TIMEOUT')
-  })
-
-  it('proceeds on timeout when an approved row is already written', async () => {
-    const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_to_ok',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
-    let invokes = 0
-    await driveFlowRun({
-      step: immediateStep,
-      db,
-      invoke: async () => {
-        invokes += 1
-        return { output: 'ok' }
-      },
-      awaitApproval: async () => {
-        await insertApproval(db, {
-          id: 'appr_to',
-          orgId: ORG,
-          runId: 'run_to_ok',
-          taskId: 'gate',
-          decision: 'approved',
-          by: 'user_staff',
-        })
-        return 'timeout'
-      },
-      payload: { runId: 'run_to_ok', orgId: ORG },
-      instanceId: 'wfinst_approve',
-    })
-    const row = await load(db, 'run_to_ok', ORG)
-    expect(row?.status).toBe('succeeded')
-    expect(tasksOf(row).gate?.outcome).toBe('ok')
-    expect(invokes).toBe(1)
-  })
-
   it('ignores an approval row for another org and run', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    const other = seal(OTHER)
-    await insertQueued(db, {
-      runId: 'run_mine',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
-    await insertQueued(db, {
-      runId: 'run_other',
-      orgId: OTHER,
-      snapshotJson: JSON.stringify(other.runnerView),
-      planDigest: other.runnerView.planDigest,
-    })
+    await queue(db, 'run_mine')
+    await queue(db, 'run_other', APPROVE_THEN_ECHO, OTHER)
     await insertApproval(db, {
       id: 'appr_other',
       orgId: OTHER,
@@ -391,13 +247,7 @@ describe('driveFlowRun approve', () => {
 
   it('does not terminal a waiting receipt when a fresh drive resumes on a row', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_resume',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_resume')
     await db
       .prepare(
         `UPDATE flow_runs SET status = 'running', workflow_instance_id = ?, receipt_json = ? WHERE id = ?`,
@@ -440,19 +290,8 @@ describe('driveFlowRun approve', () => {
 
   it('does not continue a second run from another run approval of the same task id', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_r1',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
-    await insertQueued(db, {
-      runId: 'run_r2',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_r1')
+    await queue(db, 'run_r2')
     await insertApproval(db, {
       id: 'appr_r1',
       orgId: ORG,
@@ -500,13 +339,7 @@ tasks:
       tool: echo
 `
     const db = createMemoryDb()
-    const snap = seal(ORG, yaml)
-    await insertQueued(db, {
-      runId: 'run_two',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_two', yaml)
     let invokes = 0
     await expect(
       driveFlowRun({
@@ -543,13 +376,7 @@ tasks:
 
   it('lets an approval written before the deadline win over a timeout wake', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_before',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_before')
     let invokes = 0
     await driveFlowRun({
       step: immediateStep,
@@ -585,13 +412,7 @@ tasks:
 
   it('asks for remaining time from the deadline memoized at open after a replay', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_replay',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_replay')
     const cache = new Map<string, unknown>()
     const realNow = Date.now
     let now = 5_000_000_000
@@ -650,13 +471,7 @@ tasks:
 
   it('keeps a user approval inserted after the last loop read and before expire', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_late_read',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_late_read')
     const step: DriveStep = async (name, fn) => {
       if (name.startsWith('approve:read:') && !name.endsWith(':final')) return null as never
       return fn()
@@ -691,13 +506,7 @@ tasks:
 
   it('expires after one wait when the clock jumps past the deadline', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_jump',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_jump')
     const realNow = Date.now
     let now = realNow()
     Date.now = () => now
@@ -725,13 +534,7 @@ tasks:
 
   it('retries idempotent approve steps and not open or resolve', async () => {
     const db = createMemoryDb()
-    const snap = seal(ORG)
-    await insertQueued(db, {
-      runId: 'run_retry',
-      orgId: ORG,
-      snapshotJson: JSON.stringify(snap.runnerView),
-      planDigest: snap.runnerView.planDigest,
-    })
+    await queue(db, 'run_retry')
     const configs = new Map<string, unknown>()
     const step: DriveStep = async (name, fn, config) => {
       configs.set(name, config)

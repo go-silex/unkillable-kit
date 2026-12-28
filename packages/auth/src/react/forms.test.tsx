@@ -8,6 +8,7 @@ import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { ChangePasswordForm } from './change-password-form'
 import { ForgotPasswordForm } from './forgot-password-form'
+import type { AuthFormFetch } from './notify'
 import { PasswordField } from './password-field'
 import { ResetPasswordForm } from './reset-password-form'
 
@@ -236,21 +237,27 @@ it('preserves the displayed and submitted value when the form cancels reset', as
   expect(input.getAttribute('value')).toBeNull()
 })
 
+async function submitForgot(authFetch: AuthFormFetch, rateLimitedDescription?: () => string) {
+  const user = userEvent.setup()
+  const notify = { success: vi.fn(), error: vi.fn(), message: vi.fn() }
+  render(
+    <ForgotPasswordForm
+      fetch={authFetch}
+      copy={forgotCopy}
+      resetRedirectTo="https://app.example/reset-password"
+      notify={notify}
+      rateLimitedDescription={rateLimitedDescription}
+    />,
+  )
+  await user.type(screen.getByLabelText('Email'), 'ada@kit.local')
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  return notify
+}
+
 describe('ForgotPasswordForm', () => {
   it('POSTs email + redirectTo then shows sent copy', async () => {
-    const user = userEvent.setup()
     const authFetch = vi.fn().mockResolvedValue({})
-    const notify = { success: vi.fn(), error: vi.fn(), message: vi.fn() }
-    render(
-      <ForgotPasswordForm
-        fetch={authFetch}
-        copy={forgotCopy}
-        resetRedirectTo="https://app.example/reset-password"
-        notify={notify}
-      />,
-    )
-    await user.type(screen.getByLabelText('Email'), 'ada@kit.local')
-    await user.click(screen.getByRole('button', { name: 'Send' }))
+    const notify = await submitForgot(authFetch)
     await waitFor(() => {
       expect(authFetch).toHaveBeenCalledWith(
         '/api/auth/request-password-reset',
@@ -268,38 +275,15 @@ describe('ForgotPasswordForm', () => {
   })
 
   it('still claims sent on 400 (anti-enumeration)', async () => {
-    const user = userEvent.setup()
     const authFetch = vi.fn().mockRejectedValue({ status: 400 })
-    const notify = { success: vi.fn(), error: vi.fn(), message: vi.fn() }
-    render(
-      <ForgotPasswordForm
-        fetch={authFetch}
-        copy={forgotCopy}
-        resetRedirectTo="https://app.example/reset-password"
-        notify={notify}
-      />,
-    )
-    await user.type(screen.getByLabelText('Email'), 'ada@kit.local')
-    await user.click(screen.getByRole('button', { name: 'Send' }))
+    const notify = await submitForgot(authFetch)
     expect(await screen.findByText('sent-desc')).toBeInTheDocument()
     expect(notify.error).not.toHaveBeenCalled()
   })
 
   it('does not claim sent on 429', async () => {
-    const user = userEvent.setup()
     const authFetch = vi.fn().mockRejectedValue({ status: 429, code: 'RATE_LIMITED' })
-    const notify = { success: vi.fn(), error: vi.fn(), message: vi.fn() }
-    render(
-      <ForgotPasswordForm
-        fetch={authFetch}
-        copy={forgotCopy}
-        resetRedirectTo="https://app.example/reset-password"
-        notify={notify}
-        rateLimitedDescription={() => 'slow'}
-      />,
-    )
-    await user.type(screen.getByLabelText('Email'), 'ada@kit.local')
-    await user.click(screen.getByRole('button', { name: 'Send' }))
+    const notify = await submitForgot(authFetch, () => 'slow')
     await waitFor(() => {
       expect(notify.error).toHaveBeenCalledWith('Error', 'slow')
     })
@@ -307,20 +291,8 @@ describe('ForgotPasswordForm', () => {
   })
 
   it('does not claim sent on HTTP 500', async () => {
-    const user = userEvent.setup()
     const authFetch = vi.fn().mockRejectedValue(new Error('HTTP 500'))
-    const notify = { success: vi.fn(), error: vi.fn(), message: vi.fn() }
-    render(
-      <ForgotPasswordForm
-        fetch={authFetch}
-        copy={forgotCopy}
-        resetRedirectTo="https://app.example/reset-password"
-        notify={notify}
-        rateLimitedDescription={() => 'down'}
-      />,
-    )
-    await user.type(screen.getByLabelText('Email'), 'ada@kit.local')
-    await user.click(screen.getByRole('button', { name: 'Send' }))
+    const notify = await submitForgot(authFetch, () => 'down')
     await waitFor(() => {
       expect(notify.error).toHaveBeenCalled()
     })

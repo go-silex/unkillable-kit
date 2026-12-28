@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
+import { createSuite } from './lib/self-test'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const RUNNER = 'scripts/kit/test-coverage.ts'
@@ -31,20 +32,9 @@ const IDENTITY = {
   GIT_COMMITTER_NAME: 'Coverage',
   GIT_COMMITTER_EMAIL: 'coverage@example.invalid',
 }
-let passed = 0
-let failed = 0
+const suite = createSuite('coverage-order self-test')
+const { test } = suite
 let nextTree = 0
-
-function test(name: string, run: () => void): void {
-  try {
-    run()
-    console.log(`  PASS: ${name}`)
-    passed++
-  } catch (error) {
-    console.error(`  FAIL: ${name}`, error)
-    failed++
-  }
-}
 
 function put(tree: string, file: string, content: string): void {
   const dest = join(tree, file)
@@ -381,6 +371,7 @@ function run(): void {
       copy(consumer, SELF)
       copy(consumer, 'scripts/kit/lib/hermetic-git-preload.ts')
       copy(consumer, 'scripts/kit/lib/hermetic-git.ts')
+      copy(consumer, 'scripts/kit/lib/self-test.ts')
       copy(consumer, 'scripts/kit/print-coverage-summary.ts')
       const live = output(bun(consumer, RUNNER, { COVERAGE_LIST_ONLY: '1' }))
       const kitOnly = output(bun(consumer, RUNNER, { COVERAGE_LIST_KIT: '1' }))
@@ -457,8 +448,7 @@ function run(): void {
 
 try {
   run()
-  console.log(`\ncoverage-order self-test: ${passed} passed, ${failed} failed`)
-  if (failed) process.exitCode = 1
+  await suite.finish()
 } finally {
   rmSync(TMP, { recursive: true, force: true })
 }

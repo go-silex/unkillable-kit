@@ -75,7 +75,10 @@ describe('mapHttpException', () => {
 })
 
 describe('onError — malformed JSON body', () => {
-  it('POST /api/notes with truncated JSON returns 400 VALIDATION_ERROR', async () => {
+  it.each([
+    ['truncated', '{"title":'],
+    ['empty', ''],
+  ])('POST /api/notes with %s JSON body returns 400 VALIDATION_ERROR', async (_kind, payload) => {
     const { app, env, cookie } = await loginDemo()
     const res = await app.request(
       '/api/notes',
@@ -86,27 +89,7 @@ describe('onError — malformed JSON body', () => {
           'content-type': 'application/json',
           Origin: ORIGIN,
         },
-        body: '{"title":',
-      },
-      env,
-    )
-    expect(res.status).toBe(400)
-    const body = (await res.json()) as { error: { code: string } }
-    expect(body.error.code).toBe('VALIDATION_ERROR')
-  })
-
-  it('POST /api/notes with empty JSON body returns 400 VALIDATION_ERROR', async () => {
-    const { app, env, cookie } = await loginDemo()
-    const res = await app.request(
-      '/api/notes',
-      {
-        method: 'POST',
-        headers: {
-          cookie,
-          'content-type': 'application/json',
-          Origin: ORIGIN,
-        },
-        body: '',
+        body: payload,
       },
       env,
     )
@@ -180,7 +163,6 @@ describe('onError diagnostic contract', () => {
       expect(res.status).toBe(scenario.status)
       expect(res.headers.get('x-request-id')).toBe(requestId)
       const body = await res.text()
-      expect(body.includes(fixture)).toBe(false)
       expect(JSON.parse(body)).toEqual({
         error: { code: scenario.code, message: scenario.message },
         requestId,

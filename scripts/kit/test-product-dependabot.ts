@@ -13,6 +13,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { OMISSION_FILE, parseKitRoster } from './lib/kit-apps'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
+import { LOADER_FILES } from './lib/omission-fixture'
 import {
   indexedKitRegistryDependencyNames,
   kitRegistryDependencyNames,
@@ -32,13 +33,6 @@ const checker = 'scripts/kit/check-zero-edit-zones.ts'
 const generator = 'scripts/kit/configure-product-dependabot.ts'
 const shim = 'scripts/kit/configure-product-dependabot.cjs'
 const renderer = 'scripts/kit/lib/product-dependabot.ts'
-const appPolicy = [
-  'scripts/kit/lib/kit-apps.ts',
-  'scripts/kit/lib/checkout-ls-files.ts',
-  'scripts/kit/lib/checkout-integrity.ts',
-  'scripts/kit/lib/jsonc-strict.ts',
-  'scripts/kit/resolve-tree-identity.ts',
-]
 const flags = ['--no-env-file', `--config=${gateConfig}`, '--no-install']
 const kit = 'go-silex/unkillable-kit'
 const product = 'example/product'
@@ -63,21 +57,14 @@ await lifecycleFixtures(
         cpSync(join(root, path), join(cwd, path), { recursive: true })
       }
     }
+    const author = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
     function git(...args: string[]) {
-      const result = run('git', args, { cwd: repo, env })
+      const result = run('git', [...author, ...args], { cwd: repo, env })
       assert.equal(result.code, 0, result.stderr)
       return chomp(result.stdout)
     }
     function commit(message: string) {
-      git(
-        '-c',
-        'user.name=Fixture',
-        '-c',
-        'user.email=fixture@example.invalid',
-        'commit',
-        '-qm',
-        message,
-      )
+      git('commit', '-qm', message)
     }
     const identity = (repository?: string) => ({ ...env, GITHUB_REPOSITORY: repository })
     function check(githubRepository: string | null = product, ...args: string[]) {
@@ -117,16 +104,7 @@ await lifecycleFixtures(
       commit('update inherited manifest')
       const upgradedBase = git('rev-parse', 'HEAD')
       git('checkout', '-q', '-')
-      git(
-        '-c',
-        'user.name=Fixture',
-        '-c',
-        'user.email=fixture@example.invalid',
-        'merge',
-        '--no-commit',
-        '--no-ff',
-        upgradedBase,
-      )
+      git('merge', '--no-commit', '--no-ff', upgradedBase)
       write(marker, `{"upstreamCommit":"${upgradedBase}"}\n`)
       git('add', marker)
       commit('merge Kit upgrade')
@@ -167,7 +145,7 @@ await lifecycleFixtures(
       gateConfig,
       config,
       'scripts/kit/lib/physical-path.ts',
-      ...appPolicy,
+      ...LOADER_FILES,
     ])
     const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
     policy.protected_files.push('apps/exact-listed/package.json')
@@ -503,6 +481,7 @@ await lifecycleFixtures(
         'scripts/kit/test-deps-guard.ts',
         'scripts/kit/resolve-tree-identity.ts',
         'scripts/kit/lib/product-declaration.ts',
+        'scripts/kit/lib/self-test.ts',
         zones,
         gateConfig,
         'bunfig.toml',
@@ -559,7 +538,7 @@ await lifecycleFixtures(
       rmSync(join(repo, alternateConfig))
       rmSync(join(repo, exceptions))
     })
-    for (const path of [renderer, ...appPolicy, zones]) {
+    for (const path of [renderer, ...LOADER_FILES, zones]) {
       suite.test(`excepted policy is still untrusted, before loading it: ${path}`, () => {
         exception(path)
         appendFileSync(

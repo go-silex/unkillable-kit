@@ -1,15 +1,11 @@
-import { createRunSnapshot, createToolRegistry, loadPlanFromYaml, mintCapabilityGrant } from '../..'
 import { DriveNonRetryableError, type DriveStep } from '../drive'
 import { createMemoryDb } from './memory-db'
+import { seedRun } from './seed-run'
 
 export const ORG = 'org_notice'
 export const RUN = 'run_notice'
 export const HOUR = 3_600_000
 export const T0 = Date.UTC(2026, 8, 28, 8)
-
-const registry = createToolRegistry('example-api-drive-v0', [
-  { name: 'echo', description: 'Echo args (kit dogfood)', grantClass: 'mintable' },
-])
 
 const PLAN = `flows: v0
 plan:
@@ -30,42 +26,7 @@ tasks:
 
 export async function seed(yaml = PLAN, status: 'queued' | 'running' = 'queued') {
   const db = createMemoryDb()
-  const grant = mintCapabilityGrant({
-    orgId: ORG,
-    registry,
-    facts: { moduleEffective: true, canRead: true, canWrite: true, allowedModels: [] },
-  })
-  if (!grant.ok) throw new Error(grant.message)
-  const sealed = createRunSnapshot({
-    plan: loadPlanFromYaml(yaml),
-    grant: grant.grant,
-    registry,
-    actorId: 'actor_1',
-  })
-  if (!sealed.ok) throw new Error(sealed.issues.map((issue) => issue.code).join(','))
-  const now = Date.now()
-  await db
-    .prepare(
-      `INSERT INTO flow_plans (id, org_id, plan_key, version, enabled, plan_json, plan_digest, created_at, updated_at)
-     VALUES ('plan_notice', ?, 'notice', 1, 1, '{}', ?, ?, ?)`,
-    )
-    .bind(ORG, sealed.runnerView.planDigest, now, now)
-    .run()
-  await db
-    .prepare(
-      `INSERT INTO flow_runs (id, org_id, plan_id, plan_key, status, actor_id, snapshot_json, plan_digest, created_at, updated_at)
-     VALUES (?, ?, 'plan_notice', 'notice', ?, 'actor_1', ?, ?, ?, ?)`,
-    )
-    .bind(
-      RUN,
-      ORG,
-      status,
-      JSON.stringify(sealed.runnerView),
-      sealed.runnerView.planDigest,
-      now,
-      now,
-    )
-    .run()
+  await seedRun(db, { runId: RUN, planYaml: yaml, status, orgId: ORG, canWrite: true })
   return db
 }
 

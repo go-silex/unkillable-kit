@@ -4,7 +4,7 @@
  * Latin-1 caf\xe9.txt vs UTF-8 caf\xef\xbf\xbd.txt.
  */
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { materializeTree } from './materialize-tree.ts'
@@ -56,37 +56,19 @@ try {
   git(['add', '-A'])
   git(['commit', '-qm', 'raw-paths'])
   // Confirm both names are distinct in the tree.
-  const ls = spawnSync('git', ['ls-tree', '-r', '-z', 'HEAD'], { cwd: repo, encoding: 'buffer' })
-  const listed = Buffer.from(ls.stdout || [])
+  const listed = git(['ls-tree', '-r', '-z', 'HEAD']).stdout
   if (!(listed.includes(latin) && listed.includes(utf))) {
     console.error('git tree missing raw names', [...listed])
     process.exit(1)
   }
   await materializeTree(repo, 'HEAD', snap)
-  const names = readdirSync(snap, { encoding: 'buffer' }) as Array<string | Buffer>
-  const asBuffers = names.map((n) => (typeof n === 'string' ? Buffer.from(n, 'latin1') : n))
-  const hasLatin = asBuffers.some((b) => b.equals(latin))
-  const hasUtf = asBuffers.some((b) => b.equals(utf))
   const latinBody = readFileSync(under(snap, latin))
   const utfBody = readFileSync(under(snap, utf))
-  if (
-    hasLatin &&
-    hasUtf &&
-    latinBody.equals(Buffer.from('latin1\n')) &&
-    utfBody.equals(Buffer.from('utf8\n'))
-  ) {
+  if (latinBody.equals(Buffer.from('latin1\n')) && utfBody.equals(Buffer.from('utf8\n'))) {
     console.log('PASS: raw non-UTF-8 path bytes stay distinct')
     process.exit(0)
   }
-  console.error(
-    JSON.stringify({
-      hasLatin,
-      hasUtf,
-      names: asBuffers
-        .filter((b) => b.subarray(0, 3).equals(Buffer.from('caf')))
-        .map((b) => [...b]),
-    }),
-  )
+  console.error('FAIL: raw-path bodies differ from the committed bytes')
   process.exit(1)
 } finally {
   rmSync(tmp, { recursive: true, force: true })

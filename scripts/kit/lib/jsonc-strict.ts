@@ -132,7 +132,6 @@ function readObject(c: Cursor): Record<string, unknown> {
     return obj
   }
   while (true) {
-    skipWs(c)
     if (c.text[c.i] !== '"') fail(c, 'expected object key')
     const key = readString(c)
     if (seen.has(key))

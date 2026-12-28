@@ -185,7 +185,6 @@ describe('parseCapabilityGrant — never throws on hostile input', () => {
     ['an array', []],
     ['a boolean', true],
   ])('rejects %s with a message instead of throwing', (_label, input) => {
-    expect(() => parseCapabilityGrant(input)).not.toThrow()
     expectRejected(input)
   })
 })

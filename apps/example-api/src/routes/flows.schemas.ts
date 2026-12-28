@@ -146,7 +146,6 @@ export const createPlan = createRoute({
     ...validationErrorResponse,
     ...authErrorResponses,
     ...notFoundErrorResponse,
-    ...conflictErrorResponse,
     409: errorResponse(
       'Retryable `details.reason: PLAN_VERSION_RACE` on the version unique. Same-bytes unique failure re-reads and is 200.',
     ),

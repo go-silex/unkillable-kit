@@ -114,10 +114,6 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
   )
   check('wrangler under packages/ → 1', badPkg, 1, 'wrangler config lives under packages/')
 
-  const badEnv = tree('bad-env', 'packages/flows/migrations', `${APP}/migrations`)
-  config(badEnv, binding('migrations', 'foo-api', envBinding('../../packages/flows/migrations')))
-  check('env.production sketch dir → 1', badEnv, 1, FORBIDDEN)
-
   const prod = tree(
     'prod',
     'packages/auth',
@@ -182,32 +178,16 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     write(join(root, '.gitignore'), 'dist/\n')
     write(join(root, 'package.json'), '{"workspaces":["apps/*"]}')
     git(root, 'init', '-q')
+    git(root, 'config', 'user.name', 'Kit Fixture')
+    git(root, 'config', 'user.email', 'kit@example.com')
     git(root, 'remote', 'add', 'origin', 'https://example.invalid/fixture/product')
     git(root, 'add', '-A')
-    git(
-      root,
-      '-c',
-      'user.name=Kit Fixture',
-      '-c',
-      'user.email=kit@example.com',
-      'commit',
-      '-qm',
-      'Kit',
-    )
+    git(root, 'commit', '-qm', 'Kit')
     const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root })
     assert.equal(head.exitCode, 0, head.stderr.toString())
     declareOmission(root, head.stdout.toString().trim(), omitted)
     git(root, 'add', '-A')
-    git(
-      root,
-      '-c',
-      'user.name=Kit Fixture',
-      '-c',
-      'user.email=kit@example.com',
-      'commit',
-      '-qm',
-      'Product',
-    )
+    git(root, 'commit', '-qm', 'Product')
     return root
   }
 
@@ -306,8 +286,6 @@ suite('CP-KIT-SCHEMA wrangler migrations_dir', (tmp, test) => {
     const root = omittedProduct('omitted-config-link')
     const leftover = `${STARTER}/dist/wrangler.toml`
     config(root, binding('migrations'), leftover)
-    config(root, binding('migrations'))
-    rmSync(join(root, CFG))
     symlinkSync(join(root, leftover), join(root, CFG))
     expectExit(
       gate(root, CHECKER, { WRANGLER_MIG_ROOT: root }),

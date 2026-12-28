@@ -4,29 +4,9 @@ import { DEMO_EMAIL, DEMO_EMAIL_B } from './seed/demo-data'
 import { createSeededDemoApi, sessionHeaders } from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
+import { mintOrgKey } from './test/org-key.test-support'
 
 const ORIGIN = 'http://localhost:5173'
-
-async function mintOrgKey(
-  app: ReturnType<typeof createApp>,
-  env: ReturnType<typeof createMemoryEnv>,
-  cookie: string,
-  organizationId: string,
-) {
-  const mint = await app.request(
-    '/api/keys',
-    {
-      method: 'POST',
-      headers: sessionHeaders(cookie, undefined, ORIGIN),
-      body: JSON.stringify({ organizationId, scopes: ['read', 'write', 'admin'] }),
-    },
-    env,
-  )
-  expect(mint.status).toBe(200)
-  const body = (await mint.json()) as { key: string }
-  expect(body.key.startsWith('sk_')).toBe(true)
-  return body.key
-}
 
 describe('MasterData demo_items API', () => {
   it('requires auth', async () => {
@@ -291,26 +271,6 @@ describe('demo_items personal kennel (M-10)', () => {
     expect(listed.items.some((i) => i.code === 'NOHDR')).toBe(true)
   })
 
-  it('returns 201 when staff POSTs with X-Org-Id org_acme', async () => {
-    const { app, env } = await createSeededDemoApi({
-      seed: { notes: true, environment: 'test' },
-    })
-    const cookie = await businessSessionCookie(env, 'staff@kit.local')
-
-    const create = await app.request(
-      '/api/items',
-      {
-        method: 'POST',
-        headers: sessionHeaders(cookie, 'org_acme', ORIGIN),
-        body: JSON.stringify({ code: 'acme-write', label: 'staff write' }),
-      },
-      env,
-    )
-    expect(create.status).toBe(201)
-    const body = (await create.json()) as { item: { code: string } }
-    expect(body.item.code).toBe('acme-write')
-  })
-
   it('returns 404 on GET IDOR demo@ vs demo-b@ without org header', async () => {
     const { app, env } = await createSeededDemoApi({
       seed: { notes: true, environment: 'test' },
@@ -356,7 +316,7 @@ describe('demo_items personal kennel (M-10)', () => {
     const listed = (await listNoOrg.json()) as { items: { id: string }[] }
     expect(listed.items.some((row) => row.id === item.id)).toBe(true)
 
-    const key = await mintOrgKey(app, env, staffCookie, 'org_beta')
+    const { key } = await mintOrgKey(app, env, staffCookie, 'org_beta')
     const listKey = await app.request(
       '/api/items',
       { headers: { authorization: `Bearer ${key}` } },

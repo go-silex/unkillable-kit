@@ -10,12 +10,12 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
 import { createGateLaunch } from './gate-launch'
 import { hermeticGitEnv } from './hermetic-git'
 import type { Manifest, SchemaModule } from './kit-schema-input'
 import { kitSchemaPayloadSha256 } from './kit-schema-payload'
-import { copyLoader } from './omission-fixture'
+import { copyLoader, copyTooling } from './omission-fixture'
 import { run } from './self-test'
 
 export const manifestName = 'kit-schema-manifest.json'
@@ -94,17 +94,13 @@ export function setupSchemaFixtures(root: string, tmp: string, entry: string): S
   const kitSql = join(root, sourceRoot)
   const fixtureRoot = join(tmp, 'kit-root')
   const scriptPath = 'scripts/kit/kit-schema-sync.ts'
-  for (const path of [
+  copyTooling(root, fixtureRoot, [
     scriptPath,
     'scripts/kit/lib/kit-schema-input.ts',
     'scripts/kit/lib/kit-schema-payload.ts',
     'scripts/kit/lib/physical-path.ts',
     'config/kit/zero-edit-zones.json',
-  ]) {
-    const target = join(fixtureRoot, path)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(join(root, path), target)
-  }
+  ])
   copyLoader(root, fixtureRoot)
   const env = hermeticGitEnv()
   delete env.KIT_SCHEMA_CATALOG

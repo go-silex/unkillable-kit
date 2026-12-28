@@ -160,7 +160,6 @@ describe('readRunRollup', () => {
     }
     const result = readRunRollup(row)
     expect(result.status).toBe('failed')
-    expect(result.status).not.toBe('complete')
     expect(result.receipts).toMatchObject(emptyBundle)
     expect(result.errorCode).toBe('ORG_MISMATCH')
   })

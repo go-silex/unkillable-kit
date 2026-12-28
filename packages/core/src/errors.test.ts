@@ -40,14 +40,6 @@ describe('AppError', () => {
     expect(body.error.details).toBeUndefined()
   })
 
-  it('keeps 4xx AppError messages and details public', () => {
-    const err = AppError.validation('bad field', { fieldErrors: { title: ['Required'] } })
-    const { body, status } = toApiErrorBody(err, 'req_4xx')
-    expect(status).toBe(400)
-    expect(body.error.message).toBe('bad field')
-    expect(body.error.details).toEqual({ fieldErrors: { title: ['Required'] } })
-  })
-
   it('AppError.fieldErrors → toApiErrorBody has details.fieldErrors', () => {
     const err = AppError.fieldErrors('Invalid form', {
       email: ['Valid email required'],

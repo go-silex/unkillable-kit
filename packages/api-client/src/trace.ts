@@ -48,7 +48,6 @@ function startSafely(
     if (span) headers.set(TRACEPARENT, span.traceparent)
     return span
   } catch {
-    headers.delete(TRACEPARENT)
     return null
   }
 }

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './hermetic-git'
-import { tempDir } from './self-test'
+import { createSuite, tempDir } from './self-test'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONFIG = 'config/kit/bunfig.gates.toml'
@@ -120,22 +120,11 @@ export function suite(
 ): void {
   console.log(`== ${title} ==`)
   const tmp = tempDir('kit-quality-')
-  let passed = 0
-  let failed = 0
+  const cases = createSuite(title)
   try {
-    fixtures(tmp, (name, body) => {
-      try {
-        body()
-        console.log(`  PASS: ${name}`)
-        passed++
-      } catch (error) {
-        console.error(`  FAIL: ${name}: ${error instanceof Error ? error.message : String(error)}`)
-        failed++
-      }
-    })
+    fixtures(tmp, cases.test)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
-  console.log(`== summary: ${passed} passed, ${failed} failed ==`)
-  process.exitCode = failed ? 1 : 0
+  cases.finish()
 }

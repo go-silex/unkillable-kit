@@ -2,7 +2,8 @@ import type { KitD1Database } from '@kit/db'
 import { describe, expect, it } from 'vitest'
 import { createOtelIngestApp, type OtelIngestSelection } from './hono'
 import { METRIC_LOSS_BUCKET_MS } from './metric-losses'
-import { createOtelTestDb, ORG_A, ORG_B } from './otel.fixture'
+import { createOtelTestDb, logsRequest, ORG_A, ORG_B } from './otel.fixture'
+import { concat, field, fixed } from './otlp-protobuf.fixture'
 import { encodeProtobufExportResponse } from './otlp-protobuf-response'
 import { tracesJson, tracesProtobufBytes } from './otlp-traces.fixture'
 import {
@@ -47,9 +48,7 @@ function logsJson(logs: Log[]) {
     severityText: 'INFO',
     attributes: logAttributes(log),
   }))
-  return JSON.stringify({
-    resourceLogs: [{ resource: { attributes: RESOURCE }, scopeLogs: [{ logRecords }] }],
-  })
+  return JSON.stringify(logsRequest(logRecords, RESOURCE))
 }
 
 function metricsJson(points: Point[]) {
@@ -67,36 +66,6 @@ function metricsJson(points: Point[]) {
 }
 
 // Minimal OTLP protobuf writer for the same synthetic requests.
-function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
-  let offset = 0
-  for (const part of parts) {
-    out.set(part, offset)
-    offset += part.length
-  }
-  return out
-}
-
-function varint(value: number): Uint8Array {
-  const bytes: number[] = []
-  let rest = value
-  do {
-    bytes.push((rest % 128) | (rest >= 128 ? 128 : 0))
-    rest = Math.floor(rest / 128)
-  } while (rest)
-  return Uint8Array.from(bytes)
-}
-
-function field(number: number, bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  return concat(varint(number * 8 + 2), varint(bytes.length), bytes)
-}
-
-function fixed(number: number, write: (view: DataView) => void): Uint8Array<ArrayBuffer> {
-  const bytes = new Uint8Array(8)
-  write(new DataView(bytes.buffer))
-  return concat(varint(number * 8 + 1), bytes)
-}
-
 const text = (value: string) => new TextEncoder().encode(value)
 const keyValue = (kv: Kv) =>
   concat(field(1, text(kv.key)), field(2, field(1, text(kv.value.stringValue))))

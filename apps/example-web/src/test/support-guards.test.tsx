@@ -1,15 +1,9 @@
 import { screen } from '@testing-library/react'
 import { Component, type ReactNode } from 'react'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { assertNoUnexpectedApiRequests, createApiDispatcher } from './api-mock'
 import { renderWithAppProviders } from './render'
 import { allowRuntimeError, assertNoUndeclaredRuntimeErrors } from './runtime-errors'
-
-const originalConsoleError = console.error
-
-afterAll(() => {
-  console.error = originalConsoleError
-})
 
 type BoundaryProps = {
   children: ReactNode
@@ -74,13 +68,6 @@ describe('test support guards', { concurrent: false, shuffle: false }, () => {
     )
 
     expect(screen.getByText('declared callback fallback')).toBeVisible()
-  })
-
-  it('accepts one declared render error after its boundary renders the fallback', () => {
-    allowRuntimeError('declared render error')
-    renderThrowingComponent('declared render error', 'declared fallback')
-
-    expect(screen.getByText('declared fallback')).toBeVisible()
   })
 
   it.each(['g', 'y'])('preserves caller state for a %s RegExp allowance', (flags) => {

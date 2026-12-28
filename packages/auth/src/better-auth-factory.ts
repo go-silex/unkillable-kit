@@ -34,7 +34,7 @@ import {
   type GoogleSignInOptions,
   googleAccountHooks,
   googleConfiguration,
-  googleRedirectOnlyPlugins,
+  googleRedirectOnlyPlugin,
 } from './google/sign-in'
 import { logBetterAuthEvent } from './logging/better-auth-logger'
 import {
@@ -215,7 +215,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         redirectTargetPolicy,
         createKitOrganizationPlugin(),
         ...provider.plugins,
-        ...googleRedirectOnlyPlugins(google),
+        ...(google ? [googleRedirectOnlyPlugin()] : []),
         ...(addresses?.plugins ?? []),
         ...(emailPort && emailConfig
           ? [

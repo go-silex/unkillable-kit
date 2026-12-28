@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import Database from 'better-sqlite3'
+import { cloneSqliteTemplate, createMigratedSqliteTemplate } from '@kit/db/testing'
+import type Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -13,19 +14,8 @@ import { describe, expect, it } from 'vitest'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const journal = join(__dirname, '../migrations')
 const CONTRACT = join(journal, '0019_tasks_org_fk_contract.sql')
-
-/** Applies the journal files with `after < name <= last`, in order, like `migrations apply`. */
-function applyRange(sqlite: Database.Database, after: string, last: string) {
-  for (const name of readdirSync(journal)
-    .filter((f) => f.endsWith('.sql'))
-    .sort()) {
-    if (name <= after || name > last) continue
-    sqlite.exec(readFileSync(join(journal, name), 'utf8'))
-  }
-}
-
+const EXPAND = join(journal, '0018_tasks_assignees_org.sql')
 const THROUGH_0017 = '0017_flow_run_events.sql'
-const THROUGH_0018 = '0018_tasks_assignees_org.sql'
 
 function insertStage(sqlite: Database.Database, org: string, id: string) {
   sqlite
@@ -75,9 +65,9 @@ function rows(sqlite: Database.Database, sql: string) {
 
 /** 0017-shaped data: org-a has t1, t2; org-b has t3; assignees carry no org column yet. */
 function openAt0017WithData() {
-  const sqlite = new Database(':memory:')
-  sqlite.pragma('foreign_keys = ON')
-  applyRange(sqlite, '', THROUGH_0017)
+  const { sqlite } = cloneSqliteTemplate(
+    createMigratedSqliteTemplate(journal, { through: THROUGH_0017 }),
+  )
   insertStage(sqlite, 'org-a', 's-a')
   insertStage(sqlite, 'org-b', 's-b')
   insertTask(sqlite, 'org-a', 't1', 's-a')
@@ -94,7 +84,7 @@ function openAt0017WithData() {
 describe('0018 tasks_assignees_org (expand)', () => {
   it('backfills org_id from the owning task and keeps every row', () => {
     const sqlite = openAt0017WithData()
-    applyRange(sqlite, THROUGH_0017, THROUGH_0018)
+    sqlite.exec(readFileSync(EXPAND, 'utf8'))
 
     expect(
       rows(sqlite, 'SELECT task_id, user_id, org_id FROM kit_task_assignees ORDER BY task_id'),
@@ -109,7 +99,7 @@ describe('0018 tasks_assignees_org (expand)', () => {
 
   it('makes (id, org_id) a unique key on kit_tasks', () => {
     const sqlite = openAt0017WithData()
-    applyRange(sqlite, THROUGH_0017, THROUGH_0018)
+    sqlite.exec(readFileSync(EXPAND, 'utf8'))
     expect(rows(sqlite, 'PRAGMA index_list(kit_tasks)')).toContainEqual(
       expect.objectContaining({ name: 'kit_tasks_id_org_uidx', unique: 1 }),
     )
@@ -119,7 +109,7 @@ describe('0018 tasks_assignees_org (expand)', () => {
 describe('0019 tasks_org_fk_contract', () => {
   function openAt0018WithDamage() {
     const sqlite = openAt0017WithData()
-    applyRange(sqlite, THROUGH_0017, THROUGH_0018)
+    sqlite.exec(readFileSync(EXPAND, 'utf8'))
     // Written by the previous Worker after 0018: no org_id.
     insertLegacyAssignee(sqlite, 't2', 'late')
     // Corruption the old schema allowed: an assignee whose org is not its task's org, and one

@@ -10,6 +10,5 @@ export type SessionCookieNameOpts = {
  * Default remains `kit_session` (SESSION_COOKIE) for FE/API contract stability.
  */
 export function sessionCookieName(opts?: SessionCookieNameOpts): string {
-  const n = opts?.name?.trim()
-  return n && n.length > 0 ? n : SESSION_COOKIE
+  return opts?.name?.trim() || SESSION_COOKIE
 }

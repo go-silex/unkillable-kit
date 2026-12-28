@@ -9,7 +9,6 @@ import {
   collectToolAuthorityIssues,
 } from './check-issues'
 import { parseCapabilityGrant } from './grant'
-import { findCycle as findCycleInGraph } from './graph'
 import type { ToolRegistry } from './registry'
 import { type PlanDocument, safeParsePlanDocument } from './schema'
 
@@ -65,10 +64,6 @@ function planGraphWithBindings(plan: PlanDocument): Record<string, { after?: str
   return out
 }
 
-function findCycle(plan: PlanDocument): string | null {
-  return findCycleInGraph(planGraphWithBindings(plan))
-}
-
 /**
  * Pure plan check — re-validates plan + grant schemas, then
  * authority = grants ∩ permits ∩ registry, with every granted tool required to be
@@ -93,9 +88,6 @@ export function checkPlan(
       message: zi.message,
       path: zi.path.length ? zi.path.join('.') : 'plan',
     }))
-    if (issues.length === 0) {
-      issues.push({ code: 'SCHEMA_INVALID', message: 'plan schema invalid', path: 'plan' })
-    }
     return { ok: false, issues }
   }
   const plan = parsed.data
@@ -113,7 +105,7 @@ export function checkPlan(
     ...collectGrantMetaIssues(grant, registry),
     ...collectEffectPermitIssues(plan, grant, invokes),
     ...collectModelIssues(plan, grant),
-    ...collectGraphShapeIssues(plan, findCycle),
+    ...collectGraphShapeIssues(plan, planGraphWithBindings(plan)),
   ]
   const tools = collectToolAuthorityIssues(plan, grant, registry, invokes)
   issues.push(...tools.issues)

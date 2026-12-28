@@ -3,10 +3,14 @@ import type { KitD1Database, KitD1Statement } from '@kit/db'
 import { expect } from 'vitest'
 import type { InstructionAutomations } from '../definitions'
 import { activateInstructionRevision, readInstructionSelection } from '../repos/activation'
-import { admitInstructionPin, resolveInstructionPin } from '../repos/admission'
+import {
+  admitInstructionPin,
+  planAdmitInstructionPin,
+  resolveInstructionPin,
+} from '../repos/admission'
 import type { InstructionScope } from '../types'
 import { edit, scriptedInference, tryRevision, valid } from './inference'
-import { fixtureDefinitions, type Store } from './stores'
+import { fixtureDefinitions, orgA, type Store } from './stores'
 
 /** Activates `revisionId` at `expectedVersion` as `actor-1`. */
 export function activate(
@@ -33,6 +37,17 @@ export function admit(
   definitions: InstructionAutomations = fixtureDefinitions(),
 ) {
   return admitInstructionPin(store.d1, { scope, admissionKey, definitions })
+}
+
+/** A plan admitting `admissionKey` for `orgA`, for the caller to commit; throws on refusal. */
+export async function planned(
+  store: Store,
+  admissionKey: string,
+  definitions: InstructionAutomations = fixtureDefinitions(),
+) {
+  const plan = await planAdmitInstructionPin(store.d1, { scope: orgA, admissionKey, definitions })
+  if (!plan.ok) throw new Error(`expected a plan, got ${plan.reason}`)
+  return plan
 }
 
 export function resolve(store: Store, scope: InstructionScope, admissionKey: string) {

@@ -40,7 +40,7 @@ interface Hop {
 
 type Responder = (hop: Hop, index: number) => Response | Promise<Response>
 
-function attrs(span: Span): Record<string, string> {
+function attrs(span: Pick<Span, 'attributes'>): Record<string, string> {
   return Object.fromEntries(
     span.attributes.map(({ key, value }) => [key, Object.values(value)[0]!]),
   )
@@ -168,9 +168,7 @@ describe('createTracer server span', () => {
     expect(headers.get('authorization')).toBe(`Bearer ${KEY}`)
     expect(headers.get('content-type')).toBe('application/json')
     expect(sent.rawBody).not.toContain(KEY)
-    expect(
-      Object.fromEntries(sent.resource.map((a) => [a.key, Object.values(a.value)[0]])),
-    ).toEqual({
+    expect(attrs({ attributes: sent.resource })).toEqual({
       'service.name': 'example-api',
       'service.version': 'v1',
       'deployment.environment.name': 'test',
@@ -708,9 +706,7 @@ describe('relayBrowserSpans', () => {
     expect(result.outcome).toBe('accepted')
     if (result.outcome === 'accepted') await result.delivery
     expect(exports).toHaveLength(1)
-    const names = Object.fromEntries(
-      exports[0]!.resource.map((a) => [a.key, Object.values(a.value)[0]]),
-    )
+    const names = attrs({ attributes: exports[0]!.resource })
     expect(names['service.name']).toBe('example-web')
     const [span] = exports[0]!.spans
     expect(span!.traceId).toBe(BROWSER_TRACE)

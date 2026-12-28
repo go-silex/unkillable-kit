@@ -4,13 +4,13 @@ import { join } from 'node:path'
 import { hermeticGitEnv } from './hermetic-git'
 import { chomp, run } from './self-test'
 
-const readToken = ['read', 'token'].join('-')
-const writeToken = ['write', 'token'].join('-')
-const defaultGates = ['.github/workflows/ci.yml', '.github/workflows/secret-scan.yml']
-const lines = (...values: string[]) => `${values.join('\n')}\n`
-const read = (path: string) => readFileSync(path, 'utf8')
-const json = (path: string) => JSON.parse(read(path))
-const writeJson = (path: string, value: unknown) =>
+export const readToken = ['read', 'token'].join('-')
+export const writeToken = ['write', 'token'].join('-')
+export const defaultGates = ['.github/workflows/ci.yml', '.github/workflows/secret-scan.yml']
+export const lines = (...values: string[]) => `${values.join('\n')}\n`
+export const read = (path: string) => readFileSync(path, 'utf8')
+export const json = (path: string) => JSON.parse(read(path))
+export const writeJson = (path: string, value: unknown) =>
   writeFileSync(path, `${JSON.stringify(value)}\n`)
 
 function ghApiOptions(args: string[], repo: string) {

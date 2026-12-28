@@ -54,7 +54,6 @@ describe('MCP identity ticket', () => {
     const location = start.headers.get('location') ?? ''
     expect(location.startsWith('http://127.0.0.1:8788/authorize')).toBe(true)
     const ticket = new URL(location).searchParams.get('mcp_identity_ticket')
-    expect(ticket).toBeTruthy()
     expect(ticket).toMatch(/^mct_/)
 
     const redeemed = await app.request(

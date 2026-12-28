@@ -74,13 +74,8 @@ export function evaluateWindows(
     const start = end - WINDOW_MS
     const scopes = config.targets.map((target, index) => {
       const measurement = measureWindow(target, telemetry[index]!, end)
-      const until = telemetry[index]!.occurrencesUntil
       // Partial or truncated exceptions can hide refused groups: no evidence of normal capacity.
-      const complete =
-        measurement.series.coverage === 'complete' &&
-        measurement.exceptions === 'complete' &&
-        (until === null || end <= until)
-      if (!complete) result.incomplete.add(scopeKey(target))
+      if (measurement.exceptions !== 'complete') result.incomplete.add(scopeKey(target))
       return measurement
     })
     const exceptions = telemetry.flatMap((item) =>

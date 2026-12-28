@@ -3,7 +3,13 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { TENANCY_PASSWORD } from './seed/tenancy-data'
 import { DEMO_EMAIL } from './services/auth'
-import { createSeededDemoApi, loginCookie, sessionHeaders } from './test/api-fixture'
+import {
+  type ApiApp,
+  type ApiEnv,
+  createSeededDemoApi,
+  loginCookie,
+  sessionHeaders,
+} from './test/api-fixture'
 import {
   captureMail,
   expectTokenAbsentFromVerification,
@@ -15,13 +21,23 @@ async function seedEnv() {
   return createSeededDemoApi({
     env: {
       BETTER_AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-      BETTER_AUTH_URL: 'http://localhost:8787',
       ALLOW_PUBLIC_SIGNUP: 'false',
-      ENVIRONMENT: 'test',
       CORS_ORIGINS: ORIGIN,
     },
     seed: { notes: false, environment: 'test' },
   })
+}
+
+function resetPassword(app: ApiApp, env: ApiEnv, token: string) {
+  return app.request(
+    '/api/auth/reset-password',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Origin: ORIGIN },
+      body: JSON.stringify({ token, newPassword: TENANCY_PASSWORD }),
+    },
+    env,
+  )
 }
 
 describe('verification migration and invitation onboarding', () => {
@@ -35,21 +51,11 @@ describe('verification migration and invitation onboarding', () => {
       value: 'user_demo',
       expiresAt: new Date(Date.now() + 60_000),
     })
-    const reset = () =>
-      app.request(
-        '/api/auth/reset-password',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', Origin: ORIGIN },
-          body: JSON.stringify({ token, newPassword: TENANCY_PASSWORD }),
-        },
-        env,
-      )
-    expect((await reset()).status).toBeLessThan(400)
+    expect((await resetPassword(app, env, token)).status).toBeLessThan(400)
     expect(
       await db.select().from(baVerification).where(eq(baVerification.identifier, identifier)),
     ).toHaveLength(0)
-    expect((await reset()).status).toBeGreaterThanOrEqual(400)
+    expect((await resetPassword(app, env, token)).status).toBeGreaterThanOrEqual(400)
     const cookie = await loginCookie(app, env, DEMO_EMAIL, TENANCY_PASSWORD, ORIGIN)
     expect(
       (await app.request('/api/me', { headers: { cookie, Origin: ORIGIN } }, env)).status,
@@ -122,18 +128,8 @@ describe('verification migration and invitation onboarding', () => {
     expect(invitation.status).toBe(201)
     const token = resetTokenFromLink(mail.link(email, 'Set your password'))
     await expectTokenAbsentFromVerification(db, token)
-    const reset = () =>
-      app.request(
-        '/api/auth/reset-password',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', Origin: ORIGIN },
-          body: JSON.stringify({ token, newPassword: TENANCY_PASSWORD }),
-        },
-        env,
-      )
-    expect((await reset()).status).toBeLessThan(400)
-    expect((await reset()).status).toBeGreaterThanOrEqual(400)
+    expect((await resetPassword(app, env, token)).status).toBeLessThan(400)
+    expect((await resetPassword(app, env, token)).status).toBeGreaterThanOrEqual(400)
     const invitedCookie = await loginCookie(app, env, email, TENANCY_PASSWORD, ORIGIN)
     expect(
       (await app.request('/api/me', { headers: { cookie: invitedCookie, Origin: ORIGIN } }, env))

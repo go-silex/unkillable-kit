@@ -23,10 +23,7 @@ export const tasksRoutes = new OpenAPIHono<AppEnv>()
 const orgMw = requireOrgContext()
 
 function audienceOf(c: Context<AppEnv>) {
-  return resolveAudience({
-    orgRole: c.get('orgRole'),
-    platformRole: c.get('platformRole'),
-  })
+  return resolveAudience({ orgRole: c.get('orgRole') })
 }
 
 tasksRoutes.use('/api/tasks', requireAuth)
@@ -91,7 +88,6 @@ tasksRoutes.openapi(deleteComment, async (c) => {
     c.get('orgId')!,
     c.req.valid('param').commentId,
     audienceOf(c),
-    c.get('subject')!,
   )
   return c.json({ ok: true, requestId: c.get('requestId') })
 })

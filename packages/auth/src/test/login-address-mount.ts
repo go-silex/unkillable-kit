@@ -8,10 +8,10 @@ import { Hono } from 'hono'
 import { vi } from 'vitest'
 import * as z from 'zod'
 import type { AuthEmailPort } from '../auth-email'
-import { createBetterAuth } from '../better-auth-factory'
+import { createBetterAuth, type KitBetterAuth } from '../better-auth-factory'
 import type { GoogleSignInOptions } from '../google/sign-in'
 import type { LoginAddressesOption } from '../login-addresses/composition'
-import { GOOGLE_CLIENT, googleIdToken, googleJwk } from '../oidc/oidc-google.fixture'
+import { GOOGLE_CLIENT, googleBoundary } from '../oidc/oidc-google.fixture'
 import { type BetterAuthHandlerEnv, createBetterAuthHandler } from '../policy/better-auth-handler'
 import type { KitRepoDb } from '../repos/db-type'
 
@@ -60,6 +60,24 @@ export function awaiting(
   })
 }
 
+/** The Kit auth routes of `auth` behind a minimal App, answering an `AppError` with its code. */
+export function authApp(auth: KitBetterAuth, db: KitRepoDb) {
+  const app = new Hono<BetterAuthHandlerEnv>()
+  app.use('*', async (c, next) => {
+    c.set('db', db)
+    c.set('betterAuth', auth)
+    c.set('requestId', 'req_test')
+    await next()
+  })
+  app.all('/api/auth/*', createBetterAuthHandler())
+  app.onError((error) =>
+    error instanceof AppError
+      ? Response.json({ code: error.code }, { status: error.status })
+      : Response.json({ code: 'UNEXPECTED' }, { status: 500 }),
+  )
+  return app
+}
+
 export function loginAddressMount(
   sqlite: Database.Database,
   {
@@ -104,19 +122,7 @@ export function loginAddressMount(
     ...(loginAddresses ? { loginAddresses } : {}),
     ...(googleOptions ? { google: googleOptions } : {}),
   })
-  const app = new Hono<BetterAuthHandlerEnv>()
-  app.use('*', async (c, next) => {
-    c.set('db', db)
-    c.set('betterAuth', auth)
-    c.set('requestId', 'req_test')
-    await next()
-  })
-  app.all('/api/auth/*', createBetterAuthHandler())
-  app.onError((error) =>
-    error instanceof AppError
-      ? Response.json({ code: error.code }, { status: error.status })
-      : Response.json({ code: 'UNEXPECTED' }, { status: 500 }),
-  )
+  const app = authApp(auth, db)
   // Each request gets its own platform address unless a test sets one: the address bucket is
   // exercised elsewhere and would otherwise end a long journey.
   let nextIp = 0
@@ -202,22 +208,7 @@ export function loginAddressMount(
    * redirects with, and who it signed in. Google's token and key endpoints are synthetic.
    */
   const googleSignIn = async (claims: { sub: string; email: string }) => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string | URL | Request) => {
-        const url = input instanceof Request ? input.url : String(input)
-        if (url === 'https://oauth2.googleapis.com/token')
-          return Response.json({
-            access_token: crypto.randomUUID(),
-            token_type: 'Bearer',
-            expires_in: 3600,
-            id_token: googleIdToken(true, claims),
-          })
-        if (url === 'https://www.googleapis.com/oauth2/v3/certs')
-          return Response.json({ keys: [googleJwk] })
-        throw new Error(`Unexpected external request: ${url}`)
-      }),
-    )
+    googleBoundary(true, claims, crypto.randomUUID())
     try {
       const start = await call('POST', '/sign-in/social', {
         body: { provider: 'google', callbackURL: `${origin}/done` },
@@ -246,7 +237,6 @@ export function loginAddressMount(
 
   return {
     db,
-    auth,
     sent,
     call,
     holder,

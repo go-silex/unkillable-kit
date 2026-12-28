@@ -95,8 +95,7 @@ function kitModule(tree: string, id: string, file: string, sql: string) {
 }
 
 function initRepo(tree: string) {
-  const init = run('git', ['init', '-q', '-b', 'main', tree], { env })
-  assert.equal(init.code, 0, init.stderr)
+  git(tree, 'init', '-q', '-b', 'main')
   commit(tree, '-m', 'base')
 }
 
@@ -153,10 +152,12 @@ function realKitTree(name: string) {
   return tree
 }
 
+const DROP_NOTES = `DROP VIEW "v_notes";
+DROP TABLE "notes";`
+
 function markedDrop(sha: string) {
   return `-- kit:contract released=${sha}
-DROP VIEW "v_notes";
-DROP TABLE "notes";`
+${DROP_NOTES}`
 }
 
 function expect(name: string, want: number, tree: string, marker = '') {
@@ -543,40 +544,16 @@ ALTER TABLE "notes" ADD COLUMN "body" integer;`,
   tree = newTree('marked')
   let base = git(tree, 'rev-parse', 'HEAD')
   git(tree, 'update-ref', 'refs/remotes/origin/deploy/main', base)
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `-- kit:contract released=${base}
-DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, markedDrop(base))
   expect('destructive migration marked with a deployed release passes', 0, tree)
 
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `-- kit:contract released=<ref>
-DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, markedDrop('<ref>'))
   expect('a placeholder released= fails', 1, tree, 'not a full 40-hex commit sha')
 
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `-- kit:contract released=HEAD~1
-DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, markedDrop('HEAD~1'))
   expect('a moving ref as released= fails', 1, tree, 'not a full 40-hex commit sha')
 
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `-- kit:contract released=0123456789abcdef0123456789abcdef01234567
-DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, markedDrop(UNKNOWN_SHA))
   expect('an unknown released= fails', 1, tree, 'does not resolve')
 
   plant(
@@ -587,13 +564,7 @@ ALTER TABLE "notes" ADD COLUMN "title" text;`,
   )
   expect('a marker without released= fails even on an additive file', 1, tree, 'needs released=')
 
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `-- kit:contract released=${base}
-DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, markedDrop(base))
   commit(tree, '-m', 'same-push')
   const head = git(tree, 'rev-parse', 'HEAD')
   plant(tree, `${M}/0002_drop.sql`, markedDrop(head))
@@ -605,13 +576,7 @@ DROP TABLE "notes";`,
   plant(tree, 'other.txt', 'x')
   commit(tree, '-m', 'undeployed')
   const undeployed = git(tree, 'rev-parse', 'HEAD')
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `-- kit:contract released=${undeployed}
-DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, markedDrop(undeployed))
   expect('released= a commit never deployed fails', 1, tree, 'not deployed on origin/deploy/main')
 
   // Every environment that applies the file must run the release first: a staging train is not enough.
@@ -627,13 +592,7 @@ DROP TABLE "notes";`,
   plant(tree, 'other.txt', 'code stops reading notes')
   commit(tree, '-m', 'code')
   const code = git(tree, 'rev-parse', 'HEAD')
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `-- kit:contract released=${code}
-DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, markedDrop(code))
   expect(
     'pre-cutover: released= in the same push as the contract fails',
     1,
@@ -672,12 +631,7 @@ DROP TABLE "notes";`,
   expect('kit repo: a kit contract naming an unknown release fails', 1, tree, 'does not resolve')
   plant(tree, 'config/product/inheritance.json', '{"version":1}')
   expect("product: a kit app's marked contract passes without its kit release", 0, tree)
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, DROP_NOTES)
   expect(
     'product: an unmarked destructive kit app migration still fails',
     1,
@@ -688,12 +642,7 @@ DROP TABLE "notes";`,
   // Grandfathered means an applied migration is pinned by both path and SHA256.
   tree = newTree('grandfathered')
   const legacy = `${M}/0002_legacy.sql`
-  plant(
-    tree,
-    legacy,
-    `DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, legacy, DROP_NOTES)
   pin(tree, 'kit', legacy)
   expect('grandfathered migration (path + sha256) passes', 0, tree)
   appendFileSync(join(tree, legacy), '-- edited\n')
@@ -983,23 +932,12 @@ DROP TABLE "jobs";`,
   expect('snapshot: a code-only descendant of that root still passes', 0, tree)
 
   tree = newTree('snapshot-missing-marker')
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, DROP_NOTES)
   commit(tree, '--amend', '-m', 'root')
   expect('snapshot: missing marker still fails', 1, tree, 'table notes is gone')
 
   tree = newTree('snapshot-malformed-marker')
-  plant(
-    tree,
-    `${M}/0002_drop.sql`,
-    `-- kit:contract released=<ref>
-DROP VIEW "v_notes";
-DROP TABLE "notes";`,
-  )
+  plant(tree, `${M}/0002_drop.sql`, markedDrop('<ref>'))
   commit(tree, '--amend', '-m', 'root')
   expect('snapshot: a non-sha released= still fails', 1, tree, 'not a full 40-hex')
 
@@ -1062,24 +1000,15 @@ DROP TABLE "notes";`,
   )
   assert.equal(clone.code, 0, clone.stderr)
   git(shallow, 'remote', 'remove', 'origin')
-  const shallowStatus = run('git', ['-C', shallow, 'rev-parse', '--is-shallow-repository'], { env })
-  if (chomp(shallowStatus.stdout) !== 'true') {
+  if (git(shallow, 'rev-parse', '--is-shallow-repository') !== 'true') {
     suite.report('shallow fixture is not shallow', false)
   }
-  const remotes = run(
-    'git',
-    ['-C', shallow, 'for-each-ref', '--format=%(refname)', 'refs/remotes'],
-    { env },
-  )
-  if (chomp(remotes.stdout)) {
+  if (git(shallow, 'for-each-ref', '--format=%(refname)', 'refs/remotes')) {
     suite.report('shallow fixture still has remote-tracking refs', false)
   }
-  const tip = run('git', ['-C', shallow, '--no-replace-objects', 'cat-file', 'commit', 'HEAD'], {
-    env,
-  })
-  const header = tip.stdout.split('\n\n', 1)[0]
-  if (tip.code !== 0 || !/^parent /m.test(header))
-    suite.report('shallow tip object has no parent header', false)
+  const tip = git(shallow, '--no-replace-objects', 'cat-file', 'commit', 'HEAD')
+  const header = tip.split('\n\n', 1)[0]
+  if (!/^parent /m.test(header)) suite.report('shallow tip object has no parent header', false)
   expect('snapshot: a shallow non-root does not waive', 1, shallow, 'cannot be checked')
 
   tree = newTree('snapshot-unreachable')
@@ -1102,8 +1031,7 @@ DROP TABLE "notes";`,
   plant(tree, 'apps/example-api/src/extra.ts', 'export const extra = 1')
   commit(tree, '-m', 'code-only')
   plant(tree, '.git/info/grafts', `${git(tree, 'rev-parse', 'HEAD')} ${graftRoot}`)
-  const grafted = run('git', ['-C', tree, 'rev-list', '--max-parents=0', 'HEAD'], { env })
-  if (chomp(grafted.stdout) !== graftRoot) {
+  if (git(tree, 'rev-list', '--max-parents=0', 'HEAD') !== graftRoot) {
     suite.report('grafted walk does not expose the matching actual root', false)
   }
   expect('snapshot: an active graft does not waive', 1, tree, 'cannot be checked')
@@ -1113,12 +1041,7 @@ DROP TABLE "notes";`,
   commit(tree, '--amend', '-m', 'root')
   const replacement = git(tree, 'commit-tree', git(tree, 'mktree'), '-m', 'replace')
   git(tree, 'replace', 'HEAD', replacement)
-  const replacements = run(
-    'git',
-    ['-C', tree, 'for-each-ref', '--format=%(refname)', 'refs/replace'],
-    { env },
-  )
-  if (!chomp(replacements.stdout)) {
+  if (!git(tree, 'for-each-ref', '--format=%(refname)', 'refs/replace')) {
     suite.report('replace fixture created no refs/replace', false)
   }
   expect('snapshot: an active replace ref does not waive', 1, tree, 'cannot be checked')

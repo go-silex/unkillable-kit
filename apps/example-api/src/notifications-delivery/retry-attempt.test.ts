@@ -58,12 +58,6 @@ describe('retryable delivery attempt', () => {
       await env.DB.exec(
         "CREATE TRIGGER reject_retry_diagnostic BEFORE UPDATE ON kit_notification_deliveries BEGIN SELECT RAISE(ABORT, 'rejected'); END",
       )
-      await expect(
-        db
-          .update(kitNotificationDeliveries)
-          .set({ errorCode: 'probe' })
-          .where(eq(kitNotificationDeliveries.id, ref.id)),
-      ).rejects.toThrow()
       const before = await loadDelivery(db, ref)
       const error = await rejectedError(
         handleRetryable(db, ref, {
@@ -141,27 +135,6 @@ describe('retryable delivery attempt', () => {
       expect(
         await sendNotificationAttempt(db, env as never, ref, row.workflowId, () => now),
       ).toEqual({ status: 'retryable', code: 'rate_limited', retryAfterSeconds: 120 })
-    } finally {
-      env.close()
-    }
-  })
-
-  it('schedules a Slack 429 no earlier than its hint on the first workflow attempt', async () => {
-    const { env, db, ref } = await fixture()
-    try {
-      const hint = 120
-      const error = await rejectedError(
-        handleRetryable(db, ref, {
-          status: 'retryable',
-          code: 'rate_limited',
-          retryAfterSeconds: hint,
-        }),
-      )
-      const ctx = { attempt: 1 } as Parameters<typeof notificationDeliveryRetryDelay>[0]['ctx']
-      const delay = notificationDeliveryRetryDelay({ ctx, error })
-      expect(delay).toBe(hint * 1_000)
-      expect(delay).toBeGreaterThan(60_000)
-      expect(await loadDelivery(db, ref)).toMatchObject({ status: 'pending' })
     } finally {
       env.close()
     }

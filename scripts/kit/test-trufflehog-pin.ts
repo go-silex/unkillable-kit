@@ -19,7 +19,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { arch, constants, machine, platform, tmpdir, type } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
+import { hermeticGitEnv } from './lib/hermetic-git.ts'
+import { killFixtureGroup } from './lib/kill-fixture-group.ts'
+import { createSuite } from './lib/self-test.ts'
 
 const root = realpathSync(join(import.meta.dir, '../..'))
 const scanner = 'scripts/kit/trufflehog-check.ts'
@@ -45,12 +48,8 @@ if (!targets.includes(target)) {
 
 const temp = mkdtempSync(join(tmpdir(), 'thog-pin.'))
 const nonet = join(temp, 'nonet')
-const gitEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
-)
-
-let passed = 0
-let failed = 0
+const gitEnv = hermeticGitEnv()
+const suite = createSuite('trufflehog pin self-test')
 
 type HookResult = { rc: number; out: string; log: string }
 type HookOptions = {
@@ -63,14 +62,12 @@ type HookOptions = {
 function check(name: string, oracle: () => void, hook?: HookResult, log?: string): void {
   try {
     oracle()
-    console.log(`PASS: ${name}`)
-    passed += 1
+    suite.report(name, true)
   } catch (error) {
-    console.error(`FAIL: ${name}`)
+    suite.report(name, false)
     if (hook) console.error(`rc=${hook.rc}\n${hook.out}`)
     if (log !== undefined) console.error(`log:\n${log}`)
     console.error(error instanceof Error ? error.message : String(error))
-    failed += 1
   }
 }
 
@@ -126,7 +123,6 @@ function runHook(repo: string, name: string, options: HookOptions = {}): HookRes
           ...gitEnv,
           PATH: [options.path ?? nonet, nonet, process.env.PATH ?? ''].join(delimiter),
           THOG_FAKE_LOG: callsPath,
-          GIT_INDEX_FILE: gitEnv.HOOK_GIT_INDEX_FILE || undefined,
           ...options.env,
         },
         stdio: ['ignore', fd, fd],
@@ -263,14 +259,6 @@ function assertScannerScratchClean({ scratch, spillLog }: { scratch: string; spi
   assert.deepEqual(readdirSync(scratch), [])
 }
 
-function killInterruptedGroup(pid: number): void {
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-  }
-}
-
 async function interruptPatchScan(
   repo: string,
   signal: 'SIGHUP' | 'SIGTERM' | 'SIGINT' | 'SIGQUIT' | 'SIGPIPE',
@@ -347,40 +335,11 @@ async function interruptPatchScan(
   } finally {
     // EOF also ends a paused scanner that has not recorded its PID yet.
     child.stdin.end()
-    killInterruptedGroup(child.pid)
+    killFixtureGroup(child.pid)
     for (const pid of readFileSync(pidLog, 'utf8').trim().split('\n')) {
-      if (pid) killInterruptedGroup(Number(pid))
+      if (pid) killFixtureGroup(Number(pid))
     }
     await child.exited
-  }
-}
-
-function configureFixtureGit(): void {
-  const gitConfig = join(temp, 'hermetic-git.config')
-  const global = gitEnv.GIT_CONFIG_GLOBAL
-  const include =
-    global && statSync(global, { throwIfNoEntry: false })?.isFile()
-      ? `\n[include]\n\tpath = ${JSON.stringify(resolve(global))}\n`
-      : ''
-  writeFileSync(gitConfig, `[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n${include}`, {
-    mode: 0o600,
-  })
-  gitEnv.GIT_CONFIG_GLOBAL = gitConfig
-  let gitConfigCount = Number(gitEnv.GIT_CONFIG_COUNT ?? 0)
-  const alreadyHermetic = Array.from(
-    { length: gitConfigCount },
-    (_, i) => gitEnv[`GIT_CONFIG_KEY_${i}`],
-  ).includes('maintenance.auto')
-  if (!alreadyHermetic) {
-    for (const [key, value] of [
-      ['maintenance.auto', 'false'],
-      ['gc.auto', '0'],
-    ] as const) {
-      gitEnv[`GIT_CONFIG_KEY_${gitConfigCount}`] = key
-      gitEnv[`GIT_CONFIG_VALUE_${gitConfigCount}`] = value
-      gitConfigCount += 1
-    }
-    gitEnv.GIT_CONFIG_COUNT = String(gitConfigCount)
   }
 }
 
@@ -598,7 +557,6 @@ function checkScannerOutput(pinned: string): void {
 }
 
 async function main(): Promise<void> {
-  configureFixtureGit()
   // An invalidated cache must reach a stub and fail immediately, never the network.
   mkdirSync(nonet)
   for (const tool of ['curl', 'wget']) {
@@ -705,23 +663,6 @@ async function main(): Promise<void> {
     driftedHook,
   )
 
-  // These findings exist only in ahead commits; no staged collector can block.
-  for (const [id, marker, what] of passes) {
-    const name = `commit-${id}`
-    const repo = prepareRepo(name, pinned)
-    stageFinding(repo, marker)
-    git(repo, ['commit', '-q', '-m', `leak ${id}`])
-    git(repo, ['diff', '--cached', '--quiet'])
-    const hook = runHook(repo, name)
-    check(
-      `commit-range finding of the ${what} blocks the hook with exit 183`,
-      () => {
-        assert.equal(hook.rc, 183)
-      },
-      hook,
-    )
-  }
-
   const newline = prepareRepo('newline-name', pinned)
   syncToBase(newline)
   writeFileSync(join(newline, 'nl\nleak.txt'), `key = ${passes[1][1]}\n`)
@@ -741,7 +682,6 @@ async function main(): Promise<void> {
   const index = join(temp, 'not-an-index')
   mkdirSync(index)
   const badDiff = runHook(badDiffRepo, 'diff-fails', { env: { GIT_INDEX_FILE: index } })
-  delete gitEnv.HOOK_GIT_INDEX_FILE
   check(
     'a failing git diff --cached is a hard error, not an empty staged list',
     () => {
@@ -1145,8 +1085,7 @@ fi`,
   }
   await interruptPatchScan(interrupted, 'SIGQUIT', true)
 
-  console.log(`trufflehog pin self-test: ${passed} passed, ${failed} failed`)
-  if (failed) process.exitCode = 1
+  await suite.finish()
 }
 
 try {

@@ -78,21 +78,13 @@ export async function createCommentForOrg(
   return commentsRepo.getComment(db, orgId, row.id)
 }
 
-export async function deleteCommentForOrg(
-  db: Db,
-  orgId: string,
-  id: string,
-  audience: Audience,
-  actorId: string,
-) {
+export async function deleteCommentForOrg(db: Db, orgId: string, id: string, audience: Audience) {
   if (audience === 'external') throw AppError.forbidden()
   const row = await commentsRepo.getComment(db, orgId, id)
   if (!row) throw AppError.notFound('Comment not found')
   if (!canViewComment({ visibility: row.visibility as 'internal' | 'shared' }, audience)) {
     throw AppError.notFound('Comment not found')
   }
-  if (row.authorId !== actorId && audience === 'staff') {
-    // staff may delete any in dogfood; keep simple
-  }
+  // staff may delete any in dogfood; keep simple
   await commentsRepo.deleteComment(db, orgId, id)
 }

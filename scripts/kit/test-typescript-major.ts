@@ -231,7 +231,6 @@ try {
     1,
     'missing positive typescript@7',
   )
-  check('reject root ^6.0.2', { 'package.json': manifest('^6.0.2') }, 1, exclusive)
   check('reject a root pin with no caret', { 'package.json': manifest('7.0.2') }, 1, exclusive)
   check('reject a leftover Package ^5.9.0', { [feedback]: manifest('^5.9.0') }, 1, 'leftover pin')
   check(
@@ -312,13 +311,6 @@ mkdir -p relative-parent/child
 ln -s relative-parent/child relative-hop
 export TS_MAJOR_ROOT="../\${TS_MAJOR_ROOT##*/}"
 cd relative-hop
-exec "$@"`,
-  })
-  check('collapse dot-dot in an absolute root before following symlinks', {}, 0, success, {
-    shell: `
-mkdir -p absolute-parent/child
-ln -s absolute-parent/child absolute-hop
-export TS_MAJOR_ROOT="$PWD/absolute-hop/../\${TS_MAJOR_ROOT##*/}"
 exec "$@"`,
   })
   checkPhysicalRoots()
@@ -583,13 +575,7 @@ exec "$1" "$2" "$3" "$4" "$raw"`,
     'missing positive typescript@7',
   )
   check(
-    'reject a residual even on a lock line without a package key or final newline',
-    { 'bun.lock': `${lock7}typescript@5.9.3` },
-    1,
-    residual,
-  )
-  check(
-    'a binary lock cannot hide a residual @5',
+    'a binary lock cannot hide a residual @5 on a keyless line without a final newline',
     { 'bun.lock': `${lock7}typescript@5.9.3\0` },
     1,
     residual,

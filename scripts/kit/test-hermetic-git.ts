@@ -2,7 +2,6 @@ import './lib/hermetic-git-preload'
 
 import assert from 'node:assert/strict'
 import {
-  cpSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -13,7 +12,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git'
-import { copyLoader, declareOmission } from './lib/omission-fixture.ts'
+import { copyTooling, declareOmission, LOADER_FILES } from './lib/omission-fixture.ts'
 import { chomp, createSuite, run, tempDir } from './lib/self-test'
 import { packageScriptIssue, readPackageScripts } from './lib/self-test-launch-audit'
 
@@ -170,18 +169,14 @@ function dispatchFixture(name: string, omitted: string[]) {
     'starter-web',
     'starter-web-shell',
   ]
-  mkdirSync(join(tree, 'scripts/kit/lib'), { recursive: true })
-  mkdirSync(join(tree, 'config/kit'), { recursive: true })
-  copyLoader(kitRoot, tree)
-  cpSync(join(kitRoot, 'config/kit/bunfig.gates.toml'), join(tree, 'config/kit/bunfig.gates.toml'))
-  cpSync(join(kitRoot, 'scripts/kit/check_lib.ts'), join(tree, 'scripts/kit/check_lib.ts'))
-  cpSync(
-    join(kitRoot, 'scripts/kit/run-kit-app-task.ts'),
-    join(tree, 'scripts/kit/run-kit-app-task.ts'),
-  )
-  for (const script of ['gen-openapi.ts', 'check-env-sync.ts']) {
-    cpSync(join(scripts, script), join(tree, 'scripts/kit', script))
-  }
+  copyTooling(kitRoot, tree, [
+    ...LOADER_FILES,
+    'config/kit/bunfig.gates.toml',
+    'scripts/kit/check_lib.ts',
+    'scripts/kit/run-kit-app-task.ts',
+    'scripts/kit/gen-openapi.ts',
+    'scripts/kit/check-env-sync.ts',
+  ])
   writeFileSync(
     join(tree, 'config/kit/zero-edit-zones.json'),
     JSON.stringify({
@@ -383,20 +378,22 @@ try {
         objects: requireGit(['-C', main, 'count-objects', '-v']),
       }
     }
-    return { main, worktree, fixture, identity, inherited, mainGit, object, sentinel }
-  }
-
-  suite.test('helper detaches a linked-worktree GIT_DIR: fixture created, caller untouched', () => {
-    const { main, worktree, fixture, identity, inherited, mainGit, object, sentinel } =
-      linkedWorktree('ts')
-    const before = sentinel()
-    const env = hermeticGitEnv({
-      ...clean,
+    const hostile = {
       GIT_DIR: inherited,
       GIT_WORK_TREE: worktree,
       GIT_COMMON_DIR: mainGit,
       GIT_INDEX_FILE: join(inherited, 'index'),
       GIT_OBJECT_DIRECTORY: join(mainGit, 'objects'),
+    }
+    return { main, fixture, identity, object, sentinel, hostile }
+  }
+
+  suite.test('helper detaches a linked-worktree GIT_DIR: fixture created, caller untouched', () => {
+    const { main, fixture, identity, object, sentinel, hostile } = linkedWorktree('ts')
+    const before = sentinel()
+    const env = hermeticGitEnv({
+      ...clean,
+      ...hostile,
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'core.bare',
       GIT_CONFIG_VALUE_0: 'true',
@@ -413,7 +410,7 @@ try {
   })
 
   suite.test('test-only preload makes implicit Git environments hermetic', () => {
-    const { worktree, fixture, inherited, mainGit, object, sentinel } = linkedWorktree('implicit')
+    const { fixture, object, sentinel, hostile } = linkedWorktree('implicit')
     const before = sentinel()
     const result = run(
       process.execPath,
@@ -441,14 +438,7 @@ try {
         object,
       ],
       {
-        env: {
-          ...clean,
-          GIT_DIR: inherited,
-          GIT_WORK_TREE: worktree,
-          GIT_COMMON_DIR: mainGit,
-          GIT_INDEX_FILE: join(inherited, 'index'),
-          GIT_OBJECT_DIRECTORY: join(mainGit, 'objects'),
-        },
+        env: { ...clean, ...hostile },
         mergeOutput: true,
       },
     )
@@ -458,7 +448,7 @@ try {
   })
 
   suite.test('package preload isolates Git before any module in a self-test evaluates', () => {
-    const { worktree, fixture, inherited, mainGit, object, sentinel } = linkedWorktree('preload')
+    const { fixture, object, sentinel, hostile } = linkedWorktree('preload')
     const fixtureScripts = join(fixture, 'scripts/kit')
     mkdirSync(fixtureScripts, { recursive: true })
     symlinkSync(join(scripts, 'lib'), join(fixtureScripts, 'lib'), 'dir')
@@ -487,17 +477,7 @@ try {
       }),
     )
     const before = sentinel()
-    const options = {
-      cwd: fixture,
-      env: {
-        ...clean,
-        GIT_DIR: inherited,
-        GIT_WORK_TREE: worktree,
-        GIT_COMMON_DIR: mainGit,
-        GIT_INDEX_FILE: join(inherited, 'index'),
-        GIT_OBJECT_DIRECTORY: join(mainGit, 'objects'),
-      },
-    }
+    const options = { cwd: fixture, env: { ...clean, ...hostile } }
     for (const [name, expected] of [
       ['test:control', object],
       ['test:bare', 'no caller HEAD'],

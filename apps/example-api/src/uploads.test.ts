@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { createApp } from './app'
 import { DEMO_EMAIL } from './seed/demo-data'
-import { createSeededDemoApi, sessionHeaders } from './test/api-fixture'
+import { createSeededDemoApi, TEST_ORIGIN as ORIGIN, sessionHeaders } from './test/api-fixture'
 import { businessSessionCookie } from './test/business-session.test-support'
 import { createMemoryEnv } from './test/memory-env'
-
-const ORIGIN = 'http://localhost:5173'
 
 describe('uploads presign demo', () => {
   it('requires auth on presign', async () => {

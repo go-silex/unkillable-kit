@@ -82,9 +82,7 @@ function workflowCase(
 function compositeCase(dir: string, name: string, body: string, marker: string) {
   const tree = join(tmp, dir)
   writeBase(tree)
-  const actionDir = join(tree, '.github/actions/kit-setup')
-  mkdirSync(actionDir, { recursive: true })
-  writeFileSync(join(actionDir, 'action.yml'), `name: kit-setup\n${body}`)
+  writeFileSync(join(tree, '.github/actions/kit-setup/action.yml'), `name: kit-setup\n${body}`)
   assertCase(name, 1, tree, marker)
 }
 
@@ -528,7 +526,6 @@ ${mintStep}${bunStep}        with:
 
   const composite = join(tmp, 'bun-composite')
   writeBase(composite)
-  mkdirSync(join(composite, '.github/actions/kit-setup'), { recursive: true })
   writeFileSync(
     join(composite, '.github/actions/kit-setup/action.yml'),
     `name: kit-setup

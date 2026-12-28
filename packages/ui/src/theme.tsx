@@ -40,9 +40,7 @@ export function ThemeProvider({
     const media = theme === 'system' ? getSystemColorScheme() : undefined
     const apply = () => {
       const mode = resolveColorMode(theme, media?.matches, defaultColorMode)
-      if (typeof document !== 'undefined') {
-        document.documentElement.classList.toggle('dark', mode === 'dark')
-      }
+      document.documentElement.classList.toggle('dark', mode === 'dark')
       setResolved(mode)
     }
     apply()

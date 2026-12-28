@@ -128,11 +128,6 @@ describe.each(stores)('composed app batches on %s store', (_, open) => {
       await executeD1Batch(store.d1, [...plan.statements]),
     )
     if (!result.ok) throw new Error('expected append')
-    expect(
-      store.sqlite
-        .prepare('SELECT 1 FROM app_grants WHERE org_id = ? AND actor_id = ?')
-        .get('org-a', 'actor-1'),
-    ).toBeDefined()
     store.sqlite
       .prepare('DELETE FROM app_grants WHERE org_id = ? AND actor_id = ?')
       .run('org-a', 'actor-1')

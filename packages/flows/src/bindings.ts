@@ -151,11 +151,8 @@ export function unionAfterWithBindings(
   authored: readonly string[] | undefined,
   args: unknown,
 ): string[] | undefined {
-  const derived = args === undefined || args === null ? [] : bindingTaskIds(args)
-  if ((authored === undefined || authored.length === 0) && derived.length === 0) {
-    return undefined
-  }
-  return [...new Set([...(authored ?? []), ...derived])].sort()
+  const union = [...new Set([...(authored ?? []), ...bindingTaskIds(args)])].sort()
+  return union.length > 0 ? union : undefined
 }
 
 export type PlanTasksForBindings = Readonly<

@@ -65,10 +65,7 @@ export async function listAdminUsers(
     userIds,
   })
 
-  const page = takeListPage(rows, limit, (r) => {
-    const createdAt = r.createdAt instanceof Date ? r.createdAt.getTime() : Number(r.createdAt)
-    return { createdAt, id: r.id }
-  })
+  const page = takeListPage(rows, limit, (r) => ({ createdAt: r.createdAt.getTime(), id: r.id }))
 
   const rolesByUser = await platformRolesRepo.getPlatformRolesForUsers(
     db,
@@ -81,7 +78,7 @@ export async function listAdminUsers(
       email: r.email,
       name: r.name,
       platformRole: rolesByUser.get(r.id) ?? null,
-      createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt),
+      createdAt: r.createdAt.toISOString(),
     })),
     nextCursor: page.nextCursor,
   }

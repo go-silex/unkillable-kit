@@ -15,6 +15,24 @@ export type NativeD1 = Readonly<{
   migrate(before?: (file: string) => Promise<void> | void): Promise<void>
 }>
 
+/** A `demo_items` row with fixed timestamps: app data written next to library statements. */
+export function insertDemoItem(d1: D1Database, id: string, subject: string, label: string) {
+  return d1
+    .prepare(
+      'INSERT INTO demo_items (id, subject, code, label, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .bind(id, subject, id, label, 1_000, 1_000)
+}
+
+/** An app event row, written only if the previous statement of the batch changed one row. */
+export function insertEventWhen(d1: D1Database, id: string, when: 'changes() = 1') {
+  const statement = [
+    'INSERT INTO demo_items (id, subject, code, label, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ? WHERE ',
+    when,
+  ].join('')
+  return d1.prepare(statement).bind(id, 'event', id, 'marker-event', 1_000, 1_000)
+}
+
 /**
  * One throwaway single-binding native D1 (`DB`) through the local wrangler proxy, disposed with
  * the current test. Batch suites need native D1 atomicity, which the SQLite memory env does not prove.

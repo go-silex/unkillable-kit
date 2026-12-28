@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inheritancePreflight } from './inheritance-preflight'
+import { createSuite } from './lib/self-test'
 
 const root = join(import.meta.dirname, '../..')
 const git = Bun.which('git')
@@ -49,10 +50,9 @@ function runPreflight() {
   return result
 }
 
-let passed = 0
-let failed = 0
+const suite = createSuite('inheritance preflight fixtures')
 function test(name: string, contents?: string, refuse = false, cli = false): void {
-  try {
+  suite.test(name, () => {
     if (contents !== undefined) writeFileSync(marker, contents)
     const result = cli ? runPreflight() : undefined
     if (result?.stdout) process.stdout.write(result.stdout)
@@ -62,12 +62,7 @@ function test(name: string, contents?: string, refuse = false, cli = false): voi
     } else {
       assert.equal(status, 0)
     }
-    console.log(`PASS: ${name}`)
-    passed++
-  } catch (error) {
-    console.error(`FAIL: ${name}: ${String(error)}`)
-    failed++
-  }
+  })
 }
 
 try {
@@ -95,5 +90,4 @@ try {
   rmSync(fixture, { recursive: true, force: true })
 }
 
-console.log(`inheritance preflight fixtures: ${passed} passed, ${failed} failed`)
-process.exitCode = failed ? 1 : 0
+await suite.finish()

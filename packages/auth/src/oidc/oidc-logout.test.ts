@@ -11,12 +11,24 @@ import type { DBAdapter } from 'better-auth'
 import Database from 'better-sqlite3'
 import { decodeJwt } from 'jose'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { createBetterAuth } from '../better-auth-factory'
+import { createBetterAuth, type KitBetterAuth } from '../better-auth-factory'
 import { cookies, login, ORIGIN, PASSWORD, request } from './oidc-login-flow.fixture'
 import { createOidcProvider, endOidcUserSessions, registerOidcClient } from './oidc-provider'
 import { oidcMigrations, pkceFields } from './oidc-test.fixture'
 
 const USER_ID = 'pagination-user'
+
+function contextOf(auth: unknown) {
+  // The public KitBetterAuth type omits Better Auth's in-process context.
+  const withContext = auth as { $context: Promise<{ adapter: DBAdapter }> }
+  return withContext.$context
+}
+
+function userinfo(auth: KitBetterAuth, bearer: string) {
+  return request(auth, '/api/auth/oauth2/userinfo', {
+    headers: { authorization: `Bearer ${bearer}` },
+  })
+}
 
 function notifiedClients(delivery: ReturnType<typeof vi.fn>): string[] {
   return delivery.mock.calls.map(([url]) => {
@@ -41,7 +53,6 @@ function setup(
   const sqlite = new Database(':memory:')
   sqlite.pragma('foreign_keys = ON')
   onTestFinished(() => {
-    vi.unstubAllGlobals()
     sqlite.close()
   })
   for (const migration of oidcMigrations(true)) {
@@ -93,19 +104,8 @@ function setup(
       },
     })
     return {
-      ...statement,
-      bind(...values: unknown[]) {
-        return instrument(statement.bind(...values))
-      },
-      async all() {
-        return instrument(statement).all()
-      },
-      async raw<T = unknown>() {
-        return instrument(statement).raw<T>()
-      },
-      async first<T = unknown>() {
-        return instrument(statement).first<T>()
-      },
+      ...instrument(statement),
+      bind: (...values: unknown[]) => instrument(statement.bind(...values)),
     }
   }
   const auth = createBetterAuth({
@@ -219,20 +219,16 @@ it('deletes all sessions and notifies only the 25 most recent', async () => {
     addSession(`session-${i}`, i)
     addToken(`token-${i}`, `session-${i}`, 'client')
   }
-  const userinfo = (i: number) =>
-    auth.handler(
-      new Request(`${ORIGIN}/api/auth/oauth2/userinfo`, {
-        headers: { authorization: `Bearer access-token-${i}` },
-      }),
-    )
-  expect((await userinfo(0)).status).toBe(200)
+  expect((await userinfo(auth, 'access-token-0')).status).toBe(200)
   expect(await endOidcUserSessions(auth, USER_ID)).toEqual({ success: true, truncated: true })
   await Promise.all(pending)
   expect(sqlite.prepare('SELECT count(*) AS count FROM session').get()).toEqual({ count: 0 })
   expect(sqlite.prepare('SELECT count(*) AS count FROM oauth_access_token').get()).toEqual({
     count: 0,
   })
-  for (let i = 0; i < 101; i++) expect((await userinfo(i)).status).toBe(401)
+  for (let i = 0; i < 101; i++) {
+    expect((await userinfo(auth, `access-token-${i}`)).status).toBe(401)
+  }
   expect(delivery).toHaveBeenCalledTimes(25)
   expect(sessionCountsAtDelivery).toEqual(Array(25).fill(0))
   expect(new Set(notifiedSessions(delivery))).toEqual(
@@ -284,13 +280,7 @@ it('cascades a token minted between planning and deletion', async () => {
   addClient('client')
   addToken('planned', 'session', 'client')
   addToken('late', 'session', 'client')
-  const userinfo = () =>
-    auth.handler(
-      new Request(`${ORIGIN}/api/auth/oauth2/userinfo`, {
-        headers: { authorization: 'Bearer access-late' },
-      }),
-    )
-  expect((await userinfo()).status).toBe(200)
+  expect((await userinfo(auth, 'access-late')).status).toBe(200)
   sqlite.prepare('DELETE FROM oauth_access_token WHERE id = ?').run('late')
   insertToken = () => addToken('late', 'session', 'client')
   await endOidcUserSessions(auth, USER_ID)
@@ -299,21 +289,16 @@ it('cascades a token minted between planning and deletion', async () => {
   expect(sqlite.prepare('SELECT count(*) AS count FROM oauth_access_token').get()).toEqual({
     count: 0,
   })
-  expect((await userinfo()).status).toBe(401)
+  expect((await userinfo(auth, 'access-late')).status).toBe(401)
 })
 
-it.each(['session', 'oauth_access_token'])(
+it.each(['session', 'oauth_access_token', 'oauth_refresh_token'])(
   'reports unknown coverage when %s planning fails, without leaking errors',
   async (table) => {
     const secret = 'sensitive-adapter-error'
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const logs = vi.spyOn(console, 'log').mockImplementation(() => {})
-    onTestFinished(() => {
-      errors.mockRestore()
-      warnings.mockRestore()
-      logs.mockRestore()
-    })
     let injected = false
     const { sqlite, auth, pending, delivery, addSession, addClient, addToken } = setup({
       beforeQuery: (sql) => {
@@ -423,18 +408,12 @@ it('refuses an issued bearer at userinfo after logout', async () => {
   )
   expect(tokenResponse.status).toBe(200)
   const { access_token: bearer } = (await tokenResponse.json()) as { access_token: string }
-  const userinfo = () =>
-    auth.handler(
-      new Request(`${ORIGIN}/api/auth/oauth2/userinfo`, {
-        headers: { authorization: `Bearer ${bearer}` },
-      }),
-    )
-  expect((await userinfo()).status).toBe(200)
+  expect((await userinfo(auth, bearer)).status).toBe(200)
 
   await endOidcUserSessions(auth, user.id)
   await Promise.all(pending)
 
-  expect((await userinfo()).status).toBe(401)
+  expect((await userinfo(auth, bearer)).status).toBe(401)
 })
 
 it('does not scale planning row volume with duplicate tokens per client', async () => {
@@ -502,31 +481,6 @@ it('skips disabled clients and clients without backchannelLogoutUri', async () =
   expect(notifiedClients(delivery)).toEqual(['ok'])
 })
 
-it('reports unknown coverage when refresh planning fails', async () => {
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-  onTestFinished(() => errors.mockRestore())
-  let injected = false
-  const { auth, pending, delivery, addSession, addClient, addRefresh } = setup({
-    beforeQuery: (sql) => {
-      if (!injected && /oauth_refresh_token/i.test(sql) && /select/i.test(sql)) {
-        injected = true
-        throw new Error('refresh-plan-failed')
-      }
-    },
-  })
-  addSession('session')
-  addClient('client')
-  addRefresh('refresh', 'session', 'client')
-  expect(await endOidcUserSessions(auth, USER_ID)).toEqual({
-    success: true,
-    truncated: null,
-    coverage: 'unknown',
-  })
-  await Promise.all(pending)
-  expect(injected).toBe(true)
-  expect(delivery).not.toHaveBeenCalled()
-})
-
 it('never forwards notification-only IDs after a queued hook', async () => {
   const accessUpdates: string[] = []
   const { auth, pending, delivery, addSession, addClient, addRefresh } = setup({
@@ -537,9 +491,7 @@ it('never forwards notification-only IDs after a queued hook', async () => {
   addSession('session')
   addClient('refresh-only')
   addRefresh('historical', 'session', 'refresh-only', { scopes: ['offline_access'] })
-  // The public KitBetterAuth type omits Better Auth's in-process context.
-  const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-  const { adapter } = await contextAuth.$context
+  const { adapter } = await contextOf(auth)
   const writes = vi.spyOn(adapter, 'updateMany')
   await runWithTransaction(adapter, () => endOidcUserSessions(auth, USER_ID))
   await Promise.all(pending)
@@ -553,8 +505,7 @@ it('revokes more than 100 refresh tokens when the D1 transaction queue drains', 
   addSession('session')
   addClient('client')
   for (let i = 0; i < 101; i++) addRefresh(`refresh-${i}`, 'session', 'client')
-  const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-  const { adapter } = await contextAuth.$context
+  const { adapter } = await contextOf(auth)
   const unrevoked = () =>
     sqlite.prepare('SELECT count(*) AS count FROM oauth_refresh_token WHERE revoked IS NULL').get()
   await runWithTransaction(adapter, async () => {
@@ -597,8 +548,7 @@ function setupWithHandledHook(run: () => Promise<void>) {
 it('rebinds core after-commit entries as { run } objects that keep handled', async () => {
   const probe = vi.fn(async () => {})
   const { sqlite, auth, pending, delivery, onError, queued } = setupWithHandledHook(probe)
-  const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-  const { adapter } = await contextAuth.$context
+  const { adapter } = await contextOf(auth)
   const storage = await getCurrentDBAdapterAsyncLocalStorage()
   let shape: unknown
   const failure = new Error('injected after-commit failure')
@@ -656,8 +606,7 @@ it.each([
     db.addSession('session')
     db.addClient('client')
     db.addRefresh('refresh', 'session', 'client')
-    const contextAuth = db.auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-    const { adapter } = await contextAuth.$context
+    const { adapter } = await contextOf(db.auth)
     const failure = new Error('injected after-commit failure')
     let shape: unknown
     const transaction = runWithTransaction(adapter, async () => {
@@ -689,8 +638,7 @@ it("routes a rebound entry's failure to its onError and still drains the logout"
   const { sqlite, auth, pending, delivery, onError, queued } = setupWithHandledHook(async () => {
     throw failure
   })
-  const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-  const { adapter } = await contextAuth.$context
+  const { adapter } = await contextOf(auth)
   await runWithTransaction(adapter, async () => {
     expect(await endOidcUserSessions(auth, USER_ID)).toEqual({ success: true, truncated: false })
   })
@@ -714,8 +662,7 @@ it.each([false, true])(
     addRefresh('malformed', 'malformed-session', 'malformed-client')
     addRefresh('valid', 'valid-session', 'valid-client')
     sqlite.prepare("UPDATE oauth_refresh_token SET scopes = '42' WHERE id = 'malformed'").run()
-    const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-    const { adapter } = await contextAuth.$context
+    const { adapter } = await contextOf(auth)
     const logout = () => endOidcUserSessions(auth, USER_ID)
     expect(await (forwarding ? runWithAdapter({ ...adapter }, logout) : logout())).toEqual({
       success: true,
@@ -775,24 +722,27 @@ function withSqliteTransaction(sqlite: Database.Database, adapter: DBAdapter): D
   }
 }
 
+// Two independent stores, each with one live refresh token, plus their adapters.
+async function outerAndInner() {
+  const outer = setup()
+  const inner = setup()
+  for (const db of [outer, inner]) {
+    db.addSession('session')
+    db.addClient('client')
+    db.addRefresh('refresh', 'session', 'client')
+  }
+  const [{ adapter: outerAdapter }, { adapter: innerAdapter }] = await Promise.all([
+    contextOf(outer.auth),
+    contextOf(inner.auth),
+  ])
+  return { outer, inner, outerAdapter, innerAdapter }
+}
+
 it.each([false, true])(
   'skips deferred effects on an unregistered SQLite transaction (same owner=%s)',
   async (sameOwner) => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => errors.mockRestore())
-    const outer = setup()
-    const inner = setup()
-    for (const db of [outer, inner]) {
-      db.addSession('session')
-      db.addClient('client')
-      db.addRefresh('refresh', 'session', 'client')
-    }
-    const outerAuth = outer.auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-    const innerAuth = inner.auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-    const [{ adapter: outerAdapter }, { adapter: innerAdapter }] = await Promise.all([
-      outerAuth.$context,
-      innerAuth.$context,
-    ])
+    const { outer, inner, outerAdapter, innerAdapter } = await outerAndInner()
     const result = await runWithAdapter(outerAdapter, () =>
       runWithTransaction(withSqliteTransaction(inner.sqlite, innerAdapter), () =>
         endOidcUserSessions(sameOwner ? inner.auth : outer.auth, USER_ID),
@@ -814,19 +764,7 @@ it.each([false, true])(
 )
 
 it('revokes on the transaction binding, not the restored outer adapter', async () => {
-  const outer = setup()
-  const inner = setup()
-  for (const db of [outer, inner]) {
-    db.addSession('session')
-    db.addClient('client')
-    db.addRefresh('refresh', 'session', 'client')
-  }
-  const outerAuth = outer.auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-  const innerAuth = inner.auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-  const [{ adapter: outerAdapter }, { adapter: innerAdapter }] = await Promise.all([
-    outerAuth.$context,
-    innerAuth.$context,
-  ])
+  const { outer, inner, outerAdapter, innerAdapter } = await outerAndInner()
   await runWithAdapter(outerAdapter, () =>
     runWithTransaction(innerAdapter, () => endOidcUserSessions(inner.auth, USER_ID)),
   )
@@ -866,8 +804,7 @@ it('does not run queued logout effects when the session deletion rolls back', as
   addSession('session')
   addClient('client')
   addRefresh('refresh', 'session', 'client')
-  const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-  const { adapter } = await contextAuth.$context
+  const { adapter } = await contextOf(auth)
   const transactional = withSqliteTransaction(sqlite, adapter)
   await expect(
     runWithTransaction(transactional, async () => {
@@ -914,8 +851,7 @@ it('preserves logout with a forwarding adapter without a D1 handle', async () =>
   addSession('session')
   addClient('client')
   addRefresh('refresh', 'session', 'client')
-  const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-  const ctx = await contextAuth.$context
+  const ctx = await contextOf(auth)
   const { __kitOidcLogoutD1: _binding, ...wrapper } = ctx.adapter as DBAdapter & {
     __kitOidcLogoutD1?: unknown
   }
@@ -1104,8 +1040,7 @@ it('does not report truncation for unselected sessions', async () => {
 it.each(['session', 'oauth_access_token'])(
   'keeps the selection when %s planning fails and reports unknown coverage',
   async (table) => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => errors.mockRestore())
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     let injected = false
     const { auth, pending, delivery, signIn, sessions, liveRefresh } = setupSelection({
       beforeQuery(sql) {
@@ -1139,8 +1074,7 @@ it.each(['registered', 'forwarding'])(
     const { auth, pending, delivery, signIn, sessions, liveRefresh } = setupSelection()
     signIn('captured')
     signIn('later')
-    const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-    const { adapter } = await contextAuth.$context
+    const { adapter } = await contextOf(auth)
     const logout = async () => {
       expect(await endOidcUserSessions(auth, USER_ID, ['captured'])).toEqual({
         success: true,
@@ -1165,13 +1099,11 @@ it.each(['registered', 'forwarding'])(
 it.each([false, true])(
   'keeps the selection inside a SQLite transaction (rollback=%s)',
   async (rollback) => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => errors.mockRestore())
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     const { sqlite, auth, pending, delivery, signIn, sessions, liveRefresh } = setupSelection()
     signIn('captured')
     signIn('later')
-    const contextAuth = auth as unknown as { $context: Promise<{ adapter: DBAdapter }> }
-    const { adapter } = await contextAuth.$context
+    const { adapter } = await contextOf(auth)
     const transaction = runWithTransaction(withSqliteTransaction(sqlite, adapter), async () => {
       expect(await endOidcUserSessions(auth, USER_ID, ['captured'])).toEqual({
         success: true,

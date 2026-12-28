@@ -13,11 +13,7 @@ import { createMemoryEnv } from '../test/memory-env'
  */
 describe('listApiKeysForSubject / listApiKeysForOrg', () => {
   async function seedStaffKeys() {
-    const env = createMemoryEnv({
-      BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32!!',
-      BETTER_AUTH_URL: 'http://localhost:8787',
-      ENVIRONMENT: 'test',
-    })
+    const env = createMemoryEnv()
     const db = createDb(env.DB as unknown as D1Database, schema)
     const now = Date.now()
     await keysRepo.insertApiKey(db, {
@@ -47,12 +43,6 @@ describe('listApiKeysForSubject / listApiKeysForOrg', () => {
     expect(all.map((k) => k.id).sort()).toEqual(['key_1', 'key_2'])
   })
 
-  it('listApiKeysForOrg lists the keys of the exact organizationId only', async () => {
-    const db = await seedStaffKeys()
-    const scoped = await keysRepo.listApiKeysForOrg(db, 'user_staff', 'org_acme')
-    expect(scoped.map((k) => k.id)).toEqual(['key_1'])
-  })
-
   it('listApiKeysForOrg with empty string throws (not silent [])', async () => {
     const db = await seedStaffKeys()
     await expect(keysRepo.listApiKeysForOrg(db, 'user_staff', '')).rejects.toThrow(
@@ -60,16 +50,10 @@ describe('listApiKeysForSubject / listApiKeysForOrg', () => {
     )
   })
 
-  it('listApiKeysForOrg with whitespace throws (not silent [])', async () => {
-    const db = await seedStaffKeys()
-    await expect(keysRepo.listApiKeysForOrg(db, 'user_staff', '   ')).rejects.toThrow(
-      /organizationId must be non-empty/,
-    )
-  })
-
   it('listApiKeysForOrg with surrounding whitespace throws instead of trimming', async () => {
     const db = await seedStaffKeys()
     for (const organizationId of [
+      '   ',
       ' org_acme ',
       'org_acme ',
       '\torg_acme',

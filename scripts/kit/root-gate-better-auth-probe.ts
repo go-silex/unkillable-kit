@@ -20,6 +20,7 @@ import {
   passwordlessProof,
   provePasswordRoutesAbsent,
 } from './root-gate-better-auth-passwordless.ts'
+import { kitFactory } from './root-gate-better-auth-source.ts'
 import { protectedState, proveAdmission, type StateQuery } from './root-gate-better-auth-state.ts'
 import type { EnrolledWorkerTarget } from './root-gate-better-auth-worker'
 
@@ -28,7 +29,6 @@ export type MountedProbe = {
   target: EnrolledWorkerTarget
   dir: string
   wrangler: string
-  kitFactory: string
   installation: BetterAuthApp['installation']
   composition: string
   workspaceRoots: readonly string[]
@@ -225,7 +225,7 @@ function verifyBetterAuthResolution(probe: MountedProbe, inputs: BundleInputs, e
 
 function verifyFactoryResolution(probe: MountedProbe, inputs: BundleInputs) {
   const enrolled = inputs[relative(probe.dir, probe.composition)]
-  const factory = enrolled?.imports.find((entry) => entry.original === probe.kitFactory)
+  const factory = enrolled?.imports.find((entry) => entry.original === kitFactory)
   assert.ok(
     factory &&
       !factory.external &&
@@ -254,10 +254,7 @@ function d1State(db: ProbeD1Database): StateQuery {
   return {
     all: async (sql, ...params) => {
       const statement = params.length === 0 ? db.prepare(sql) : db.prepare(sql).bind(...params)
-      const result: unknown = await statement.all()
-      if (Array.isArray(result)) return result as Record<string, unknown>[]
-      const rows = (result as { results?: unknown }).results
-      return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : []
+      return (await statement.all<Record<string, unknown>>()).results
     },
     run: async (sql, userId) => {
       await db.batch([db.prepare(sql).bind(userId)])

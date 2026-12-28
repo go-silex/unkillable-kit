@@ -57,7 +57,6 @@ describe('extensionForFileName', () => {
     expect(extensionForFileName('a.svg')).toBeNull()
     expect(extensionForFileName('README')).toBeNull()
     expect(extensionForFileName('demo.constructor')).toBeNull()
-    expect(extensionForFileName('demo.toString')).toBeNull()
     expect(extensionForFileName('demo.__proto__')).toBeNull()
   })
 })

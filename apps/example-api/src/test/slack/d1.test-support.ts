@@ -1,55 +1,28 @@
 import { auditEvents } from '@kit/auth/schema'
-import { countD1RoundTrips } from '@kit/db/testing'
 import { slackInstallations } from '@kit/slack/schema'
 import { and, eq } from 'drizzle-orm'
 import { expect } from 'vitest'
-import { createSeededDemoApi, sessionHeaders, TEST_ORIGIN } from './api-fixture'
-import { businessSessionCookie } from './business-session.test-support'
+import { createSeededDemoApi, sessionHeaders } from '../api-fixture'
+import { businessSessionCookie } from '../business-session.test-support'
+import { createProbe } from '../d1-route-fixture.test-support'
+import { SLACK_SCOPES, slackTestEnv } from './fixture.test-support'
 
 const orgId = 'org_acme'
 const orgPath = `/api/orgs/${orgId}`
 
-async function slackKey(): Promise<string> {
-  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
-}
-
 export async function measureSlack(record: Set<string>) {
   const { app, env, db } = await createSeededDemoApi({
-    env: {
-      CORS_ORIGINS: TEST_ORIGIN,
-      SLACK_PUBLIC_ORIGIN: 'https://app.example.test',
-      SLACK_CLIENT_ID: 'client',
-      SLACK_CLIENT_SECRET: 'secret',
-      SLACK_APP_ID: 'A0123456789',
-      SLACK_DEPLOYMENT_ID: 'example-api',
-      SLACK_KEY_ID: 'current',
-      SLACK_KEY: await slackKey(),
-    },
+    env: slackTestEnv(),
     seed: { environment: 'test' },
   })
   const headers = sessionHeaders(await businessSessionCookie(env, 'staff@kit.local'), orgId)
-  const probe = async (
+  const exactProbe = createProbe({ app, env }, headers, record)
+  const probe = (
     route: `${string} /${string}`,
     status: number,
     queries: number,
     options: { path?: string; body?: unknown } = {},
-  ) => {
-    const space = route.indexOf(' ')
-    const measured = countD1RoundTrips(env.DB)
-    const response = await app.request(
-      options.path ?? route.slice(space + 1),
-      {
-        method: route.slice(0, space),
-        headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      },
-      { ...env, DB: measured.db },
-    )
-    expect(response.status, route).toBe(status)
-    expect(measured.count, route).toBe(queries)
-    record.add(route)
-    return response
-  }
+  ) => exactProbe(route, queries, { ...options, status, exact: true })
   const missing = 'missing-state'
   await probe('GET /api/orgs/:orgId/slack/installation', 200, 2, {
     path: `${orgPath}/slack/installation`,
@@ -116,8 +89,7 @@ export async function measureSlack(record: Set<string>) {
       app_id: 'A0123456789',
       token_type: 'bot',
       access_token: credential,
-      scope:
-        'chat:write,chat:write.public,channels:read,groups:read,im:write,users:read,users:read.email',
+      scope: SLACK_SCOPES,
       bot_user_id: 'UBOT',
       team: { id: 'T1', name: 'Workspace One' },
       enterprise: null,

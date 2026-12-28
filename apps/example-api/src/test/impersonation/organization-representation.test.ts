@@ -9,7 +9,7 @@ import { and, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { TENANCY_PASSWORD } from '../../seed/tenancy-data'
 import { mintApiKey } from '../../services/auth'
-import { createSeededDemoApi, loginCookie, sessionHeaders } from '../api-fixture'
+import { createSeededDemoApi, fencedRequester, loginCookie, sessionHeaders } from '../api-fixture'
 
 const selected = { organizationId: 'org_team', subjectUserId: 'user_team_reader', mode: 'read' }
 const confirmPath = '/api/organization-representation/confirm'
@@ -27,16 +27,9 @@ async function setup(enabled = true) {
     enabled: true,
     updatedAt: Date.now(),
   })
-  const request = (path: string, method = 'GET', body?: object, fence = 'none') =>
-    ctx.app.request(
-      path,
-      {
-        method,
-        headers: { ...sessionHeaders(cookie, 'org_team'), 'X-Impersonation-Id': fence },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      },
-      ctx.env,
-    )
+  const send = fencedRequester(ctx, 'org_team')
+  const request = (path: string, method = 'GET', body?: object, fence?: string) =>
+    send(cookie, path, method, body, fence)
   const confirm = (body: object = selected) => request(confirmPath, 'POST', body)
   const start = (body: object) => request(startPath, 'POST', body)
   async function begin() {
@@ -189,16 +182,8 @@ describe('Organization representation HTTP admission', () => {
     const confirmed = await confirm()
     expect(confirmed.status).toBe(200)
     const { confirmationId } = (await confirmed.json()) as { confirmationId: string }
-    const postWithMismatch = (path: string, body: object) =>
-      app.request(
-        path,
-        {
-          method: 'POST',
-          headers: { ...sessionHeaders(cookie, 'org_acme'), 'X-Impersonation-Id': 'none' },
-          body: JSON.stringify(body),
-        },
-        env,
-      )
+    const sendAcme = fencedRequester({ app, env }, 'org_acme')
+    const postWithMismatch = (path: string, body: object) => sendAcme(cookie, path, 'POST', body)
     expect((await postWithMismatch(confirmPath, selected)).status).toBe(403)
     expect((await postWithMismatch(startPath, { ...selected, confirmationId })).status).toBe(403)
     expect((await start({ ...selected, confirmationId })).status).toBe(200)
@@ -252,16 +237,8 @@ describe('Organization representation HTTP admission', () => {
 
     const staff = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
     const selection = { organizationId: 'org_acme', subjectUserId: 'user_team_owner', mode: 'read' }
-    const post = (path: string, body: object) =>
-      app.request(
-        path,
-        {
-          method: 'POST',
-          headers: { ...sessionHeaders(staff, 'org_acme'), 'X-Impersonation-Id': 'none' },
-          body: JSON.stringify(body),
-        },
-        env,
-      )
+    const sendAcme = fencedRequester({ app, env }, 'org_acme')
+    const post = (path: string, body: object) => sendAcme(staff, path, 'POST', body)
     const confirmation = await post(confirmPath, selection)
     expect(confirmation.status).toBe(200)
     const { confirmationId } = (await confirmation.json()) as { confirmationId: string }

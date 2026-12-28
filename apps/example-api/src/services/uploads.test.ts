@@ -1,4 +1,3 @@
-import { AppError } from '@kit/core'
 import type { KitR2Bucket } from '@kit/storage'
 import { StorageClient } from '@kit/storage'
 import { describe, expect, it, vi } from 'vitest'
@@ -175,7 +174,6 @@ describe('completeUpload', () => {
     })
     expect(result).toEqual({ ok: true, key, exists: true, mock: true })
     expect(bucket.keys()).toEqual([key])
-    expect(key.startsWith('demo/')).toBe(true)
     expect(key).toBe(`demo/${subject}/${uploadId}/${filename}`)
   })
 
@@ -205,15 +203,6 @@ describe('completeUpload', () => {
         key,
         mockMode: false,
       }),
-    ).rejects.toBeInstanceOf(AppError)
-    await expect(
-      completeUpload({
-        bucket,
-        subject,
-        uploadId,
-        key,
-        mockMode: false,
-      }),
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    ).rejects.toMatchObject({ name: 'AppError', code: 'NOT_FOUND' })
   })
 })

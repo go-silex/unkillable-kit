@@ -57,7 +57,6 @@ export async function createSeededDemoApi(options: {
   const standardSeed =
     seed !== undefined &&
     Object.keys(seed).every((key) => key === 'notes' || key === 'environment') &&
-    (seed.notes === undefined || typeof seed.notes === 'boolean') &&
     (seed.environment === undefined || seed.environment === 'test')
   const useSnapshot = standardSeed && canUseSnapshot(options.env)
   const context = createContext(
@@ -114,6 +113,31 @@ export function sessionHeaders(
     Origin: origin,
     ...(orgId === undefined ? {} : { 'X-Org-Id': orgId }),
   }
+}
+
+/** Session requests that declare the impersonation fence; a `null` fence sends no header. */
+export function fencedRequester({ app, env }: { app: ApiApp; env: ApiEnv }, orgId?: string) {
+  return (
+    cookie: string,
+    path: string,
+    method = 'GET',
+    body?: object,
+    fence: string | null = 'none',
+    extra?: Record<string, string>,
+  ) =>
+    app.request(
+      path,
+      {
+        method,
+        headers: {
+          ...sessionHeaders(cookie, orgId),
+          ...(fence === null ? {} : { 'X-Impersonation-Id': fence }),
+          ...extra,
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      },
+      env,
+    )
 }
 
 export function bearerHeaders(

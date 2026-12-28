@@ -89,7 +89,6 @@ describe('insertQueuedRunIfPlanEnabled', () => {
     const db = await seedPlan(false)
     const ok = await flowsRepo.insertQueuedRunIfPlanEnabled(db, queuedRow('run_off'))
     expect(ok).toBe(false)
-    expect(await flowsRepo.getRun(db, 'run_off', ORG)).toBeNull()
     const rows = await db.select().from(flowRuns).where(eq(flowRuns.orgId, ORG)).all()
     expect(rows).toEqual([])
   })

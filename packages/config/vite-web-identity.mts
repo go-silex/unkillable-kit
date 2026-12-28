@@ -150,12 +150,7 @@ export function webIdentity({
       )
       const { name, assets, tokens, modes } = identity
       visual = module.resolveVisualIdentity({
-        overrides: {
-          displayName: name,
-          ...(assets === undefined ? {} : { assets }),
-          ...(tokens === undefined ? {} : { tokens }),
-          ...(modes === undefined ? {} : { modes }),
-        },
+        overrides: { displayName: name, assets, tokens, modes },
       })
       css = ''
       if (tokens || modes) css = module.visualIdentityCss(visual)

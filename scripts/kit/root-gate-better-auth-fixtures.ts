@@ -1,16 +1,15 @@
 import { Database, type SQLQueryBindings } from 'bun:sqlite'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { KitBetterAuth } from '../../packages/auth/src/factory'
 import type { resolveRequestSession } from '../../packages/auth/src/snapshot'
 import { createSqliteD1, type SqliteD1 } from '../../packages/db/src/test/sqlite-d1'
-import { compareMigrationNames } from './lib/migration-order'
+import { journalSqlNames } from './lib/wrangler-d1'
 import type { BetterAuthApp } from './root-gate-better-auth-apps'
 import type { CredentialWrites, MountedProbe } from './root-gate-better-auth-probe'
-import { kitFactory } from './root-gate-better-auth-source'
 import { proveAdmission, type StateQuery } from './root-gate-better-auth-state'
 
 const secret = crypto.randomUUID()
@@ -137,10 +136,7 @@ export function sqliteState(db: Database): StateQuery {
 
 function readMigrations(appDir: string) {
   const migrations = join(appDir, 'migrations')
-  return readdirSync(migrations)
-    .filter((name) => name.endsWith('.sql'))
-    .sort(compareMigrationNames)
-    .map((name) => readFileSync(join(migrations, name), 'utf8'))
+  return journalSqlNames(migrations).map((name) => readFileSync(join(migrations, name), 'utf8'))
 }
 
 export function rejectAdmitShape(db: Database, sql: string, prefix: string) {
@@ -178,11 +174,6 @@ async function proveAdmitUser(
   const userId = seedCredential(db, passwordHash)
   rejectAdmitShape(db, sql, prefix)
   await proveAdmission(sqliteState(db), sql, userId, prefix)
-}
-
-async function proveConfiguredAdmission(app: BetterAuthApp, passwordHash: string) {
-  if (app.admitUserSql === undefined) return
-  await proveAdmitUser(app, passwordHash, readMigrations(app.dir))
 }
 
 async function admitSeededUser(app: BetterAuthApp, issuer: Database, userId: string) {
@@ -257,7 +248,6 @@ function proveWorkerTargets(
         target,
         dir: app.dir,
         wrangler,
-        kitFactory,
         installation: app.installation,
         composition: app.composition,
         workspaceRoots: app.workspaceRoots,
@@ -312,9 +302,9 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
     pathToFileURL(cryptoPath).href
   )
   const passwordHash = await hashPassword(password)
-  await proveConfiguredAdmission(app, passwordHash)
-  proveWorkerTargets(app, snapshotPath, passwordHash, compileCache)
   const migrationSql = readMigrations(app.dir)
+  await proveAdmitUser(app, passwordHash, migrationSql)
+  proveWorkerTargets(app, snapshotPath, passwordHash, compileCache)
 
   for (const profile of [
     { logical: 'kit_session', secure: false, remember: true },
@@ -381,16 +371,8 @@ export async function runBetterAuthDifferential(app: BetterAuthApp, compileCache
           const before = sessionRow.get(identity.sessionId)
           assert.ok(before, `${label}: expected the issued session before disabling the User`)
           if (app.disableUserSql !== undefined) {
-            assert.ok(
-              !app.disableUserSql.trim().replace(/;$/, '').includes(';'),
-              `${label}: kitBetterAuthDisableUser must be one SQL statement with no internal semicolons`,
-            )
+            rejectAdmitShape(db, app.disableUserSql, `${label}: kitBetterAuthDisableUser`)
             using disable = db.prepare<unknown, [string]>(app.disableUserSql)
-            assert.equal(
-              disable.paramsCount,
-              1,
-              `${label}: kitBetterAuthDisableUser must be one SQL statement taking the User id`,
-            )
             disable.run(identity.subject)
           } else {
             try {

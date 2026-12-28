@@ -1,5 +1,5 @@
 import { createRootRoute, createRoute, Outlet, RouterProvider } from '@tanstack/react-router'
-import { cleanup, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
@@ -22,7 +22,6 @@ const b = createMeOrg({ id: 'b', name: 'Beta', slug: 'beta' })
 
 beforeEach(() => localStorage.setItem('kit.locale', 'en'))
 afterEach(() => {
-  cleanup()
   api.mockReset()
 })
 

@@ -1,4 +1,3 @@
-import { upsertOrgModule, upsertPlatformModule } from '@kit/auth/repos/platform-modules'
 import { createDestination } from '@kit/notifications/repos'
 import { kitNotificationDestinations } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
@@ -6,57 +5,18 @@ import { describe, expect, it } from 'vitest'
 import type { createApp } from '../app'
 import { createSeededTenancyApi } from '../test/api-fixture'
 import { businessSessionCookie } from '../test/business-session.test-support'
+import { enableFlowsForOrgs } from '../test/flows-fixture.test-support'
+import {
+  accessBody,
+  type Call,
+  scriptedFetch,
+  slackTestEnv,
+} from '../test/slack/fixture.test-support'
 
 const ORIGIN = 'http://localhost:5173'
-const SLACK_ORIGIN = 'https://app.example.test'
-const SCOPES =
-  'chat:write,chat:write.public,channels:read,groups:read,im:write,users:read,users:read.email'
-
-type Call = { method: string; body: string }
 
 async function started() {
-  return createSeededTenancyApi({
-    CORS_ORIGINS: ORIGIN,
-    SLACK_PUBLIC_ORIGIN: SLACK_ORIGIN,
-    SLACK_CLIENT_ID: 'client',
-    SLACK_CLIENT_SECRET: 'secret',
-    SLACK_APP_ID: 'A0123456789',
-    SLACK_DEPLOYMENT_ID: 'example-api',
-    SLACK_KEY_ID: 'current',
-    SLACK_KEY: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
-  })
-}
-
-function scriptedFetch(queues: Map<string, unknown[]>, calls: Call[]) {
-  const original = globalThis.fetch
-  globalThis.fetch = async (input, init) => {
-    const method = String(input).split('/api/')[1] ?? ''
-    const body = typeof init?.body === 'string' ? init.body : ''
-    calls.push({ method, body })
-    const answer = queues.get(method)?.shift()
-    if (answer === undefined) {
-      return Response.json({ ok: false, error: 'not_in_script' })
-    }
-    return Response.json(answer)
-  }
-  return () => {
-    globalThis.fetch = original
-  }
-}
-
-function accessBody() {
-  return {
-    ok: true,
-    app_id: 'A0123456789',
-    token_type: 'bot',
-    access_token: `bot-${crypto.randomUUID()}`,
-    scope: SCOPES,
-    bot_user_id: 'UBOT',
-    team: { id: 'T1', name: 'Workspace One' },
-    enterprise: null,
-    is_enterprise_install: false,
-    authed_user: { id: 'UINSTALLER' },
-  }
+  return createSeededTenancyApi(slackTestEnv())
 }
 
 function channelBody(id: string, flags: Record<string, unknown> = {}) {
@@ -166,18 +126,7 @@ describe('slack HTTP proofs', () => {
     const queues = new Map<string, unknown[]>()
     const restore = scriptedFetch(queues, calls)
     try {
-      await upsertPlatformModule(db, {
-        moduleId: 'flows',
-        available: true,
-        configJson: null,
-        updatedAt: 1,
-      })
-      await upsertOrgModule(db, {
-        organizationId: 'org_acme',
-        moduleId: 'flows',
-        enabled: true,
-        updatedAt: 1,
-      })
+      await enableFlowsForOrgs(db, ['org_acme'])
       const cookie = await businessSessionCookie(env, 'staff@kit.local')
       const installation = await install(app, env, cookie, queues)
       const headers = { cookie, origin: ORIGIN, 'content-type': 'application/json' }
@@ -228,18 +177,7 @@ describe('slack HTTP proofs', () => {
     const queues = new Map<string, unknown[]>()
     const restore = scriptedFetch(queues, calls)
     try {
-      await upsertPlatformModule(db, {
-        moduleId: 'flows',
-        available: true,
-        configJson: null,
-        updatedAt: 1,
-      })
-      await upsertOrgModule(db, {
-        organizationId: 'org_acme',
-        moduleId: 'flows',
-        enabled: true,
-        updatedAt: 1,
-      })
+      await enableFlowsForOrgs(db, ['org_acme'])
       const cookie = await businessSessionCookie(env, 'staff@kit.local')
       const installation = await install(app, env, cookie, queues)
       const headers = { cookie, origin: ORIGIN, 'content-type': 'application/json' }
@@ -259,16 +197,14 @@ describe('slack HTTP proofs', () => {
       )
       expect(created.status).toBe(201)
       const { destination } = (await created.json()) as { destination: { id: string } }
+      const putAll = () =>
+        app.request(
+          `/api/orgs/org_acme/notification-destinations/${destination.id}`,
+          { method: 'PUT', headers, body: JSON.stringify({ selector: { kind: 'all' } }) },
+          env,
+        )
       queues.set('conversations.info', [channelBody('C0PUBLIC', { is_archived: true })])
-      const refused = await app.request(
-        `/api/orgs/org_acme/notification-destinations/${destination.id}`,
-        {
-          method: 'PUT',
-          headers,
-          body: JSON.stringify({ selector: { kind: 'all' } }),
-        },
-        env,
-      )
+      const refused = await putAll()
       expect(refused.status).toBe(400)
       expect((await db.select().from(kitNotificationDestinations))[0]?.selectorKind).toBe('type')
       const scripted = globalThis.fetch
@@ -286,15 +222,7 @@ describe('slack HTTP proofs', () => {
         return response
       }
       queues.set('conversations.info', [channelBody('C0PUBLIC')])
-      const raced = await app.request(
-        `/api/orgs/org_acme/notification-destinations/${destination.id}`,
-        {
-          method: 'PUT',
-          headers,
-          body: JSON.stringify({ selector: { kind: 'all' } }),
-        },
-        env,
-      )
+      const raced = await putAll()
       expect(raced.status).toBe(404)
       expect((await db.select().from(kitNotificationDestinations))[0]?.selectorKind).toBe('type')
       globalThis.fetch = scripted
@@ -304,15 +232,7 @@ describe('slack HTTP proofs', () => {
         .bind('org_acme')
         .run()
       queues.set('conversations.info', [channelBody('C0PUBLIC')])
-      const updated = await app.request(
-        `/api/orgs/org_acme/notification-destinations/${destination.id}`,
-        {
-          method: 'PUT',
-          headers,
-          body: JSON.stringify({ selector: { kind: 'all' } }),
-        },
-        env,
-      )
+      const updated = await putAll()
       expect(updated.status).toBe(200)
       expect(calls.filter((call) => call.method === 'conversations.info')).toHaveLength(4)
       expect((await db.select().from(kitNotificationDestinations))[0]?.selectorKind).toBe('all')

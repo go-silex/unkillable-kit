@@ -19,8 +19,7 @@ type StepResult = { outcome: 'ok' } | { outcome: 'fail'; errorCode: string }
 
 /** Kit retry only when the sealed effect is `'read'`; missing / write / unknown → limit 0 (Roxabi/roxabi-boilerplate-cf#234). */
 function invokeRetries(view: RunnerView, tool: string): { retries: { limit: number } } {
-  const effect = view.toolEffects?.[tool] ?? 'write'
-  return { retries: { limit: effect === 'read' ? 3 : 0 } }
+  return { retries: { limit: view.toolEffects?.[tool] === 'read' ? 3 : 0 } }
 }
 
 function denyCode(
@@ -33,17 +32,6 @@ function denyCode(
   return null
 }
 
-function outputsFromReceipts(
-  tasks: Record<string, TaskReceipt | undefined>,
-): ReadonlyMap<string, string | undefined> {
-  const map = new Map<string, string | undefined>()
-  for (const [id, rec] of Object.entries(tasks)) {
-    if (!rec) continue
-    map.set(id, typeof rec.output === 'string' ? rec.output : undefined)
-  }
-  return map
-}
-
 /** Resolve bindings from the in-memory bundle (no extra D1 load). Fail before `started`. */
 function resolveArgsFromBundle(
   args: Record<string, unknown> | undefined,
@@ -53,7 +41,9 @@ function resolveArgsFromBundle(
   | { ok: false; errorCode: 'BINDING_UNRESOLVED' } {
   if (bindingTaskIds(args).length === 0) return { ok: true, args }
   try {
-    return { ok: true, args: resolveWholeBindings(args, outputsFromReceipts(bundle.tasks)) }
+    const outputs = new Map<string, string | undefined>()
+    for (const [id, rec] of Object.entries(bundle.tasks)) outputs.set(id, rec.output)
+    return { ok: true, args: resolveWholeBindings(args, outputs) }
   } catch (err) {
     if (err instanceof BindingUnresolvedError) return { ok: false, errorCode: 'BINDING_UNRESOLVED' }
     throw err

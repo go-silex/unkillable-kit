@@ -17,7 +17,6 @@ export type ImpersonationMessages = {
   impersonationWrite: string
   impersonationPermissionsTitle: string
   impersonationPermissionsDescription: string
-  impersonationRole: string
   impersonationSave: string
   impersonationSaved: string
   impersonationConflict: string
@@ -54,7 +53,6 @@ export const impersonationFr: ImpersonationMessages = {
   impersonationPermissionsTitle: 'Autorisations de représentation',
   impersonationPermissionsDescription:
     'Autoriser chaque rôle de plateforme à représenter un membre en lecture ou en écriture.',
-  impersonationRole: 'Rôle',
   impersonationSave: 'Enregistrer',
   impersonationSaved: 'Autorisations enregistrées',
   impersonationConflict: 'Ces autorisations ont changé. Rechargez-les avant de les enregistrer.',
@@ -91,7 +89,6 @@ export const impersonationEn: ImpersonationMessages = {
   impersonationPermissionsTitle: 'Impersonation permissions',
   impersonationPermissionsDescription:
     'Allow each platform role to impersonate a member in read or write mode.',
-  impersonationRole: 'Role',
   impersonationSave: 'Save',
   impersonationSaved: 'Permissions saved',
   impersonationConflict: 'These permissions changed. Reload them before saving.',

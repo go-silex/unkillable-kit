@@ -9,7 +9,7 @@ import {
 } from '@kit/instructions/repos'
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createNativeD1 } from '../native-d1.test-support'
+import { createNativeD1, insertDemoItem, insertEventWhen } from '../native-d1.test-support'
 
 const historyFile = '0038_instruction_history.sql'
 const inference = { profile: 'trial', attempts: 2, outputTokens: 64, totalTokens: 256 }
@@ -25,16 +25,9 @@ describe.each(['fresh', 'upgraded'] as const)(
     it('composes guarded writes and rolls back failures', async () => {
       const { d1, migrations, migrate } = await createNativeD1('instructions-batch-test')
       expect(migrations).toContain(historyFile)
-      function insertItem(id: string, label: string) {
-        return d1
-          .prepare(
-            'INSERT INTO demo_items (id, subject, code, label, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-          )
-          .bind(id, 'test', id, label, 1_000, 1_000)
-      }
       await migrate(async (file) => {
         if (kind === 'upgraded' && file === historyFile)
-          await insertItem('existing', 'marker-existing').run()
+          await insertDemoItem(d1, 'existing', 'test', 'marker-existing').run()
       })
       if (kind === 'upgraded') {
         expect(
@@ -57,7 +50,7 @@ describe.each(['fresh', 'upgraded'] as const)(
           },
         ])
       }
-      await insertItem('authorization', 'allowed').run()
+      await insertDemoItem(d1, 'authorization', 'test', 'allowed').run()
 
       function plan(expectedHeadId: string | null, content: string) {
         const precondition = prepareD1BatchAssertion(
@@ -75,13 +68,6 @@ describe.each(['fresh', 'upgraded'] as const)(
         if (!result.ok) throw new Error('unexpected content refusal')
         return result
       }
-      function appWrite(id: string, appendedWhen: 'changes() = 1') {
-        const statement = [
-          'INSERT INTO demo_items (id, subject, code, label, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ? WHERE ',
-          appendedWhen,
-        ].join('')
-        return d1.prepare(statement).bind(id, 'event', id, 'marker-event', 1_000, 1_000)
-      }
       async function snapshot() {
         const [events, revisions] = await d1.batch([
           d1.prepare("SELECT id FROM demo_items WHERE subject = 'event' ORDER BY id"),
@@ -94,7 +80,7 @@ describe.each(['fresh', 'upgraded'] as const)(
       const stale = plan(null, 'marker-stale')
       const results = await executeD1Batch(d1, [
         ...first.statements,
-        appWrite('event-1', first.appendedWhen),
+        insertEventWhen(d1, 'event-1', first.appendedWhen),
       ])
       const outcome = interpretAppendInstructionRevisionResults(
         first,
@@ -108,7 +94,7 @@ describe.each(['fresh', 'upgraded'] as const)(
 
       const staleResults = await executeD1Batch(d1, [
         ...stale.statements,
-        appWrite('event-stale', stale.appendedWhen),
+        insertEventWhen(d1, 'event-stale', stale.appendedWhen),
       ])
       expect(
         interpretAppendInstructionRevisionResults(
@@ -124,7 +110,10 @@ describe.each(['fresh', 'upgraded'] as const)(
 
       const duplicate = plan(first.revisionId, 'marker-rollback')
       await expect(
-        executeD1Batch(d1, [...duplicate.statements, appWrite('event-1', duplicate.appendedWhen)]),
+        executeD1Batch(d1, [
+          ...duplicate.statements,
+          insertEventWhen(d1, 'event-1', duplicate.appendedWhen),
+        ]),
       ).rejects.toThrow()
       expect(await snapshot()).toEqual(committed)
 
@@ -141,7 +130,7 @@ describe.each(['fresh', 'upgraded'] as const)(
       await expect(
         executeD1Batch(d1, [
           ...unauthorized.statements,
-          appWrite('event-revoked', unauthorized.appendedWhen),
+          insertEventWhen(d1, 'event-revoked', unauthorized.appendedWhen),
         ]),
       ).rejects.toThrow()
       expect(await snapshot()).toEqual(committed)

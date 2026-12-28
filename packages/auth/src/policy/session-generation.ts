@@ -264,11 +264,7 @@ export function createSessionGeneration(
     async prepareSignIn(email: string) {
       // The same order as the sign-in lookup: the stored primary first, then the login address set.
       let proof = await activeGeneration(eq(user.email, email.toLowerCase()))
-      let holder: string | null = null
-      if (!proof && addressHolder) {
-        const pending: Promise<string | null> = addressHolder(email)
-        holder = await pending
-      }
+      const holder = !proof && addressHolder ? await addressHolder(email) : null
       if (holder !== null) proof = await activeGeneration(eq(user.id, holder))
       await verified.set(proof)
     },

@@ -4,6 +4,7 @@ import { FLOWS_MODULE_ID } from '@kit/flows'
 import { INVOKE_ONLY_PLAN_YAML } from '@kit/flows/run'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import type { KitDb } from './lib/db-type'
 import { sessionHeaders } from './test/api-fixture'
 import {
   BOTH_ORGS,
@@ -13,11 +14,32 @@ import {
   MEMBER_EMAIL,
   ORG_ACME,
   ORG_TEAM,
+  publishPlan,
   STAFF_EMAIL,
   SUPER_EMAIL,
   seedFlowsApp,
   seedOperatorWriteOnAcme,
+  seedSuperOnAcme,
 } from './test/flows-fixture.test-support'
+
+const READONLY = { setPlanEnabled: false, createPlan: false, createRun: false }
+
+async function seedAuditorRole(db: KitDb, roleId: string, organizationId: string) {
+  await orgRolesRepo.insertRole(db, {
+    id: roleId,
+    organizationId,
+    key: 'auditor',
+    name: 'Auditor',
+    isSystem: false,
+    createdAt: Date.now(),
+  })
+  await orgRolesRepo.upsertGrant(db, {
+    organizationId,
+    roleId,
+    moduleId: FLOWS_MODULE_ID,
+    access: 'read',
+  })
+}
 
 async function listCaps(
   app: Awaited<ReturnType<typeof seedFlowsApp>>['app'],
@@ -56,17 +78,8 @@ describe('GET /api/flows/plans allowedOperations', () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
     const staffCookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const created = await app.request(
-      '/api/flows/plans',
-      {
-        method: 'POST',
-        headers: sessionHeaders(staffCookie, ORG_ACME),
-        body: JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML }),
-      },
-      env,
-    )
-    expect(created.status).toBe(201)
-    const planId = ((await created.json()) as { plan: { id: string } }).plan.id
+    const headers = sessionHeaders(staffCookie, ORG_ACME)
+    const planId = await publishPlan(app, env, headers, INVOKE_ONLY_PLAN_YAML)
 
     const admin = await listCaps(app, env, staffCookie, ORG_ACME)
     expect(admin.allowedOperations).toEqual({
@@ -87,32 +100,14 @@ describe('GET /api/flows/plans allowedOperations', () => {
 
     await seedOperatorWriteOnAcme(db)
     const operatorCookie = await flowSessionCookie(env, MEMBER_EMAIL)
-    expect((await listCaps(app, env, operatorCookie, ORG_ACME)).allowedOperations).toEqual({
-      setPlanEnabled: false,
-      createPlan: false,
-      createRun: false,
-    })
+    expect((await listCaps(app, env, operatorCookie, ORG_ACME)).allowedOperations).toEqual(READONLY)
     await expectError(
       await patchEnabled(app, env, operatorCookie, ORG_ACME, planId, true),
       403,
       'FORBIDDEN',
     )
 
-    const auditorId = 'role_auditor_team'
-    await orgRolesRepo.insertRole(db, {
-      id: auditorId,
-      organizationId: ORG_TEAM,
-      key: 'auditor',
-      name: 'Auditor',
-      isSystem: false,
-      createdAt: Date.now(),
-    })
-    await orgRolesRepo.upsertGrant(db, {
-      organizationId: ORG_TEAM,
-      roleId: auditorId,
-      moduleId: FLOWS_MODULE_ID,
-      access: 'read',
-    })
+    await seedAuditorRole(db, 'role_auditor_team', ORG_TEAM)
     await db
       .update(baMember)
       .set({ role: 'auditor' })
@@ -121,28 +116,11 @@ describe('GET /api/flows/plans allowedOperations', () => {
     const readerCookie = await flowSessionCookie(env, 'team-reader@kit.local')
     const reader = await listCaps(app, env, readerCookie, ORG_TEAM)
     expect(reader.status).toBe(200)
-    expect(reader.allowedOperations).toEqual({
-      setPlanEnabled: false,
-      createPlan: false,
-      createRun: false,
-    })
+    expect(reader.allowedOperations).toEqual(READONLY)
 
-    await db
-      .insert(baMember)
-      .values({
-        id: 'mem_super_op',
-        organizationId: ORG_ACME,
-        userId: 'user_super',
-        role: 'operator',
-        createdAt: new Date(),
-      })
-      .run()
+    await seedSuperOnAcme(db)
     const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
-    expect((await listCaps(app, env, superCookie, ORG_ACME)).allowedOperations).toEqual({
-      setPlanEnabled: false,
-      createPlan: false,
-      createRun: false,
-    })
+    expect((await listCaps(app, env, superCookie, ORG_ACME)).allowedOperations).toEqual(READONLY)
     await expectError(
       await patchEnabled(app, env, superCookie, ORG_ACME, planId, true),
       403,
@@ -176,48 +154,12 @@ describe('GET /api/flows/plans allowedOperations', () => {
     const { app, env, db } = await seedFlowsApp()
     await enableFlowsForOrgs(db, BOTH_ORGS)
     const staffCookie = await flowSessionCookie(env, STAFF_EMAIL)
-    const created = await app.request(
-      '/api/flows/plans',
-      {
-        method: 'POST',
-        headers: sessionHeaders(staffCookie, ORG_ACME),
-        body: JSON.stringify({ yaml: INVOKE_ONLY_PLAN_YAML }),
-      },
-      env,
-    )
-    expect(created.status).toBe(201)
-    const planId = ((await created.json()) as { plan: { id: string } }).plan.id
-    const roleId = 'role_auditor_acme'
-    await orgRolesRepo.insertRole(db, {
-      id: roleId,
-      organizationId: ORG_ACME,
-      key: 'auditor',
-      name: 'Auditor',
-      isSystem: false,
-      createdAt: Date.now(),
-    })
-    await orgRolesRepo.upsertGrant(db, {
-      organizationId: ORG_ACME,
-      roleId,
-      moduleId: FLOWS_MODULE_ID,
-      access: 'read',
-    })
-    await db
-      .insert(baMember)
-      .values({
-        id: 'mem_super_read',
-        organizationId: ORG_ACME,
-        userId: 'user_super',
-        role: 'auditor',
-        createdAt: new Date(),
-      })
-      .run()
+    const headers = sessionHeaders(staffCookie, ORG_ACME)
+    const planId = await publishPlan(app, env, headers, INVOKE_ONLY_PLAN_YAML)
+    await seedAuditorRole(db, 'role_auditor_acme', ORG_ACME)
+    await seedSuperOnAcme(db, 'auditor')
     const superCookie = await flowSessionCookie(env, SUPER_EMAIL)
-    expect((await listCaps(app, env, superCookie, ORG_ACME)).allowedOperations).toEqual({
-      setPlanEnabled: false,
-      createPlan: false,
-      createRun: false,
-    })
+    expect((await listCaps(app, env, superCookie, ORG_ACME)).allowedOperations).toEqual(READONLY)
     await expectError(
       await patchEnabled(app, env, superCookie, ORG_ACME, planId, false),
       403,

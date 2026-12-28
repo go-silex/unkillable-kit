@@ -1,7 +1,7 @@
 /** Step-local receipt IO. One persist-count check for task writes and bundle rollups. */
 
-import { BindingUnresolvedError, resolveWholeBindings } from '../bindings'
 import {
+  emptyBundle,
   RECEIPT_OUTPUT_MAX_CHARS,
   REDACTED_OUTPUT_MARKER,
   type ReceiptBundle,
@@ -34,8 +34,6 @@ export type InferPort = (task: {
 }) => Promise<{ text: string; tokens: number }>
 
 export const noRetry = { retries: { limit: 0 } } as const
-
-export { BindingUnresolvedError, resolveWholeBindings }
 
 /** Write-time redaction: sensitive → marker; else existing char cap. */
 export function redactReceiptOutput(
@@ -82,6 +80,26 @@ export async function commitReceipts(
   const row = await io.load(io.db, io.ids.runId, io.ids.orgId)
   if (row?.status === 'cancelled') throw new DriveNonRetryableError('cancelled')
   throw new DriveNonRetryableError('persist lost')
+}
+
+export async function writeBundle(
+  step: DriveStep,
+  io: StepReceiptCtx,
+  name: string,
+  input: { status: string; bundle: ReceiptBundle; errorCode?: string | null },
+): Promise<void> {
+  await step(name, () => commitReceipts(io, input), noRetry)
+}
+
+export async function failClosed(
+  step: DriveStep,
+  io: StepReceiptCtx,
+  name: string,
+  errorCode: string,
+  bundle: ReceiptBundle = emptyBundle(),
+): Promise<never> {
+  await writeBundle(step, io, name, { status: 'failed', bundle, errorCode })
+  throw new DriveNonRetryableError(errorCode)
 }
 
 /** Load, merge one task, persist status running with errorCode cleared. Always reloads. */

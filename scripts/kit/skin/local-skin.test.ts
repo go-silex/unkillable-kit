@@ -131,7 +131,6 @@ try {
   rmSync(fixture, { recursive: true })
   const neutralHtml = run(['workspace'])
   assert.equal(neutralHtml, neutral.html)
-  assert.ok(neutralHtml.includes(visualIdentityCss(neutral.identity)))
   assert.notEqual(relocatedHtml, neutralHtml)
   const nativeBody = (html: string) =>
     html

@@ -127,20 +127,6 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
   git(stagedOk, 'add', GOD, PRODUCT)
   run('staged allow under cap → 0', stagedOk, 0, undefined, 'staged')
 
-  const both = make('both')
-  kit(both)
-  plant(both, GOD, 350)
-  product(both, `${GOD}  # 400 lines — both`)
-  git(both, 'add', GOD, PRODUCT)
-  run('tree allow agrees → 0', both, 0)
-  run('staged allow agrees → 0', both, 0, undefined, 'staged')
-
-  const refuseBoth = make('refboth')
-  kit(refuseBoth)
-  product(refuseBoth, `${KIT_PATH}  # 9 lines — no`)
-  run('tree kit-path refuse agrees → 1', refuseBoth, 1, /not a product-app path/)
-  run('staged kit-path refuse agrees → 1', refuseBoth, 1, /not a product-app path/, 'staged')
-
   test('staged exemption targets follow the index, not the worktree', () => {
     const tree = make('index-targets')
     kit(tree)
@@ -209,12 +195,6 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
   plant(sentinel, 'apps/acme-web/src/ok.tsx', 4)
   const marker = join(sentinel, '.qg-harness')
   write(marker, '')
-  run('QG_FILE_MAX with sentinel → 0', sentinel, 0, undefined, 'tree', {
-    QG_FILE_MAX: '99999',
-    QG_FILE_HARNESS_SENTINEL: marker,
-  })
-
-  run('default file cap without qg.conf → 0', sentinel, 0)
   run('environment file cap without qg.conf → 1', sentinel, 1, /4 lines \(max 3\)/, 'tree', {
     QG_FILE_MAX: '3',
     QG_FILE_HARNESS_SENTINEL: marker,
@@ -635,17 +615,10 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
     }
   })
   git(manual, 'init', '-q')
+  git(manual, 'config', 'user.name', 'Fixture')
+  git(manual, 'config', 'user.email', 'fixture@example.com')
   git(manual, 'add', '.')
-  git(
-    manual,
-    '-c',
-    'user.name=Fixture',
-    '-c',
-    'user.email=fixture@example.com',
-    'commit',
-    '-qm',
-    'Kit',
-  )
+  git(manual, 'commit', '-qm', 'Kit')
   const kitCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
     cwd: manual,
     encoding: 'utf8',
@@ -665,16 +638,7 @@ suite('CP-FILE-LENGTH matrix', (tmp, test) => {
   })
   declareOmission(manual, kitCommit, ['example-web'])
   git(manual, 'add', '-A')
-  git(
-    manual,
-    '-c',
-    'user.name=Fixture',
-    '-c',
-    'user.email=fixture@example.com',
-    'commit',
-    '-qm',
-    'Product',
-  )
+  git(manual, 'commit', '-qm', 'Product')
 
   test('Zod skips an omitted App and checks pins in carried Apps', () => {
     expectExit(

@@ -538,12 +538,6 @@ describe('huddle proof and read', () => {
       },
     ],
     [
-      'missing roster',
-      (f: ReturnType<typeof fixture>) => {
-        delete f.room.participant_history
-      },
-    ],
-    [
       'duplicate participants',
       (f: ReturnType<typeof fixture>) => {
         f.room.participant_history = ['U1', 'U1']

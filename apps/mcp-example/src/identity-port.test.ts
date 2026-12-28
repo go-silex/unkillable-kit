@@ -41,7 +41,6 @@ describe('ticket identity port', () => {
       apiBaseUrl: 'http://127.0.0.1:8787',
     })
     expect(out).toEqual({ userId: 'user_demo', email: 'demo@kit.local', credentialGeneration: 2 })
-    expect(JSON.stringify(out)).not.toMatch(/access_token/)
   })
 
   it('failed redeem → 401, no identity', async () => {

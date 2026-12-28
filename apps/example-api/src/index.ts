@@ -50,4 +50,3 @@ export default {
 
 export { FlowRunWorkflow } from './flows-run/workflow'
 export { NotificationDeliveryWorkflow } from './notifications-delivery/workflow'
-export { createApp }

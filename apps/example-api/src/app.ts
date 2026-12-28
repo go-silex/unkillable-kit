@@ -38,8 +38,6 @@ import { tasksRoutes } from './routes/tasks'
 import { uploadsRoutes } from './routes/uploads'
 import type { AppEnv } from './types'
 
-export type { AppEnv }
-
 /** Factory used by Worker entry and unit tests (same shipped app). */
 export function createApp() {
   const app = new OpenAPIHono<AppEnv>({ defaultHook })

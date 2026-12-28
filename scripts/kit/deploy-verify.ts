@@ -136,12 +136,6 @@ function exec(cmd: string, args: string[], timeoutMs: number): Promise<ExecResul
   return promise
 }
 
-function sleep(ms: number): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>()
-  setTimeout(resolve, ms)
-  return promise
-}
-
 async function ghJson(path: string, timeoutMs = 30_000): Promise<unknown> {
   const r = await exec('gh', ['api', path], timeoutMs)
   if (r.code !== 0) throw new Error(`gh api ${path} failed: ${r.err.trim() || r.out.trim()}`)
@@ -359,7 +353,7 @@ async function main(): Promise<void> {
 
   const io: VerifyIo = {
     now: () => Date.now(),
-    sleep,
+    sleep: Bun.sleep,
     probe,
     readTip: () => readTip(repo, branch),
     log: logLine,

@@ -33,6 +33,16 @@ export function config(extra: Record<string, unknown> = {}) {
   })
 }
 
+/** One open incident per scope: a second recurring fingerprint cannot get a slot. */
+export const SATURABLE = config({
+  incidents: {
+    maxIncidents: 2,
+    maxIncidentsPerScope: 1,
+    maxRetainedIncidents: 4,
+    maxRetainedPerScope: 2,
+  },
+})
+
 /** A migrated database. */
 export function createDb(): AlertsD1Database {
   const { d1 } = createMigratedSqliteD1(new Database(':memory:'), onTestFinished)
@@ -132,6 +142,12 @@ export async function points(
   await metric(db, orgId, 'wall_ms', end, values.wallMs ?? 40, release, false, options)
 }
 
+/** Writers of one `ORG_A` window served by `release`, without or with 5xx breaches. */
+export const healthy = (release: string) => (db: AlertsD1Database, end: number) =>
+  points(db, ORG_A, end, { invocations: 1000, release })
+export const failing = (release: string) => (db: AlertsD1Database, end: number) =>
+  points(db, ORG_A, end, { invocations: 1000, http5xx: 50, release })
+
 /** Writes one `kit.exception` record as the OTLP ingest stores it. */
 export async function exception(
   db: AlertsD1Database,
@@ -160,6 +176,14 @@ export async function exception(
       }),
     )
     .run()
+}
+
+/** Records every `FP` fingerprint twice in the window ending at `end`, so each one recurs. */
+export async function burst(db: AlertsD1Database, orgId: string, end: number) {
+  for (const fingerprint of FP) {
+    await exception(db, orgId, end - 4 * 60_000, fingerprint)
+    await exception(db, orgId, end - 3 * 60_000, fingerprint)
+  }
 }
 
 /** Synthetic Slack: records each posted text and answers with `answer`. */

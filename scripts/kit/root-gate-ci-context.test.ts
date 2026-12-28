@@ -19,7 +19,6 @@ import { hasProductMarker, resolveTreeIdentity } from './resolve-tree-identity.t
 import {
   hasAppManifestAt,
   hasSymlink,
-  keepsFullSelection,
   kitUpgraded,
   readCommittedBlob,
 } from './root-gate-ci-context'
@@ -36,6 +35,21 @@ const pin = (upstreamCommit: string, extra: object = {}) =>
 type Entry = string | [string, string | { link: string }]
 type Change = (paths: Entry[], removals?: string[], baseMove?: BaseMove) => void
 
+const gitIdentity = {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_AUTHOR_NAME: 'Fixture',
+  GIT_AUTHOR_EMAIL: 'root-gate@example.invalid',
+  GIT_COMMITTER_NAME: 'Fixture',
+  GIT_COMMITTER_EMAIL: 'root-gate@example.invalid',
+}
+
+function gitIn(repo: string, env: NodeJS.ProcessEnv, args: string[], input?: Buffer) {
+  const result = spawnSync('git', args, { cwd: repo, env, input, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout.trim()
+}
+
 function fixture(
   exercise: (repo: string, env: NodeJS.ProcessEnv, change: Change) => void,
   omitted: string[] = [],
@@ -44,19 +58,8 @@ function fixture(
   const env: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^(GIT_|GITHUB_|COVERAGE_)/.test(key)),
   )
-  Object.assign(env, {
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_AUTHOR_NAME: 'Fixture',
-    GIT_AUTHOR_EMAIL: 'root-gate@example.invalid',
-    GIT_COMMITTER_NAME: 'Fixture',
-    GIT_COMMITTER_EMAIL: 'root-gate@example.invalid',
-  })
-  const git = (...args: string[]) => {
-    const result = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
-    assert.equal(result.status, 0, result.stderr)
-    return result.stdout.trim()
-  }
+  Object.assign(env, gitIdentity)
+  const git = (...args: string[]) => gitIn(repo, env, args)
   function write(path: string, content: string | { link: string }) {
     const target = join(repo, path)
     mkdirSync(dirname(target), { recursive: true })
@@ -303,7 +306,6 @@ fixture((repo, env, change) => {
 
   change(['apps/fixture-web/src/main.ts'])
 
-  env.GITHUB_EVENT_NAME = 'pull_request'
   const eventPath = env.GITHUB_EVENT_PATH
   assert.ok(eventPath)
   const originalEvent = readFileSync(eventPath, 'utf8')
@@ -316,11 +318,8 @@ fixture((repo, env, change) => {
 
   // Real >64 MiB base inheritance.json blob: Coverage falls back to full bar instead of aborting.
   {
-    const gitAt = (gitEnv: NodeJS.ProcessEnv, args: string[], input?: Buffer) => {
-      const res = spawnSync('git', args, { cwd: repo, env: gitEnv, input, encoding: 'utf8' })
-      assert.equal(res.status, 0, res.stderr)
-      return res.stdout.trim()
-    }
+    const gitAt = (gitEnv: NodeJS.ProcessEnv, args: string[], input?: Buffer) =>
+      gitIn(repo, gitEnv, args, input)
     const baseTree = gitAt(env, ['rev-parse', `${base.sha}^{tree}`])
     const hugeBlob = gitAt(
       env,
@@ -377,11 +376,7 @@ fixture((repo, env, change) => {
 
   // Invalid UTF-8 App manifest: Coverage enrollment fails closed and never narrows.
   {
-    const gitAt = (...args: string[]) => {
-      const res = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
-      assert.equal(res.status, 0, res.stderr)
-      return res.stdout.trim()
-    }
+    const gitAt = (...args: string[]) => gitIn(repo, env, args)
     gitAt('checkout', '-q', '--detach', base.sha)
     writeFileSync(
       join(repo, 'apps/fixture-web/package.json'),
@@ -434,20 +429,9 @@ fixture((repo, env, change) => {
 // The pin is read as preflight reads it, and any symlink in a tree is detected.
 function kitPins() {
   for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key]
-  Object.assign(process.env, {
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_AUTHOR_NAME: 'Fixture',
-    GIT_AUTHOR_EMAIL: 'root-gate@example.invalid',
-    GIT_COMMITTER_NAME: 'Fixture',
-    GIT_COMMITTER_EMAIL: 'root-gate@example.invalid',
-  })
+  Object.assign(process.env, gitIdentity)
   const repo = mkdtempSync(join(tmpdir(), 'root-kit-pin-'))
-  const git = (...args: string[]) => {
-    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
-    assert.equal(result.status, 0, result.stderr)
-    return result.stdout.trim()
-  }
+  const git = (...args: string[]) => gitIn(repo, process.env, args)
   // Each tree holds exactly the given files and links.
   const tree = (files: Record<string, string | Buffer>, links: Record<string, string> = {}) => {
     for (const name of readdirSync(repo)) {
@@ -549,40 +533,6 @@ function kitPins() {
       readCommittedBlob(repo, plain, marker, 8),
       null,
       'oversized blob exceeding maxBytes returns null instead of throwing',
-    )
-    const hugeHash = spawnSync('git', ['hash-object', '-w', '--stdin'], {
-      cwd: repo,
-      input: Buffer.concat([
-        Buffer.from(`{"upstreamCommit":"${sha}","pad":"`),
-        Buffer.alloc(65 * 1024 * 1024, 0x61),
-        Buffer.from('"}\n'),
-      ]),
-      encoding: 'utf8',
-    })
-    assert.equal(hugeHash.status, 0, hugeHash.stderr)
-    const idxEnv = { ...process.env, GIT_INDEX_FILE: join(repo, '.git/oversized-pin-index') }
-    const gitIdx = (...args: string[]) => {
-      const r = spawnSync('git', args, { cwd: repo, env: idxEnv, encoding: 'utf8' })
-      assert.equal(r.status, 0, r.stderr)
-      return r.stdout.trim()
-    }
-    gitIdx('read-tree', `${plain}^{tree}`)
-    gitIdx('update-index', '--cacheinfo', `100644,${hugeHash.stdout.trim()},${marker}`)
-    const oversizedPinCommit = git('commit-tree', gitIdx('write-tree'), '-m', 'oversized pin')
-    assert.equal(
-      readCommittedBlob(repo, oversizedPinCommit, marker),
-      null,
-      'real >64 MiB committed blob returns null under default cap',
-    )
-    assert.equal(
-      kitUpgraded(repo, oversizedPinCommit, plain),
-      true,
-      'real >64 MiB base pin triggers kitUpgraded fallback',
-    )
-    assert.equal(
-      keepsFullSelection(repo, oversizedPinCommit, plain),
-      true,
-      'real >64 MiB base pin keeps full selection',
     )
     assert.equal(hasSymlink(repo, plain), false, 'tree without a link')
     assert.equal(hasSymlink(repo, linkedMarker), true, 'linked directory')

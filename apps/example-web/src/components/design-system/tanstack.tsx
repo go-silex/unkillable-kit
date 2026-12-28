@@ -82,10 +82,7 @@ export function TanstackSection() {
         demoCol.accessor('status', {
           header: 'Status',
           enableSorting: true,
-          filterFn: (row, _id, value: string) => {
-            if (!value || value === 'all') return true
-            return row.getValue('status') === value
-          },
+          filterFn: (row, _id, value: string) => row.getValue('status') === value,
           cell: (info) => (
             <Badge variant={info.getValue() === 'ok' ? 'secondary' : 'outline'}>
               {info.getValue()}

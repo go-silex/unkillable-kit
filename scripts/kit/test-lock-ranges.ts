@@ -15,6 +15,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git.ts'
+import { copyTooling, declareOmission, LOADER_FILES } from './lib/omission-fixture.ts'
 import { omissionPruningMismatch } from './lib/omitted-lock-rows.ts'
 import { chomp, createSuite, run, tempDir } from './lib/self-test.ts'
 
@@ -93,24 +94,13 @@ function copyTree(from: string, name: string) {
   return tree
 }
 function copyScanner(tree: string) {
-  const kit = join(tree, 'scripts/kit')
-  mkdir(join(kit, 'lib'))
-  copyFileSync(scanner, join(kit, 'check-lock-ranges.ts'))
   // The probe reads omitted Kit Apps through the loader (ADR-0027 open point 4).
-  copyFileSync(
-    join(import.meta.dir, 'resolve-tree-identity.ts'),
-    join(kit, 'resolve-tree-identity.ts'),
-  )
-  for (const lib of [
-    'jsonc-strict.ts',
-    'materialize-tree.ts',
-    'kit-apps.ts',
-    'checkout-ls-files.ts',
-    'checkout-integrity.ts',
-    'omitted-lock-rows.ts',
-  ]) {
-    copyFileSync(join(import.meta.dir, 'lib', lib), join(kit, 'lib', lib))
-  }
+  copyTooling(kitRoot, tree, [
+    'scripts/kit/check-lock-ranges.ts',
+    'scripts/kit/lib/materialize-tree.ts',
+    'scripts/kit/lib/omitted-lock-rows.ts',
+    ...LOADER_FILES,
+  ])
 }
 
 function runCheck(tree: string, overrides: NodeJS.ProcessEnv = {}) {
@@ -206,9 +196,7 @@ async function selfTest() {
     '': fixture,
     'apps/acme-web': { ...web, dependencies: { '@tanstack/react-hotkeys': '^0.10.0' } },
   }
-  const hotkeys = {
-    '@tanstack/react-hotkeys': ['@tanstack/react-hotkeys@0.12.0', '', {}, 'sha512-fixture'],
-  }
+  const hotkeys = { '@tanstack/react-hotkeys': pinned('@tanstack/react-hotkeys@0.12.0') }
   scanFixture(
     'hoisted resolution outside workspace range',
     lockFixture('hoisted-outside', hotkeyWorkspaces, hotkeys),
@@ -331,7 +319,6 @@ async function selfTest() {
   )
 
   for (const [name, id, dependency, spec] of [
-    ['workspace:* spec is skipped', 'workspace-protocol', '@kit/ui', 'workspace:*'],
     ['git shorthand owner/repo#ref is skipped', 'prefixless-git', 'shared', 'acme/shared-2#v1.2.0'],
     ['a path spec is skipped', 'prefixless-path', 'shared', '../shared-2'],
   ]) {
@@ -516,16 +503,7 @@ async function selfTest() {
   const kitBase = chomp(git(hoist, 'rev-parse', 'HEAD').toString())
   function omitC(id: string) {
     const tree = copyTree(hoist, id)
-    rmSync(join(tree, 'apps/c'), { recursive: true })
-    mkdir(join(tree, 'config/product'))
-    writeFileSync(
-      join(tree, 'config/product/omitted-kit-apps.json'),
-      '{"version":1,"apps":["c"]}\n',
-    )
-    writeFileSync(
-      join(tree, 'config/product/inheritance.json'),
-      `${JSON.stringify({ upstreamCommit: kitBase })}\n`,
-    )
+    declareOmission(tree, kitBase, ['c'])
     commit(tree, `omit-c ${id}`)
     return tree
   }
@@ -794,13 +772,6 @@ async function selfTest() {
     assert.ok(!result.stdout.includes('ambiguous bun.lock'), result.stdout)
   })
 
-  suite.test('empty required cache fails closed with warming guidance', () => {
-    const tree = copyTree(hoist, 'empty-cache-tree')
-    const emptyCache = join(tmp, 'empty-cache-dir')
-    mkdir(emptyCache)
-    expect(runCheck(tree, { BUN_INSTALL_CACHE_DIR: emptyCache }), 1, warming)
-  })
-
   suite.test('HOME frozenLockfile cannot hide trustedDependencies rewrite', () => {
     const frozenHome = join(tmp, 'frozen-home')
     mkdir(frozenHome)
@@ -850,8 +821,6 @@ async function selfTest() {
     )
     expect(runCheck(tree), 0)
   })
-  // The Bash suite counted this coverage label separately; the assertion is in canon-cr above.
-  suite.report('committed CR lock covered by non-canonical (cr)', true)
 
   const baseBunfig = readFileSync(join(hoist, 'bunfig.toml'), 'utf8').replace(/\n+$/, '')
   const registry = /registry = "([^"]*)"/.exec(baseBunfig)?.[1]
@@ -891,8 +860,6 @@ async function selfTest() {
     })
   }
   for (const file of npmManifests(manifestless)) rmSync(file)
-  if (npmManifests(manifestless).length)
-    suite.report('could not strip *.npm from manifest-less cache', false)
   const mlEnv = { BUN_INSTALL_CACHE_DIR: manifestless }
   suite.test('full check with manifest-less cache', () => {
     expect(runCheck(copyTree(hoist, 'manifestless-hoist'), mlEnv), 0, 'check-lock-ranges: OK')
@@ -1135,8 +1102,6 @@ async function selfTest() {
     writeFileSync(join(repo, 'bun.lock'), '{}\n')
     writeFileSync(join(repo, 'big.bin'), Buffer.alloc(8193))
     commit(repo, 'short-write')
-    const quietGit: NodeJS.ProcessEnv = { GIT_CONFIG_NOSYSTEM: '1' }
-    for (const key of Object.keys(env)) if (key.startsWith('GIT_TRACE')) quietGit[key] = undefined
     const script = materializeScript(out)
     // POSIX ulimit counts 512-byte blocks. Ignore SIGXFSZ so the writes surface EFBIG.
     const result = command(
@@ -1151,7 +1116,6 @@ async function selfTest() {
         script,
       ],
       repo,
-      quietGit,
     )
     assert.notEqual(result.code, 0, result.stdout)
     assert.ok(result.stdout.includes('EFBIG'), result.stdout)

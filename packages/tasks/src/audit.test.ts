@@ -15,7 +15,6 @@ describe('taskMutationAudit', () => {
         description: 'reset me',
         externalUrl: 'https://example.test/hook',
         constructor: 'nope',
-        __proto__: 'nope',
       },
     })
     expect(row).toEqual({

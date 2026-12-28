@@ -1,32 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { deployAlertCases } from './deploy-verify-alert-test'
 import { run, type SelfTestSuite, tempDir } from './self-test'
-
-type Context = { [name: string]: string | boolean | Context }
-
-function dictionary(values: Context): data.Dictionary {
-  return new data.Dictionary(
-    ...Object.entries(values).map(([key, value]) => ({
-      key,
-      value:
-        typeof value === 'string'
-          ? new data.StringData(value)
-          : typeof value === 'boolean'
-            ? new data.BooleanData(value)
-            : dictionary(value),
-    })),
-  )
-}
-
-function workflowValue(expression: string, context: Context, json = false): string {
-  const source = expression.trim().replace(/^\$\{\{\s*|\s*\}\}$/g, '')
-  const tokens = new Lexer(json ? `toJSON(${source})` : source).lex().tokens
-  const parsed = new Parser(tokens, Object.keys(context), []).parse()
-  return new Evaluator(parsed, dictionary(context)).evaluate().coerceString()
-}
+import { workflowValue } from './workflow-expressions'
 
 function workflow(root: string, name: string): unknown {
   return Bun.YAML.parse(readFileSync(join(root, '.github/workflows', `${name}.yml`), 'utf8'))

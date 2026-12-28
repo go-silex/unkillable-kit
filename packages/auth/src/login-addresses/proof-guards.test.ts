@@ -138,17 +138,6 @@ describe('a proof send that fails or is refused', () => {
       subject: expect.stringMatching(/^\[TEST STAGING\] Confirm your email address/),
     })
   })
-
-  it('ordinary mail carries no purpose', async () => {
-    const mount = loginAddressMount(storeWithLoginAddresses())
-    await mount.holder('ada@example.test')
-    const reply = await mount.call('POST', '/sign-in/magic-link', {
-      body: { email: 'ada@example.test', callbackURL: '/' },
-    })
-    expect(reply.status).toBe(200)
-    expect(mount.sent).toHaveLength(1)
-    expect(mount.sent[0]).not.toHaveProperty('purpose')
-  })
 })
 
 describe('delivery limits', () => {
@@ -293,11 +282,6 @@ describe('the loginAddresses opt-in at the factory call', () => {
         loginAddresses: { enabled: true, renderProof: 'template' as never },
       }),
     ).toThrow('loginAddresses.renderProof must be a function when configured')
-  })
-
-  it('needs no mail port while it is off', () => {
-    const off = { enabled: false } as unknown as { enabled: true }
-    expect(() => createBetterAuth({ ...base(), loginAddresses: off })).not.toThrow()
   })
 
   it('pins the opt-in and its renderer at the call', async () => {

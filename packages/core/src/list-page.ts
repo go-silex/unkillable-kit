@@ -12,7 +12,6 @@ export const MAX_REPRESENTABLE_EPOCH_MS = 8_640_000_000_000_000
 /** Finite integer epoch milliseconds that `Date` can represent (cursor/SQL temporal fields). */
 export function isRepresentableEpochMs(value: number): boolean {
   return (
-    Number.isFinite(value) &&
     Number.isInteger(value) &&
     value >= MIN_REPRESENTABLE_EPOCH_MS &&
     value <= MAX_REPRESENTABLE_EPOCH_MS
@@ -38,12 +37,7 @@ function base64UrlToBytes(cursor: string): Uint8Array {
   }
   const padded = cursor + '='.repeat((4 - (cursor.length % 4)) % 4)
   const b64 = padded.replaceAll('-', '+').replaceAll('_', '/')
-  let binary: string
-  try {
-    binary = atob(b64)
-  } catch {
-    throw AppError.validation(INVALID_CURSOR_MESSAGE)
-  }
+  const binary = atob(b64)
   const out = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) {
     out[i] = binary.charCodeAt(i)
@@ -66,8 +60,7 @@ export function decodeListCursor(cursor: string): Record<string, string | number
   try {
     const text = new TextDecoder().decode(base64UrlToBytes(cursor))
     parsed = JSON.parse(text) as unknown
-  } catch (e) {
-    if (e instanceof AppError) throw e
+  } catch {
     throw AppError.validation(INVALID_CURSOR_MESSAGE)
   }
 

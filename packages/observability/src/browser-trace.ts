@@ -127,7 +127,6 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
       }, sendTimeoutMs)
     })
     const sending = options.send(body, controller.signal, { unloading })
-    sending.catch(() => undefined)
     try {
       return await Promise.race([sending, deadline])
     } finally {
@@ -185,14 +184,10 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
   }
 
   const onPageHide = () => {
-    try {
-      clearTimeout(timer)
-      timer = undefined
-      while (queue.length > 0 && state === 'active') {
-        void sendBatch(queue.splice(0, BROWSER_SPANS_MAX), true)
-      }
-    } catch {
-      // Tracing must never become a source of errors.
+    clearTimeout(timer)
+    timer = undefined
+    while (queue.length > 0 && state === 'active') {
+      void sendBatch(queue.splice(0, BROWSER_SPANS_MAX), true)
     }
   }
   target.addEventListener('pagehide', onPageHide)

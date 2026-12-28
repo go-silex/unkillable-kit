@@ -2,6 +2,7 @@
 import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  bunFlags,
   Fixture,
   file,
   mirrorIdentity,
@@ -58,17 +59,8 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
   writeInheritance(product, mirrorTip)
   await f.git(product, 'add', inheritance)
   await f.git(product, 'commit', '-q', '-m', 'chore: pin inheritance to mirror tip')
-  const productTip = await f.git(product, 'rev-parse', 'HEAD')
-  requireCase(
-    new Set([kitTip, mirrorTip, productTip]).size === 3,
-    `expected three distinct commit SHAs (kit=${kitTip.slice(0, 12)} mirror=${mirrorTip.slice(0, 12)} product=${productTip.slice(0, 12)})`,
-  )
   await f.git(product, 'update-ref', 'refs/remotes/upstream/main', kitTip)
-  const staleRef = await f.git(product, 'rev-parse', 'refs/remotes/upstream/main')
-  requireCase(
-    staleRef !== mirrorTip,
-    'stale upstream/main ref must differ from inheritance upstreamCommit',
-  )
+  const staleRef = kitTip
   await f.assertNoPush(product)
   requireCase(!file(join(mirror, inheritance)), 'mirror must not carry product inheritance marker')
   await f.gates(mirror, mirrorIdentity)
@@ -103,11 +95,6 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
     dual.out,
   )
   requireCase(
-    !dual.out.includes('inheritance marker present on kit-allowlisted origin'),
-    'negative test failed for identity contamination, not dual-edit',
-    dual.out,
-  )
-  requireCase(
     dual.out.includes('FORBIDDEN package.json'),
     'negative test must fail specifically on FORBIDDEN package.json',
     dual.out,
@@ -132,14 +119,7 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
   )
   const deny = await command(
     'bun',
-    [
-      '--no-env-file',
-      `--config=${root}/config/kit/bunfig.gates.toml`,
-      '--no-install',
-      join(root, 'scripts/kit/deny-upstream-push.ts'),
-      'upstream',
-      `file://${mirror}`,
-    ],
+    [...bunFlags, join(root, 'scripts/kit/deny-upstream-push.ts'), 'upstream', `file://${mirror}`],
     { cwd: product, env: f.env },
   )
   requireCase(

@@ -66,18 +66,38 @@ tasks:
 `
 }
 
-export async function publishWaitingRun(yaml: string) {
-  const { app, env, db } = await seedFlowsApp()
-  await enableFlowsForOrgs(db, BOTH_ORGS)
-  const cookie = await flowSessionCookie(env, STAFF_EMAIL)
-  const headers = sessionHeaders(cookie, ORG_ACME)
+export async function publishPlan(
+  app: ApiApp,
+  env: ApiEnv,
+  headers: Record<string, string>,
+  yaml: string,
+) {
   const created = await app.request(
     '/api/flows/plans',
     { method: 'POST', headers, body: JSON.stringify({ yaml }) },
     env,
   )
   expect(created.status).toBe(201)
-  const planId = ((await created.json()) as { plan: { id: string } }).plan.id
+  // Shape is owned by the route contract tests; this is only a fixture read.
+  const body = (await created.json()) as { plan: { id: string } }
+  return body.plan.id
+}
+
+/** Receipt of the single `gate` approval task in `approvalPlanYaml`. */
+export function gateReceipt(outcome: 'waiting' | 'ok') {
+  return JSON.stringify({
+    receiptVersion: 1,
+    tokensUsed: 0,
+    tasks: { gate: { taskId: 'gate', outcome } },
+  })
+}
+
+export async function publishWaitingRun(yaml: string) {
+  const { app, env, db } = await seedFlowsApp()
+  await enableFlowsForOrgs(db, BOTH_ORGS)
+  const cookie = await flowSessionCookie(env, STAFF_EMAIL)
+  const headers = sessionHeaders(cookie, ORG_ACME)
+  const planId = await publishPlan(app, env, headers, yaml)
   const queued = await app.request(
     `/api/flows/plans/${planId}/runs`,
     { method: 'POST', headers, body: '{}' },
@@ -85,14 +105,9 @@ export async function publishWaitingRun(yaml: string) {
   )
   expect(queued.status).toBe(202)
   const runId = ((await queued.json()) as { run: { id: string } }).run.id
-  const receiptJson = JSON.stringify({
-    receiptVersion: 1,
-    tokensUsed: 0,
-    tasks: { gate: { taskId: 'gate', outcome: 'waiting' } },
-  })
   await db
     .update(flowRuns)
-    .set({ status: 'running', receiptJson, workflowInstanceId: runId })
+    .set({ status: 'running', receiptJson: gateReceipt('waiting'), workflowInstanceId: runId })
     .where(eq(flowRuns.id, runId))
     .run()
   return { app, env, db, headers, cookie, runId }
@@ -170,6 +185,20 @@ export async function provisionOperatorWriteOnAcmeOverHttp(
     .update(baMember)
     .set({ role: operator })
     .where(and(eq(baMember.userId, 'user_team_owner'), eq(baMember.organizationId, ORG_ACME)))
+    .run()
+}
+
+/** Gives the seeded super_admin an org_acme membership: platform role must not widen it. */
+export async function seedSuperOnAcme(db: KitDb, role: string = operator) {
+  await db
+    .insert(baMember)
+    .values({
+      id: `mem_super_${role}`,
+      organizationId: ORG_ACME,
+      userId: 'user_super',
+      role,
+      createdAt: new Date(),
+    })
     .run()
 }
 

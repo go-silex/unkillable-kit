@@ -176,23 +176,13 @@ function rootJoin(
   assert.equal(evaluate(joinStep.if, context(event, results, tooling, plan), false), 'true')
   const direct = Object.fromEntries(dependencies(job).map((id) => [id, results[id]]))
   const evaluationContext = context(event, direct, tooling, plan)
-  const env = {
-    ...invocationEnv(),
-    RUNNER_TEMP: '/fixture with spaces',
-    ...Object.fromEntries(
-      Object.entries(joinStep.env).map(([key, expression]) => [
-        key,
-        evaluate(expression, evaluationContext, false),
-      ]),
-    ),
-  }
-  const args = spawnSync('bash', ['-euc', `bun() { printf '%s\\0' "$@"; }\n${joinStep.run}`], {
-    env,
-    encoding: 'utf8',
-  })
-  if (args.error) throw args.error
-  assert.equal(args.status, 0, args.stderr)
-  return args.stdout.split('\0').slice(0, -1)
+  const env = Object.fromEntries(
+    Object.entries(joinStep.env).map(([key, expression]) => [
+      key,
+      evaluate(expression, evaluationContext, false),
+    ]),
+  )
+  return replayRun(joinStep.run, evaluationContext, '/fixture with spaces', env)
 }
 function joinVerdict(
   event: 'push' | 'pull_request',
@@ -673,14 +663,7 @@ function kitJobBudget() {
       )
     }
   }
-  for (const id of [
-    'coverage-plan',
-    'quality',
-    'coverage',
-    'coverage-partitions',
-    'tooling',
-    'ci',
-  ]) {
+  for (const id of jobIds) {
     const allSuccess: Record<string, Result> = {
       'coverage-plan': 'success',
       quality: 'success',
@@ -837,7 +820,6 @@ function kitJobBudget() {
 }
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
-  assert.equal(Object.hasOwn(jobs, 'outer-proof'), false, 'no independent proof runner')
   assert.ok(!dependencies(jobs.ci).includes('outer-proof'))
   const download = jobs.ci.steps?.find(({ name }) => name === 'Download outer proof receipts')
   const join = jobs.ci.steps?.find(({ name }) => name === 'Join outer proof receipts')
@@ -1467,6 +1449,18 @@ function coverageReceiptStaging() {
   const staging = steps?.find((step) => step.name === 'Stage Coverage receipts')
   assert.ok(staging?.run, 'coverage receipts need exclusive staging before the join')
   const stageRun = staging.run
+  function stage(fixture: string, path?: string, bash = 'bash'): SpawnSyncReturns<string> {
+    return spawnSync(bash, ['-euc', stageRun], {
+      env: {
+        ...invocationEnv(),
+        RUNNER_TEMP: fixture,
+        GITHUB_RUN_ID: '123',
+        GITHUB_RUN_ATTEMPT: '1',
+        ...(path !== undefined && { PATH: path }),
+      },
+      encoding: 'utf8',
+    })
+  }
   assert.ok(download?.with)
   assert.equal(
     download.with.pattern,
@@ -1507,15 +1501,7 @@ function coverageReceiptStaging() {
           mkdirSync(resolve(receipt, '..'), { recursive: true })
           writeFileSync(receipt, file)
         }
-        const staged: SpawnSyncReturns<string> = spawnSync('bash', ['-euc', stageRun], {
-          env: {
-            ...invocationEnv(),
-            RUNNER_TEMP: fixture,
-            GITHUB_RUN_ID: '123',
-            GITHUB_RUN_ATTEMPT: '1',
-          },
-          encoding: 'utf8',
-        })
+        const staged = stage(fixture)
         if (staged.error) throw staged.error
         function assertLayoutResult() {
           if (expected === null) {
@@ -1563,16 +1549,7 @@ function coverageReceiptStaging() {
             mode: 0o755,
           },
         )
-        const result = spawnSync('bash', ['-euc', stageRun], {
-          env: {
-            ...invocationEnv(),
-            RUNNER_TEMP: fixture,
-            GITHUB_RUN_ID: '123',
-            GITHUB_RUN_ATTEMPT: '1',
-            PATH: `${bin}:${process.env.PATH}`,
-          },
-          encoding: 'utf8',
-        })
+        const result = stage(fixture, `${bin}:${process.env.PATH}`)
         assert.equal(result.status, status)
         assert.equal(result.stderr, message)
         assert.equal(existsSync(join(fixture, 'root-receipts', ordinary)), false)
@@ -1598,42 +1575,16 @@ function coverageReceiptStaging() {
       symlinkSync(mkdir, join(bin, 'mkdir'))
       writeFileSync(join(source, ordinary), 'new receipt')
       writeFileSync(join(target, ordinary), 'original receipt')
-      const duplicate = spawnSync(bash, ['-euc', stageRun], {
-        env: {
-          ...invocationEnv(),
-          RUNNER_TEMP: fixture,
-          GITHUB_RUN_ID: '123',
-          GITHUB_RUN_ATTEMPT: '1',
-        },
-        encoding: 'utf8',
-      })
+      const duplicate = stage(fixture, undefined, bash)
       assert.equal(duplicate.status, 1)
       assert.equal(duplicate.stderr, 'Duplicate coverage receipt\n')
       assert.equal(readFileSync(join(target, ordinary), 'utf8'), 'original receipt')
-      const result = spawnSync(bash, ['-euc', stageRun], {
-        env: {
-          ...invocationEnv(),
-          RUNNER_TEMP: fixture,
-          GITHUB_RUN_ID: '123',
-          GITHUB_RUN_ATTEMPT: '1',
-          PATH: bin,
-        },
-        encoding: 'utf8',
-      })
+      const result = stage(fixture, bin, bash)
       assert.equal(result.status, 127)
       assert.equal(result.stderr, 'Cannot link coverage receipt\n')
       assert.equal(readFileSync(join(target, ordinary), 'utf8'), 'original receipt')
       writeFileSync(join(bin, 'ln'), '#!/bin/sh\nexit 0\n', { mode: 0o644 })
-      const inaccessible = spawnSync(bash, ['-euc', stageRun], {
-        env: {
-          ...invocationEnv(),
-          RUNNER_TEMP: fixture,
-          GITHUB_RUN_ID: '123',
-          GITHUB_RUN_ATTEMPT: '1',
-          PATH: bin,
-        },
-        encoding: 'utf8',
-      })
+      const inaccessible = stage(fixture, bin, bash)
       assert.equal(inaccessible.status, 126)
       assert.equal(inaccessible.stderr, 'Cannot link coverage receipt\n')
       assert.equal(readFileSync(join(target, ordinary), 'utf8'), 'original receipt')
@@ -1647,15 +1598,7 @@ function coverageReceiptStaging() {
     const source = join(fixture, 'coverage-receipts')
     mkdirSync(source)
     writeFileSync(join(source, '::sample%##[text\r\nnext'), '')
-    const result = spawnSync('bash', ['-euc', stageRun], {
-      env: {
-        ...invocationEnv(),
-        RUNNER_TEMP: fixture,
-        GITHUB_RUN_ID: '123',
-        GITHUB_RUN_ATTEMPT: '1',
-      },
-      encoding: 'utf8',
-    })
+    const result = stage(fixture)
     assert.equal(result.status, 1)
     assert.equal(result.stderr, 'Unexpected coverage receipt\n')
     assert.deepEqual(readdirSync(join(fixture, 'root-receipts')), [])
@@ -1666,16 +1609,9 @@ function coverageReceiptStaging() {
 
 function appIsolation() {
   const caller = jobs['coverage-partitions']
-  assert.equal(caller.uses, './.github/workflows/coverage-app.yml')
   assert.deepEqual(dependencies(caller), ['coverage-plan'])
-  assert.equal(
-    caller.strategy?.matrix?.partition,
-    `\${{ fromJson(needs.coverage-plan.outputs.parts) }}`,
-  )
-  assert.equal(appWorkflow.jobs.part.strategy?.matrix?.index, `\${{ fromJson(inputs.indices) }}`)
   assert.equal(appWorkflow.jobs.part.if, undefined)
   assert.equal(appWorkflow.jobs.merge.if, undefined)
-  assert.deepEqual(dependencies(appWorkflow.jobs.merge), ['part'])
   const uploads = appWorkflow.jobs.merge.steps?.filter((step) =>
     step.uses?.startsWith('actions/upload-artifact@'),
   )

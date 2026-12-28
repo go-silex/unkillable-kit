@@ -5,17 +5,15 @@ import {
   appendFileSync,
   cpSync,
   existsSync,
-  mkdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   unlinkSync,
-  writeFileSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git.ts'
 import { copyLoader, copyTooling, declareOmission } from './lib/omission-fixture.ts'
-import { createSuite, run, tempDir } from './lib/self-test'
+import { createSuite, run, tempDir, write } from './lib/self-test'
 
 const kitRoot = resolve(import.meta.dir, '../..')
 const suite = createSuite('doc:check split self-test')
@@ -44,11 +42,6 @@ const inheritance = 'config/product/inheritance.json'
 const adr = 'docs/kit/architecture/adr/0001-probe.md'
 const adrIndex = 'docs/kit/architecture/index.md'
 const frontmatter = '---\ntitle: Probe\nstatus: accepted\nnormative: true\naxial: true\n'
-
-function write(tree: string, path: string, text: string) {
-  mkdirSync(dirname(join(tree, path)), { recursive: true })
-  writeFileSync(join(tree, path), text)
-}
 
 function git(tree: string, ...args: string[]): string {
   const result = run(

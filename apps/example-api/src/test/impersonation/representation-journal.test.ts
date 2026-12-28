@@ -15,7 +15,13 @@ import { authorization } from '../../middleware/authorization'
 import { TENANCY_PASSWORD } from '../../seed/tenancy-data'
 import { mintApiKey } from '../../services/auth'
 import type { AppEnv } from '../../types'
-import { bearerHeaders, createSeededDemoApi, loginCookie, sessionHeaders } from '../api-fixture'
+import {
+  bearerHeaders,
+  createSeededDemoApi,
+  fencedRequester,
+  loginCookie,
+  sessionHeaders,
+} from '../api-fixture'
 
 const path = '/api/me/representation-journal'
 const selection = { organizationId: 'org_team', subjectUserId: 'user_team_reader', mode: 'read' }
@@ -27,16 +33,7 @@ describe('personal representation journal', () => {
     })
     const actor = await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD)
     let subject = await loginCookie(app, env, 'team-reader@kit.local', TENANCY_PASSWORD)
-    const request = (cookie: string, url: string, method = 'GET', body?: object, fence = 'none') =>
-      app.request(
-        url,
-        {
-          method,
-          headers: { ...sessionHeaders(cookie), 'X-Impersonation-Id': fence },
-          ...(body ? { body: JSON.stringify(body) } : {}),
-        },
-        env,
-      )
+    const request = fencedRequester({ app, env })
     await setOrganizationRepresentationApp(db, 'example-api', { enabled: true })
     const confirmation = await request(
       actor,
@@ -158,16 +155,8 @@ describe('personal representation journal', () => {
     })
     const actor = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
     const admin = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD)
-    const request = (cookie: string, url: string, body: object) =>
-      app.request(
-        url,
-        {
-          method: 'POST',
-          headers: { ...sessionHeaders(cookie, 'org_acme'), 'X-Impersonation-Id': 'none' },
-          body: JSON.stringify(body),
-        },
-        env,
-      )
+    const send = fencedRequester({ app, env }, 'org_acme')
+    const request = (cookie: string, url: string, body: object) => send(cookie, url, 'POST', body)
     const permission = await app.request(
       '/api/admin/impersonation/permissions',
       {
@@ -267,16 +256,7 @@ describe('personal representation journal', () => {
     })
     const actor = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
     const admin = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD)
-    const req = (cookie: string, url: string, method = 'GET', body?: object, fence = 'none') =>
-      app.request(
-        url,
-        {
-          method,
-          headers: { ...sessionHeaders(cookie, 'org_acme'), 'X-Impersonation-Id': fence },
-          ...(body ? { body: JSON.stringify(body) } : {}),
-        },
-        env,
-      )
+    const req = fencedRequester({ app, env }, 'org_acme')
     const { key } = await mintApiKey(db, 'user_staff', {
       organizationId: 'org_acme',
       scopes: ['read'],

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createSlack } from './slack'
+import { installationRow } from './test/fixtures'
 import {
   ACTOR,
   createHarness,
@@ -17,15 +18,6 @@ const disconnected = { status: 'ok', value: { disconnected: true } } as const
 const unavailable = { status: 'permanent', code: 'installation_unavailable' } as const
 const confirmed = { body: { ok: true, revoked: true } } as const
 const actionNames = (h: Harness) => h.audit.map((event) => event.action)
-function installationRow(h: Harness) {
-  const row = h.sqlite
-    .prepare(
-      'SELECT generation, status, status_reason, token_ciphertext_json FROM slack_installations',
-    )
-    .get()
-  if (!row || typeof row !== 'object') throw new Error('Expected an installation row')
-  return row
-}
 
 async function setup() {
   const h = await createHarness()

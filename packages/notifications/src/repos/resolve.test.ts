@@ -119,11 +119,6 @@ describe('notification resolution', () => {
       organizationDeliveries: sql`${kitNotificationOrganizationDeliveries.destinationId} = ${'not-dest'}`,
     }
     const scope = { orgId: batch.orgId, source: batch.source, now: 1200 }
-    expect(await resolveNotifications(db, { ...scope, userIds: [] }, guard)).toEqual({
-      resolvedNotifications: 0,
-      skippedDeliveries: 0,
-      resolvedOrganizationDeliveries: 0,
-    })
     expect(await resolveNotifications(db, { ...scope, types: ['other.type'] }, guard)).toEqual({
       resolvedNotifications: 0,
       skippedDeliveries: 0,

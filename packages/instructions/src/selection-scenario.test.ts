@@ -2,10 +2,10 @@
 import { executeD1Batch, type KitD1Statement, prepareD1BatchAssertion } from '@kit/db'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { interpretAdmitInstructionPinResults, planAdmitInstructionPin } from './repos'
+import { interpretAdmitInstructionPinResults } from './repos'
 import { step9Day, throughStep9 } from './test/scenario'
-import { activate, admit, resolve, rows, tested } from './test/selection'
-import { fixtureDefinitions, orgA, type Store, stores } from './test/stores'
+import { activate, admit, planned, resolve, rows, tested } from './test/selection'
+import { orgA, type Store, stores } from './test/stores'
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -36,12 +36,7 @@ async function admitWithApp(
   admissionKey: string,
   idempotent = false,
 ) {
-  const plan = await planAdmitInstructionPin(store.d1, {
-    scope: orgA,
-    admissionKey,
-    definitions: fixtureDefinitions(),
-  })
-  if (!plan.ok) throw new Error(`expected a plan, got ${plan.reason}`)
+  const plan = await planned(store, admissionKey)
   const guard = prepareD1BatchAssertion(store.d1, sql`changes() <> 1`)
   const results = await executeD1Batch(store.d1, [
     write(admissionKey, idempotent),
@@ -92,24 +87,15 @@ describe.each(stores)('D10 admission steps on a %s store', (_, open) => {
   it('step 17: an admission racing an activation pins the selection that committed first', async () => {
     const { store, r3 } = (await throughStep9(open))()
     const r4 = await tested(store, orgA, r3, 'marker-r4')
-    const planFor = async (admissionKey: string) => {
-      const plan = await planAdmitInstructionPin(store.d1, {
-        scope: orgA,
-        admissionKey,
-        definitions: fixtureDefinitions(),
-      })
-      if (!plan.ok) throw new Error('expected a plan')
-      return plan
-    }
     // Admission commits first: the old revision.
-    const first = await planFor('job-17a')
+    const first = await planned(store, 'job-17a')
     const before = interpretAdmitInstructionPinResults(
       first,
       await executeD1Batch(store.d1, [...first.statements]),
     )
     expect(await activate(store, orgA, r4, 4)).toMatchObject({ ok: true, version: 5 })
     // Planned before the activation, committed after it: the new revision.
-    const second = await planFor('job-17b')
+    const second = await planned(store, 'job-17b')
     const switched = await activate(store, orgA, r3, 5)
     const after = interpretAdmitInstructionPinResults(
       second,
@@ -121,7 +107,7 @@ describe.each(stores)('D10 admission steps on a %s store', (_, open) => {
       { source: 'revision', revisionId: r3 },
     ])
     // Concurrent in the same tick: whichever batch commits first decides, never a mix.
-    const third = await planFor('job-17c')
+    const third = await planned(store, 'job-17c')
     const [, raced] = await Promise.all([
       activate(store, orgA, r4, 6),
       executeD1Batch(store.d1, [...third.statements]).then((results) =>

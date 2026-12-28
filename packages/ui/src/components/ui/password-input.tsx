@@ -75,7 +75,6 @@ export function PasswordInput({
       />
       <InputGroupAddon align="inline-end">
         <InputGroupButton
-          type="button"
           size="icon-xs"
           disabled={disabled}
           aria-label={visible ? hidePasswordLabel : showPasswordLabel}

@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createSlack } from '../slack'
+import { captureLogs } from './fixtures'
 import { ACTOR, createHarness, flowParams, GENERATED, install, oauthAccess } from './harness'
 
 const CHANNEL = 'C123'
@@ -9,8 +10,6 @@ const TEXT = 'marker-message-text'
 const OUTSIDE = 'marker-outside-window'
 const FILE_MARKER = 'marker-file-body'
 const META_MARKER = 'marker-metadata-note'
-const BASE_SCOPES =
-  'chat:write,chat:write.public,channels:read,groups:read,im:write,users:read,users:read.email'
 
 const address = { kind: 'channel', slackChannelId: CHANNEL } as const
 const missingScope = { status: 'permanent', code: 'missing_scope' } as const
@@ -47,22 +46,6 @@ async function opted() {
   }
 }
 
-function captureLogs() {
-  const lines: string[] = []
-  const methods = ['log', 'info', 'warn', 'error', 'debug'] as const
-  const spies = methods.map((method) =>
-    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
-      lines.push(args.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' '))
-    }),
-  )
-  return {
-    text: () => lines.join('\n'),
-    restore() {
-      for (const spy of spies) spy.mockRestore()
-    },
-  }
-}
-
 describe('readChannelHistory', () => {
   it('refuses a read when history is off, with no Slack call', async () => {
     const h = await createHarness()
@@ -96,7 +79,7 @@ describe('readChannelHistory', () => {
     expect(optedScopes).toEqual(
       expect.arrayContaining(['channels:history', 'groups:history', 'chat:write']),
     )
-    on.fake.on('oauth.v2.access', oauthAccess({ scope: BASE_SCOPES }))
+    on.fake.on('oauth.v2.access', oauthAccess())
     const done = await on.slack.completeAuthorization({
       actor: ACTOR,
       purpose: 'installation',

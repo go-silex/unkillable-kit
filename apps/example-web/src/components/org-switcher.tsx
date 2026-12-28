@@ -28,7 +28,7 @@ import { Building2, ChevronsUpDown, Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { toast } from 'sonner'
 import { apiErrorToMessage, apiFetch } from '../lib/api'
-import { meOrgSchema, meQueryKey, writeMeCache } from '../lib/auth'
+import { meQueryKey, writeMeCache } from '../lib/auth'
 import { useLocale } from '../lib/locale'
 import { useOrgContext } from '../lib/org-context'
 import { orgRoleLabel } from '../lib/org-role'
@@ -60,16 +60,9 @@ export function OrgSwitcher() {
       }),
     onSuccess: async (data) => {
       // Optimistic membership so OrgProvider does not snap back to orgs[0]
-      // while /api/me is still refetching. Parse through meOrgSchema — do not
-      // write raw POST /api/orgs JSON into the gate cache.
-      const membership = meOrgSchema.parse({
-        id: data.org.id,
-        name: data.org.name,
-        slug: data.org.slug,
-        kind: data.org.kind,
-        status: data.org.status,
-        role: data.org.role,
-      })
+      // while /api/me is still refetching. data.org is already parsed, and
+      // writeMeCache re-parses the whole response, which strips `bypass`.
+      const membership = data.org
       writeMeCache(qc, (prev) => {
         if (prev.orgs.some((o) => o.id === membership.id)) return prev
         return { ...prev, orgs: [membership, ...prev.orgs] }
@@ -107,10 +100,7 @@ export function OrgSwitcher() {
       return
     }
     setNameError(null)
-    const slugTrim = parsed.data.slug?.trim() ?? ''
-    createOrg.mutate(
-      slugTrim.length > 0 ? { name: parsed.data.name, slug: slugTrim } : { name: parsed.data.name },
-    )
+    createOrg.mutate(parsed.data.slug ? parsed.data : { name: parsed.data.name })
   }
 
   const current = activeOrg ?? orgs[0]

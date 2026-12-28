@@ -1,7 +1,7 @@
 import { meResponseSchema } from '@kit/api-client/me'
 import { describe, expect, it } from 'vitest'
 import { TENANCY_PASSWORD } from '../../seed/tenancy-data'
-import { createSeededDemoApi, loginCookie, sessionHeaders } from '../api-fixture'
+import { createSeededDemoApi, fencedRequester, loginCookie } from '../api-fixture'
 
 const ORG = 'org_acme'
 const PERMISSIONS = '/api/admin/impersonation/permissions'
@@ -11,16 +11,7 @@ async function setup() {
   const superCookie = await loginCookie(ctx.app, ctx.env, 'super@kit.local', TENANCY_PASSWORD)
   const staffCookie = await loginCookie(ctx.app, ctx.env, 'staff@kit.local', TENANCY_PASSWORD)
   const targetCookie = await loginCookie(ctx.app, ctx.env, 'team-owner@kit.local', TENANCY_PASSWORD)
-  const request = (cookie: string, path: string, method = 'GET', body?: object, fence = 'none') =>
-    ctx.app.request(
-      path,
-      {
-        method,
-        headers: { ...sessionHeaders(cookie, ORG), 'X-Impersonation-Id': fence },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      },
-      ctx.env,
-    )
+  const request = fencedRequester(ctx, ORG)
   const grant = (read: boolean, write: boolean, role = 'staff') =>
     request(superCookie, PERMISSIONS, 'PATCH', { role, read, write })
   const start = (

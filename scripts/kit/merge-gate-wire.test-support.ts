@@ -381,7 +381,6 @@ export async function runLiteralWorkflow(
         GITHUB_REF: 'refs/heads/main',
         GITHUB_OUTPUT: output,
         ...env,
-        ...(outputPath === undefined ? {} : { GITHUB_OUTPUT: output }),
       },
       stdout: 'pipe',
       stderr: 'pipe',

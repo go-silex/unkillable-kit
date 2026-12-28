@@ -1,6 +1,5 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactElement } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
@@ -37,10 +36,6 @@ afterEach(() => {
   vi.mocked(toast.message).mockReset()
 })
 
-function wrap(ui: ReactElement) {
-  return renderWithAppProviders(ui)
-}
-
 function mockMagic(handler: () => unknown | Promise<unknown>): void {
   fetchMock.mockImplementation(
     createApiDispatcher().on('POST', '/api/auth/sign-in/magic-link', handler).fetch,
@@ -76,20 +71,19 @@ describe('LoginMagicForm', () => {
     mockMagic(() => {
       throw new Error('HTTP 500')
     })
-    wrap(<LoginMagicForm next={undefined} onSent={onSent} />)
+    renderWithAppProviders(<LoginMagicForm next={undefined} onSent={onSent} />)
 
     await submitValidEmail()
 
     expect(onSent).not.toHaveBeenCalled()
     expect(toast.message).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith(en.error, { description: en.errInternal })
-    expect(toast.message).not.toHaveBeenCalledWith(en.magicSentTitle, expect.anything())
   })
 
   it('calls onSent and shows magicSentTitle on 2xx', async () => {
     const onSent = vi.fn()
     mockMagic(() => ({}))
-    wrap(<LoginMagicForm next={undefined} onSent={onSent} />)
+    renderWithAppProviders(<LoginMagicForm next={undefined} onSent={onSent} />)
 
     await submitValidEmail()
 
@@ -105,7 +99,7 @@ describe('LoginMagicForm', () => {
     mockMagic(() => {
       throw new Error('HTTP 429')
     })
-    wrap(<LoginMagicForm next={undefined} onSent={onSent} />)
+    renderWithAppProviders(<LoginMagicForm next={undefined} onSent={onSent} />)
 
     await submitValidEmail()
 
@@ -116,24 +110,23 @@ describe('LoginMagicForm', () => {
 
   it('POSTs same-origin /app when next is undefined', async () => {
     mockMagic(() => ({}))
-    wrap(<LoginMagicForm next={undefined} onSent={vi.fn()} />)
+    renderWithAppProviders(<LoginMagicForm next={undefined} onSent={vi.fn()} />)
     await submitValidEmail()
     expect(postedMagicBody().callbackURL).toBe(`${window.location.origin}/app`)
   })
 
   it('POSTs allowlisted next as same-origin callbackURL', async () => {
     mockMagic(() => ({}))
-    wrap(<LoginMagicForm next="/app/orgs/x" onSent={vi.fn()} />)
+    renderWithAppProviders(<LoginMagicForm next="/app/orgs/x" onSent={vi.fn()} />)
     await submitValidEmail()
     expect(postedMagicBody().callbackURL).toBe(`${window.location.origin}/app/orgs/x`)
   })
 
   it('drops https://evil.test next and POSTs /app', async () => {
     mockMagic(() => ({}))
-    wrap(<LoginMagicForm next="https://evil.test" onSent={vi.fn()} />)
+    renderWithAppProviders(<LoginMagicForm next="https://evil.test" onSent={vi.fn()} />)
     await submitValidEmail()
     const callbackURL = postedMagicBody().callbackURL
     expect(callbackURL).toBe(`${window.location.origin}/app`)
-    expect(callbackURL).not.toMatch(/evil\.test/i)
   })
 })

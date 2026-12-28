@@ -35,7 +35,6 @@ export function OrganizationRepresentationCard({
         '/api/organization-representation/confirm',
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(selection),
         },
       )

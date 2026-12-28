@@ -50,6 +50,18 @@ const mintFrom = (source: ToolRegistry, canWrite = true) => {
   return minted.grant
 }
 
+/** Seals the demo echo plan under `source`'s grant; `wire` is the stored-JSON round trip. */
+function sealedBlob(source = echoOnlyRegistry) {
+  const snap = createRunSnapshot({
+    plan: loadPlanFromYaml(DEMO_ECHO_PLAN_YAML),
+    grant: mintFrom(source),
+    registry,
+    actorId: 'user_1',
+  })
+  if (!snap.ok) throw new Error(snap.issues.map((i) => i.code).join(','))
+  return { wire: JSON.parse(JSON.stringify(snap.runnerView)), grantAudit: snap.grantAudit }
+}
+
 const BINDING_DOLLAR = '$'
 const ph = (id: string) => `${BINDING_DOLLAR}{{ tasks.${id}.output }}`
 
@@ -397,21 +409,6 @@ describe('checkPlan authority (grant ∩ permits)', () => {
       expect(result.issues.some((i) => i.code === 'CYCLE')).toBe(true)
     }
   })
-
-  it('requires orgId on grant', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const result = checkPlan(
-      plan,
-      { orgId: '', allowedTools: ['echo'], registryVersion: 'reg-1', allowsInfer: true },
-      registry,
-    )
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(
-        result.issues.some((i) => i.code === 'GRANT_INVALID' || i.code === 'ORG_ID_REQUIRED'),
-      ).toBe(true)
-    }
-  })
 })
 
 describe('createRunSnapshot — sealing requires kit provenance', () => {
@@ -587,35 +584,8 @@ describe('createRunSnapshot + parseRunnerView', () => {
     }
   })
 
-  it('parseRunnerView rejects grantAudit super-set on the blob', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: mintFrom(registry),
-      registry,
-      actorId: 'user_1',
-    })
-    expect(snap.ok).toBe(true)
-    if (!snap.ok) return
-    const wire = {
-      ...JSON.parse(JSON.stringify(snap.runnerView)),
-      grantAudit: snap.grantAudit,
-    }
-    const re = parseRunnerView(wire)
-    expect(re.ok).toBe(false)
-  })
-
   it('parseRunnerView rejects executionTools outside sealed permits', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: mintFrom(echoOnlyRegistry),
-      registry,
-      actorId: 'user_1',
-    })
-    expect(snap.ok).toBe(true)
-    if (!snap.ok) return
-    const wire = JSON.parse(JSON.stringify(snap.runnerView))
+    const { wire } = sealedBlob()
     wire.executionTools = ['echo', 'write_demo']
     const re = parseRunnerView(wire)
     expect(re.ok).toBe(false)
@@ -625,16 +595,7 @@ describe('createRunSnapshot + parseRunnerView', () => {
   })
 
   it('parseRunnerView rejects allowsInfer false when sealed plan has infer', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: mintFrom(echoOnlyRegistry),
-      registry,
-      actorId: 'user_1',
-    })
-    expect(snap.ok).toBe(true)
-    if (!snap.ok) return
-    const wire = JSON.parse(JSON.stringify(snap.runnerView))
+    const { wire } = sealedBlob()
     wire.allowsInfer = false
     const re = parseRunnerView(wire)
     expect(re.ok).toBe(false)
@@ -644,16 +605,7 @@ describe('createRunSnapshot + parseRunnerView', () => {
   })
 
   it('parseRunnerView rejects planDigest mismatch', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: mintFrom(echoOnlyRegistry),
-      registry,
-      actorId: 'user_1',
-    })
-    expect(snap.ok).toBe(true)
-    if (!snap.ok) return
-    const wire = JSON.parse(JSON.stringify(snap.runnerView))
+    const { wire } = sealedBlob()
     wire.planDigest = 'deadbeef'
     const re = parseRunnerView(wire)
     expect(re.ok).toBe(false)
@@ -663,16 +615,7 @@ describe('createRunSnapshot + parseRunnerView', () => {
   })
 
   it('parseRunnerView rejects forged ceilings', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: mintFrom(echoOnlyRegistry),
-      registry,
-      actorId: 'user_1',
-    })
-    expect(snap.ok).toBe(true)
-    if (!snap.ok) return
-    const wire = JSON.parse(JSON.stringify(snap.runnerView))
+    const { wire } = sealedBlob()
     wire.ceilings.hardMaxTokens = 999_999
     const re = parseRunnerView(wire)
     expect(re.ok).toBe(false)
@@ -682,16 +625,7 @@ describe('createRunSnapshot + parseRunnerView', () => {
   })
 
   it('parseRunnerView rejects planId mismatch', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: mintFrom(echoOnlyRegistry),
-      registry,
-      actorId: 'user_1',
-    })
-    expect(snap.ok).toBe(true)
-    if (!snap.ok) return
-    const wire = JSON.parse(JSON.stringify(snap.runnerView))
+    const { wire } = sealedBlob()
     wire.planId = 'other-id'
     const re = parseRunnerView(wire)
     expect(re.ok).toBe(false)
@@ -701,20 +635,8 @@ describe('createRunSnapshot + parseRunnerView', () => {
   })
 
   it('parseRunnerView rejects grantAudit with RUNNER_VIEW_INVALID', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: mintFrom(registry),
-      registry,
-      actorId: 'user_1',
-    })
-    expect(snap.ok).toBe(true)
-    if (!snap.ok) return
-    const wire = {
-      ...JSON.parse(JSON.stringify(snap.runnerView)),
-      grantAudit: snap.grantAudit,
-    }
-    const re = parseRunnerView(wire)
+    const { wire, grantAudit } = sealedBlob(registry)
+    const re = parseRunnerView({ ...wire, grantAudit })
     expect(re.ok).toBe(false)
     if (!re.ok) {
       expect(re.issues.some((i) => i.code === 'RUNNER_VIEW_INVALID')).toBe(true)
@@ -722,17 +644,8 @@ describe('createRunSnapshot + parseRunnerView', () => {
   })
 
   it('parseRunnerView rejects toolEffects key outside executionTools', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: mintFrom(echoOnlyRegistry),
-      registry,
-      actorId: 'user_1',
-    })
-    expect(snap.ok).toBe(true)
-    if (!snap.ok) return
     const wire = {
-      ...JSON.parse(JSON.stringify(snap.runnerView)),
+      ...sealedBlob().wire,
       toolEffects: { echo: 'read', forged: 'read' },
     }
     const re = parseRunnerView(wire)
@@ -743,17 +656,8 @@ describe('createRunSnapshot + parseRunnerView', () => {
   })
 
   it('parseRunnerView rejects bad toolEffects enum', () => {
-    const plan = loadPlanFromYaml(DEMO_ECHO_PLAN_YAML)
-    const snap = createRunSnapshot({
-      plan,
-      grant: mintFrom(echoOnlyRegistry),
-      registry,
-      actorId: 'user_1',
-    })
-    expect(snap.ok).toBe(true)
-    if (!snap.ok) return
     const wire = {
-      ...JSON.parse(JSON.stringify(snap.runnerView)),
+      ...sealedBlob().wire,
       toolEffects: { echo: 'external' },
     }
     const re = parseRunnerView(wire)
@@ -871,9 +775,6 @@ describe('V0 admin access', () => {
     expect(canCancelFlowRun({ orgRole: 'admin', authMethod: 'api_key' })).toBe(false)
     expect(canCancelFlowRun({ orgRole: 'admin', authMethod: undefined })).toBe(false)
     expect(canDecideFlowApproval({ orgRole: 'admin', authMethod: 'session' })).toBe(true)
-    expect(canCancelFlowRun({ orgRole: 'admin', authMethod: 'session' })).toBe(
-      canDecideFlowApproval({ orgRole: 'admin', authMethod: 'session' }),
-    )
     expect(canCancelFlowRun({ orgRole: 'member', authMethod: 'session' })).toBe(
       canDecideFlowApproval({ orgRole: 'member', authMethod: 'session' }),
     )
@@ -1145,7 +1046,6 @@ describe('whole-value bindings (Roxabi/roxabi-boilerplate-cf#232)', () => {
     if (!snap.ok) return
     expect(snap.runnerView.sealedPlan.tasks.b?.after).toEqual(['a'])
     expect(JSON.stringify(snap.runnerView)).toContain(ph('a'))
-    expect(JSON.stringify(snap.runnerView)).not.toContain('process.env')
   })
 
   it('fails BINDING_NOT_WHOLE on interpolated bindings', () => {

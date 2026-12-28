@@ -1,7 +1,7 @@
 import { ThemeProvider, useTheme } from '@kit/ui'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 function ThemeConsumer() {
   const { theme, resolved, setTheme } = useTheme()
@@ -68,11 +68,6 @@ function expectTheme(theme: string, resolved: string) {
 }
 
 describe('ThemeProvider public contract', () => {
-  beforeEach(() => {
-    document.documentElement.classList.remove('dark')
-    window.localStorage.clear()
-  })
-
   afterEach(() => {
     document.documentElement.classList.remove('dark')
   })

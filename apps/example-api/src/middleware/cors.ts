@@ -1,5 +1,5 @@
+import { corsAllowlist } from '@kit/auth'
 import { cors } from 'hono/cors'
-import { corsAllowlist } from '../lib/session-env'
 
 export const corsMiddleware = cors({
   origin: (origin, c) => {

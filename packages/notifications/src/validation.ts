@@ -1,13 +1,7 @@
 import type { Registry, Rule, Selector } from './types'
 
 export function validKey(value: unknown, max: number): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length > 0 &&
-    value.length <= max &&
-    /^[a-z][a-z0-9._-]*$/.test(value) &&
-    !/[\r\n\u2028\u2029]/.test(value)
-  )
+  return typeof value === 'string' && value.length <= max && /^[a-z][a-z0-9._-]*$/.test(value)
 }
 
 export function snapshotSelector(value: unknown): unknown {
@@ -40,8 +34,6 @@ export function matchesSelector(selector: Selector, typeKey: string, category: s
 
 export function validRule(rule: Rule, level: 'deployment' | 'organization' | 'user'): boolean {
   return (
-    !!rule &&
-    typeof rule === 'object' &&
     validSelector(rule.selector) &&
     validKey(rule.channel, 64) &&
     rule.channel !== 'in_app' &&

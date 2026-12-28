@@ -58,7 +58,7 @@ export async function command(
   }: {
     cwd?: string
     env?: NodeJS.ProcessEnv
-    output?: 'inherit' | 'capture' | 'capture-quiet' | 'merge' | 'quiet'
+    output?: 'inherit' | 'capture' | 'capture-quiet' | 'merge'
     input?: string
   } = {},
 ) {
@@ -73,10 +73,8 @@ export async function command(
         input === undefined ? 'inherit' : 'pipe',
         output === 'capture' || output === 'capture-quiet' || output === 'merge'
           ? 'pipe'
-          : output === 'quiet'
-            ? 'ignore'
-            : 'inherit',
-        output === 'quiet' || output === 'capture-quiet' ? 'ignore' : 'inherit',
+          : 'inherit',
+        output === 'capture-quiet' ? 'ignore' : 'inherit',
       ],
     },
   )

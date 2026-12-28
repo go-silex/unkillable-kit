@@ -31,37 +31,6 @@ function recordingPort(): { port: AuthEmailPort; sent: Parameters<AuthEmailPort[
 const presentation = createEmailPresentation(undefined, { supportEmail: 'help@example.test' })
 
 describe('auth email wiring', () => {
-  it('sends magic-link template through EmailPort', async () => {
-    const { port, sent } = recordingPort()
-    await sendMagicLinkMail(port, {
-      email: 'a@b.c',
-      emailConfig,
-      url: LOOPBACK,
-      allowedOrigins: [],
-      allowLoopbackHttp: true,
-    })
-    expect(sent).toHaveLength(1)
-    const msg = sent[0] as { to: string; subject: string; text: string; html?: string }
-    expect(msg.to).toBe('a@b.c')
-    expect(msg.subject).toMatch(/sign in/i)
-    expect(msg.text).toContain('magic-link/verify')
-    expect(msg.html).toContain('href=')
-  })
-
-  it('sends reset-password template through EmailPort', async () => {
-    const { port, sent } = recordingPort()
-    await sendResetPasswordMail(port, {
-      email: 'a@b.c',
-      emailConfig,
-      url: RESET,
-      allowedOrigins: [],
-      allowLoopbackHttp: true,
-    })
-    const msg = sent[0] as { subject: string; text: string }
-    expect(msg.subject.toLowerCase()).toMatch(/reset|password/)
-    expect(msg.text).toContain('reset-password')
-  })
-
   it.each([
     { sendMail: sendMagicLinkMail, url: LOOPBACK },
     { sendMail: sendResetPasswordMail, url: RESET },

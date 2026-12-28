@@ -44,6 +44,7 @@ const pushSelectorFiles = [
   'lib/checkout-integrity.ts',
   'lib/jsonc-strict.ts',
 ]
+const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
 function git(...args: string[]): string {
   return execFileSync('git', args, {
     cwd: root,
@@ -59,15 +60,7 @@ function put(path: string, content: string) {
 }
 function commit(message: string): string {
   git('add', '-A')
-  git(
-    '-c',
-    'user.name=Fixture',
-    '-c',
-    'user.email=fixture@example.invalid',
-    'commit',
-    '-qm',
-    message,
-  )
+  git(...identity, 'commit', '-qm', message)
   return git('rev-parse', 'HEAD')
 }
 function assertDecision(child: SpawnSyncReturns<string>, decision: 'run' | 'skip', reason: string) {
@@ -159,7 +152,6 @@ function callers() {
   for (const name of ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS']) delete shell[name]
   const inCallers = (...args: string[]) =>
     execFileSync('git', ['-C', callerRoot, ...args], { env: shell, encoding: 'utf8' }).trim()
-  const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
   const commitAll = (message: string) => {
     inCallers('add', '-A')
     inCallers(...identity, 'commit', '-qm', message)
@@ -470,7 +462,6 @@ function productHook() {
     execFileSync('git', ['-C', product, ...args], { env: shell, encoding: 'utf8' }).trim()
   const commitAll = (message: string) => {
     inProduct('add', '-A')
-    const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid']
     inProduct(...identity, 'commit', '-qm', message)
     return inProduct('rev-parse', 'HEAD')
   }
@@ -803,17 +794,7 @@ try {
     ['release-head', head, 0],
     ['release-older', base, 2],
   ] as const) {
-    git(
-      '-c',
-      'user.name=Fixture',
-      '-c',
-      'user.email=fixture@example.invalid',
-      'tag',
-      '-am',
-      name,
-      name,
-      target,
-    )
+    git(...identity, 'tag', '-am', name, name, target)
     const ref = `refs/tags/${name}`
     const object = git('rev-parse', ref)
     assert.notEqual(object, target, 'annotated tags have their own object IDs')
@@ -839,20 +820,11 @@ try {
   assert.equal(push(''), 0, 'missing push context runs')
   git('symbolic-ref', '--delete', 'refs/remotes/origin/HEAD')
   const tree = git('rev-parse', `${head}^{tree}`)
-  const unrelated = execFileSync(
-    'git',
-    [
-      '-c',
-      'user.name=Fixture',
-      '-c',
-      'user.email=fixture@example.invalid',
-      'commit-tree',
-      tree,
-      '-m',
-      'unrelated',
-    ],
-    { cwd: root, env, encoding: 'utf8' },
-  ).trim()
+  const unrelated = execFileSync('git', [...identity, 'commit-tree', tree, '-m', 'unrelated'], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+  }).trim()
   assert.equal(select('--base', unrelated, '--head', head), 0, 'no merge base runs')
   writeFileSync(join(root, '.git/shallow'), `${base}\n`)
   assert.equal(select('--base', base, '--head', head), 0, 'shallow clone runs')
@@ -874,15 +846,11 @@ try {
   for (const path of [
     'scripts/kit/helper.sh',
     'scripts/kit/merge-gate-omp-build.fixture.json',
-    'scripts/kit/merge-gate-transport.fixture.json',
     'scripts/kit/merge-gate-test-harness.ts',
-    'scripts/kit/record-merge-gate-transport.ts',
-    'scripts/kit/dependabot-alert-slack.ts',
     'scripts/kit/dependabot-alert-slack.test.ts',
     'scripts/kit/lib/build-hoist-fixture.ts',
     'config/kit/settings.json',
     '.github/workflows/example.yml',
-    '.github/workflows/dependabot-alert-slack.yml',
     'lefthook.yml',
     '.lefthook/pre-push/validate.sh',
     'scripts/kit/pre-push-validate.ts',
@@ -1029,10 +997,7 @@ try {
     dirtyManifest = false,
   ): SpawnSyncReturns<string> => {
     const checkout = git(
-      '-c',
-      'user.name=Fixture',
-      '-c',
-      'user.email=fixture@example.invalid',
+      ...identity,
       'commit-tree',
       `${prHead}^{tree}`,
       '-p',

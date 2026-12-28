@@ -1,6 +1,7 @@
 import type { JWTPayload } from 'jose'
 import { describe, expect, it } from 'vitest'
 import { createSlack } from './slack'
+import { userClaims } from './test/fixtures'
 import {
   ACTOR,
   CLIENT_ID,
@@ -18,10 +19,8 @@ import type { SlackInstallationRef } from './types'
 
 const tokenMethod = 'openid.connect.token'
 const issuer = 'https://slack.com'
-const teamClaim = 'https://slack.com/team_id'
 const flowInvalid = { status: 'permanent', code: 'flow_invalid' }
 const installationUnavailable = { status: 'permanent', code: 'installation_unavailable' }
-const epoch = T0 / 1000
 
 async function begin(h: Harness) {
   const result = await h.slack.beginAuthorization({ actor: ACTOR, purpose: 'user_link' })
@@ -37,18 +36,6 @@ function complete(h: Harness, state: string, actor = ACTOR) {
     purpose: 'user_link',
     callback: { state, code: 'link-code' },
   })
-}
-
-function claims(nonce: string): JWTPayload {
-  return {
-    iss: issuer,
-    aud: CLIENT_ID,
-    sub: 'U123',
-    nonce,
-    [teamClaim]: 'T1',
-    iat: epoch,
-    exp: epoch + 900,
-  }
 }
 
 function answerToken(h: Harness, id_token: string) {
@@ -68,7 +55,7 @@ function expectNoLink(h: Harness) {
 
 async function link(h: Harness, sign: (payload: JWTPayload) => Promise<string>, sub: string) {
   const { state, nonce } = await begin(h)
-  answerToken(h, await sign({ ...claims(nonce), sub }))
+  answerToken(h, await sign({ ...userClaims(nonce), sub }))
   const result = await complete(h, state)
   expect(result).toMatchObject({ status: 'ok', value: { linkedSlackUserId: sub } })
 }
@@ -134,7 +121,7 @@ describe('Slack User authorization', () => {
     const { state, nonce } = await begin(h)
     const { sign } = await oidcSigner(h.fake)
     const email = 'oidc-user@example.test'
-    const idToken = await sign({ ...claims(nonce), email })
+    const idToken = await sign({ ...userClaims(nonce), email })
     const accessToken = answerToken(h, idToken)
     const callbacks = await Promise.all([complete(h, state), complete(h, state)])
     expect(callbacks).toEqual(
@@ -206,7 +193,7 @@ describe('Slack User authorization', () => {
     const { state, nonce } = await begin(h)
     const { sign } = await oidcSigner(h.fake)
     h.sqlite.prepare(change).run()
-    answerToken(h, await sign(claims(nonce)))
+    answerToken(h, await sign(userClaims(nonce)))
     expect(await complete(h, state)).toEqual(installationUnavailable)
     expectNoLink(h)
   })
@@ -221,7 +208,7 @@ describe('Slack User authorization', () => {
       const view = await install(h)
       const { state, nonce } = await begin(h)
       const { sign } = await oidcSigner(h.fake)
-      answerToken(h, await sign(claims(nonce)))
+      answerToken(h, await sign(userClaims(nonce)))
       h.fake.on('auth.revoke', { body: { ok: true, revoked: true } })
       const disconnect = async () => {
         expect(await h.slack.disconnect({ ...view, actorUserId: ACTOR.userId })).toEqual({

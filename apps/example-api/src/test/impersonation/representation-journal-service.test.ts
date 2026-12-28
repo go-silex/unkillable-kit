@@ -6,20 +6,13 @@ import {
   organizationRepresentationJournal,
 } from '@kit/auth/schema'
 import { encodeListCursor } from '@kit/core'
-import { createDb } from '@kit/db'
 import { describe, expect, it } from 'vitest'
-import { schema } from '../../db/schema'
 import { listPersonalRepresentationJournal } from '../../services/impersonation'
-import { createMemoryEnv } from '../memory-env'
-
-async function db() {
-  const env = createMemoryEnv({ ENVIRONMENT: 'test' })
-  return createDb(env.DB as unknown as D1Database, schema)
-}
+import { createEmptyDb } from '../db-only'
 
 describe('listPersonalRepresentationJournal', () => {
   it('pages one subject newest-first and hides other subjects', async () => {
-    const database = await db()
+    const { db: database } = createEmptyDb()
     await database.insert(organizationRepresentationJournal).values([
       {
         delegationId: 'older',
@@ -65,7 +58,7 @@ describe('listPersonalRepresentationJournal', () => {
   })
 
   it('decodes the cursor, refuses a non-positive-integer rowid and bounds the limit', async () => {
-    const database = await db()
+    const { db: database } = createEmptyDb()
     await database.insert(organizationRepresentationJournal).values(
       Array.from({ length: 101 }, (_, index) => ({
         delegationId: `bulk_${index}`,
@@ -98,7 +91,7 @@ describe('listPersonalRepresentationJournal', () => {
   })
 
   it('blocks the page when the session already has a delegation', async () => {
-    const database = await db()
+    const { db: database } = createEmptyDb()
     const now = new Date(1_700_000_000_000)
     await database.insert(baUser).values([
       {

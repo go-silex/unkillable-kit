@@ -229,7 +229,6 @@ it('does not confirm on cancel or an outside press', async () => {
   if (!overlay) throw new Error('Expected the backdrop')
   await user.click(overlay)
   expect(action).not.toHaveBeenCalled()
-  if (!screen.queryByRole('alertdialog')) await user.click(opener)
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
   expect(action).not.toHaveBeenCalled()

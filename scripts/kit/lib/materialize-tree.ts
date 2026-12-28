@@ -159,17 +159,15 @@ export function createByteReader(stream: Readable): ByteReader {
     }
   }
 
-  function consume(n: number, into: Buffer | null, intoOffset: number): number {
+  function consume(n: number, into: Buffer | null): void {
     let left = n
-    let filled = intoOffset
     while (left > 0) {
       const head = chunks[0]
       if (!head) throw new Error('cannot materialize candidate tree: truncated cat-file stream')
       const available = head.length - offset
       const take = Math.min(available, left)
-      if (into) head.copy(into, filled, offset, offset + take)
+      if (into) head.copy(into, n - left, offset, offset + take)
       offset += take
-      filled += take
       left -= take
       buffered -= take
       if (offset === head.length) {
@@ -177,7 +175,6 @@ export function createByteReader(stream: Readable): ByteReader {
         offset = 0
       }
     }
-    return filled - intoOffset
   }
 
   return {
@@ -190,10 +187,9 @@ export function createByteReader(stream: Readable): ByteReader {
           const nl = chunk.indexOf(LF, from)
           if (nl >= 0) {
             const size = searched + (nl - from)
-            await need(size + 1)
             const line = Buffer.allocUnsafe(size)
-            consume(size, line, 0)
-            consume(1, null, 0) // LF
+            consume(size, line)
+            consume(1, null) // LF
             return line.toString('utf8')
           }
           searched += chunk.length - from
@@ -204,7 +200,7 @@ export function createByteReader(stream: Readable): ByteReader {
     async readExact(n: number) {
       await need(n)
       const out = Buffer.allocUnsafe(n)
-      consume(n, out, 0)
+      consume(n, out)
       return out
     },
     async writeExact(fd: number, n: number) {
@@ -244,10 +240,6 @@ async function parseBlobHeader(reader: ByteReader, oid: string): Promise<number>
   return size
 }
 
-function ensureParentDir(dest: Buffer): void {
-  mkdirSync(dirnameBuf(dest), { recursive: true })
-}
-
 async function writeBlobEntry(
   snapshot: string,
   entry: TreeEntry,
@@ -256,7 +248,7 @@ async function writeBlobEntry(
   symlinks: Buffer[],
 ): Promise<void> {
   const dest = joinRoot(snapshot, entry.path)
-  ensureParentDir(dest)
+  mkdirSync(dirnameBuf(dest), { recursive: true })
   if (entry.mode === '120000') {
     if (size > MAX_SYMLINK_TARGET) {
       throw new Error(

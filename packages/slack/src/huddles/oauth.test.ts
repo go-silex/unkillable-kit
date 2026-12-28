@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { aesKey } from '../test/harness'
 import { createVault } from '../vault'
 import { createSlackHuddles } from '.'
 import type { HuddleSubject, SlackHuddlesOptions } from './types'
@@ -38,10 +39,7 @@ async function setup(
   responder: (url: URL, init: RequestInit) => Response | Promise<Response>,
   active = async () => true,
 ) {
-  const key = (await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
-    'encrypt',
-    'decrypt',
-  ])) as CryptoKey
+  const key = await aesKey()
   const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) =>
     responder(new URL(String(url)), init ?? {}),
   )

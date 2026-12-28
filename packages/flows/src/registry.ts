@@ -124,8 +124,7 @@ export function createToolRegistry(
     )
   }
   // Prevent post-create mutation (Object.freeze does not block Map.set).
-  const frozenMap = new Map(map)
-  const frozenTools: ReadonlyMap<string, FlowToolDefinition> = new Proxy(frozenMap, {
+  const frozenTools: ReadonlyMap<string, FlowToolDefinition> = new Proxy(map, {
     get(target, prop, receiver) {
       if (prop === 'set' || prop === 'delete' || prop === 'clear') {
         return () => {
@@ -141,7 +140,7 @@ export function createToolRegistry(
   return markKitRegistry(
     Object.freeze({
       version,
-      contentDigest: digestToolSurface([...frozenMap.values()]),
+      contentDigest: digestToolSurface([...map.values()]),
       tools: frozenTools,
     }),
   )

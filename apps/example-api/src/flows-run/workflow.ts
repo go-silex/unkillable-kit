@@ -68,11 +68,10 @@ export class FlowRunWorkflow extends WorkflowEntrypoint<Env, FlowRunParams> {
         isSensitive: (name) => dogfoodToolRegistry.tools.get(name)?.sensitiveOutput === true,
         awaitApproval: async (taskId, timeoutMs, attempt) => {
           try {
-            const woke = await step.waitForEvent(`approval:${taskId}:${attempt}`, {
+            await step.waitForEvent(`approval:${taskId}:${attempt}`, {
               type: await flowApprovalEventType(taskId),
               timeout: timeoutMs,
             })
-            void woke
             return 'event'
           } catch {
             return 'timeout'
