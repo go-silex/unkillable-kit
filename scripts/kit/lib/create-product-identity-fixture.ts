@@ -58,14 +58,18 @@ export function identityGenerator(
   fixtureEnv: NodeJS.ProcessEnv,
   suiteFile: string,
 ) {
-  // The parent installs its own locked dependencies: a Product checkout lacks those of omitted Apps.
-  // Later copies reuse its Bun cache and pinned scanner. A failing gh is the next boundary.
-  // Seed the private HOME once, before either lane starts. The hook still checks the pin.
-  assert.ok(fixtureEnv.HOME)
-  for (const file of new Bun.Glob('.cache/trufflehog/*/*/trufflehog').scanSync(root)) {
-    const target = join(fixtureEnv.HOME, file)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(join(root, file), target)
+  // Only seed this host's pinned binary. The hook still verifies it and owns cold installs.
+  const pin = readUtf8(join(root, 'config/kit/trufflehog.version'))
+  const version = /^version=(\d+\.\d+\.\d+)$/m.exec(pin)?.[1]
+  if (version) {
+    const platform = `${process.platform}_${process.arch === 'x64' ? 'amd64' : process.arch}`
+    const file = join('.cache/trufflehog', version, platform, 'trufflehog')
+    if (existsSync(join(root, file))) {
+      assert.ok(fixtureEnv.HOME)
+      const target = join(fixtureEnv.HOME, file)
+      mkdirSync(dirname(target), { recursive: true })
+      copyFileSync(join(root, file), target)
+    }
   }
   const bin = join(tmp, 'bin')
   mkdirSync(bin)
