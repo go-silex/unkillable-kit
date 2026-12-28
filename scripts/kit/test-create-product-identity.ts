@@ -1,31 +1,17 @@
-// Product identity: projection contract, then supplied files refused or accepted before any Product write.
+// Product identity: projection and input refusals. The commit suite exercises Git exclusions and hooks.
 import assert from 'node:assert/strict'
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { cpSync, existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { VisualIdentityLayer } from '../../packages/ui/src/visual-identity'
 import { resolveVisualIdentity } from '../../packages/ui/src/visual-identity'
 import { type IdentityOptions, parseArgs } from './lib/create-product-args'
 import { identityDirectory } from './lib/create-product-destinations'
 import { writeIdentitySources } from './lib/create-product-identity'
-import {
-  suppliedAdapter,
-  suppliedDesign,
-  supplyIdentity,
-} from './lib/create-product-identity-fixture'
-import { snapshotProductFixture } from './lib/create-product-preflight-snapshot'
+import { identityClone, identityInputs } from './lib/create-product-identity-clone'
+import { suppliedAdapter, suppliedDesign } from './lib/create-product-identity-fixture'
 import { readUtf8 } from './lib/create-product-process'
-import { createGateLaunch } from './lib/gate-launch'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
-import { chomp, run } from './lib/self-test'
+import { run } from './lib/self-test'
 import { projectProductIdentity } from './product-identity'
 import { specimenCatalog } from './skin/build-specimen'
 import { applySkinChange, planSkinChange } from './skin/skin-sync'
@@ -44,13 +30,7 @@ await lifecycleFixtures(
   root,
   'test-create-product-identity',
   (tmp, suite, fixtureEnv) => {
-    const supplied = join(tmp, 'supplied')
-    const { design: document, adapter, skin: skinSource } = supplyIdentity(supplied)
-    function supply(name: string, contents: string) {
-      const path = join(supplied, name)
-      writeFileSync(path, contents)
-      return path
-    }
+    const { supplied, document, adapter, skinSource, kit, supply, adaptedBy } = identityInputs(tmp)
     function sources(label: string, options: IdentityOptions = {}, name = 'sample') {
       const tree = join(tmp, label)
       writeIdentitySources(tree, { name, webStarter: 'web-shell' }, options)
@@ -221,82 +201,7 @@ await lifecycleFixtures(
       assert.throws(() => parseArgs(['--design']), /missing --design value/)
     })
 
-    // The parent installs its own locked dependencies: a Product checkout lacks those of omitted Apps.
-    const bin = join(tmp, 'bin')
-    mkdirSync(bin)
-    writeFileSync(
-      join(bin, 'bun'),
-      `#!/usr/bin/env bash
-set -euo pipefail
-if [[ "$*" == 'install --frozen-lockfile --ignore-scripts' ]]; then
-  "$REAL_BUN" "$@"
-  scanner=$KIT_ROOT/.cache/trufflehog
-  [[ -d $scanner ]] || scanner=$HOME/trufflehog
-  mkdir -p .cache "$HOME/trufflehog"
-  ln -s "$scanner" .cache/trufflehog
-  exit
-fi
-exec "$REAL_BUN" "$@"
-`,
-      { mode: 0o755 },
-    )
-    writeFileSync(join(bin, 'gh'), '#!/usr/bin/env bash\necho fixture-gh-boundary >&2\nexit 1\n', {
-      mode: 0o755,
-    })
-    const scratch = join(tmp, 'scratch')
-    mkdirSync(scratch)
-    const env: NodeJS.ProcessEnv = {
-      ...fixtureEnv,
-      KIT_ROOT: root,
-      REAL_BUN: process.execPath,
-      TMPDIR: scratch,
-      PATH: `${bin}:${process.env.PATH}`,
-    }
-    function checked(args: string[]) {
-      const result = run('git', args, { env })
-      assert.equal(result.code, 0, result.stderr)
-      return result.stdout
-    }
-    const git = (tree: string, ...args: string[]) => chomp(checked(['-C', tree, ...args]))
-    const marker = join(root, 'config/product/inheritance.json')
-    const source = existsSync(marker)
-      ? JSON.parse(readUtf8(marker)).upstreamCommit
-      : git(root, 'rev-parse', 'HEAD')
-    const tree = join(tmp, 'clone')
-    checked(['clone', '-q', '--shared', root, tree])
-    git(tree, 'remote', 'set-url', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
-    git(tree, 'checkout', '-q', '--detach', source)
-    git(tree, 'update-ref', 'refs/remotes/origin/main', source)
-    const generator = [
-      ...createGateLaunch(root, import.meta.path).flags,
-      join(tree, 'scripts/kit/create-product.ts'),
-      ...['sample', '--origin', 'example/sample', '--accept-parent-origin', '--commit'],
-    ]
-    // Refusals reuse this worker's disposable package store, not another clone's node_modules.
-    const refusalEnv = { ...env, BUN_INSTALL_GLOBAL_STORE: '1' }
-    const generate = (options: string[], env: NodeJS.ProcessEnv) =>
-      run(process.execPath, [...generator, ...options], { cwd: tree, env, mergeOutput: true })
-
-    const copies = () =>
-      readdirSync(scratch).filter((name) => name.startsWith('create-product-identity-'))
-    const pristine = snapshotProductFixture(tree, git)
-    function refuse(label: string, expected: string, options: string[]) {
-      suite.test(`refused without a write: ${label}`, () => {
-        const result = generate(options, refusalEnv)
-        assert.notEqual(result.code, 0, `accepted ${label}`)
-        assert.ok(result.stdout.includes(expected), result.stdout)
-        assert.ok(!result.stdout.includes('0'.repeat(48)), 'printed the rejected value')
-        assert.ok(!result.stdout.includes('fixture-gh-boundary'), 'reached the remote rewrite')
-        assert.deepEqual(snapshotProductFixture(tree, git), pristine)
-        assert.deepEqual(copies(), [])
-      })
-    }
-    function kit(label: string, change: (directory: string) => void) {
-      const directory = join(supplied, label)
-      cpSync(skinSource, directory, { recursive: true })
-      change(directory)
-      return ['--skin', directory, '--skin-adapter', adapter]
-    }
+    const { refuse } = identityClone(import.meta.path, tmp, suite, fixtureEnv)
     refuse('missing DESIGN.md', '--design is not a file', ['--design', join(supplied, 'none')])
     const noSkin = ['--skin', join(supplied, 'none'), '--skin-adapter', adapter]
     refuse('missing Skin', '--skin is not a directory', noSkin)
@@ -304,10 +209,6 @@ exec "$REAL_BUN" "$@"
     refuse('malformed DESIGN.md', 'invalid YAML', ['--design', malformed])
     const unreadable = supply('contrast.md', suppliedDesign.replace('#0b3d5c', '#fefefe'))
     refuse('unreadable color pair', 'below 4.5:1 contrast', ['--design', unreadable])
-    const adaptedBy = (name: string, text: string) => [
-      ...['--skin', skinSource],
-      ...['--skin-adapter', supply(name, text)],
-    ]
     const noAdapter = adaptedBy('empty.ts', 'export const other = 1\n')
     refuse('module without an adapter', 'must export an `adapter` function', noAdapter)
     const noCatalog = adaptedBy('no-catalog.ts', suppliedAdapter)
@@ -326,52 +227,8 @@ exec "$REAL_BUN" "$@"
         writeFileSync(join(directory, 'button.ts'), 'export const a = 1\n'),
       ),
     )
-
-    // Inert value in the format of the Kit's own API keys, never written out in this source.
-    const keyShaped = `example = sk_${'0'.repeat(48)}\n`
-    const keyed = kit('key-shaped', (path) => writeFileSync(join(path, 'notes.md'), keyShaped))
-    const keyedDesign = supply('key-shaped.md', `${suppliedDesign}\n${keyShaped}`)
-    for (const [label, options] of Object.entries({
-      Skin: keyed,
-      'DESIGN.md': ['--web-shell', '--design', keyedDesign],
-      adapter: adaptedBy('key-shaped.ts', `${readUtf8(adapter)}// ${keyShaped}`),
-    }))
-      refuse(`${label} the commit hook rejects`, 'trufflehog: secret(s) found', options)
-
-    const nested = (name: string, parent: string) =>
-      kit(name, (directory) => {
-        mkdirSync(join(directory, parent, 'deep'), { recursive: true })
-        writeFileSync(join(directory, parent, 'deep/notes.json'), '{"unformatted":   true}')
-      })
-    const leftOut = (parent: string) =>
-      `out of the commit: ${identityDirectory}/skin.json.skin-1/copy/${parent}/deep/notes.json;`
-    refuse('Skin file .gitignore excludes', leftOut('reports'), nested('ignored', 'reports'))
-    mkdirSync(join(tree, '.git/info'), { recursive: true })
-    const generated = 'apps/sample-web/src/identity/visual-identity.generated'
-    for (const [pattern, path, options] of [
-      ['DESIGN.md', `${identityDirectory}/DESIGN.md`, []],
-      ['*.generated.css', `${generated}.css`, ['--web']],
-      ['*.generated.ts', `${generated}.ts`, ['--web-shell']],
-      ['skin-adapter.ts', `${identityDirectory}/skin-adapter.ts`, nested('fixed', 'guidance')],
-    ] as const) {
-      writeFileSync(join(tree, '.git/info/exclude'), `${pattern}\n`)
-      refuse(`this clone excludes ${pattern}`, `out of the commit: ${path};`, [...options])
-    }
-    writeFileSync(join(tree, '.git/info/exclude'), 'private/\n')
-    refuse('Skin file only this clone excludes', leftOut('private'), nested('local', 'private'))
-
-    suite.test('accepted input reaches the remote rewrite and leaves no copy behind', () => {
-      const head = git(tree, 'rev-parse', 'HEAD')
-      const supplies = ['--design', document, ...nested('accepted', 'guidance')]
-      const result = generate(['--web-shell', ...supplies], env)
-      assert.ok(result.stdout.includes('fixture-gh-boundary'), result.stdout)
-      assert.equal(git(tree, 'rev-parse', 'HEAD'), head)
-      assert.ok(!existsSync(join(tree, identityDirectory)))
-      assert.deepEqual(copies(), [])
-      rmSync(tree, { recursive: true })
-    })
   },
 )
 
 if (process.argv[2] !== '--fixture-worker' && !process.exitCode)
-  console.log('create-product identity checks passed')
+  console.log('create-product identity input checks passed')

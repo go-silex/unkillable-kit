@@ -25,16 +25,15 @@ export const localTogether = 4
 // 51134384709, 51135979982, 51174924947, 51176363822. Use the regular Tooling jobs,
 // not proof jobs or Product samples. Each duration includes contention with its neighbours:
 // the sum divided by `together` is a lower bound for that run, not a predicted finish time.
-// `test:create-product-identity` is measured separately: its median `root-gate:task` duration
-// is 128 s (128.032) in 14 passing Kit CI runs from 2026-12-25 to 2026-12-27: 52126928588,
-// 52094844541, 52094211419, 51997257979, 51814032068, 51801767878, 51800904326, 51794274057,
-// 51794212564, 51793365925, 51780385011, 51779730967, 51767026804, 51765547413. A median is
-// not a bound on the task.
+// Identity estimates use the case timings in 52326333524, 52333033929, 52341819466,
+// 52346047013 and 52346787665. Split after input validation. Both workers pay setup
+// and teardown: count the extra cold install, clone and cleanup in the commit estimate.
 export const toolingSeconds: ReadonlyMap<string, number> = new Map([
   ['test:root-gate', 97],
   ['test:release-prepare', 64],
   ['test:create-product-preflight', 26],
-  ['test:create-product-identity', 128],
+  ['test:create-product-identity', 91],
+  ['test:create-product-identity-commit', 73],
   ['test:root-gate-better-auth:issuers', 38],
   ['test:root-gate-better-auth:inputs', 36],
   ['test:root-gate-better-auth:resolution', 19],
