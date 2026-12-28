@@ -1,8 +1,8 @@
 import * as tasksRepo from '@kit/tasks/repos'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
-import { createSeededDemoApi, sessionHeaders } from './test/api-fixture'
-import { businessSessionCookie } from './test/business-session.test-support'
+import { createSeededDemoApi, sessionHeaders } from '../api-fixture'
+import { businessSessionCookie } from '../business-session.test-support'
 
 /** Loose: unlisted fields stay, so comparing two reads covers the whole task. */
 const taskBody = z.object({
