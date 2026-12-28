@@ -20,6 +20,11 @@
       "import": "./src/factory.ts",
       "default": "./src/factory.ts"
     },
+    "./oidc-client": {
+      "types": "./src/oidc/oidc-client.ts",
+      "import": "./src/oidc/oidc-client.ts",
+      "default": "./src/oidc/oidc-client.ts"
+    },
     "./oidc-provider": {
       "types": "./src/oidc/oidc-provider.ts",
       "import": "./src/oidc/oidc-provider.ts",
@@ -77,6 +82,7 @@
     "better-auth": "^1.7.30",
     "drizzle-orm": "^0.45.4",
     "hono": ">=5.0.0",
+    "openid-client": "^6.9.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -103,6 +109,9 @@
       "optional": true
     },
     "hono": {
+      "optional": true
+    },
+    "openid-client": {
       "optional": true
     },
     "react": {
@@ -133,6 +142,7 @@
     "hono": "^5.0.5",
     "jose": "^6.3.1",
     "miniflare": "5.20261216.0",
+    "openid-client": "^6.9.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "vite": "^8.4.5",
