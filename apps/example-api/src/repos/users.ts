@@ -1,11 +1,9 @@
 import { resetPasswordIdentifier } from '@kit/auth/factory'
 import { baAccount, baMember, baUser, baVerification } from '@kit/auth/schema'
 import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import { type schema, userPlatformRoles } from '../db/schema'
+import { userPlatformRoles } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { literalContains } from './literal-contains'
-
-type Db = DrizzleD1Database<typeof schema>
 
 /** BA user row by id (session subject). */
 export async function findBaUserById(db: Db, userId: string) {

@@ -3,16 +3,7 @@ import { demoItems } from '../db/schema'
 import type { KitDb as Db } from '../lib/db-type'
 import { literalContains } from './literal-contains'
 
-export type DemoItemRow = {
-  id: string
-  subject: string
-  code: string
-  label: string
-  description: string
-  active: boolean
-  createdAt: number
-  updatedAt: number
-}
+export type DemoItemRow = typeof demoItems.$inferSelect
 
 export async function listItems(db: Db, subject: string, q?: string) {
   return db

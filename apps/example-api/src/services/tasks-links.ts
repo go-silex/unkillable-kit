@@ -2,11 +2,8 @@ import { AppError, parseOrThrow } from '@kit/core'
 import type { Audience } from '@kit/tasks'
 import { canViewTask, createTaskLinkInputSchema } from '@kit/tasks'
 import { insertLink, listLinks, listTasks, TaskLinkWriteError } from '@kit/tasks/repos'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { recordTaskLinkMutation } from './task-audit'
-
-type Db = DrizzleD1Database<typeof schema>
 
 export async function createLinkForOrg(
   db: Db,

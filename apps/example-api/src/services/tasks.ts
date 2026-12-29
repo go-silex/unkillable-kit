@@ -10,16 +10,13 @@ import {
 } from '@kit/tasks'
 import * as tasksRepo from '@kit/tasks/repos'
 import type { kitTasks } from '@kit/tasks/schema'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { deleteTaskWithComments } from '../repos/task-comments'
 import type { NotificationRuntimePorts } from './notifications/service'
 import { insertTaskWithNotifications } from './notifications/task-create'
 import { recordTaskCreationAudit, recordTaskMutation } from './task-audit'
 import { ensureDefaultBoard } from './task-board'
 import { assertAssigneesAreMembers, replaceAssigneesOrThrow } from './tasks-assignees'
-
-type Db = DrizzleD1Database<typeof schema>
 
 export { ensureDefaultBoard } from './task-board'
 

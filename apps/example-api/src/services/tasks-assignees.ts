@@ -1,10 +1,7 @@
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import { AppError } from '@kit/core'
 import * as tasksRepo from '@kit/tasks/repos'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
-
-type Db = DrizzleD1Database<typeof schema>
+import type { KitDb as Db } from '../lib/db-type'
 
 /** ADR-0007 D2: an assignee is a member of the task's owner org. */
 export async function assertAssigneesAreMembers(db: Db, orgId: string, assigneeIds: string[]) {

@@ -1,9 +1,7 @@
 import { AppError, type FieldErrors } from '@kit/core'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
+import type { CreateItemInput, UpdateItemInput } from '../lib/items-body-schemas'
 import * as itemsRepo from '../repos/items'
-
-type Db = DrizzleD1Database<typeof schema>
 
 export async function listItems(db: Db, subject: string, q?: string) {
   return itemsRepo.listItems(db, subject, q)
@@ -15,11 +13,7 @@ export async function getItem(db: Db, id: string, subject: string) {
   return item
 }
 
-export async function createItem(
-  db: Db,
-  subject: string,
-  input: { code: string; label: string; description?: string; active?: boolean },
-) {
+export async function createItem(db: Db, subject: string, input: CreateItemInput) {
   const code = input.code.trim()
   const label = input.label.trim()
   if (!(code && label)) {
@@ -45,12 +39,7 @@ export async function createItem(
   })
 }
 
-export async function updateItem(
-  db: Db,
-  id: string,
-  subject: string,
-  input: { label?: string; description?: string; active?: boolean },
-) {
+export async function updateItem(db: Db, id: string, subject: string, input: UpdateItemInput) {
   const current = await itemsRepo.getItem(db, id, subject)
   if (!current) throw AppError.notFound('Item not found')
   const patch: Parameters<typeof itemsRepo.updateItem>[3] = { updatedAt: Date.now() }

@@ -8,11 +8,8 @@ import { baVerification } from '@kit/auth/schema'
 import { isUniqueConstraintError } from '@kit/db'
 import { hashPassword } from 'better-auth/crypto'
 import { and, eq } from 'drizzle-orm'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import * as usersRepo from '../repos/users'
-
-type Db = DrizzleD1Database<typeof schema>
 
 const WELCOME_TTL_SEC = 3600
 

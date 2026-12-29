@@ -2,21 +2,22 @@
  * Multi-tenant demo personas (ADR-0003).
  * Used when seeding BA user + org + membership + platform roles.
  */
+import type { OrgKind, OrgRoleKey, PlatformRole } from '@kit/auth'
 
 export type TenancyPersona = {
   id: string
   email: string
   password: string
   name: string
-  platformRole?: 'super_admin' | 'staff'
+  platformRole?: PlatformRole
 }
 
 export type TenancyOrg = {
   id: string
   name: string
   slug: string
-  kind: 'client' | 'internal'
-  members: { userId: string; role: 'owner' | 'admin' | 'member' | 'reader' }[]
+  kind: OrgKind
+  members: { userId: string; role: OrgRoleKey }[]
 }
 
 export const TENANCY_PASSWORD = 'demo-password-change-me'
