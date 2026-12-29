@@ -126,7 +126,7 @@ Run from the repository root:
 - **Overlay smoke (API + web already up):** `bun run --filter @kit/example-web test:e2e:design-system`. That run also builds the surface gallery and opens the generated page to recover an invalid fragment.
 - **Full Kit suite:** `bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/e2e-ci.ts` uses Chromium, Vite preview and a freshly migrated and seeded local D1. Failed browser journeys retain traces and screenshots.
 - **Quickstart smoke:** `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/smoke-quickstart.ts` runs the README quickstart with ports 8787 and 5173 free. It migrates and seeds the checkout's local D1.
-- **Kit only:** Dispatch `Kit browser E2E` for Chromium and quickstart. Pushes to `main` run quickstart only. No PR or `validate:full` gate.
+- **Kit only:** `Kit browser E2E` runs Chromium and quickstart on `main` pushes and manual dispatch, outside `validate:full`. See [the observation criteria](phased-tooling.md#phased-tooling).
 
 ### When product lands
 

@@ -312,7 +312,7 @@ Every Kit delivery mechanism is classified into one of four buckets:
      `scripts/kit/test-e2e-ci.ts`, `scripts/kit/test-quickstart.ts`, and the `package.json` entry
      points `smoke:quickstart`, `test:e2e:ci`, `test:e2e-ci-runner`, and `test:e2e:design-system`
      (which dispatches directly to `@kit/example-web`, `package.json:23`).
-   - _Guarantee:_ verifies the Kit README quickstart on `main` and manual showcase Chromium flows
+   - _Guarantee:_ verifies the Kit README quickstart and showcase Chromium flows on `main` or dispatch
      (`go-silex/unkillable-kit#641`). Both substantive jobs require `mode == 'kit'`, so the
      inherited workflow and entry points perform no Product verification and should not stay in
      Product paths.
