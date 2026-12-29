@@ -1,6 +1,7 @@
 import { digestPlan, loadPlanFromYaml } from '@kit/flows'
 import * as flowsRepo from '@kit/flows/repos'
 import { INVOKE_ONLY_PLAN_YAML } from '@kit/flows/run'
+import type { ApiErrorBody } from '@kit/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type ApiApp, type ApiEnv, sessionHeaders } from './test/api-fixture'
 import {
@@ -300,11 +301,10 @@ describe('plan version identity (Roxabi/roxabi-boilerplate-cf#228)', () => {
 
     const res = await postYaml(app, env, headers, INVOKE_ONLY_PLAN_YAML)
     expect(res.status).toBe(409)
-    const body = (await res.json()) as {
-      error: { code: string; message: string; details?: { reason?: string; retryable?: boolean } }
-    }
+    const body = (await res.json()) as ApiErrorBody
     expect(body.error.code).toBe('CONFLICT')
     expect(body.error.message).not.toMatch(/already exists/i)
     expect(body.error.details).toEqual({ reason: 'PLAN_VERSION_RACE', retryable: true })
+    expect(body.requestId).toMatch(/^req_/)
   })
 })

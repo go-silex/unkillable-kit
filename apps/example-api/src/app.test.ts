@@ -1,13 +1,16 @@
+import { type ListApiKeysResponse, parseMe } from '@kit/api-client/me'
 import { type BetterAuthEnvSlice, useSecureCookie } from '@kit/auth'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { baOrganization, rateLimitBuckets } from '@kit/auth/schema'
 import { createDb } from '@kit/db'
 import { evaluateReadiness, readinessResponse } from '@kit/health'
+import type { ApiErrorBody } from '@kit/types'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { schema } from './db/schema'
 import { Health } from './index'
+import type { ModulePublicState } from './lib/integration-config'
 import { DEMO_EMAIL, DEMO_EMAIL_B, DEMO_PASSWORD, mintApiKey } from './services/auth'
 import {
   type ApiEnv,
@@ -24,6 +27,14 @@ import { createMemoryEnv } from './test/memory-env'
 const ORIGIN = 'http://localhost:5173'
 /** Non-loopback SPA origin for staging/production env tests. */
 const SPA_ORIGIN = 'https://app.example.com'
+
+async function expectMe(response: Response) {
+  expect(response.status).toBe(200)
+  const body = parseMe(await response.json())
+  expect(body.requestId).toMatch(/^req_/)
+  expect(response.headers.get('x-request-id')).toBe(body.requestId)
+  return body
+}
 
 function pinThrottleClock(now = Date.UTC(2026, 0, 1, 0, 1)) {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -191,10 +202,7 @@ describe('createApp shipped entry — health & errors', () => {
       env,
     )
     expect(res.status).toBe(401)
-    const body = (await res.json()) as {
-      error: { code: string; message: string }
-      requestId: string
-    }
+    const body = (await res.json()) as ApiErrorBody
     expect(body.error.code).toBe('UNAUTHORIZED')
     expect(body.requestId).toMatch(/^req_/)
     expect(JSON.stringify(body)).not.toMatch(/stack/i)
@@ -225,22 +233,13 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     const cookie = await loginAs(app, env, DEMO_EMAIL, DEMO_PASSWORD)
 
     const me = await app.request('/api/me', { headers: { cookie } }, env)
-    expect(me.status).toBe(200)
-    const meBody = (await me.json()) as {
-      subject: string
-      email?: string
-      authMethod: string
-      platformRole: string | null
-      orgs: unknown[]
-      requestId: string
-    }
+    const meBody = await expectMe(me)
     expect(meBody.subject).toBe('user_demo')
     expect(meBody.authMethod).toBe('session')
     // seed-db maps kit demo admin → platform super_admin for catalogue ops
     expect(meBody.platformRole).toBe('super_admin')
     expect(Array.isArray(meBody.orgs)).toBe(true)
     expect(meBody.email).toBe(DEMO_EMAIL)
-    expect(meBody.requestId).toMatch(/^req_/)
   })
 
   it('GET /api/me — staff has platformRole + membership orgs only', async () => {
@@ -248,13 +247,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     const cookie = await businessSessionCookie(env, 'staff@kit.local')
 
     const me = await app.request('/api/me', { headers: { cookie } }, env)
-    expect(me.status).toBe(200)
-    const body = (await me.json()) as {
-      subject: string
-      email?: string
-      platformRole: string | null
-      orgs: { id: string; slug: string; role: string }[]
-    }
+    const body = await expectMe(me)
     expect(body.subject).toBe('user_staff')
     expect(body.email).toBe('staff@kit.local')
     expect(body.platformRole).toBe('staff')
@@ -269,12 +262,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     const cookie = await businessSessionCookie(env, 'solo@kit.local')
 
     const me = await app.request('/api/me', { headers: { cookie } }, env)
-    expect(me.status).toBe(200)
-    const body = (await me.json()) as {
-      subject: string
-      platformRole: string | null
-      orgs: { id: string; slug: string; role: string }[]
-    }
+    const body = await expectMe(me)
     expect(body.subject).toBe('user_solo')
     expect(body.platformRole).toBeNull()
     expect(body.orgs).toHaveLength(1)
@@ -286,12 +274,7 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     const cookie = await businessSessionCookie(env, 'super@kit.local')
 
     const me = await app.request('/api/me', { headers: { cookie } }, env)
-    expect(me.status).toBe(200)
-    const body = (await me.json()) as {
-      subject: string
-      platformRole: string | null
-      orgs: { id: string }[]
-    }
+    const body = await expectMe(me)
     expect(body.subject).toBe('user_super')
     expect(body.platformRole).toBe('super_admin')
     // super has no memberships in seed — orgs must not dump catalogue
@@ -333,14 +316,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     expect(wrong.status).toBe(401)
     expect(unknown.headers.get('set-cookie')).toBeNull()
     expect(wrong.headers.get('set-cookie')).toBeNull()
-    const u = (await unknown.json()) as {
-      error: { code: string; message: string }
-      requestId: string
-    }
-    const w = (await wrong.json()) as {
-      error: { code: string; message: string }
-      requestId: string
-    }
+    const u = (await unknown.json()) as ApiErrorBody
+    const w = (await wrong.json()) as ApiErrorBody
     expect(u.error).toEqual(w.error)
     expect(u.error).toEqual({ code: 'UNAUTHORIZED', message: 'Invalid email or password' })
     expect(u.requestId).toMatch(/^req_/)
@@ -408,9 +385,8 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
 
     const list = await app.request('/api/keys', { headers: { cookie } }, env)
     expect(list.status).toBe(200)
-    const listed = (await list.json()) as {
-      keys: { id: string; keyPrefix: string; revokedAt: number | null }[]
-    }
+    const listed = (await list.json()) as ListApiKeysResponse
+    expect(list.headers.get('x-request-id')).toBe(listed.requestId)
     const meta = listed.keys.find((k) => k.id === minted.id)
     expect(meta?.revokedAt).toBeNull()
     expect(meta?.keyPrefix).toBe(minted.key.slice(0, 12))
@@ -519,9 +495,10 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
       env,
     )
     expect(missing.status).toBe(403)
-    const missingBody = (await missing.json()) as { error: { code: string; message: string } }
+    const missingBody = (await missing.json()) as ApiErrorBody
     expect(missingBody.error.code).toBe('FORBIDDEN')
     expect(missingBody.error.message).toMatch(/Origin required/)
+    expect(missingBody.requestId).toMatch(/^req_/)
 
     const evil = await app.request(
       '/api/keys',
@@ -1018,8 +995,10 @@ describe('createApp dual auth + D1 + R2 (happy path)', () => {
     const res = await app.request('/api/modules', { headers: { cookie } }, env)
     expect(res.status).toBe(200)
     const body = (await res.json()) as {
-      modules: { demo: { enabled: boolean; configured: boolean; configPath: string } }
+      modules: { demo: ModulePublicState }
+      requestId: string
     }
+    expect(res.headers.get('x-request-id')).toBe(body.requestId)
     // /api/modules.enabled ← platform.available; N0 seed makes demo available.
     expect(body.modules.demo).toMatchObject({
       enabled: true,

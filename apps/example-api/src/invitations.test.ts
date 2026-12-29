@@ -1,4 +1,5 @@
 import { baInvitation, baUser, rateLimitBuckets } from '@kit/auth/schema'
+import type { ApiErrorBody } from '@kit/types'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { emailConfig } from './lib/email-config'
@@ -212,9 +213,10 @@ describe('org invitations (B3 S2)', () => {
       env,
     )
     expect(accept.status).toBe(403)
-    const body = (await accept.json()) as { error: { code: string; message: string } }
+    const body = (await accept.json()) as ApiErrorBody
     expect(body.error.code).toBe('FORBIDDEN')
     expect(body.error.message).toMatch(/email/i)
+    expect(body.requestId).toMatch(/^req_/)
   })
 
   it('reader cannot create invite → 403', async () => {

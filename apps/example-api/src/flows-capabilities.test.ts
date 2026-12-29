@@ -5,6 +5,7 @@ import { INVOKE_ONLY_PLAN_YAML } from '@kit/flows/run'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { KitDb } from './lib/db-type'
+import type { FlowConsoleCapabilities } from './services/flows-capabilities'
 import { sessionHeaders } from './test/api-fixture'
 import {
   BOTH_ORGS,
@@ -48,9 +49,8 @@ async function listCaps(
   orgId: string,
 ) {
   const res = await app.request('/api/flows/plans', { headers: sessionHeaders(cookie, orgId) }, env)
-  const body = (await res.json()) as {
-    allowedOperations?: { setPlanEnabled: boolean; createPlan: boolean; createRun: boolean }
-  }
+  if (res.status !== 200) return { status: res.status }
+  const body = (await res.json()) as { allowedOperations: FlowConsoleCapabilities }
   return { status: res.status, allowedOperations: body.allowedOperations }
 }
 

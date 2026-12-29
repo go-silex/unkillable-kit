@@ -1,8 +1,10 @@
 import { baMember, baUser } from '@kit/auth/schema'
 import { encodeListCursor, MAX_REPRESENTABLE_EPOCH_MS, MIN_REPRESENTABLE_EPOCH_MS } from '@kit/core'
+import type { ApiErrorBody, ListPage } from '@kit/types'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { userPlatformRoles } from './db/schema'
+import type { AdminUserListItem } from './lib/admin-user-schema'
 import { emailConfig } from './lib/email-config'
 import * as emailPort from './lib/email-port'
 import { TENANCY_PASSWORD } from './seed/tenancy-data'
@@ -370,11 +372,8 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
       env,
     )
     expect(next.status).toBe(200)
-    const nextBody = (await next.json()) as {
-      items: { id: string }[]
-      nextCursor: string | null
-      requestId: string
-    }
+    const nextBody = (await next.json()) as ListPage<AdminUserListItem> & { requestId: string }
+    expect(nextBody.requestId).toMatch(/^req_/)
     expect(nextBody.items.length).toBeGreaterThan(0)
     const firstIds = new Set(body.items.map((user) => user.id))
     expect(nextBody.items.every((user) => !firstIds.has(user.id))).toBe(true)
@@ -390,9 +389,10 @@ describe('admin users (B-users go-silex/silex-boilerplate#58)', () => {
       env,
     )
     expect(res.status).toBe(400)
-    const body = (await res.json()) as { error: { code: string; message: string } }
+    const body = (await res.json()) as ApiErrorBody
     expect(body.error.code).toBe('VALIDATION_ERROR')
     expect(body.error.message).not.toContain('createdAt')
+    expect(body.requestId).toMatch(/^req_/)
   })
 
   it('GET /api/admin/users accepts representable boundary cursor createdAt values', async () => {

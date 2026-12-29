@@ -4,6 +4,7 @@ import {
   kitNotifications,
   kitNotificationUserRules,
 } from '@kit/notifications/schema'
+import type { ApiErrorBody } from '@kit/types'
 import { describe, expect, it } from 'vitest'
 import { auditEvents } from '../../db/schema'
 import { createNotificationFixture } from './fixture.test-support'
@@ -75,10 +76,7 @@ describe('notification mutation media types', () => {
             f.env,
           )
           expect(response.status, media ?? 'missing content-type').toBe(400)
-          const result = (await response.json()) as {
-            error: { code: string; message: string }
-            requestId: string
-          }
+          const result = (await response.json()) as ApiErrorBody
           expect(result.error.code).toBe('VALIDATION_ERROR')
           expect(result.requestId).toBeTruthy()
           expect(response.headers.get('x-request-id')).toBe(result.requestId)

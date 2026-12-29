@@ -1,5 +1,6 @@
 import { createDestination } from '@kit/notifications/repos'
 import { kitNotificationDestinations } from '@kit/notifications/schema'
+import type { ListPage } from '@kit/types'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { createApp } from '../app'
@@ -88,7 +89,7 @@ describe('slack HTTP proofs', () => {
         { headers: { cookie } },
         env,
       )
-      const page = (await first.json()) as { items: unknown[]; nextCursor: string | null }
+      const page = (await first.json()) as ListPage<unknown>
       expect(page.items).toEqual([])
       expect(typeof page.nextCursor).toBe('string')
       const cursor = page.nextCursor

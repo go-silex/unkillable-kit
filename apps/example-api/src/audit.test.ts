@@ -1,9 +1,11 @@
 import * as auditRepo from '@kit/auth/repos/audit'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import { encodeListCursor, MAX_REPRESENTABLE_EPOCH_MS, MIN_REPRESENTABLE_EPOCH_MS } from '@kit/core'
+import type { ApiErrorBody, ListPage } from '@kit/types'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { auditEvents } from './db/schema'
+import type { ListedAuditEvent } from './lib/audit-event-schema'
 import { TENANCY_PASSWORD } from './seed/tenancy-data'
 import * as auditService from './services/audit'
 import { createSeededDemoApi, loginCookie } from './test/api-fixture'
@@ -209,11 +211,7 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
       env,
     )
     expect(first.status).toBe(200)
-    const firstBody = (await first.json()) as {
-      items: { id: string }[]
-      nextCursor: string | null
-      requestId: string
-    }
+    const firstBody = (await first.json()) as ListPage<ListedAuditEvent> & { requestId: string }
     expect(firstBody).toMatchObject({
       items: expect.any(Array),
       nextCursor: expect.any(String),
@@ -228,11 +226,7 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
       env,
     )
     expect(second.status).toBe(200)
-    const secondBody = (await second.json()) as {
-      items: { id: string }[]
-      nextCursor: string | null
-      requestId: string
-    }
+    const secondBody = (await second.json()) as ListPage<ListedAuditEvent> & { requestId: string }
     expect(secondBody.items.length).toBeGreaterThan(0)
     expect(secondBody.requestId).toMatch(/^req_/)
     const firstIds = new Set(firstBody.items.map((item) => item.id))
@@ -272,9 +266,10 @@ describe('audit (B-auth-harden go-silex/silex-boilerplate#61)', () => {
         env,
       )
       expect(res.status).toBe(400)
-      const body = (await res.json()) as { error: { code: string; message: string } }
+      const body = (await res.json()) as ApiErrorBody
       expect(body.error.code).toBe('VALIDATION_ERROR')
       expect(body.error.message).not.toContain('createdAt')
+      expect(body.requestId).toMatch(/^req_/)
     }
   })
 
