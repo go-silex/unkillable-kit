@@ -19,6 +19,7 @@ const ADR_DIR = 'docs/kit/architecture/adr/'
 
 type Link = { line: number; raw: string; target: string }
 type Target = { line: number; key: string; value: string }
+type StackState = { section: string; standards: Target[]; docsPath: Target | null }
 const { report, failed } = createGateIssues('check-doc-hygiene')
 
 function rel(path: string): string {
@@ -47,7 +48,7 @@ function ingestStackMapping(
   section: string,
   match: RegExpMatchArray,
   index: number,
-  state: { standards: Target[]; docsPath: Target | null },
+  state: StackState,
 ): void {
   const value = scalar(match[2])
   if (section === 'standards') {
@@ -61,11 +62,7 @@ function ingestStackMapping(
   }
 }
 
-function ingestStackLine(
-  raw: string,
-  index: number,
-  state: { section: string; standards: Target[]; docsPath: Target | null },
-): void {
+function ingestStackLine(raw: string, index: number, state: StackState): void {
   const uncommented = splitComment(raw)[0].trim()
   if (!uncommented) return
   const indent = raw.match(/^ */)?.[0].length ?? 0
@@ -112,7 +109,7 @@ function parseStack(): Target[] {
     report(STACK, 1, 'missing stack manifest')
     return []
   }
-  const state: { section: string; standards: Target[]; docsPath: Target | null } = {
+  const state: StackState = {
     section: '',
     standards: [],
     docsPath: null,

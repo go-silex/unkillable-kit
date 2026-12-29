@@ -1,7 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { lstatSync } from 'node:fs'
 import { join, posix } from 'node:path'
-import { isUnderKitApp, type KitApps, loadKitApps, readKitRoster } from './kit-apps.ts'
+import {
+  dependencySections,
+  isUnderKitApp,
+  type KitApps,
+  loadKitApps,
+  readKitRoster,
+} from './kit-apps.ts'
 
 type Zones = { protected_files?: string[]; protected_prefixes?: string[] }
 
@@ -32,12 +38,6 @@ function validateManifestPath(root: string, path: string, owner: string) {
   }
 }
 
-const dependencySections = [
-  'dependencies',
-  'devDependencies',
-  'optionalDependencies',
-  'peerDependencies',
-]
 // Names come from inherited manifests; only enforce the bounds needed for rendering.
 // Dependabot interprets asterisks as wildcards even inside quoted YAML strings.
 const dependencyName = /^[^*\s\p{Cc}]{1,214}$/u

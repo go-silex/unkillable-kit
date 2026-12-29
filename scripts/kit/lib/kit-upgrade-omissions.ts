@@ -3,7 +3,16 @@ import { dirname, join, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { parseJsoncStrict, parsePackageManifest } from './jsonc-strict.ts'
 import { KitAppsError, loadKitApps, OMISSION_FILE, parseKitRoster, ZONES_FILE } from './kit-apps.ts'
-import { isRecord, PATCHES, reachable, resolutionMismatch, rowIdents } from './omitted-lock-rows.ts'
+import {
+  isLock,
+  isRecord,
+  type Lock,
+  PATCHES,
+  type Rows,
+  reachable,
+  resolutionMismatch,
+  rowIdents,
+} from './omitted-lock-rows.ts'
 
 type GitResult = { code: number; out: string }
 type GitCommand = (...args: string[]) => Promise<GitResult>
@@ -250,13 +259,7 @@ async function lockConflictInputs(plan: Omissions, tip: string, git: Git) {
   }
 }
 
-type Rows = Record<string, unknown>
-type Lock = Rows & { workspaces: Rows; packages: Rows }
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-
-function isLock(value: unknown): value is Lock {
-  return isRecord(value) && isRecord(value.workspaces) && isRecord(value.packages)
-}
 
 function parseLock(source: Uint8Array, label: string): Lock {
   try {

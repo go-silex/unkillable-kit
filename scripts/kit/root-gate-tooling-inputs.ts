@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { parsePackageManifest } from './lib/jsonc-strict'
-import { OMISSION_FILE } from './lib/kit-apps.ts'
+import { dependencySections, OMISSION_FILE } from './lib/kit-apps.ts'
 import { keepsFullSelection, productAppLookup, productOwnedPath } from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
 
@@ -187,12 +187,6 @@ function isBetterAuthDependency([name, spec]: [string, string]) {
   )
 }
 
-const dependencySections = [
-  'dependencies',
-  'devDependencies',
-  'optionalDependencies',
-  'peerDependencies',
-]
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 // Only an ordinary, clean modification of an existing manifest can be narrowed.
@@ -211,7 +205,7 @@ function manifestProjection(revision: string, path: string): unknown {
   for (const [key, value] of Object.entries(manifest)) {
     if (key === 'scripts') protectedFields[key] = Object.fromEntries(manifestStrings(value))
     else if (key.startsWith('kitBetterAuth')) protectedFields[key] = value
-    else if (dependencySections.includes(key)) {
+    else if (dependencySections.some((section) => section === key)) {
       const selected = manifestStrings(value).filter(isBetterAuthDependency)
       if (selected.length) protectedFields[key] = Object.fromEntries(selected)
     }

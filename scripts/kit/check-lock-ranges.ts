@@ -58,11 +58,9 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { assertLockShape, parseJsoncStrict } from './lib/jsonc-strict.ts'
-import { loadKitApps } from './lib/kit-apps.ts'
+import { loadKitApps, rangeSections as SECTIONS } from './lib/kit-apps.ts'
 import { gitNoLazyEnv, materializeTree } from './lib/materialize-tree.ts'
 import { type LockOmission, omissionPruningMismatch } from './lib/omitted-lock-rows.ts'
-
-const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
 
 const PROTOCOL =
   /^(?:workspace:|catalog:|file:|link:|npm:|git:|git\+|github:|https?:|ssh:|tarball:)/

@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { rangeSections as pinSections } from './lib/kit-apps.ts'
 import {
   assertChildPath,
   assertEntryPath,
@@ -12,7 +13,6 @@ import {
 
 const gate = 'check-typescript-major'
 const pinPattern = /^\^7(?:\.[0-9]+){0,2}$/
-const pinSections = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 // Dual-install API exceptions must list an exact package key from bun.lock.
 const allowedResidualKeys = new Set<string>()

@@ -22,6 +22,7 @@ import {
   discoverAppJournals,
   type JournalPathGuard,
   journalSqlNames,
+  type RegisterOwner,
   wranglerOmissionPolicy,
 } from './lib/wrangler-d1.ts'
 
@@ -30,7 +31,6 @@ const KIT_REGISTER = 'config/kit/migration-prefix-grandfathered.txt'
 const PRODUCT_REGISTER = 'config/product/migration-prefix-grandfathered.txt'
 const PREFIX = /^(\d+)_.*\.sql$/
 
-type Owner = 'kit' | 'product'
 type IsKitApp = (path: string) => boolean
 /** One register line: the exact duplicate group it accepts. */
 type Row = { where: string; files: string[] }
@@ -89,7 +89,7 @@ function fileProblem(file: string, dir: string, prefix: string): string | null {
 }
 
 /** A register holds its owner's App journals only, like the migrations-contract registers. */
-function ownerProblem(dir: string, owner: Owner, isKitApp: IsKitApp): string | null {
+function ownerProblem(dir: string, owner: RegisterOwner, isKitApp: IsKitApp): string | null {
   const expected = registerFor(dir, isKitApp)
   const actual = owner === 'kit' ? KIT_REGISTER : PRODUCT_REGISTER
   return expected === actual ? null : `${dir} is listed in ${actual}; it belongs in ${expected}`
@@ -97,7 +97,7 @@ function ownerProblem(dir: string, owner: Owner, isKitApp: IsKitApp): string | n
 
 function parseRow(
   text: string,
-  owner: Owner,
+  owner: RegisterOwner,
   isKitApp: IsKitApp,
 ): { key: string; files: string[] } | string {
   const [prefix = '', ...tokens] = text.split(/\s+/)
@@ -117,7 +117,7 @@ function parseRow(
 
 function readRegister(
   path: string,
-  owner: Owner,
+  owner: RegisterOwner,
   isKitApp: IsKitApp,
   rows: Rows,
   errors: string[],

@@ -5,8 +5,8 @@ import { evaluateWorkflowChange, type WorkflowChange } from './actions.ts'
 import type { GitHubApi } from './github.ts'
 import { at, str } from './json.ts'
 import { dependencyEligibility } from './metadata.ts'
-import { evaluateLockChange } from './npm-rules.ts'
-import type { Reason, Registry, Verdict } from './types.ts'
+import { evaluateLockChange, type NpmContext } from './npm-rules.ts'
+import type { Reason, Verdict } from './types.ts'
 
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/
 const MANIFEST = /^(?:[^/]+\/)*package\.json$/
@@ -19,12 +19,9 @@ type PrSnapshot = {
   baseSha: string
   baseRef: string
 }
-export type PrContext = {
+export type PrContext = NpmContext & {
   repo: string
   snapshot: PrSnapshot
-  cooldownSeconds: number
-  now: Date
-  registry: Registry
   api: GitHubApi
   readOwnershipPolicy: () => string
 }
