@@ -12,8 +12,17 @@ bun run gallery   # writes .gallery/index.html and prints its file:// URL
 Open the printed URL in a browser. No signed-in user, application server, database, Worker
 binding or credential is needed. Rebuild after a source change; the page is a static snapshot.
 
-`bun run gallery --html` writes only the page to stdout, without touching `.gallery/`.
-The Chromium journey uses this mode to open its own temporary file during a local build.
+Run only one `bun run gallery` at a time per checkout. Overlapping builds can fail when
+both try to create `.gallery/guidance.md`.
+
+For a separate preview while a build runs, use `--html`. It writes the page to stdout
+without touching `.gallery/`. Open the printed path in your browser.
+
+```sh
+preview_dir=$(mktemp -d) &&
+  bun run gallery --html > "$preview_dir/index.html" &&
+  printf '%s\n' "$preview_dir/index.html"
+```
 
 Choose the surface, a viewport (390, 768 or 1440 px), light or dark mode, English or French, the
 visual context and, for email, HTML or plain text. **Neutral fallback** counts the Visual Identity
@@ -21,7 +30,7 @@ properties a surface takes from the Kit neutral defaults; open **Properties** fo
 
 ## Guidance for coding agents
 
-The same command writes `.gallery/guidance.md` from the same collection. It lists the surfaces
+`bun run gallery` also writes `.gallery/guidance.md` from the same collection. It lists the surfaces
 with their renderers, modes and contexts, each resolved identity with the layer that supplies
 each value, the neutral baseline, the layout and component slots with their Skin gaps, and the
 `@kit/ui` components with their uses in the Example App. Each context links to its preview.
