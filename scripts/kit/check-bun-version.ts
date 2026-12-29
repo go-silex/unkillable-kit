@@ -7,7 +7,9 @@ import {
   isAlias,
   isMap,
   isNode,
+  isPair,
   isScalar,
+  isSeq,
   LineCounter,
   type Pair,
   parseDocument,
@@ -91,13 +93,27 @@ function scalarText(value: unknown, doc: Document): string | undefined {
   return String(node.value)
 }
 
+/** One parsed path, resolving an alias before each remaining segment. */
+function nodeAt(doc: Document, at: readonly (string | number)[]): unknown {
+  let node: unknown = doc.contents
+  for (const segment of at) {
+    if (isAlias(node)) node = node.resolve(doc)
+    if (typeof segment === 'number') {
+      if (!isSeq(node)) return undefined
+      node = node.get(segment, true)
+    } else if (isMap(node)) {
+      node = pairNamed(node, segment)?.value
+    } else return undefined
+  }
+  return isAlias(node) ? node.resolve(doc) : node
+}
+
 /** Line of the mapping key, not its value. */
 function keyLine(doc: Document, at: readonly (string | number)[], counter: LineCounter): number {
   const key = at.at(-1)
-  const parent = at.length === 1 ? doc.contents : doc.getIn(at.slice(0, -1), true)
-  const node = isAlias(parent) ? parent.resolve(doc) : parent
-  if (typeof key !== 'string' || !isMap(node)) return 1
-  return nodeLine(pairNamed(node, key)?.key, counter)
+  const parent = nodeAt(doc, at.slice(0, -1))
+  if (typeof key !== 'string' || !isMap(parent)) return 1
+  return nodeLine(pairNamed(parent, key)?.key, counter)
 }
 
 function mapField(map: YAMLMap | undefined, key: string, doc: Document): YAMLMap | undefined {
@@ -135,6 +151,25 @@ function isSetupUses(pair: Pair, doc: Document): boolean {
   return text !== undefined && /^oven-sh\/setup-bun@/i.test(text.trim())
 }
 
+/** `jobs.*.steps[]` only. A `uses` key under `env` or `with` is not a step. */
+function isJobStep(ancestors: readonly unknown[]): boolean {
+  const steps = ancestors.at(-3)
+  const jobs = ancestors.at(-7)
+  return (
+    isMap(ancestors.at(-1)) &&
+    isSeq(ancestors.at(-2)) &&
+    isPair(steps) &&
+    isScalar(steps.key) &&
+    steps.key.value === 'steps' &&
+    isMap(ancestors.at(-4)) &&
+    isPair(ancestors.at(-5)) &&
+    isMap(ancestors.at(-6)) &&
+    isPair(jobs) &&
+    isScalar(jobs.key) &&
+    jobs.key.value === 'jobs'
+  )
+}
+
 function checkSetupBun(path: string): number {
   const text = readFileSync(path, 'utf8')
   const counter = new LineCounter()
@@ -148,7 +183,7 @@ function checkSetupBun(path: string): number {
   const file = rel(path)
   visit(document, {
     Pair(_key, pair, ancestors) {
-      if (!isSetupUses(pair, document)) return
+      if (!(isSetupUses(pair, document) && isJobStep(ancestors))) return
       uses += 1
       noteSetup(ancestors.at(-1), pair, document, counter, file)
     },

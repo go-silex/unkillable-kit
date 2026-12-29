@@ -213,6 +213,50 @@ export function pinRepeats(checkout: string): [string, string, string, string, n
       `.github/workflows/pin-case.yml:10: ${fault}`,
       1,
     ],
+    [
+      'flow-name-hash',
+      'plain hash in a flow step name is not the version comment on uses',
+      `jobs:
+  verify:
+    steps:
+      - {name: Draft# v4 build, uses: ${pin}}
+`,
+      `.github/workflows/pin-case.yml:5: ${fault}`,
+      1,
+    ],
+    [
+      'flow-name-hash-note',
+      'trailing note is not a version comment, and the name hash is not either',
+      `jobs:
+  verify:
+    steps:
+      - {name: Draft# v4 build, uses: ${pin}} # note
+`,
+      `.github/workflows/pin-case.yml:5: ${fault}`,
+      1,
+    ],
+    [
+      'flow-name-hash-ok',
+      'same flow line with a real trailing version comment',
+      `jobs:
+  verify:
+    steps:
+      - {name: Draft# v4 build, uses: ${pin}} # v4
+`,
+      'check-actions-pin: OK (3 pinned ref(s), 2 action(s), 1 local ref(s), 2 workflow file(s), 0 uncached Bun setup(s) in writer jobs)',
+      0,
+    ],
+    [
+      'flow-enclosing-comment',
+      'version comment on an enclosing flow collection stays on the value line',
+      `jobs:
+  verify:
+    steps: [{uses: ${pin}}] # v4
+  first: {runs-on: ubuntu-latest, steps: [{uses: ${pin}}]} # v4
+`,
+      'check-actions-pin: OK (4 pinned ref(s), 2 action(s), 1 local ref(s), 2 workflow file(s), 0 uncached Bun setup(s) in writer jobs)',
+      0,
+    ],
   )
   return out
 }

@@ -49,7 +49,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { type Document, isNode, LineCounter, parseDocument } from 'yaml'
 import { createGateIssues } from './lib/gate-issues'
-import { splitComment, workflowSources } from './lib/workflow-sources'
+import { workflowSources } from './lib/workflow-sources'
 
 const ROOT = realpathSync(
   resolve(process.env.ACTIONS_PIN_ROOT ?? join(import.meta.dirname, '../..')),
@@ -68,7 +68,6 @@ type Pin = { file: string; line: number; action: string; sha: string }
 type Counts = { local: number; remote: number; fresh: number }
 type Loaded = {
   file: string
-  lines: string[]
   doc: unknown
   yaml: Document
   counter: LineCounter
@@ -95,10 +94,34 @@ function nodeLine(value: unknown, counter: LineCounter): number {
   return counter.linePos(value.range[0]).line || 1
 }
 
+/** Comment token on the value line after the value, on that node or an enclosing collection. */
+function trailingComment(node: unknown, line: number, end: number, counter: LineCounter): string {
+  const token = isNode(node) ? node.srcToken : undefined
+  const trailing = token && 'end' in token ? token.end : undefined
+  if (!trailing) return ''
+  for (const part of trailing) {
+    if (part.type !== 'comment' || part.offset < end) continue
+    if (counter.linePos(part.offset).line !== line) continue
+    return part.source.slice(1)
+  }
+  return ''
+}
+
 function pinSite(owner: object, source: Loaded, at: readonly (string | number)[]): void {
   if (sites.has(owner)) return
-  const line = nodeLine(source.yaml.getIn(at, true), source.counter)
-  sites.set(owner, { line, comment: splitComment(source.lines[line - 1] ?? '')[1] })
+  const node = source.yaml.getIn(at, true)
+  const line = nodeLine(node, source.counter)
+  const end = isNode(node) && node.range ? node.range[1] : 0
+  let comment = ''
+  for (let depth = at.length; comment === '' && depth >= 0; depth -= 1) {
+    comment = trailingComment(
+      source.yaml.getIn(at.slice(0, depth), true),
+      line,
+      end,
+      source.counter,
+    )
+  }
+  sites.set(owner, { line, comment })
 }
 
 /** Parsed once per file, so a parse failure is reported once whichever walk reaches it first. */
@@ -109,14 +132,13 @@ function loadYaml(path: string, key = realpathSync(path)): Loaded | null {
   const source = readFileSync(path, 'utf8')
   const counter = new LineCounter()
   let result: Loaded | null = null
-  const document = parseDocument(source, { lineCounter: counter })
+  const document = parseDocument(source, { keepSourceTokens: true, lineCounter: counter })
   const problem = document.errors[0]
   if (problem) {
     report(file, 1, `YAML parse failed — cannot verify pins (${problem.message})`)
   } else {
     result = {
       file,
-      lines: source.split(/\r\n|\r|\n/),
       doc: document.toJS(),
       yaml: document,
       counter,

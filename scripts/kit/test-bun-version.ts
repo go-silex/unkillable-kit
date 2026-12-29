@@ -216,6 +216,45 @@ jobs:
 `,
   )
   check('numeric workflow pin', 1, pinned, 'numeric bun-version pin is forbidden: 1.3.14')
+
+  const envUses = join(tmp, 'env-uses')
+  cpSync(base, envUses, { recursive: true })
+  writeFileSync(
+    join(envUses, '.github/workflows/ci.yml'),
+    `name: CI
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+        env: {uses: oven-sh/setup-bun@v2}
+`,
+  )
+  check(
+    'inline env.uses is not a setup-bun step',
+    0,
+    envUses,
+    'check-bun-version: OK (bun@1.3.14, 1 setup-bun step(s)',
+  )
+
+  const aliased = join(tmp, 'aliased-stack')
+  cpSync(base, aliased, { recursive: true })
+  writeFileSync(
+    join(aliased, '.dev/stack.yml'),
+    `schema_version: "1.0"
+runtime: bun
+source: &versionBlock
+  settings:
+    bun-version: "1.3.14"
+alternate: *versionBlock
+`,
+  )
+  check(
+    'intermediate alias reports the anchored bun-version key',
+    1,
+    aliased,
+    '.dev/stack.yml:5: bun_version is forbidden at alternate.settings.bun-version',
+  )
   gate.assertLaunch(suite, tmp, 'BUN_VERSION_ROOT', duplicate, 'bun_version is forbidden')
 } finally {
   rmSync(tmp, { recursive: true, force: true })
