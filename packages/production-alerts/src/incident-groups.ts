@@ -59,7 +59,11 @@ export type ExceptionGrouping = {
   rejected: number
 }
 
+/** Half-open range `[start, end)` in epoch milliseconds. */
 export type Interval = { start: number; end: number }
+
+/** Half-open range `[start, end)` as UTC timestamps. */
+export type TimeRange = { start: string; end: string }
 
 const MAX_ERROR_TYPES = 4
 
@@ -244,7 +248,7 @@ function bound(evidence: ExceptionEvidence, maxReleases: number): ExceptionEvide
 /** Groups occurrences of one window, keeping the `maxGroupsPerScope` most frequent per scope. */
 export function groupExceptions(
   occurrences: readonly ExceptionOccurrence[],
-  window: { start: string; end: string },
+  window: TimeRange,
   limits: { maxGroupsPerScope: number; maxReleases: number },
 ): ExceptionGrouping {
   const start = instant(window.start)

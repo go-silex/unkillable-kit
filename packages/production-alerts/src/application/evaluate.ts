@@ -1,5 +1,5 @@
 import { requiredEnv } from '../config'
-import { type IncidentScope, scopeKey } from '../incident-groups'
+import { type IncidentScope, scopeKey, type TimeRange } from '../incident-groups'
 import type { SlackDestination } from '../slack'
 import { type ApplicationAlertsConfig, readApplicationAlertsConfig } from './config'
 import { type ApplicationAlertsDecisions, decide } from './decide'
@@ -18,7 +18,7 @@ export type ApplicationAlertsResult = {
    * - `dry-run`: evaluated and rendered; nothing written or sent.
    */
   status: 'idle' | 'committed' | 'concurrent' | 'dry-run'
-  windows: { start: string; end: string }[]
+  windows: TimeRange[]
   /** Closed windows that the catch-up limit or the lateness horizon left unevaluated. */
   skippedWindows: number
   deliveries: DeliveryResult[]

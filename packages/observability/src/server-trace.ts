@@ -8,6 +8,7 @@
  * status, database system). Never a URL, route, query text, header, payload or error message.
  */
 
+import type { IntakeFailure } from './intake'
 import { minuteBudget, stringAttribute } from './otlp-export'
 import {
   formatTraceparent,
@@ -17,6 +18,7 @@ import {
   newSpanId,
   newTraceId,
   parseTraceparent,
+  type RequestOutcome,
   type SpanContext,
   TRACEPARENT_HEADER,
 } from './trace-context'
@@ -37,12 +39,10 @@ import { isApprovedDestination } from './trace-propagation'
 import { keyedSampler } from './trace-sampling'
 
 export type { ServiceAttribution } from './otlp-export'
-export type { SpanContext } from './trace-context'
+export type { RequestOutcome, SpanContext } from './trace-context'
 export { BROWSER_SPANS_MAX, BROWSER_SPANS_MAX_BYTES, TRACEPARENT_HEADER } from './trace-context'
 export type { TraceDropReason } from './trace-export'
 export type { TracerOptions } from './trace-options'
-
-export type RequestOutcome = { status: number } | { error: unknown }
 
 /** The request shape `trace.fetch` instruments. Streams are excluded: they need `duplex`. */
 export interface TracedFetchInit {
@@ -72,9 +72,7 @@ export interface RequestTrace {
 
 export type BrowserSpanRelayResult =
   | { outcome: 'accepted'; delivery: Promise<void> }
-  | {
-      outcome: 'disabled' | 'unsupported_media_type' | 'too_large' | 'invalid' | 'rate_limited'
-    }
+  | { outcome: IntakeFailure | 'disabled' | 'rate_limited' }
 
 export interface Tracer {
   /** Start the server span of one request, continuing a valid incoming `traceparent`. */

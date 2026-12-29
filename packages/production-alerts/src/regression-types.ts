@@ -1,12 +1,13 @@
 // Public contract and thresholds of the release comparison in ./regression.
 
+import type { IncidentScope, TimeRange } from './incident-groups'
+
 export const MAX_RELEASE_SAMPLES = 2_000
 export const MAX_RELEASE_DEPLOYMENTS = 100
 
-export type ReleaseScope = { orgId: string; service: string; environment: string }
+export type ReleaseScope = IncidentScope
 
-/** Half-open UTC interval `[start, end)`. */
-export type ReleaseWindow = { start: string; end: string }
+export type ReleaseWindow = TimeRange
 
 /**
  * One aggregate bucket. `null` means the measurement was not collected, never zero.
@@ -70,7 +71,10 @@ export type ReleaseComparisonInput = {
   thresholds?: RegressionThresholdsInput
 }
 
-export type ReleaseMeasurement = 'http5xxRate' | 'failureRate' | 'meanWallMs'
+/** Every compared measurement, in result order. */
+export const MEASUREMENTS = ['http5xxRate', 'failureRate', 'meanWallMs'] as const
+
+export type ReleaseMeasurement = (typeof MEASUREMENTS)[number]
 
 export type ReleaseEvidence = {
   /** Invocations in buckets where the measurement was collected. */

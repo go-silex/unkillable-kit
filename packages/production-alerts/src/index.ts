@@ -11,6 +11,7 @@ export {
   type IncidentScope,
   type Runtime,
   type ScopeOverflow,
+  type TimeRange,
 } from './incident-groups'
 export {
   type Coverage,
@@ -36,7 +37,6 @@ export type {
   IncidentTransition,
   KeyedEvidence,
   MeasuredWindow,
-  TimeRange,
   TransitionKind,
   UntrackedExceptions,
 } from './incident-types'

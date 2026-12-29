@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createBrowserTracer, type TracedRequest, type TracedRequestSpan } from './browser-trace'
-import { parseTraceparent } from './trace-context'
+import { parseTraceparent, type RequestOutcome } from './trace-context'
 
 const API = 'https://api.example.test'
 const MARKER = 'fixture-marker-value'
@@ -13,8 +13,6 @@ interface WireSpan {
   durationMs: number
   ageMs: number
 }
-
-type Outcome = { status: number } | { error: unknown }
 
 function harness(
   options: {
@@ -53,7 +51,7 @@ function harness(
   /** One instrumented call lasting 25 ms, as a Kit request builder makes it. */
   const call = (
     request: Partial<TracedRequest> = {},
-    outcome: Outcome = { status: 200 },
+    outcome: RequestOutcome = { status: 200 },
   ): TracedRequestSpan | null => {
     const span = tracer.start({
       url: `${API}/x`,

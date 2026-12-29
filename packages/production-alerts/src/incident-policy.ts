@@ -1,5 +1,11 @@
 import { ConfigError, integer } from './config'
-import { type IncidentScope, instant, validScope } from './incident-groups'
+import {
+  type IncidentScope,
+  type Interval,
+  instant,
+  type TimeRange,
+  validScope,
+} from './incident-groups'
 import { record } from './types'
 
 /**
@@ -260,11 +266,7 @@ export function evaluateRecurrence(
   }
 }
 
-export function windowBounds(
-  window: { start: string; end: string },
-  now: string,
-  policy: IncidentPolicy,
-): { start: number; end: number } {
+export function windowBounds(window: TimeRange, now: string, policy: IncidentPolicy): Interval {
   const start = instant(window?.start)
   const end = instant(window?.end)
   const current = instant(now)

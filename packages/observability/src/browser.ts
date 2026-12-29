@@ -3,6 +3,7 @@
  * sends only `{ errorType, location? }` batches to the App's relay route. It never reads an
  * error's message or stack, never calls `preventDefault` and never holds an ingestion key.
  */
+import type { BrowserHandleState } from './browser-state'
 import {
   BROWSER_INTAKE_MAX_REPORTS,
   type BrowserReport,
@@ -64,7 +65,7 @@ export function installBrowserCapture(options: BrowserCaptureOptions): BrowserCa
   let accepted = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let pausedUntil = 0
-  let state: 'active' | 'disabled' | 'closed' = 'active'
+  let state: BrowserHandleState = 'active'
   let flushing: Promise<void> | null = null
 
   function enqueue(errorType: ErrorType, location: unknown): void {

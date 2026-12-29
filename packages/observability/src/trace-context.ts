@@ -6,6 +6,9 @@
 
 export const TRACEPARENT_HEADER = 'traceparent'
 
+/** How one traced request ended: its response status, or the error it was rejected with. */
+export type RequestOutcome = { status: number } | { error: unknown }
+
 /** 32 lowercase hex characters, never all zeros. */
 const TRACE_ID_RE = /^[0-9a-f]{32}$/
 /** 16 lowercase hex characters, never all zeros. */

@@ -4,11 +4,11 @@ import type {
   ExceptionOccurrence,
   IncidentScope,
   Interval,
+  TimeRange,
 } from './incident-groups'
 import type { EvidenceStatus, ScopeMeasurement, SignalEvidence } from './incident-policy'
 
 export type IncidentSignal = 'http5xx' | 'failures' | 'exception'
-export type TimeRange = { start: string; end: string }
 
 export type Incident = {
   /** Stable record identity: the key and the start of the window that first opened it. */
@@ -55,9 +55,7 @@ export type AppliedWindow = TimeRange & { status: EvidenceStatus; counted: boole
 export type IncidentBook = { version: 1; incidents: Incident[] }
 
 /** Half-open UTC window `[start, end)` with every measured scope and its exception records. */
-export type MeasuredWindow = {
-  start: string
-  end: string
+export type MeasuredWindow = TimeRange & {
   scopes: readonly ScopeMeasurement[]
   exceptions: readonly ExceptionOccurrence[]
 }

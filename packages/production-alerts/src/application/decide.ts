@@ -1,5 +1,5 @@
 import { ConfigError } from '../config'
-import { iso, scopeKey } from '../incident-groups'
+import { iso, scopeKey, type TimeRange } from '../incident-groups'
 import type { Incident, IncidentBook, IncidentTransition } from '../incident-types'
 import { readCheckpoint } from './checkpoint'
 import { type ApplicationAlertsConfig, readApplicationAlertsConfig, WINDOW_MS } from './config'
@@ -23,7 +23,7 @@ export type ApplicationAlertsDecisions = {
    */
   checkpoint: ApplicationAlertsCheckpoint
   /** Evaluated windows, oldest first. */
-  windows: { start: string; end: string }[]
+  windows: TimeRange[]
   /** Closed windows that the catch-up limit or the lateness horizon left unevaluated. */
   skippedWindows: number
   /**

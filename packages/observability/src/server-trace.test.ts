@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createTracer, type TraceDropReason, type TracerOptions } from './server-trace'
+import type { OtlpSpan } from './trace-export'
 
 const KEY = 'otlp_fixture_ingest_key_00000000'
 const ENDPOINT = 'https://telemetry.example.test/v1/traces'
@@ -12,15 +13,8 @@ const SECRET_QUERY = 'token=fixture-secret-query'
 const SECRET_HEADER = 'fixture-secret-header-value'
 const SECRET_MESSAGE = 'fixture-secret-error-message'
 
-interface Span {
-  traceId: string
-  spanId: string
-  parentSpanId?: string
-  name: string
-  kind: number
-  startTimeUnixNano: string
-  endTimeUnixNano: string
-  status: { code: number }
+/** Attributes stay narrowed: OTLP/JSON encodes every value these spans carry as a string. */
+interface Span extends OtlpSpan {
   attributes: Array<{ key: string; value: Record<string, string> }>
 }
 

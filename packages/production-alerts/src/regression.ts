@@ -5,6 +5,7 @@ import { add, decimal, type ExactRatio, exceedsExactly, times, ZERO } from './re
 import {
   MAX_RELEASE_DEPLOYMENTS,
   MAX_RELEASE_SAMPLES,
+  MEASUREMENTS,
   type RegressionThresholds,
   type ReleaseComparison,
   type ReleaseComparisonInput,
@@ -228,8 +229,6 @@ function compareMeasurement(
       : 'stable'
   return { ...result, outcome, insufficient: null, change: { absolute, relative } }
 }
-
-const MEASUREMENTS = ['http5xxRate', 'failureRate', 'meanWallMs'] as const
 
 /**
  * Compares a baseline window served only by one release with a later candidate window served
