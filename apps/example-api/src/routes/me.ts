@@ -1,5 +1,5 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
-import { meResponseSchema } from '@kit/api-client/me'
+import { type MintApiKeyResponse, meResponseSchema } from '@kit/api-client/me'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
 import { AppError } from '@kit/core'
 import * as z from 'zod'
@@ -25,13 +25,13 @@ import type { AppEnv } from '../types'
 const MINT_LIMIT = 30
 const MINT_WINDOW_MS = 60 * 60 * 1000
 
+const apiKeyScope = z.enum(['read', 'write', 'admin'])
+const apiKeySurface = z.enum(['rest', 'mcp'])
+
 const mintKeySchema = z.object({
   name: z.string().max(80).optional(),
-  scopes: z.array(z.enum(['read', 'write', 'admin'])).min(1),
-  surfaces: z
-    .array(z.enum(['rest', 'mcp']))
-    .min(1)
-    .optional(),
+  scopes: z.array(apiKeyScope).min(1),
+  surfaces: z.array(apiKeySurface).min(1).optional(),
   organizationId: z.string().min(1).optional(),
 })
 
@@ -55,8 +55,8 @@ const apiKeySchema = z
     keyPrefix: z.string(),
     organizationId: z.string(),
     name: z.string().nullable(),
-    scopes: z.array(z.enum(['read', 'write', 'admin'])),
-    surfaces: z.array(z.enum(['rest', 'mcp'])),
+    scopes: z.array(apiKeyScope),
+    surfaces: z.array(apiKeySurface),
     createdAt: z.number(),
     expiresAt: z.number().nullable(),
     revokedAt: z.number().nullable(),
@@ -178,6 +178,14 @@ const mintKeyOrgDescription = [
   'A missing organization is a validation error (ADR-0003 D11).',
 ].join(' ')
 
+const mintKeyResponseSchema = z.object({
+  id: z.string(),
+  key: z.string(),
+  keyPrefix: z.string(),
+  organizationId: z.string(),
+  requestId: z.string(),
+} satisfies Record<keyof MintApiKeyResponse, z.ZodString>)
+
 const mintKey = createRoute({
   method: 'post',
   path: '/api/keys',
@@ -193,13 +201,7 @@ const mintKey = createRoute({
       description: 'Minted key (plaintext shown once)',
       content: {
         'application/json': {
-          schema: z.object({
-            id: z.string(),
-            key: z.string(),
-            keyPrefix: z.string(),
-            organizationId: z.string(),
-            requestId: z.string(),
-          }),
+          schema: mintKeyResponseSchema,
         },
       },
     },
@@ -241,16 +243,14 @@ meRoutes.openapi(
       meta: { scopes: data.scopes, surfaces: minted.surfaces },
       requestId: c.get('requestId'),
     })
-    return c.json(
-      {
-        id: minted.id,
-        key: minted.key,
-        keyPrefix: minted.keyPrefix,
-        organizationId: minted.organizationId,
-        requestId: c.get('requestId'),
-      },
-      200,
-    )
+    const mintedKey: MintApiKeyResponse = {
+      id: minted.id,
+      key: minted.key,
+      keyPrefix: minted.keyPrefix,
+      organizationId: minted.organizationId,
+      requestId: c.get('requestId'),
+    }
+    return c.json(mintedKey, 200)
   },
   invalidRequest('Invalid key mint payload'),
 )

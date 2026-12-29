@@ -7,6 +7,7 @@ import * as orgsRepo from '@kit/auth/repos/orgs'
 import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
 import { AppError, clampListLimit, takeListPage } from '@kit/core'
 import type { ListPage } from '@kit/types'
+import type { AdminUserListItem } from '../lib/admin-user-schema'
 import type { KitDb as Db } from '../lib/db-type'
 import * as usersRepo from '../repos/users'
 import { parseCreatedAtIdKeyset } from './list-cursor'
@@ -19,13 +20,7 @@ export type ListAdminUsersInput = {
   cursor?: string | null
 }
 
-export type AdminUserListItem = {
-  id: string
-  email: string
-  name: string
-  platformRole: PlatformRole | null
-  createdAt: string
-}
+export type { AdminUserListItem }
 
 /**
  * List BA users for the admin directory.

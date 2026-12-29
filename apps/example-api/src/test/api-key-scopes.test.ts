@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { apiKeyPrefix, generateApiKey, hashApiKey } from '@kit/auth'
+import { type ApiKeyScope, apiKeyPrefix, generateApiKey, hashApiKey } from '@kit/auth'
 import { baMember } from '@kit/auth/schema'
 import { countD1RoundTrips } from '@kit/db/testing'
 import { describe, expect, it } from 'vitest'
@@ -20,7 +20,7 @@ import {
 } from './api-fixture'
 
 const ORG = 'org_acme'
-const full = ['read', 'write', 'admin'] as const
+const full: readonly ApiKeyScope[] = ['read', 'write', 'admin']
 
 // Liveness and one-time ticket redemption are not consumers of browser/key identity.
 const identityFreeRoutes = ['GET /health', 'POST /api/mcp-identity/ticket/redeem']
@@ -172,7 +172,7 @@ describe('API key scopes over HTTP', () => {
     const { app, env, db } = await createSeededDemoApi({
       seed: { notes: true, environment: 'test' },
     })
-    const key = async (scopes: ('read' | 'write' | 'admin')[]) =>
+    const key = async (scopes: ApiKeyScope[]) =>
       (await mintApiKey(db, 'user_staff', { organizationId: ORG, scopes })).key
     const read = await key(['read'])
     const write = await key(['write'])

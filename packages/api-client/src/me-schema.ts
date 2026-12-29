@@ -38,8 +38,11 @@ export const impersonationPermissionsSchema = z.object({
   write: z.boolean(),
 })
 
+/** Wire platform roles. Not auth's PLATFORM_ROLES. `.options` is super_admin, staff. */
+const platformRoles = z.enum(['super_admin', 'staff'])
+
 export const impersonationRolePermissionSchema = impersonationPermissionsSchema.extend({
-  role: z.enum(['staff', 'super_admin']),
+  role: z.enum([platformRoles.enum.staff, platformRoles.enum.super_admin]),
 })
 
 export const impersonationInfoSchema = z.object({
@@ -75,7 +78,7 @@ export const meResponseSchema = z.object({
   email: z.string().optional(),
   name: z.string().optional(),
   authMethod: z.enum(['session', 'api_key']).optional(),
-  platformRole: z.enum(['super_admin', 'staff']).nullable(),
+  platformRole: platformRoles.nullable(),
   orgs: z.array(meOrgSchema),
   impersonation: impersonationInfoSchema.nullable(),
   impersonationPermissions: impersonationPermissionsSchema,

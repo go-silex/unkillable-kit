@@ -1,4 +1,5 @@
 import { createRoute } from '@hono/zod-openapi'
+import { MODULE_ACCESS_LEVELS } from '@kit/auth'
 import * as z from 'zod'
 import {
   authErrorResponses,
@@ -13,6 +14,8 @@ import { requireOrgCapability, requireOrgContext } from '../middleware/org-conte
 import { requireSession } from '../middleware/require-session'
 import { conflictResponse, orgIdParam, requestIdField } from './orgs.schemas'
 
+const moduleAccessSchema = z.enum(MODULE_ACCESS_LEVELS)
+
 const orgCtx = requireOrgContext()
 const orgCtxSuper = requireOrgContext({ allowSuperAdmin: true })
 const manageMembers = requireOrgCapability('manage_members')
@@ -25,7 +28,7 @@ const createRoleSchema = z
       .array(
         z.object({
           moduleId: z.string().min(1),
-          access: z.enum(['write', 'read', 'disabled']),
+          access: moduleAccessSchema,
         }),
       )
       .optional(),
@@ -34,7 +37,7 @@ const createRoleSchema = z
 
 const patchGrantSchema = z
   .object({
-    access: z.enum(['write', 'read', 'disabled']),
+    access: moduleAccessSchema,
   })
   .strict()
 
@@ -48,7 +51,7 @@ const orgRoleSchema = z
     grants: z.array(
       z.object({
         moduleId: z.string(),
-        access: z.enum(['write', 'read', 'disabled']),
+        access: moduleAccessSchema,
       }),
     ),
   })

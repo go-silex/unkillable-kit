@@ -1,6 +1,6 @@
 import { createRoute } from '@hono/zod-openapi'
-import { COMMENTS_MODULE_ID } from '@kit/comments'
-import { TASKS_MODULE_ID } from '@kit/tasks'
+import { COMMENT_VISIBILITIES, COMMENTS_MODULE_ID } from '@kit/comments'
+import { TASK_LINK_KINDS, TASKS_MODULE_ID } from '@kit/tasks'
 import * as z from 'zod'
 import {
   authErrorResponses,
@@ -17,14 +17,14 @@ const createLinkBodySchema = z
   .object({
     fromTaskId: z.string().min(1).max(256),
     toTaskId: z.string().min(1).max(256),
-    kind: z.enum(['parent', 'blocks', 'duplicates']),
+    kind: z.enum(TASK_LINK_KINDS),
   })
   .strict()
 
 const createCommentBodySchema = z
   .object({
     body: z.string().min(1).max(20_000),
-    visibility: z.enum(['internal', 'shared']).optional(),
+    visibility: z.enum(COMMENT_VISIBILITIES).optional(),
   })
   .strict()
 

@@ -30,6 +30,11 @@ const channelQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.string().min(1).max(2048).optional(),
 })
+const authorizeResponse = z.object({
+  authorizationUrl: z.string(),
+  expiresAt: z.number(),
+  requestId: z.string(),
+})
 const errors = {
   ...validationErrorResponse,
   ...authErrorResponses,
@@ -70,10 +75,7 @@ export const installationAuthorize = createRoute({
     body: { required: true, content: { 'application/json': { schema: empty } } },
   },
   responses: {
-    200: json(
-      z.object({ authorizationUrl: z.string(), expiresAt: z.number(), requestId: z.string() }),
-      'Authorize',
-    ),
+    200: json(authorizeResponse, 'Authorize'),
     ...errors,
   },
 })
@@ -151,10 +153,7 @@ export const linkAuthorize = createRoute({
     body: { required: true, content: { 'application/json': { schema: empty } } },
   },
   responses: {
-    200: json(
-      z.object({ authorizationUrl: z.string(), expiresAt: z.number(), requestId: z.string() }),
-      'Link authorize',
-    ),
+    200: json(authorizeResponse, 'Link authorize'),
     ...errors,
   },
 })
