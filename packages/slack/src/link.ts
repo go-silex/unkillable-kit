@@ -1,5 +1,5 @@
-import { and, eq, exists, type SQL, sql } from 'drizzle-orm'
-import { OIDC_ISSUER } from './config'
+import { and, eq, exists, is, SQL, sql } from 'drizzle-orm'
+import { OIDC_ISSUER, type SlackExclusiveUserLinks } from './config'
 import {
   type SlackInstallationRow,
   type SlackOAuthTransactionRow,
@@ -11,7 +11,6 @@ import {
 import { permanent } from './failures'
 import { dropEmailHint, emailHint } from './identity'
 import { memberAuthority } from './install-authority'
-import { appGuard, type SlackExclusiveUserLinks } from './link-policy'
 import { verifyIdentity } from './oidc'
 import { constantRow, installationAt, type SlackContext } from './store'
 import type { SlackFailure, SlackInstallationRef, SlackOutcome, SlackSessionActor } from './types'
@@ -46,6 +45,14 @@ async function replaceLink(
       slack_user_id = excluded.slack_user_id, updated_at = excluded.updated_at
     RETURNING user_id`)
   return written.length === 1 ? null : permanent('installation_unavailable')
+}
+
+/** The App's condition, isolated so that neither OR nor NULL can widen the write. */
+function appGuard(actor: SlackSessionActor, { guard }: SlackExclusiveUserLinks): SQL {
+  if (!guard) return sql`1`
+  const condition: unknown = guard(actor)
+  if (!is(condition, SQL)) throw new TypeError('exclusiveUserLinks.guard must return SQL')
+  return sql`((${condition}) IS TRUE)`
 }
 
 /**

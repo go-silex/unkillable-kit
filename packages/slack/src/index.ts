@@ -1,6 +1,6 @@
-export type { SlackAuthorizationPurpose, SlackCallback } from './authorize-input'
-export type { SlackExclusiveUserLinks } from './link-policy'
+export type { SlackExclusiveUserLinks } from './config'
 export { createSlack } from './slack'
+export type { SlackAuthorizationPurpose, SlackCallback } from './transactions'
 export type {
   Slack,
   SlackAddress,

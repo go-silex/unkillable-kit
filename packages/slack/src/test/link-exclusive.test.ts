@@ -1,18 +1,10 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import type { SlackExclusiveUserLinks } from './link-policy'
-import { createSlack } from './slack'
-import { userClaims } from './test/fixtures'
-import {
-  ACTOR,
-  createHarness,
-  flowParams,
-  type Harness,
-  install,
-  oidcSigner,
-  T0,
-} from './test/harness'
-import type { SlackInstallationView, SlackSessionActor } from './types'
+import type { SlackExclusiveUserLinks } from '../config'
+import { createSlack } from '../slack'
+import type { SlackInstallationView, SlackSessionActor } from '../types'
+import { userClaims } from './fixtures'
+import { ACTOR, createHarness, flowParams, type Harness, install, oidcSigner, T0 } from './harness'
 
 const OTHER: SlackSessionActor = { orgId: 'org-a', userId: 'user-b', sessionId: 'session-b' }
 const authorityLost = { status: 'permanent', code: 'link_authority_lost' }

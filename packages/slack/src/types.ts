@@ -1,7 +1,7 @@
 import type { KitD1Database } from '@kit/db'
 import * as z from 'zod'
-import type { BeginAuthorizationInput, CompleteAuthorizationInput } from './authorize-input'
-import type { SlackExclusiveUserLinks } from './link-policy'
+import type { SlackExclusiveUserLinks } from './config'
+import type { BeginAuthorizationInput, CompleteAuthorizationInput } from './transactions'
 
 const id = z.string().min(1).max(256)
 export const actorSchema = z.object({

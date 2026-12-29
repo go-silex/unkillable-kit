@@ -1,16 +1,18 @@
-import {
-  type BeginAuthorizationInput,
-  type CompleteAuthorizationInput,
-  callbackSchema,
-  purposeSchema,
-} from './authorize-input'
 import { installationScopes, OAUTH_AUTHORIZE_URL, OIDC_AUTHORIZE_URL } from './config'
 import type { SlackOAuthTransactionRow } from './drizzle-schema'
 import { permanent } from './failures'
 import { completeInstallation } from './install'
 import { completeUserLink } from './link'
 import { installationByOrg, type SlackContext, toView } from './store'
-import { consumeTransaction, openTransaction, releaseTransaction } from './transactions'
+import {
+  type BeginAuthorizationInput,
+  type CompleteAuthorizationInput,
+  callbackSchema,
+  consumeTransaction,
+  openTransaction,
+  purposeSchema,
+  releaseTransaction,
+} from './transactions'
 import {
   actorSchema,
   type SlackInstallationView,
