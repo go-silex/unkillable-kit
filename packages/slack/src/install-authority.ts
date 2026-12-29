@@ -8,8 +8,8 @@ function sameId(column: Column, value: Column | string): SQL {
   return sql`(${column} COLLATE BINARY = ${value} AND +${column} COLLATE BINARY = +${value})`
 }
 
-/** A write predicate, never a request snapshot or a separate permission check. */
-export function installerAuthority(db: SlackDb, actor: SlackSessionActor): SQL {
+/** Current session of an enabled User who is a member of the active Organization. */
+export function memberAuthority(db: SlackDb, actor: SlackSessionActor, role?: SQL): SQL {
   return exists(
     db
       .select({ one: sql`1` })
@@ -29,9 +29,18 @@ export function installerAuthority(db: SlackDb, actor: SlackSessionActor): SQL {
           eq(baUser.disabled, false),
           sameId(baMember.organizationId, actor.orgId),
           eq(sql`${baOrganization.status} COLLATE BINARY`, 'active'),
-          inArray(sql`${baMember.role} COLLATE BINARY`, ['owner', 'admin']),
+          role,
         ),
       ),
+  )
+}
+
+/** A write predicate, never a request snapshot or a separate permission check. */
+export function installerAuthority(db: SlackDb, actor: SlackSessionActor): SQL {
+  return memberAuthority(
+    db,
+    actor,
+    inArray(sql`${baMember.role} COLLATE BINARY`, ['owner', 'admin']),
   )
 }
 

@@ -71,20 +71,20 @@ async function prepareSubject(ctx: SlackContext, access: BotAccess, user: SlackU
   return { kind: 'subject', subject } as const
 }
 
-/** Drops this generation's hint only: an older attempt never removes a newer generation's hint. */
+/** This generation's hint only: an older attempt never removes a newer generation's hint. */
+export function emailHint(access: Pick<BotAccess, 'ref'>, userId: string) {
+  return and(
+    owned(slackEmailMatches, access, userId),
+    eq(slackEmailMatches.generation, access.ref.generation),
+  )
+}
+
 export async function dropEmailHint(
   ctx: SlackContext,
   access: Pick<BotAccess, 'ref'>,
   userId: string,
 ) {
-  await ctx.db
-    .delete(slackEmailMatches)
-    .where(
-      and(
-        owned(slackEmailMatches, access, userId),
-        eq(slackEmailMatches.generation, access.ref.generation),
-      ),
-    )
+  await ctx.db.delete(slackEmailMatches).where(emailHint(access, userId))
 }
 
 /** Positive hint only, fenced on the active installation at this generation. */

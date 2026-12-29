@@ -43,6 +43,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   recovery policy ([passkeys](packages/auth/README.md#passkeys-opt-in),
   go-silex/unkillable-kit#1106).
 
+### Slack
+
+- An App can make Slack User links one to one within an installation with
+  `createSlack({ exclusiveUserLinks: {} })`. The write that saves the link then also checks the
+  flow, the User's session and membership, and an optional App `guard`. Handle the new
+  `link_authority_lost` and `link_conflict` codes when you opt in; code that lists every
+  `SlackErrorCode` must add them. Without the option, links behave as before. No migration
+  ([guarantees](packages/slack/README.md#guarantees)).
+
 ### Tasks and items
 
 - Switching Organizations clears the selected task without discarding its comment draft.

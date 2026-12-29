@@ -1,3 +1,4 @@
+import { validExclusiveUserLinks } from './link-policy'
 import type { SlackKeyring, SlackOptions } from './types'
 
 export const SLACK_API_ORIGIN = 'https://slack.com'

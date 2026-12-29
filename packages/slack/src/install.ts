@@ -1,14 +1,4 @@
-import {
-  and,
-  eq,
-  exists,
-  getTableColumns,
-  isNotNull,
-  isNull,
-  lte,
-  type SQL,
-  sql,
-} from 'drizzle-orm'
+import { and, eq, exists, isNotNull, isNull, lte, type SQL, sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { settle } from './bot'
 import { installationScopes, SLACK_ID } from './config'
@@ -22,7 +12,7 @@ import {
 import { classifyProviderError, EXCHANGE_CONFIG, EXCHANGE_FLOW, permanent } from './failures'
 import { callSlack } from './http'
 import { authorityRefusal, installerAuthority } from './install-authority'
-import { type SlackContext, type SlackDb, sealedWrite } from './store'
+import { constantRow, type SlackContext, type SlackDb, sealedWrite } from './store'
 import type { SlackFailure, SlackOutcome, SlackSessionActor } from './types'
 
 const t = slackInstallations
@@ -117,18 +107,11 @@ function insertIfClaimed(
   stateHash: string,
   authority: SQL,
 ) {
-  // Every column, in table order, bound as a constant of the select.
-  const selection = Object.fromEntries(
-    Object.entries(getTableColumns(t)).map(([key, column]) => [
-      key,
-      sql`${values[key as keyof typeof values] ?? null}`.as(column.name),
-    ]),
-  ) as Record<keyof typeof values, SQL.Aliased>
   return db
     .insert(t)
     .select((qb) =>
       qb
-        .select(selection)
+        .select(constantRow(t, values))
         .from(tx)
         .where(and(eq(tx.stateHash, stateHash), isNotNull(tx.consumedAt), authority)),
     )

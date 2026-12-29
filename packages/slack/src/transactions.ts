@@ -1,9 +1,10 @@
 import { and, eq, isNull, lte } from 'drizzle-orm'
+import type { SlackAuthorizationPurpose } from './authorize-input'
 import { STATE_TTL_MS } from './config'
 import { type SlackOAuthTransactionRow, slackOAuthTransactions } from './drizzle-schema'
 import { randomToken, sha256Hex } from './encoding'
 import type { SlackContext } from './store'
-import type { SlackAuthorizationPurpose, SlackSessionActor } from './types'
+import type { SlackSessionActor } from './types'
 
 const tx = slackOAuthTransactions
 /** 32 CSPRNG bytes as unpadded base64url. */

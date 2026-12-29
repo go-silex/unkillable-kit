@@ -392,6 +392,19 @@ set. If it is missing, fail closed. Do not widen scopes or infer the workspace f
 without an explicit contract change. Checks beyond `jwtVerify`:
 [`packages/slack/src/oidc.ts`](../../../../packages/slack/src/oidc.ts).
 
+#### Exclusive links (opt-in)
+
+The exchange with Slack leaves time for a session to end, a member to leave or another link to
+commit, so a check before it proves nothing at the write. An App may set `exclusiveUserLinks`.
+One conditional `INSERT` then requires the current installation, the claimed and unexpired
+transaction, a valid session of a member of the active Organization, the App's optional SQL
+`guard`, and no link in that installation for either the User or the Slack account. The email
+hint is deleted in the same batch, only after a written link. A refusal is `permanent`:
+`installation_unavailable`, `flow_invalid`, `link_authority_lost` or `link_conflict`. It
+replaces nothing and is not audited. D1 runs these writes one at a time, so the condition needs
+no lock, unique index or migration. The default stays replacement, with uniqueness per
+installation and User only.
+
 ## Email et unlink
 
 An OIDC link wins even when the emails differ. A failed direct message never falls back to
@@ -439,8 +452,9 @@ link never switches to email. Those emails may differ on purpose.
 Unlink deletes the explicit link and the current User's cache. Email matching is then
 possible again. No `auth.revoke` of the bot. Audit `slack.user_unlinked`. This is not a
 Slack opt-out. The UI says that unlinking resumes automatic email matching. Turning the
-Channel off uses a Notification rule, under locks. Uniqueness is per installation and User
-only. There is no implied inverse uniqueness on the Slack user id. `emailVerified` is the
+Channel off uses a Notification rule, under locks. By default, uniqueness is per
+installation and User only, with no implied inverse uniqueness on the Slack user id; see
+[exclusive links](#exclusive-links-opt-in). `emailVerified` is the
 proof the App produced. Current admin creation may pre-validate a User. This contract does
 not claim to prove mailbox possession universally and does not redo auth.
 
