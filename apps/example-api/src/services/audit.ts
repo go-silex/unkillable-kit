@@ -1,5 +1,6 @@
 import * as auditRepo from '@kit/auth/repos/audit'
 import { clampListLimit, takeListPage } from '@kit/core'
+import type { ListedAuditEvent } from '../lib/audit-event-schema'
 import type { KitDb } from '../lib/db-type'
 import { parseCreatedAtIdKeyset } from './list-cursor'
 
@@ -180,17 +181,7 @@ export async function tryFirstLogin(
   }
 }
 
-export type ListedAuditEvent = {
-  id: string
-  createdAt: number
-  actorUserId: string | null
-  action: string
-  targetType?: string
-  targetId?: string
-  orgId?: string | null
-  ip?: string | null
-  meta?: Record<string, unknown>
-}
+export type { ListedAuditEvent }
 
 export async function listRecentAuditEvents(
   db: KitDb,

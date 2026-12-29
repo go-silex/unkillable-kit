@@ -8,7 +8,11 @@ import { createLogEmailPort, type EmailPort } from '@kit/email'
 import type { KitDb as Db } from '../lib/db-type'
 import * as usersRepo from '../repos/users'
 import * as auditService from './audit'
-import { assertInvitationCreateable, sendInvitationMail } from './invitations-create'
+import {
+  assertInvitationCreateable,
+  type InvitationCreateCore,
+  sendInvitationMail,
+} from './invitations-create'
 import { newMemberId, provisionUserShell } from './user-shell'
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -36,12 +40,8 @@ function publicInvitation(row: typeof baInvitation.$inferSelect) {
 }
 export async function createInvitation(
   db: Db,
-  input: {
-    orgId: string
+  input: InvitationCreateCore & {
     inviterUserId: string
-    inviterOrgRole: string
-    email: string
-    role: string
     acceptBaseUrl: string
     allowedOrigins: readonly string[]
     emailPort?: EmailPort

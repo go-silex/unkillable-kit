@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import { AppError } from '@kit/core'
 import * as z from 'zod'
+import { auditEventSchema as auditEventFields } from '../lib/audit-event-schema'
 import {
   authErrorResponses,
   invalidRequest,
@@ -18,19 +19,7 @@ const listSchema = z.object({
   cursor: z.string().max(512).optional(),
 })
 
-const auditEventSchema = z
-  .object({
-    id: z.string(),
-    createdAt: z.number(),
-    actorUserId: z.string().nullable(),
-    action: z.string(),
-    targetType: z.string().optional(),
-    targetId: z.string().optional(),
-    orgId: z.string().nullable().optional(),
-    ip: z.string().nullable().optional(),
-    meta: z.record(z.string(), z.unknown()).optional(),
-  })
-  .openapi('AuditEvent')
+const auditEventSchema = auditEventFields.openapi('AuditEvent')
 
 export const adminAuditRoutes = new OpenAPIHono<AppEnv>()
 

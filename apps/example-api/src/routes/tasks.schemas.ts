@@ -1,5 +1,5 @@
 import { createRoute } from '@hono/zod-openapi'
-import { TASKS_MODULE_ID } from '@kit/tasks'
+import { TASK_PRIORITIES, TASK_VISIBILITIES, TASKS_MODULE_ID } from '@kit/tasks'
 import * as z from 'zod'
 import {
   authErrorResponses,
@@ -21,7 +21,7 @@ const createTaskBodySchema = z
       .max(64)
       .regex(/^[a-z][a-z0-9_-]*$/, 'board_key must be lowercase slug'),
     stageId: z.string().min(1).max(256).optional(),
-    visibility: z.enum(['internal', 'shared']).optional(),
+    visibility: z.enum(TASK_VISIBILITIES).optional(),
     scopeKind: z
       .string()
       .min(1)
@@ -30,7 +30,7 @@ const createTaskBodySchema = z
       .nullable()
       .optional(),
     scopeId: z.string().min(1).max(256).nullable().optional(),
-    priority: z.enum(['low', 'medium', 'high', 'urgent']).nullable().optional(),
+    priority: z.enum(TASK_PRIORITIES).nullable().optional(),
     dueAt: z.number().int().nonnegative().nullable().optional(),
     done: z.boolean().optional(),
     order: z.number().int().min(0).max(1_000_000).optional(),

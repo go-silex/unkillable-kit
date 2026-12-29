@@ -2,6 +2,11 @@ import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import { corsAllowlist } from '@kit/auth'
 import { AppError } from '@kit/core'
 import * as z from 'zod'
+import {
+  adminUserSchema as adminUserFields,
+  platformRolePermissionSchema,
+  platformRoleResponseField,
+} from '../lib/admin-user-schema'
 import { resolveEmailPort } from '../lib/email-port'
 import {
   authErrorResponses,
@@ -22,7 +27,7 @@ const createSchema = z
   .object({
     email: z.string().email().max(254),
     name: z.string().min(1).max(120).optional(),
-    platformRole: z.enum(['staff', 'super_admin']).nullable().optional(),
+    platformRole: platformRolePermissionSchema.nullable().optional(),
     memberships: z
       .array(
         z.object({
@@ -44,15 +49,7 @@ const listSchema = z.object({
 
 const idParamSchema = z.object({ id: z.string().min(1) })
 
-const adminUserSchema = z
-  .object({
-    id: z.string(),
-    email: z.string(),
-    name: z.string(),
-    platformRole: z.enum(['super_admin', 'staff']).nullable(),
-    createdAt: z.string(),
-  })
-  .openapi('AdminUser')
+const adminUserSchema = adminUserFields.openapi('AdminUser')
 
 export const adminUsersRoutes = new OpenAPIHono<AppEnv>()
 
@@ -145,7 +142,7 @@ const createAdminUser = createRoute({
               id: z.string(),
               email: z.string(),
               name: z.string(),
-              platformRole: z.enum(['super_admin', 'staff']).nullable(),
+              platformRole: platformRoleResponseField,
             }),
             memberships: z.array(z.object({ organizationId: z.string(), role: z.string() })),
             welcomeEmailSent: z.boolean(),

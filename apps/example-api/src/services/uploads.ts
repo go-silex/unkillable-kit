@@ -2,6 +2,7 @@ import { AppError } from '@kit/core'
 import type { KitR2Bucket, PresignSigner } from '@kit/storage'
 import { assertObjectKey, StorageClient, StorageError } from '@kit/storage'
 import { presignDemoUpload } from '../lib/presign'
+import type { PresignBody } from '../lib/upload-body-schemas'
 
 const MAX_BYTES = 5_000_000
 
@@ -12,13 +13,12 @@ function assertUploadPathSegment(value: string, label: string): void {
   }
 }
 
-export async function createUploadPresign(opts: {
-  signer: PresignSigner
-  subject: string
-  filename: string
-  contentType: string
-  size: number
-}) {
+export async function createUploadPresign(
+  opts: PresignBody & {
+    signer: PresignSigner
+    subject: string
+  },
+) {
   if (opts.size <= 0 || opts.size > MAX_BYTES) {
     throw AppError.validation(`size must be 1..${MAX_BYTES}`, { max: MAX_BYTES })
   }

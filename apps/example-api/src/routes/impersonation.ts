@@ -10,6 +10,7 @@ import { stopOrganizationRepresentation } from '@kit/auth/repos/organization-rep
 import { AppError } from '@kit/core'
 import type { Context } from 'hono'
 import * as z from 'zod'
+import { platformRolePermissionSchema } from '../lib/admin-user-schema'
 import { EXAMPLE_APP_ID } from '../lib/app-id'
 import {
   authErrorResponses,
@@ -23,7 +24,7 @@ import { findEligibleImpersonation } from '../services/impersonation'
 import type { AppEnv } from '../types'
 
 const rolePermission = z
-  .object({ role: z.enum(['staff', 'super_admin']), read: z.boolean(), write: z.boolean() })
+  .object({ role: platformRolePermissionSchema, read: z.boolean(), write: z.boolean() })
   .strict()
 const permissionsResponse = z.object({
   permissions: z.array(rolePermission),

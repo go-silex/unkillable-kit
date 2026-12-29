@@ -8,15 +8,10 @@ import {
   validationErrorResponse,
 } from '../lib/openapi'
 import { createAppPresignSigner, resolvePresignMode } from '../lib/presign'
+import { presignBodySchema } from '../lib/upload-body-schemas'
 import { requireAuth } from '../middleware/require-auth'
 import * as uploadsService from '../services/uploads'
 import type { AppEnv } from '../types'
-
-const presignSchema = z.object({
-  filename: z.string().min(1).max(200),
-  contentType: z.string().min(1).max(200),
-  size: z.number().int().positive(),
-})
 
 const completeSchema = z.object({
   key: z.string().min(1).max(1024),
@@ -61,7 +56,7 @@ const presignUpload = createRoute({
   description: 'Personal kennel (subject-owned object prefix). Not org-scoped.',
   security: sessionOrKeySecurity,
   request: {
-    body: { content: { 'application/json': { schema: presignSchema } }, required: true },
+    body: { content: { 'application/json': { schema: presignBodySchema } }, required: true },
   },
   responses: {
     201: {

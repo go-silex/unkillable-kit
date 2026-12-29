@@ -9,15 +9,14 @@ import { emailTemplateOptions } from '../lib/email-config'
 import * as orgRolesService from './org-roles'
 import { sendWelcomeEmail } from './welcome-email'
 
-export async function assertInvitationCreateable(
-  db: Db,
-  input: {
-    orgId: string
-    inviterOrgRole: string
-    email: string
-    role: string
-  },
-) {
+export type InvitationCreateCore = {
+  orgId: string
+  inviterOrgRole: string
+  email: string
+  role: string
+}
+
+export async function assertInvitationCreateable(db: Db, input: InvitationCreateCore) {
   const org = await orgsRepo.findOrgById(db, input.orgId)
   if (!org) throw AppError.notFound('Organization not found')
   if (org.status !== 'active') {

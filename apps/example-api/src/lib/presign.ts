@@ -1,12 +1,13 @@
-import type { KitR2Bucket } from '@kit/storage'
 import {
   createMockPresignSigner,
+  type KitR2Bucket,
   type PresignResult,
   type PresignSigner,
   StorageClient,
 } from '@kit/storage'
+import type { WorkerStringEnv } from '../env.schema'
 
-export type PresignMode = 'mock' | 's3'
+export type PresignMode = NonNullable<WorkerStringEnv['PRESIGN_MODE']>
 
 export function resolvePresignMode(env: {
   PRESIGN_MODE?: string
