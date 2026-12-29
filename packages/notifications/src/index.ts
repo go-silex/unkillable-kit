@@ -1,4 +1,4 @@
-export { type DeliveryRef, deliveryRefSchema } from './delivery-ref'
+export { type DeliveryRef, deliveryRefSchema, deliveryStateSchema } from './delivery-ref'
 export { isOrganizationDeliveryEligible, isUserDeliveryEligible } from './eligibility'
 export { renderNotificationEmail } from './email'
 export { parseNotificationParams } from './params'

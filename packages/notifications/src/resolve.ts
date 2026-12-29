@@ -5,6 +5,7 @@ import type {
   OrganizationDestinationResolution,
   RegistryEntry,
   Rule,
+  RuleLevel,
   RuleSource,
   Selector,
   UserResolution,
@@ -18,12 +19,11 @@ import {
   validSelector,
 } from './validation'
 
-type Level = 'deployment' | 'organization' | 'user'
 type Selected = { rule: Rule; source: RuleSource; invalid: boolean }
 
 function candidate(
   rule: Rule,
-  level: Level,
+  level: RuleLevel,
   typeKey: string,
   type: RegistryEntry,
   channel: string,
@@ -45,7 +45,7 @@ function candidate(
 
 function select(
   rules: readonly Rule[],
-  level: Level,
+  level: RuleLevel,
   typeKey: string,
   type: RegistryEntry,
   channel: string,

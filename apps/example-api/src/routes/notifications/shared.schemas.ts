@@ -1,6 +1,6 @@
 // Evaluates the `.openapi()` extension before this module's schemas call it.
 import '@hono/zod-openapi'
-import { deliveryRefSchema } from '@kit/notifications'
+import { deliveryRefSchema, deliveryStateSchema } from '@kit/notifications'
 import { listQuerySchema } from '@kit/types'
 import * as z from 'zod'
 
@@ -99,12 +99,12 @@ export const inboxDtoSchema = z
 export const deliveryMetadataSchema = z
   .strictObject({
     id: rowIdSchema,
-    targetKind: z.enum(['user', 'organization']),
+    targetKind: deliveryRefSchema.shape.kind,
     userId: identitySchema.nullable(),
     destinationId: rowIdSchema.nullable(),
     type: typeKeySchema,
     channel: channelKeySchema,
-    status: z.enum(['pending', 'sent', 'failed', 'skipped']),
+    status: deliveryStateSchema,
     errorCode: z.string().nullable(),
     attemptCount: z.number().int().nonnegative(),
     admissionStatus: z.enum(['pending', 'admitted', 'unknown', 'expired']),

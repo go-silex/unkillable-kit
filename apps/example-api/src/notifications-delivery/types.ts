@@ -1,4 +1,4 @@
-import type { ChannelResult } from '@kit/notifications'
+import { type ChannelResult, deliveryStateSchema } from '@kit/notifications'
 import * as z from 'zod'
 
 export const deliveryCodeSchema = z
@@ -9,7 +9,7 @@ export const deliveryCodeSchema = z
   .regex(/^[a-z][a-z0-9_]*(?![\s\S])/)
 
 export const deliveryOutcomeSchema = z.strictObject({
-  status: z.enum(['sent', 'failed', 'skipped']),
+  status: deliveryStateSchema.exclude(['pending']),
   code: deliveryCodeSchema.nullable(),
 })
 

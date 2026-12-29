@@ -1,6 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { type DeliveryRef, deliveryRefSchema } from '../delivery-ref'
+import { type DeliveryRef, deliveryRefSchema, deliveryStateSchema } from '../delivery-ref'
 import {
   kitNotifications as notifications,
   kitNotificationOrganizationDeliveries as orgDelivery,
@@ -16,7 +16,7 @@ const codeSchema = z
   .max(256)
   .refine((value) => !value.includes('\0'))
 const outcomeSchema = z.strictObject({
-  status: z.enum(['sent', 'failed', 'skipped']),
+  status: deliveryStateSchema.exclude(['pending']),
   code: codeSchema.optional(),
 })
 

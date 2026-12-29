@@ -2,11 +2,8 @@ import { AppError } from '@kit/core'
 import { isTerminalStage, type TaskMutationEvent } from '@kit/tasks'
 import * as tasksRepo from '@kit/tasks/repos'
 import type { KitDb } from '../../lib/db-type'
-import type { notificationsDogfoodRegistry } from '../../lib/notifications-dogfood'
 import { taskViewers } from '../tasks-audience'
-import type { NotificationService } from './service'
-
-type Notifications = NotificationService<typeof notificationsDogfoodRegistry>
+import type { AppNotificationService } from './app'
 
 async function currentTask(db: KitDb, orgId: string, taskId: string) {
   const task = await tasksRepo.getTask(db, orgId, taskId)
@@ -19,7 +16,7 @@ async function currentTask(db: KitDb, orgId: string, taskId: string) {
 
 export async function notifyTaskMutation(
   db: KitDb,
-  notifications: Notifications,
+  notifications: AppNotificationService,
   event: TaskMutationEvent,
 ): Promise<void> {
   if (!(event.taskId && ['create', 'update', 'delete'].includes(event.kind))) return

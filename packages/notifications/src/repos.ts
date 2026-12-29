@@ -18,6 +18,7 @@ export {
   interpretAdmitResults,
   planAdmitNotifications,
 } from './repos/admit'
+export type { RuleScope } from './repos/audit'
 export {
   finishDelivery,
   loadDelivery,
@@ -52,5 +53,4 @@ export type {
   ResolveInput,
   ResolveResult,
   RuleRow,
-  RuleScope,
 } from './repos/types'

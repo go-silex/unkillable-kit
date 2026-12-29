@@ -2,7 +2,7 @@ import { AppError } from '@kit/core'
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import type { Selector } from '../types'
-import type { AuditRow, RuleScope } from './types'
+import type { AuditRow } from './types'
 import { epochMsSchema, identitySchema, parseRepositoryInput, rowIdSchema } from './validation'
 
 export const scopeSchema = z.discriminatedUnion('level', [
@@ -10,6 +10,7 @@ export const scopeSchema = z.discriminatedUnion('level', [
   z.strictObject({ level: z.literal('organization'), orgId: identitySchema }),
   z.strictObject({ level: z.literal('user'), userId: identitySchema }),
 ])
+export type RuleScope = Readonly<z.infer<typeof scopeSchema>>
 const auditSchema = z.strictObject({
   id: identitySchema,
   actorUserId: identitySchema,

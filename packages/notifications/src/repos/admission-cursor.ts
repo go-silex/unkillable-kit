@@ -1,14 +1,9 @@
 import { AppError, decodeListCursor, encodeListCursor } from '@kit/core'
+import type * as z from 'zod'
 import { keysetSchema } from './admission-validation'
 import { parseRepositoryInput } from './validation'
 
-export type AdmissionKeyset = {
-  asOf: number
-  lastCheckAt: number
-  createdAt: number
-  kind: 'user' | 'organization'
-  id: string
-}
+export type AdmissionKeyset = z.infer<typeof keysetSchema>
 
 export function parseAdmissionCursor(cursor: string, now: number): AdmissionKeyset {
   const keyset = parseRepositoryInput(keysetSchema, decodeListCursor(cursor))

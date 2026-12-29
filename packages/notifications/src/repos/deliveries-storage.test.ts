@@ -76,6 +76,8 @@ describe('delivery storage', () => {
     expect(await recordAttempt(db, user, 3)).toBe(true)
     expect(await recordRetryableFailure(db, user, 'temporary', 4)).toBe(true)
     expect((await loadDelivery(db, user))?.attemptCount).toBe(2)
+    await expect(finishDelivery(db, user, { status: 'pending' } as never, 5)).rejects.toThrow()
+    expect((await loadDelivery(db, user))?.finishedAt).toBeNull()
     expect(await finishDelivery(db, user, { status: 'failed', code: 'permanent' }, 5)).toBe(true)
     expect(await finishDelivery(db, user, { status: 'sent' }, 6)).toBe(false)
     expect(await recordAttempt(db, user, 7)).toBe(false)

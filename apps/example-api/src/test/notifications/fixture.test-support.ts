@@ -1,10 +1,10 @@
+import type { InboxContent } from '@kit/notifications'
 import { kitNotifications } from '@kit/notifications/schema'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import { expect } from 'vitest'
 import type { schema } from '../../db/schema'
-import type { notificationsDogfoodRegistry } from '../../lib/notifications-dogfood'
 import { TENANCY_PERSONAS } from '../../seed/tenancy-data'
-import type { NotificationService } from '../../services/notifications/service'
+import type { AppNotificationService } from '../../services/notifications/app'
 import {
   type ApiApp,
   type ApiEnv,
@@ -64,7 +64,7 @@ export const ruleInput = {
 }
 
 /** Parks `resolve` until `resume()`; `entered` settles once a caller reaches it. */
-export function holdResolve(real: NotificationService<typeof notificationsDogfoodRegistry>) {
+export function holdResolve(real: AppNotificationService) {
   let resume!: () => void
   let reached!: () => void
   const blocked = new Promise<void>((resolve) => {
@@ -91,7 +91,7 @@ export type InboxPage = {
     id: string
     type: string
     source: { kind: string; id: string }
-    content: { title: string; body: string; href: string }
+    content: InboxContent
     readAt: number | null
     resolvedAt: number | null
   }>

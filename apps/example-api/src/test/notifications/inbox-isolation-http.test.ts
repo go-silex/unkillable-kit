@@ -1,12 +1,13 @@
 import * as orgRoles from '@kit/auth/repos/org-roles'
 import { auditEvents } from '@kit/auth/schema'
+import type { InboxContent } from '@kit/notifications'
 import { kitNotifications } from '@kit/notifications/schema'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableFlowsForOrgs } from '../flows-fixture.test-support'
 import { inboxBase as base, createInboxFixture, type InboxFixture } from './fixture.test-support'
 
-type Page = { items: Array<{ content: { title: string; body: string; href: string } }> }
+type Page = { items: Array<{ content: InboxContent }> }
 
 let f: InboxFixture
 let insert: typeof f.insert
