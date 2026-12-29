@@ -3,6 +3,8 @@ import { organizationModules, platformModules } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
 type Db = KitRepoDb
+type PlatformModuleRow = typeof platformModules.$inferSelect
+type OrgModuleRow = typeof organizationModules.$inferSelect
 
 export async function listPlatformModules(db: Db) {
   return db.select().from(platformModules)
@@ -18,10 +20,7 @@ export async function getPlatformModule(db: Db, moduleId: string) {
 }
 
 /** Initialize missing catalogue rows without changing an existing Deployment setting. */
-export async function insertMissingPlatformModules(
-  db: Db,
-  rows: { moduleId: string; available: boolean; configJson: string | null; updatedAt: number }[],
-) {
+export async function insertMissingPlatformModules(db: Db, rows: PlatformModuleRow[]) {
   await db
     .insert(platformModules)
     .values(rows)
@@ -33,12 +32,8 @@ export async function insertMissingPlatformModules(
 
 export async function upsertPlatformModule(
   db: Db,
-  row: {
-    moduleId: string
-    available: boolean
-    configJson?: string | null
-    updatedAt: number
-  },
+  row: Pick<PlatformModuleRow, 'moduleId' | 'available' | 'updatedAt'> &
+    Partial<Pick<PlatformModuleRow, 'configJson'>>,
 ) {
   await db
     .insert(platformModules)
@@ -123,15 +118,9 @@ export async function getOrgModule(db: Db, organizationId: string, moduleId: str
 
 export async function upsertOrgModule(
   db: Db,
-  row: {
-    organizationId: string
-    moduleId: string
-    enabled: boolean
+  row: Pick<OrgModuleRow, 'organizationId' | 'moduleId' | 'enabled' | 'updatedAt'> &
     /** Only updated when provided (avoid clobber on enable-only PATCH). */
-    locked?: boolean
-    configJson?: string | null
-    updatedAt: number
-  },
+    Partial<Pick<OrgModuleRow, 'locked' | 'configJson'>>,
 ) {
   await db
     .insert(organizationModules)

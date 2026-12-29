@@ -3,20 +3,16 @@ import { apiKeys } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
 type Db = KitRepoDb
+type ApiKeyRow = typeof apiKeys.$inferSelect
 
+/** `scopes` stays required despite the column default; revocation is not part of a mint. */
 export async function insertApiKey(
   db: Db,
-  row: {
-    id: string
-    keyHash: string
-    keyPrefix: string
-    subject: string
-    organizationId: string
-    scopes: string
-    name?: string | null
-    createdAt: number
-    expiresAt?: number | null
-  },
+  row: Pick<
+    ApiKeyRow,
+    'id' | 'keyHash' | 'keyPrefix' | 'subject' | 'organizationId' | 'scopes' | 'createdAt'
+  > &
+    Partial<Pick<ApiKeyRow, 'name' | 'expiresAt'>>,
 ) {
   await db
     .insert(apiKeys)

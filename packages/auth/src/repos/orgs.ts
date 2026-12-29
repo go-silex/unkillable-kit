@@ -125,14 +125,10 @@ export async function listAllOrgs(db: Db) {
   return db.select().from(baOrganization)
 }
 
-type OrganizationRow = {
-  id: string
-  name: string
-  slug: string
-  kind: OrgKind
-  status: OrgStatus
-  createdAt: Date
-}
+type OrganizationRow = Pick<
+  typeof baOrganization.$inferSelect,
+  'id' | 'name' | 'slug' | 'createdAt'
+> & { kind: OrgKind; status: OrgStatus }
 
 function organizationInsert(db: Db, row: OrganizationRow) {
   return db.insert(baOrganization).values({
@@ -214,15 +210,6 @@ export async function provisionOrganization(
   ])
 }
 
-export async function insertMember(
-  db: Db,
-  row: {
-    id: string
-    organizationId: string
-    userId: string
-    role: string
-    createdAt: Date
-  },
-) {
+export async function insertMember(db: Db, row: typeof baMember.$inferSelect) {
   await db.insert(baMember).values(row)
 }

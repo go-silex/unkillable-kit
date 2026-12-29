@@ -1,6 +1,7 @@
 import { AppError } from '@kit/core'
 import type { Context, Env } from 'hono'
 import type { PlatformRole } from '../org-roles'
+import type { ImpersonationSession } from '../repos/impersonation'
 import type { ApiKeyScope } from '../require-auth'
 import type {
   Delegation,
@@ -29,7 +30,7 @@ export type AdmittedView = Readonly<{
   delegation?: Readonly<{
     id: string
     organizationId: string
-    mode: 'read' | 'write'
+    mode: ImpersonationSession['mode']
     startedAt: number
     actor: Readonly<{ subject: string; sessionId: string }>
     recovery: boolean

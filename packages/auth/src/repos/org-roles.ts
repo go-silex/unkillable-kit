@@ -37,17 +37,7 @@ export async function findRoleByKey(db: Db, organizationId: string, key: string)
   return rows[0] ?? null
 }
 
-export async function insertRole(
-  db: Db,
-  row: {
-    id: string
-    organizationId: string
-    key: string
-    name: string
-    isSystem: boolean
-    createdAt: number
-  },
-) {
+export async function insertRole(db: Db, row: typeof organizationRoles.$inferSelect) {
   await db.insert(organizationRoles).values(row).run()
 }
 
