@@ -1,6 +1,7 @@
 import { auditEvents } from '@kit/auth/schema'
 import { encodeListCursor } from '@kit/core'
 import { kitNotificationUserRules as userRules } from '@kit/notifications/schema'
+import type { ApiErrorBody } from '@kit/types'
 import { describe, expect, it } from 'vitest'
 import { createNotificationFixture } from './fixture.test-support'
 
@@ -148,13 +149,12 @@ describe('notification user HTTP routes', () => {
         const response = await f.app.request(rules, { method: 'PUT', headers, body }, f.env)
         expect(response.status).toBe(400)
         if (body.includes('"locked"') || body.includes('__proto__')) {
-          const payload = (await response.json()) as {
-            error: { code: string; message: string; details?: unknown }
-          }
+          const payload = (await response.json()) as ApiErrorBody
           expect(payload.error).toEqual({
             code: 'VALIDATION_ERROR',
             message: 'Invalid notification rule',
           })
+          expect(payload.requestId).toMatch(/^req_/)
         }
       }
       const nulled = await f.app.request(

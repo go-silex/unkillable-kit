@@ -1,12 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createSiteFetch } from './site'
+import { createSiteFetch, type SiteFetchOptions } from './site'
 
 function setup(
-  options: {
-    shellHeaders?: HeadersInit
-    assetPrefix?: string
-    isApiPath?: (path: string) => boolean
-  } = {},
+  options: Pick<
+    SiteFetchOptions<unknown, unknown>,
+    'shellHeaders' | 'assetPrefix' | 'isApiPath'
+  > = {},
 ) {
   const requests: Request[] = []
   const api = vi.fn((_request: Request, _env: unknown, _context: unknown) =>

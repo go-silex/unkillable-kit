@@ -1,4 +1,5 @@
 import { INVOKE_ONLY_PLAN_YAML } from '@kit/flows/run'
+import type { ApiErrorBody } from '@kit/types'
 import { describe, expect, it } from 'vitest'
 import { mintApiKey } from './services/auth'
 import { bearerHeaders, sessionHeaders } from './test/api-fixture'
@@ -77,10 +78,7 @@ describe('flows admin API (V1 gates + GET)', () => {
         env,
       )
       expect(res.status).toBe(404)
-      const body = (await res.json()) as {
-        error: { code: string; message: string }
-        requestId: string
-      }
+      const body = (await res.json()) as ApiErrorBody
       expect(body.error.code).toBe('NOT_FOUND')
       expect(body.error.message).toBe('Module not available')
       expect(body.requestId).toMatch(/^req_/)
@@ -286,9 +284,10 @@ describe('V0 super_admin without membership', () => {
       env,
     )
     expect(res.status).toBe(404)
-    const body = (await res.json()) as { error: { code: string; message: string } }
+    const body = (await res.json()) as ApiErrorBody
     expect(body.error.code).toBe('NOT_FOUND')
     expect(body.error.message).toBe('Organization not found')
+    expect(body.requestId).toMatch(/^req_/)
   })
 })
 

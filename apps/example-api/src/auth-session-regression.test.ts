@@ -1,4 +1,5 @@
 import { baSession } from '@kit/auth/schema'
+import type { ApiErrorBody } from '@kit/types'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { TENANCY_PASSWORD } from './seed/tenancy-data'
@@ -247,10 +248,7 @@ describe('session HTTP regressions', () => {
     for (const response of [duplicate, invalid]) {
       expect(response.status).toBe(400)
       expect(response.headers.get('set-cookie')).toBeNull()
-      const body = (await response.json()) as {
-        error: { code: string; message: string }
-        requestId: string
-      }
+      const body = (await response.json()) as ApiErrorBody
       expect(body).toStrictEqual({
         error: { code: 'VALIDATION_ERROR', message: 'Could not create the account' },
         requestId: expect.stringMatching(/^req_/),

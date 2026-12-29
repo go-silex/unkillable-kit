@@ -2,6 +2,7 @@ import {
   kitNotificationDeploymentRules,
   kitNotificationOrganizationRules,
 } from '@kit/notifications/schema'
+import type { ApiErrorBody } from '@kit/types'
 import { describe, expect, it } from 'vitest'
 import {
   createNotificationFixture,
@@ -120,13 +121,12 @@ describe('admin notification request validation and cursors', () => {
         )
         expect(response.status, `${path} ${input}`).toBe(400)
         if (input.includes('"extra"') || input.includes('__proto__')) {
-          const payload = (await response.json()) as {
-            error: { code: string; message: string; details?: unknown }
-          }
+          const payload = (await response.json()) as ApiErrorBody
           expect(payload.error, `${path} ${input}`).toEqual({
             code: 'VALIDATION_ERROR',
             message: 'Invalid request body',
           })
+          expect(payload.requestId, `${path} ${input}`).toMatch(/^req_/)
         }
       }
     }
