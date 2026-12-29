@@ -72,6 +72,10 @@ function requireKey(entry: SlackKeyring['current'] | undefined, field: string): 
   if (!usable) invalid(`${field}.key`)
 }
 
+function assertExclusiveUserLinks(value: unknown): void {
+  if (!validExclusiveUserLinks(value)) invalid('exclusiveUserLinks')
+}
+
 function assertHistoryOption(history: unknown): void {
   if (history !== undefined && typeof history !== 'boolean') invalid('history')
 }
@@ -101,4 +105,5 @@ export function assertSlackOptions(options: SlackOptions): void {
   if (!options.crypto?.subtle || typeof options.crypto.getRandomValues !== 'function')
     invalid('crypto')
   assertHistoryOption(options.history)
+  assertExclusiveUserLinks(options.exclusiveUserLinks)
 }
