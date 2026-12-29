@@ -1,4 +1,3 @@
-import * as z from 'zod'
 import { installationScopes, OAUTH_AUTHORIZE_URL, OIDC_AUTHORIZE_URL } from './config'
 import type { SlackOAuthTransactionRow } from './drizzle-schema'
 import { permanent } from './failures'
@@ -6,22 +5,16 @@ import { completeInstallation } from './install'
 import { completeUserLink } from './link'
 import { installationByOrg, type SlackContext, toView } from './store'
 import { consumeTransaction, openTransaction, releaseTransaction } from './transactions'
-import type {
-  SlackAuthorizationPurpose,
-  SlackCallback,
-  SlackInstallationView,
-  SlackOutcome,
-  SlackSessionActor,
+import {
+  actorSchema,
+  type BeginAuthorizationInput,
+  type CompleteAuthorizationInput,
+  callbackSchema,
+  purposeSchema,
+  type SlackInstallationView,
+  type SlackOutcome,
+  type SlackSessionActor,
 } from './types'
-
-const id = z.string().min(1).max(256)
-const actorSchema = z.object({ orgId: id, userId: id, sessionId: z.string().min(1).max(1024) })
-const purposeSchema = z.enum(['installation', 'user_link'])
-/** Exactly `code` or `error` beside `state`. */
-const callbackSchema = z.union([
-  z.strictObject({ state: z.string().max(64), code: z.string().regex(/^[!-~]{1,512}$/) }),
-  z.strictObject({ state: z.string().max(64), error: z.string().min(1).max(128) }),
-])
 
 /**
  * Server-side flow start for the App's authenticated session. Installation: a reinstall is
@@ -30,7 +23,7 @@ const callbackSchema = z.union([
  */
 export async function beginAuthorization(
   ctx: SlackContext,
-  input: Readonly<{ actor: SlackSessionActor; purpose: SlackAuthorizationPurpose }>,
+  input: BeginAuthorizationInput,
 ): Promise<SlackOutcome<Readonly<{ authorizationUrl: string; expiresAt: number }>>> {
   const actor = actorSchema.safeParse(input.actor)
   const purpose = purposeSchema.safeParse(input.purpose)
@@ -75,11 +68,7 @@ type Completed = SlackOutcome<
 /** State consumed once, bindings judged, then the purpose's exchange and commit. */
 export async function completeAuthorization(
   ctx: SlackContext,
-  input: Readonly<{
-    actor: SlackSessionActor
-    purpose: SlackAuthorizationPurpose
-    callback: SlackCallback
-  }>,
+  input: CompleteAuthorizationInput,
 ): Promise<Completed> {
   const actor = actorSchema.safeParse(input.actor)
   const purpose = purposeSchema.safeParse(input.purpose)

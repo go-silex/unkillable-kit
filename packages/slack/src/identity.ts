@@ -9,13 +9,6 @@ import { permanent } from './failures'
 import type { SlackContext } from './store'
 import type { SlackOutcome, SlackUser, SlackUserMatch } from './types'
 
-/** The App User as received: server-side IDs only; the email is a claim of the App. */
-export const userInput = z.strictObject({
-  id: z.string().min(1).max(256),
-  email: z.string().nullable(),
-  emailVerified: z.boolean(),
-})
-
 const slackUser = z.object({
   user: z.object({
     id: z.string().regex(SLACK_ID),

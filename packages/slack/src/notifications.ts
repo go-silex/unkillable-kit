@@ -10,6 +10,7 @@ import type {
   SlackAddress,
   SlackAppUser,
   SlackBlock,
+  SlackLabeledLink,
   SlackMessage,
   SlackOutcome,
   SlackText,
@@ -29,7 +30,7 @@ const BLOCK_ID_MAX = 255
 
 export type SlackNotificationContent = Readonly<{
   message: SlackMessage
-  link: Readonly<{ href: string; label: string }>
+  link: SlackLabeledLink
 }>
 export type SlackNotificationDelivery = Readonly<{
   orgId: string

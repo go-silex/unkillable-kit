@@ -9,17 +9,12 @@ import { type CfEmailAddress, type SendEmailBinding, sendCf } from './cf'
 import { emailDomain, isRecipientDomainAllowed, isValidMailboxAddress } from './domain'
 import { redactEmailAddress, redactEmailBody } from './redact'
 import { scrubEmailAddress, scrubHeaderLine } from './scrub'
-import { EmailPolicyError, type EmailPort } from './types'
+import { type EmailEnvelope, EmailPolicyError, type EmailPort } from './types'
 
 export type { EmailPort }
 
 /** Scrub to/subject at send boundary (idempotent with leaf scrubs). */
-function scrubPortInput(input: { to: string; subject: string; text: string; html?: string }): {
-  to: string
-  subject: string
-  text: string
-  html?: string
-} {
+function scrubPortInput(input: EmailEnvelope): EmailEnvelope {
   return {
     ...input,
     to: scrubHeaderLine(input.to).trim(),
@@ -31,7 +26,7 @@ function scrubPortInput(input: { to: string; subject: string; text: string; html
  * Log transport leaf — edge-safe; scrubs headers; body tokens redacted.
  * Not a product public surface from `@kit/email` root (see `@kit/email/server` re-export).
  */
-export function sendLog(input: { to: string; subject: string; text: string; html?: string }): {
+export function sendLog(input: EmailEnvelope): {
   ok: true
   transport: 'log'
 } {

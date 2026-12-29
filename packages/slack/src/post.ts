@@ -4,30 +4,21 @@ import { type BotAccess, botCall, invalidResponse, openBot, settle } from './bot
 import { CHANNEL_ID } from './config'
 import { permanent } from './failures'
 import type { SlackResponse } from './http'
-import { dropEmailHint, resolveIdentity, userInput } from './identity'
+import { dropEmailHint, resolveIdentity } from './identity'
 import type { SlackContext } from './store'
-import type {
-  SlackAddress,
-  SlackInstallationRef,
-  SlackMessage,
-  SlackMessageMetadata,
-  SlackOutcome,
-  SlackReceipt,
+import {
+  callerMetadata,
+  type PostMessageInput,
+  type SlackAddress,
+  type SlackMessageMetadata,
+  type SlackOutcome,
+  type SlackReceipt,
+  userInput,
 } from './types'
 
-/** Slack event types: letters, digits, underscore, hyphen. No prose and no period. */
-const EVENT_TYPE = /^[A-Za-z0-9_-]{1,64}$/
-/** Opaque correlation id. The same alphabet, so the field cannot carry message text. */
-const OPAQUE_ID = /^[A-Za-z0-9_-]{1,128}$/
-
-const callerMetadata = z.strictObject({
-  eventType: z.string().regex(EVENT_TYPE),
-  id: z.string().regex(OPAQUE_ID),
-})
-
 const echoedMetadata = z.looseObject({
-  event_type: z.string().regex(EVENT_TYPE),
-  event_payload: z.looseObject({ id: z.string().regex(OPAQUE_ID) }),
+  event_type: callerMetadata.shape.eventType,
+  event_payload: z.looseObject({ id: callerMetadata.shape.id }),
 })
 
 /**
@@ -102,8 +93,7 @@ async function afterIdentityCall(
 
 export async function postMessage(
   ctx: SlackContext,
-  input: SlackInstallationRef &
-    Readonly<{ address: SlackAddress; message: SlackMessage; metadata?: SlackMessageMetadata }>,
+  input: PostMessageInput,
 ): Promise<SlackOutcome<SlackReceipt>> {
   const message = parseMessage(input.message)
   if (!message) return permanent('payload_invalid')

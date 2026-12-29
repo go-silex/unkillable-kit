@@ -10,6 +10,7 @@ import type { SlackContext } from './store'
 import type {
   SlackAppUser,
   SlackAuditEvent,
+  SlackLabeledLink,
   SlackMentionInput,
   SlackMessage,
   SlackOutcome,
@@ -29,17 +30,10 @@ function isAppUserId(id: string): boolean {
   return true
 }
 
-export type SlackOrganizationMention = Readonly<{
-  kind: 'organization-mention'
-  orgId: string
-  deliveryId: string
-  installationId: string
-  generation: number
-  channelId: string
-  userId: string
-  text: string
-  link: Readonly<{ href: string; label: string }>
-}>
+const labeledLink = z.strictObject({
+  href: z.string().min(1).max(2048),
+  label: z.string().min(1).max(300),
+})
 
 const organizationMention = z.strictObject({
   kind: z.literal('organization-mention'),
@@ -50,11 +44,13 @@ const organizationMention = z.strictObject({
   channelId: z.string().regex(CHANNEL_ID),
   userId: z.string().refine(isAppUserId),
   text: z.string().max(FALLBACK_MAX),
-  link: z.strictObject({
-    href: z.string().min(1).max(2048),
-    label: z.string().min(1).max(300),
-  }),
+  link: labeledLink,
 })
+
+type ParsedMention = z.infer<typeof organizationMention>
+export type SlackOrganizationMention = Readonly<
+  Omit<ParsedMention, 'link'> & { link: SlackLabeledLink }
+>
 
 /** Extra fields, a Slack id or a DM target never reach the reader or Slack. */
 export function parseOrganizationMention(input: unknown): SlackOrganizationMention | null {

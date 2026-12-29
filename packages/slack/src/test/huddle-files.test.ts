@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { inspectHuddle, listHuddles, readHuddle } from '../huddles/files'
-import type { HuddleCall, HuddleSubject } from '../huddles/types'
+import type { HuddleCall, HuddleDocument, HuddleSubject } from '../huddles/types'
 
 const subject: HuddleSubject = {
   orgId: 'org',
@@ -26,7 +26,7 @@ const approval = {
   participantIds: ['U1', 'U2'],
 }
 
-function fixture(kind: 'im' | 'mpim' | 'channel' = 'im') {
+function fixture(kind: HuddleDocument['conversation'] = 'im') {
   const channel = kind === 'im' ? 'D1' : kind === 'mpim' ? 'G1' : 'C1'
   const canvas: Record<string, unknown> = {
     id: 'F1',
