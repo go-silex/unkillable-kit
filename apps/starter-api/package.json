@@ -20,7 +20,7 @@
     "@kit/db": "workspace:*",
     "@kit/health": "workspace:*",
     "@kit/ui": "workspace:*",
-    "better-auth": "^1.7.30",
+    "better-auth": "^1.7.32",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.5"
   },
