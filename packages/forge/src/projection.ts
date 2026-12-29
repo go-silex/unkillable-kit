@@ -1,31 +1,26 @@
 import * as z from 'zod'
 import { externalTypePattern, isDotSegment, validKeyString } from './keys'
-import type { ForgeAffiliation } from './schemas'
+import {
+  affiliation,
+  type ForgeGroupStatus,
+  type ForgeMemberWriteStatus,
+  groupStatus,
+  memberWriteStatus,
+} from './schemas'
 import type { ForgeGroupKey } from './types'
 
-/** One active member the App projects onto its directory source. */
-export interface ForgeProjectedMember {
-  /** OIDC subject of the member on this source, case-sensitive. */
-  subject: string
-  /** Display name. Trimmed, then 1–100 code points. */
-  name: string
-  /** Metadata only, never used to match accounts. Omitted or `null` stores no email. */
-  email?: string | null
-  affiliation: ForgeAffiliation
-}
+/**
+ * An active member identified by the case-sensitive OIDC subject, never by email.
+ * Omitted or `null` email clears the metadata. Names trim to 1–100 code points.
+ */
+export interface ForgeProjectedMember extends z.input<typeof memberSchema> {}
 
-/** One active group the App projects onto its directory source. */
-export interface ForgeProjectedGroup {
-  externalType: string
-  externalId: string
-  /** Display name. Trimmed, then 1–100 code points. */
-  name: string
-  /** 1–32 lowercase letters, digits or interior hyphens. Omitted or `null` for none. */
-  kind?: string | null
-  /** Immutable once the group exists: Forge refuses a change. */
-  affiliation: ForgeAffiliation
-  /** Slug Forge tries when it creates the group; never applied to an existing group. */
-  slugHint?: string
+/**
+ * An active group. Affiliation is immutable; Forge uses the slug hint only on creation.
+ * Names trim to 1–100 code points. Optional kind: 1–32 lowercase letters, digits or
+ * interior hyphens, or `null` for none.
+ */
+export interface ForgeProjectedGroup extends Omit<z.input<typeof groupSchema>, 'members'> {
   /**
    * Flat set of member subjects; the App resolves any hierarchy first. Duplicates collapse,
    * and the set holds at most 5,000 subjects.
@@ -40,10 +35,10 @@ export interface ForgeDirectorySnapshot {
 }
 
 /** A member to push incrementally, with the status it must reach. */
-export type ForgeMemberChange = ForgeProjectedMember & { status: 'active' | 'removed' }
+export type ForgeMemberChange = ForgeProjectedMember & { status: ForgeMemberWriteStatus }
 
 /** A group to push incrementally. Archiving ignores `members` and `slugHint`. */
-export type ForgeGroupChange = ForgeProjectedGroup & { status: 'active' | 'archived' }
+export type ForgeGroupChange = ForgeProjectedGroup & { status: ForgeGroupStatus }
 
 const maxSetSize = 5000
 // Forge refuses a `PUT` body over 256 KiB with `413`.
@@ -51,7 +46,6 @@ const maxBodyBytes = 256 * 1024
 const utf8 = new TextEncoder()
 const kindPattern = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/
 
-const affiliation = z.enum(['internal', 'external'])
 // Forge trims names before checking them, so the trimmed value is what it stores and returns.
 const name = z
   .string()
@@ -97,12 +91,12 @@ const snapshotSchema = z.strictObject({
   members: z.array(memberSchema),
   groups: z.array(groupSchema),
 })
-const memberChangeSchema = memberSchema.extend({ status: z.enum(['active', 'removed']) })
+const memberChangeSchema = memberSchema.extend({ status: memberWriteStatus })
 // Archiving sends neither the member set nor the slug hint, so only their types are checked.
 const groupChangeSchema = z.discriminatedUnion('status', [
-  groupSchema.extend({ status: z.literal('active') }),
+  groupSchema.extend({ status: z.literal(groupStatus.enum.active) }),
   groupSchema.extend({
-    status: z.literal('archived'),
+    status: z.literal(groupStatus.enum.archived),
     members: z.array(z.string()),
   }),
 ])
