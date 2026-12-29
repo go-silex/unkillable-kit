@@ -31,11 +31,10 @@ then `auth.handler` and settlement of the final response. The Kit lists apply as
 - **E-mail bucket (kit list):** `POST` to `sign-in/email`, `sign-in/magic-link`,
   `request-password-reset` and `send-verification-email`. These share one budget per
   address named in the body, lower-cased. An unreadable e-mail is a **400** before Better Auth.
-- **Recovery send (with `loginAddresses: { enabled: true }`).** Under ADR-0031, a password
-  reset named through a User's verified secondary also spends, after admission, the e-mail
-  budget of the primary it is sent to. Resets through any of the User's addresses can then lock
-  out its primary for the window, as naming the primary would. A full primary budget sends
-  nothing; the reset answer stays generic.
+- **Password reset (with `loginAddresses: { enabled: true }`).** Under ADR-0031, only a reset
+  naming the current primary sends mail. It spends the e-mail budget of the address named and no
+  other. For a User who gets no reset mail, first check that they entered their current primary: a
+  verified secondary gets the same generic answer as an unknown address.
 - **Session bucket:** non-exempt requests that carry a session, including Google start and
   callback, except session-ending `POST`s (kit list: `sign-out`, `revoke-session`,
   `revoke-sessions`, `revoke-other-sessions`). Each session has its own budget.

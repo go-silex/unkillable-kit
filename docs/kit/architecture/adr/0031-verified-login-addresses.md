@@ -3,7 +3,7 @@ title: 'ADR-0031 — Verified login addresses on one stable User'
 status: accepted
 normative: true
 date: 2026-12-13
-amended: 2026-12-21
+amended: 2026-12-29
 axial: false
 supersedes_notes: >
   2026-12-21: Editorial condensation; listings duplicated by current sources
@@ -192,17 +192,18 @@ change a primary.
 ### D7 — Sign-in, recovery and Google
 
 With the opt-in on, the Kit's Better Auth composition resolves a verified secondary to its User
-in the lookups of password sign-in, magic-link sign-in and password reset, including the Kit's
-own checks on those paths. Google keeps the rules below. No App rewrites the request, and there
-is no second session mechanism. Through the primary, password sign-in, magic link and password
-reset stay as today. The flow table is in the
+in the lookups of password sign-in and magic-link sign-in, including the Kit's own checks on
+those paths. Password reset resolves only the current primary, in any spelling that normalizes
+to it (D3). Google keeps the rules below. No App rewrites the request, and there is no second
+session mechanism. Through the primary, password sign-in, magic link and password reset stay as
+today. The flow table is in the
 [auth README](../../../../packages/auth/README.md#sign-in-and-recovery-through-a-verified-address).
 
 Through a verified secondary: password sign-in uses that User's password; a magic link is sent
-to the secondary and signs in the same User; a password reset is mailed only to the current
-verified primary; password sign-up is refused as an existing address. A linked Google Account
-is admitted when the Google email is a verified address of its User. An unlinked Google sign-in
-through a secondary is refused with `account_not_linked` and creates no User.
+to the secondary and signs in the same User; a password reset sends nothing and gets the same
+answer as an unknown address; password sign-up is refused as an existing address. A linked
+Google Account is admitted when the Google email is a verified address of its User. An unlinked
+Google sign-in through a secondary is refused with `account_not_linked` and creates no User.
 
 A pending request adds nothing to any lookup and never hides the User that holds the address: a
 held primary under primary proof keeps signing in and recovering as before. An address that is
@@ -233,13 +234,15 @@ Policies the Kit preserves:
 **Previous primary after a switch.** It stays a verified secondary of the same User. Password
 sign-in, magic links and a Google Account linked while it was primary keep reaching that User.
 `google_email_mismatch` remains for a linked Google identity whose email is not a verified
-address of its User. Reset mail goes to the new primary. A reset link already sent to the former
-primary stays valid until it expires; it grants nothing that address does not already grant.
+address of its User. A reset must name the new primary; naming the former one sends nothing. A
+reset link already sent to the former primary stays valid until it expires; it grants nothing
+that address does not already grant.
 
 **Order at handoff.** A final read of the primary cannot order an external send against a
-promotion. Instead, recovery reserves the User in one write conditional on the recipient still
-being the primary and the stored reset still belonging to this User and being unexpired. If
-promotion commits first, the obsolete send is cancelled, never redirected. If recovery reserves
+promotion. The lookup returns a User only when the primary it read is the address named. Recovery
+then reserves the User in one write conditional on the recipient still being the primary and the
+stored reset still belonging to this User and being unexpired. If promotion commits first, the
+obsolete send is cancelled, never redirected. If recovery reserves
 first, promotion is refused while the reservation lives. Handoff checks the token's stored
 expiry again and sends nothing at or after expiry. Each handoff releases only its own
 reservation when the port returns or fails. The guarantee covers handoff, not arrival.
@@ -271,8 +274,8 @@ invitation.
 Both purposes are rate-limited by Kit constants, no looser than the existing e-mail budget.
 `request` names an address: the Kit lists it in the e-mail bucket, and also spends the session
 bucket and a per-holder proof budget that bounds sends across addresses. A reset request spends
-the entered address's e-mail budget, as today. A `recovery` send also spends its recipient's
-budget, so requests through several addresses of one User share one budget toward the primary.
+the entered address's e-mail budget, as today. A `recovery` send goes only to that address, so
+it spends no other budget.
 `prove` and `promote` spend the session bucket. Constants and windows are in the
 [auth abuse runbook](../../auth-abuse-response.md#defaults-code-constants).
 
@@ -345,10 +348,11 @@ unverified; a primary proof that keeps the password credential, Google link and 
 competing requests, proofs and promotions, and each D3 writer; expiry, replay, supersession,
 mismatch, send failure and every rate limit; the real Kit mount with two verified addresses
 (the same User id through password sign-in and magic link on both, sign-up on and off, password
-mode off and a disabled User); a reset through each address reaching only the current primary,
-before and after a promotion; promotion and recovery ordered both ways, including a refused
-promotion during handoff, expiry before handoff and release after a failed send; an existing
-Google Account after a switch, an unlinked secondary and another User's address; a
+mode off and a disabled User); a reset sent only when it names the current primary, in any
+spelling, and answered through a secondary as for an unknown address, before and after a
+promotion; promotion and recovery ordered both ways, including a refused promotion during
+handoff, expiry before handoff and release after a failed send; an existing Google Account after
+a switch, an unlinked secondary and another User's address; a
 single-address consumer with the opt-in off, unchanged; the staging allowlist and From pin
 refusing a proof send. Behavioral tests do not prove a deployment.
 

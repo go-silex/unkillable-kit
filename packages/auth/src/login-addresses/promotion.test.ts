@@ -75,7 +75,7 @@ type Flows = {
   reset(email: string): Promise<{ mail: SentMail[] }>
 }
 
-/** Each address signs the User in by password and magic link; each reset goes to `recipient`. */
+/** Each address signs the User in by password and magic link; only `recipient` gets a reset. */
 async function expectReachedThrough(
   kit: Flows,
   userId: string,
@@ -86,7 +86,10 @@ async function expectReachedThrough(
     expect((await kit.passwordSignIn(email)).userId, email).toBe(userId)
     const link = await kit.magicLink(email)
     expect([link.userId, deliveries(link.mail)], email).toEqual([userId, [[email, 'ordinary']]])
-    expect(deliveries((await kit.reset(email)).mail), email).toEqual([[recipient, 'recovery']])
+    const recovers = email.toLowerCase() === recipient.toLowerCase()
+    expect(deliveries((await kit.reset(email)).mail), email).toEqual(
+      recovers ? [[recipient, 'recovery']] : [],
+    )
   }
 }
 
@@ -104,7 +107,7 @@ describe('promotion of a verified secondary', () => {
     const linked = { sub: 'ada-google', email: primary }
     expect(await kit.googleSignIn(linked)).toEqual({ error: null, userId: ada.id })
     joinOrganization(sqlite, ada.id)
-    // Before the change: both addresses reach Ada, and resets go to the primary.
+    // Before the change: both addresses reach Ada, and only the primary gets a reset.
     await expectReachedThrough(kit, ada.id, [primary, secondary], primary)
     const kept = untouched(sqlite)
 
@@ -166,8 +169,8 @@ describe('promotion of a verified secondary', () => {
     // The session signed in before adoption manages addresses.
     expect((await kit.requestAddress(ada.cookie, secondary)).status).toBe(200)
     expect((await kit.prove(ada.cookie, proofToken(kit.sent.at(-1)))).status).toBe(200)
-    // Before the change: every spelling and the secondary reach Ada; resets go to the primary as
-    // stored.
+    // Before the change: every spelling and the secondary reach Ada; a reset named by any spelling
+    // of the primary goes to it as stored.
     const stored = 'Ada@Example.test'
     await expectReachedThrough(kit, ada.id, [stored, primary, secondary], stored)
     const kept = untouched(sqlite)

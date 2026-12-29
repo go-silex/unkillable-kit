@@ -1063,8 +1063,8 @@ two or more letter, digit and hyphen labels, at most 254 characters in all; quot
 and address literals are refused. With the pinned Better Auth, the local part then uses only
 letters, digits, `_`, `'`, `+` and `-` and does not end with `'`, and the last host label has
 two or more letters only. Any other address returns `ADDRESS_INVALID` with no mail, request or
-change, so every address a holder adds or promotes also signs in, gets magic links and requests
-resets.
+change, so every address a holder adds or promotes also signs in and gets magic links, and
+requests resets while it is the primary.
 
 An adopted primary keeps the D3 supported set instead: it stays held by its User even outside
 this syntax, and Better Auth's route checks apply to it as without the option. It cannot be
@@ -1201,7 +1201,7 @@ With `loginAddresses: { enabled: true }`:
 | ---------------- | -------------------- | ----------------------------------------- |
 | Password sign-in | as before            | the same User, with its password          |
 | Magic link       | link to that address | link to the secondary, the same User      |
-| Password reset   | mail to the primary  | mail to the current verified primary only |
+| Password reset   | mail to the primary  | no mail, answered as an unknown address   |
 | Password sign-up | refused as taken     | refused as taken                          |
 | Google, linked   | as before            | same User if the verified address matches |
 | Google, unlinked | as before            | `account_not_linked`, no new User         |
@@ -1217,6 +1217,10 @@ With `loginAddresses: { enabled: true }`:
   set, which resolves it to its holder: a verified secondary, or a primary stored in another
   spelling, such as an adopted mixed-case one. A pending request resolves nothing and never hides
   the User holding the address.
+- **Password reset.** Only the current primary, in any of those spellings, gets reset mail. A
+  verified secondary, including the former primary after a promotion, gets none, and the response
+  is the generic reset answer. Tell Users in the App to enter their primary address, or to sign in
+  with a magic link to a secondary.
 - The account rules apply whatever the address: a disabled User cannot sign in,
   `DISABLE_PASSWORD_AUTH` and the sign-up setting cover every address, and a magic link to a held
   address signs its holder in without creating a User. Signing in never changes the primary.
@@ -1225,18 +1229,15 @@ With `loginAddresses: { enabled: true }`:
 - **Current primary.** Before the port gets a reset, the Kit reserves the User in one conditional
   write that succeeds only while the recipient is still its primary, and keeps the reservation
   until the port returns. After a primary change committed during the request, nothing is sent,
-  to either address; a new request goes to the new primary. The reservation also needs the reset
+  to either address; a new request must name the new primary. The reservation also needs the reset
   token stored for that User to be unexpired, and a handoff after that stored expiry sends nothing.
 - **During recovery.** Promotion returns `RECOVERY_IN_PROGRESS` while the port holds a reset
   for this User. Retry after the send finishes. If a Worker stops during the send, the
   reservation expires one reset token lifetime after the token's stored expiry. A reset
   handed off before promotion stays valid until it expires. Delivery can happen later.
-- **Recovery mail.** If the port refuses the primary, the Kit never falls back to the
-  address named in the request. A reset to an unverified primary carries no purpose.
-- **Budget.** A reset spends the e-mail budget of the address named, as before. Named through
-  another address of the User, the recovery send also spends the primary's budget, so resets
-  through every address share one budget toward the primary. A full budget sends nothing and
-  the response stays the generic reset answer.
+- **Recovery mail.** If the port refuses the primary, the Kit never falls back to another
+  address of the User. A reset to an unverified primary carries no purpose.
+- **Budget.** A reset spends only the e-mail budget of the address named, as before.
 
 Promotion does not remove a sign-in method. Anyone who controls a verified mailbox can still
 use its magic links. There is no address removal or transfer operation.

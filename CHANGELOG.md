@@ -6,6 +6,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Auth
 
+- **Product action:** With `loginAddresses: { enabled: true }`, a password reset now sends mail only
+  when it names the User's current primary address. A verified secondary, including the former
+  primary after a promotion, gets the same neutral response as an unknown address and no mail; it
+  still signs in by password, magic link and linked Google Account. Update App help text and
+  support guidance that tells Users to request a reset with any verified address. No setting,
+  schema or migration change; Products that leave the option off need no change
+  ([sign-in and recovery](packages/auth/README.md#sign-in-and-recovery-through-a-verified-address),
+  go-silex/unkillable-kit#1089).
 - `@kit/auth/oidc-client` adds an optional confidential OpenID client for Worker Apps: pinned
   issuer, exact callback URL, PKCE S256 and an allowed local return destination. It returns a
   verified identity to an App policy and creates no User, session or grant. It requires the
