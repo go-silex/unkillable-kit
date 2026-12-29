@@ -1,6 +1,7 @@
 import { act, fireEvent, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../../lib/api'
+import type { FlowPlanResponse } from '../../lib/flows'
 import { createTestQueryClient } from '../../test/query-client'
 import { renderWithAppProviders } from '../../test/render'
 import { FlowsAuthoringCard } from './flows-authoring'
@@ -16,8 +17,8 @@ beforeEach(() => {
 })
 
 it('keeps the submitted Organization and YAML across a view switch', async () => {
-  let resolve!: (value: unknown) => void
-  const promise = new Promise<unknown>((done) => {
+  let resolve!: (value: FlowPlanResponse) => void
+  const promise = new Promise<FlowPlanResponse>((done) => {
     resolve = done
   })
   vi.mocked(apiFetch).mockReturnValue(promise)
@@ -35,7 +36,10 @@ it('keeps the submitted Organization and YAML across a view switch', async () =>
     body: expect.stringContaining('plan: A'),
   })
   await act(async () => {
-    resolve({})
+    resolve({
+      plan: { id: 'plan_a', orgId: 'a', planKey: 'A', version: 1, enabled: true, digest: 'digest' },
+      requestId: 'r',
+    })
   })
   await waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['flows', 'plans', 'a'] }),

@@ -3,6 +3,7 @@ import { createRootRouteWithContext, RouterProvider } from '@tanstack/react-rout
 import { screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouteErrorComponent } from './components/route-error'
+import type { HealthResponse } from './lib/health'
 import { routeTree } from './routeTree'
 import { createTestRouter, renderWithAppProviders } from './test/render'
 
@@ -10,7 +11,7 @@ describe('route fallbacks', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => Response.json({ ok: true })),
+      vi.fn(async () => Response.json({ ok: true, requestId: 'r' } satisfies HealthResponse)),
     )
   })
   it.each([

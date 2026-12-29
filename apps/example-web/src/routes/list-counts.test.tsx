@@ -11,7 +11,7 @@ import { createApiDispatcher } from '../test/api-mock'
 import { createMe, createMeOrg } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
-import type { OrgRow } from './admin/orgs'
+import type { OrgRow, OrgsResponse } from './admin/orgs'
 
 vi.mock('../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api')
@@ -35,12 +35,12 @@ const notesEmpty = { notes: [] } satisfies NotesResponse
 const notesFilled = {
   notes: [{ id: 'n1', title: 'Kept', body: '', createdAt: 1 }],
 } satisfies NotesResponse
-const orgsEmpty = { orgs: [] } satisfies { orgs: OrgRow[] }
-const orgsFilled = { orgs: [listed] } satisfies { orgs: OrgRow[] }
+const orgsEmpty = { orgs: [] } satisfies OrgsResponse
+const orgsFilled = { orgs: [listed] } satisfies OrgsResponse
 
-function listBody(path: string, filled: boolean): NotesResponse | { orgs: OrgRow[] } {
+function listBody(path: string, filled: boolean): NotesResponse | OrgsResponse {
   if (path === '/api/notes') return (filled ? notesFilled : notesEmpty) satisfies NotesResponse
-  if (path === '/api/orgs') return (filled ? orgsFilled : orgsEmpty) satisfies { orgs: OrgRow[] }
+  if (path === '/api/orgs') return (filled ? orgsFilled : orgsEmpty) satisfies OrgsResponse
   throw new Error(`unexpected list ${path}`)
 }
 

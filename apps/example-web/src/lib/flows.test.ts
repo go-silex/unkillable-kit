@@ -5,6 +5,8 @@ import { ApiError, apiFetch, HttpError } from './api'
 import {
   denialFromError,
   type FlowApprovalResponse,
+  type FlowPlanResponse,
+  type FlowRunResponse,
   fetchFlowRun,
   isFlowRunId,
   patchPlanEnabled,
@@ -37,8 +39,39 @@ describe('flow fetch paths', () => {
   it('encodes run and plan ids so a slash cannot escape the path', async () => {
     fetchMock.mockImplementation(
       createApiDispatcher()
-        .on('GET', '/api/flows/runs/..%2Fsecret', () => ({ requestId: 'r' }))
-        .on('PATCH', '/api/flows/plans/plan_..%2Fx', () => ({ requestId: 'r' })).fetch,
+        .on(
+          'GET',
+          '/api/flows/runs/..%2Fsecret',
+          () =>
+            ({
+              run: {
+                id: '../secret',
+                orgId: 'org_acme',
+                planId: 'plan_1',
+                status: 'queued',
+                receipts: null,
+                errorCode: null,
+              },
+              allowedOperations: { decideApproval: false },
+              requestId: 'r',
+            }) satisfies FlowRunResponse,
+        )
+        .on(
+          'PATCH',
+          '/api/flows/plans/plan_..%2Fx',
+          () =>
+            ({
+              plan: {
+                id: 'plan_../x',
+                orgId: 'org_acme',
+                planKey: 'plan',
+                version: 1,
+                enabled: false,
+                digest: 'digest',
+              },
+              requestId: 'r',
+            }) satisfies FlowPlanResponse,
+        ).fetch,
     )
     await fetchFlowRun('org_acme', '../secret')
     expect(fetchMock).toHaveBeenCalledWith(

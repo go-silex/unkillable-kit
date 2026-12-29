@@ -4,7 +4,11 @@ import { act, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
-import type { Invitation, Member, OrgRoleRow } from '../lib/org-members'
+import type {
+  OrgInvitationsResponse,
+  OrgMembersResponse,
+  OrgRolesResponse,
+} from '../lib/org-members'
 import { createMe, createMeOrg } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
@@ -94,9 +98,9 @@ it.each(['resolve', 'reject'] as const)(
           grants: [{ moduleId: 'notes', access: 'read' }],
         },
       ],
-    } satisfies { roles: OrgRoleRow[] }
-    const members = { members: [] } satisfies { members: Member[] }
-    const invitations = { invitations: [] } satisfies { invitations: Invitation[] }
+    } satisfies OrgRolesResponse
+    const members = { members: [] } satisfies OrgMembersResponse
+    const invitations = { invitations: [] } satisfies OrgInvitationsResponse
     const qc = createTestQueryClient()
     qc.setQueryData(['me'], me)
     for (const org of ['a', 'b']) {

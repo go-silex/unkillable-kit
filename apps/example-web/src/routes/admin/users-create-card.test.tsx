@@ -10,7 +10,7 @@ import { createApiDispatcher } from '../../test/api-mock'
 import { createMe } from '../../test/factories'
 import { createTestQueryClient } from '../../test/query-client'
 import { renderWithAppProviders } from '../../test/render'
-import type { OrgRow } from './orgs'
+import type { OrgRow, OrgsResponse } from './orgs'
 import { AdminUsersCreateCard } from './users-create-card'
 
 vi.mock('../../lib/api', async () => {
@@ -47,7 +47,7 @@ function renderCard(
   fetchMock.mockImplementation(
     createApiDispatcher()
       .on('GET', '/api/me', () => me)
-      .on('GET', '/api/orgs', () => ({ orgs: [acme] }) satisfies { orgs: OrgRow[] })
+      .on('GET', '/api/orgs', () => ({ orgs: [acme] }) satisfies OrgsResponse)
       .on('POST', '/api/admin/users', createUser).fetch,
   )
   renderWithAppProviders(<AdminUsersCreateCard />, { queryClient: client })

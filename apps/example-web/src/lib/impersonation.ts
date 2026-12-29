@@ -22,6 +22,9 @@ import {
 import { createMeReadCoordinator } from './me-read-coordinator'
 import { listenForPrincipalNotice, notifyPrincipalChange } from './principal-notice'
 
+export type RepresentationStartResponse = { id: string }
+export type ImpersonationResponse = { impersonation: ImpersonationInfo }
+
 let queryClient: QueryClient | undefined
 let revalidate: (() => Promise<unknown>) | undefined
 let recovery: ImpersonationInfo | null = null
@@ -220,7 +223,7 @@ export async function switchImpersonation(
   let started: ImpersonationInfo | undefined
   try {
     if (representation && path === 'start') {
-      const result = await apiFetch<{ id: string }>(
+      const result = await apiFetch<RepresentationStartResponse>(
         '/api/organization-representation/start',
         {
           method: 'POST',
@@ -240,7 +243,7 @@ export async function switchImpersonation(
         active: true,
       }
     } else {
-      const result = await apiFetch<{ impersonation: ImpersonationInfo }>(
+      const result = await apiFetch<ImpersonationResponse>(
         `/api/impersonation/${path}`,
         {
           method: 'POST',

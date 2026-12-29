@@ -1,7 +1,12 @@
 import { act, fireEvent, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../../lib/api'
-import type { FlowPlansResponse, FlowRunsResponse } from '../../lib/flows'
+import type {
+  FlowPlanCheckResponse,
+  FlowPlanResponse,
+  FlowPlansResponse,
+  FlowRunsResponse,
+} from '../../lib/flows'
 import { OrgProvider, useOrgContext } from '../../lib/org-context'
 import { deferred } from '../../test/deferred'
 import { createMe, createMeOrg } from '../../test/factories'
@@ -19,6 +24,12 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockReset()
 })
 
+const saved = {
+  plan: { id: 'plan_a', orgId: 'a', planKey: 'A', version: 1, enabled: true, digest: 'digest' },
+  requestId: 'r',
+} satisfies FlowPlanResponse
+const checked = { ok: true, requestId: 'r' } satisfies FlowPlanCheckResponse
+
 function SwitchOrg() {
   const { setActiveOrgId } = useOrgContext()
   return (
@@ -31,7 +42,9 @@ function SwitchOrg() {
 it.each(['save', 'check'] as const)(
   'keeps B editor independent after A %s completes',
   async (action) => {
-    const { promise: pending, resolve: finish } = deferred<unknown>()
+    const { promise: pending, resolve: finish } = deferred<
+      FlowPlanResponse | FlowPlanCheckResponse
+    >()
     const plans = {
       plans: [],
       allowedOperations: { setPlanEnabled: true, createPlan: true, createRun: true },
@@ -78,7 +91,7 @@ it.each(['save', 'check'] as const)(
     )
     fireEvent.change(view.getByRole('textbox'), { target: { value: 'plan: B' } })
     await act(async () => {
-      finish({})
+      finish(action === 'save' ? saved : checked)
     })
     if (action === 'save')
       await waitFor(() =>

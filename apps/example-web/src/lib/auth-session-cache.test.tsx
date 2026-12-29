@@ -4,7 +4,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthGate } from '../components/auth-gates'
-import type { OrgRow } from '../routes/admin/orgs'
+import type { OrgsResponse } from '../routes/admin/orgs'
 import type { ItemsResponse } from '../routes/items'
 import { routeTree } from '../routeTree'
 import { createApiDispatcher } from '../test/api-mock'
@@ -405,7 +405,7 @@ describe('sign-in principal boundary', () => {
         '/health',
         () => ({ ok: true, environment: 'test', requestId: 'r' }) satisfies HealthResponse,
       )
-      .on('GET', '/api/orgs', () => ({ orgs: [] }) satisfies { orgs: OrgRow[] })
+      .on('GET', '/api/orgs', () => ({ orgs: [] }) satisfies OrgsResponse)
     fetchMock.mockImplementation(api.fetch)
     localStorage.setItem('kit.locale', 'en')
     const qc = createTestQueryClient()

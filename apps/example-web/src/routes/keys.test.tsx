@@ -34,8 +34,8 @@ const listedKeys = {
 } satisfies ListApiKeysResponse
 const mintedKey = {
   id: 'key_new',
-  key: 'sk_test',
-  keyPrefix: 'sk_test',
+  key: 'sk_test_full_key',
+  keyPrefix: 'sk_test_full',
   organizationId: 'org_acme',
   requestId: 'req_test',
 } satisfies MintApiKeyResponse
@@ -82,7 +82,7 @@ describe('KeysPage scopes', () => {
         }),
       ),
     )
-    expect(await screen.findByDisplayValue('sk_test')).toBeInTheDocument()
+    expect(await screen.findByDisplayValue(mintedKey.key)).toBeInTheDocument()
   })
 
   it('allows independent write and admin scopes and prevents an empty selection', async () => {
@@ -101,6 +101,6 @@ describe('KeysPage scopes', () => {
         }),
       ),
     )
-    expect(await screen.findByDisplayValue('sk_test')).toBeInTheDocument()
+    expect(await screen.findByDisplayValue(mintedKey.key)).toBeInTheDocument()
   })
 })

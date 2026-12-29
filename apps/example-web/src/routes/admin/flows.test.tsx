@@ -84,8 +84,13 @@ const emptyPlansReadOnly = {
   requestId: 'r',
 } satisfies FlowPlansResponse
 
+function requireOrg(org: string | undefined): string {
+  if (org === 'org_acme' || org === 'org_beta') return org
+  throw new Error(`unexpected Organization ${org}`)
+}
+
 function runsFor(org: string | undefined): FlowRunsResponse {
-  const orgId = org === 'org_beta' ? 'org_beta' : 'org_acme'
+  const orgId = requireOrg(org)
   return {
     runs: [
       {
@@ -105,7 +110,7 @@ function queuedRun(org: string | undefined): FlowRunResponse {
   return {
     run: {
       id: 'run_b2d0cdbe1c23499385a2fcf6d84c5628',
-      orgId: org === 'org_beta' ? 'org_beta' : 'org_acme',
+      orgId: requireOrg(org),
       planId: 'plan_1',
       status: 'queued',
       errorCode: null,

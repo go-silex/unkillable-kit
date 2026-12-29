@@ -19,12 +19,16 @@ import { type CommentRow, TaskCommentsPanel } from './tasks-comments-panel'
 import { TaskCreateDialog, type TaskCreateInput } from './tasks-create-dialog'
 import { TaskList, type TaskRow } from './tasks-list'
 
-export type StageRow = {
+type StageRow = {
   id: string
   label: string
   boardKey: string
   isTerminal: boolean
 }
+
+export type TasksResponse = { tasks: TaskRow[] }
+export type TaskStagesResponse = { stages: StageRow[] }
+export type TaskCommentsResponse = { comments: CommentRow[] }
 
 const taskCommentMutationKey = ['task-comment'] as const
 
@@ -61,7 +65,7 @@ function TasksOrgBody({
   const tasks = useQuery({
     queryKey: ['tasks', orgId, orgHeaders],
     queryFn: () =>
-      apiFetch<{ tasks: TaskRow[] }>('/api/tasks', {
+      apiFetch<TasksResponse>('/api/tasks', {
         headers: orgHeaders,
       }),
   })
@@ -69,7 +73,7 @@ function TasksOrgBody({
   const stages = useQuery({
     queryKey: ['task-stages', orgId, orgHeaders],
     queryFn: () =>
-      apiFetch<{ stages: StageRow[] }>('/api/tasks/stages', {
+      apiFetch<TaskStagesResponse>('/api/tasks/stages', {
         headers: orgHeaders,
       }),
   })
@@ -78,7 +82,7 @@ function TasksOrgBody({
     queryKey: ['task-comments', orgId, selectedId, orgHeaders],
     enabled: selectedId !== null,
     queryFn: () =>
-      apiFetch<{ comments: CommentRow[] }>(`/api/tasks/${selectedId}/comments`, {
+      apiFetch<TaskCommentsResponse>(`/api/tasks/${selectedId}/comments`, {
         headers: orgHeaders,
       }),
   })

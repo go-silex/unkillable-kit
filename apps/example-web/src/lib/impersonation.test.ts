@@ -1,4 +1,4 @@
-import type { ImpersonationInfo } from '@kit/api-client/me'
+import type { ImpersonationInfo, OrganizationRepresentation } from '@kit/api-client/me'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { expect, it, vi } from 'vitest'
 import { deferred } from '../test/deferred'
@@ -13,7 +13,9 @@ import {
 import { fetchMe, type MeResponse, meQueryKey, signOutAndClearSession } from './auth'
 import {
   configureImpersonation,
+  type ImpersonationResponse,
   isImpersonationRecoveryPending,
+  type RepresentationStartResponse,
   refreshImpersonation,
   switchImpersonation,
 } from './impersonation'
@@ -37,8 +39,8 @@ function delegation(id: string): ImpersonationInfo {
   }
 }
 
-function impersonationStart(info: ImpersonationInfo) {
-  return { impersonation: info } satisfies { impersonation: ImpersonationInfo }
+function impersonationStart(info: ImpersonationInfo): ImpersonationResponse {
+  return { impersonation: info }
 }
 
 function delegatedMe(info: ImpersonationInfo): MeResponse {
@@ -48,7 +50,7 @@ function delegatedMe(info: ImpersonationInfo): MeResponse {
 it('fences representation transitions, recovers a terminal remote session, and returns with its expected id', async () => {
   const session = {
     id: 'rep-1',
-    mode: 'read' as const,
+    mode: 'read',
     organizationId: 'org-1',
     actor: { id: 'user_x', name: 'Actor' },
     subject: { id: 'subject-1', name: 'Subject' },
@@ -56,7 +58,7 @@ it('fences representation transitions, recovers a terminal remote session, and r
     active: false,
     appId: 'example',
     expiresAt: 100,
-  }
+  } satisfies OrganizationRepresentation['session']
   const { promise: heldStart, resolve: releaseStart } = deferred<Response>()
   let represented = true
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
@@ -92,7 +94,7 @@ it('fences representation transitions, recovers a terminal remote session, and r
     },
   )
   await expect(apiFetch('/api/tasks')).rejects.toBeInstanceOf(StalePrincipalError)
-  releaseStart(new Response(JSON.stringify({ id: 'rep-1' } satisfies { id: string })))
+  releaseStart(new Response(JSON.stringify({ id: 'rep-1' } satisfies RepresentationStartResponse)))
   await switching
   expect(client.getQueryData(['private'])).toBeUndefined()
   expect(client.getQueryData(meQueryKey)).toMatchObject({
@@ -499,7 +501,7 @@ it('serializes three queued lifecycle POSTs and then unblocks direct readers', a
 it('accepts a fresh representation read started by an observer during recovery', async () => {
   const session = {
     id: 'rep-observer',
-    mode: 'read' as const,
+    mode: 'read',
     organizationId: 'org-1',
     actor: { id: 'user_x', name: 'Actor' },
     subject: { id: 'subject-1', name: 'Subject' },
@@ -507,7 +509,7 @@ it('accepts a fresh representation read started by an observer during recovery',
     active: true,
     appId: 'example',
     expiresAt: 100,
-  }
+  } satisfies OrganizationRepresentation['session']
   const { promise: meResponse, resolve: releaseMe } = deferred<Response>()
   const { promise: meStarted, resolve: startedMe } = deferred<void>()
   vi.stubGlobal(
@@ -515,7 +517,7 @@ it('accepts a fresh representation read started by an observer during recovery',
     vi.fn((url: string) => {
       if (url === '/api/organization-representation/start')
         return Promise.resolve(
-          new Response(JSON.stringify({ id: session.id } satisfies { id: string })),
+          new Response(JSON.stringify({ id: session.id } satisfies RepresentationStartResponse)),
         )
       startedMe()
       return meResponse

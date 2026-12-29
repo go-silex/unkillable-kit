@@ -34,6 +34,7 @@ export type FlowPlansResponse = {
 }
 export type FlowRunsResponse = { runs: FlowRun[]; requestId: string }
 export type FlowPlanResponse = { plan: FlowPlan; requestId: string }
+export type FlowPlanCheckResponse = { ok: true; requestId: string }
 export type FlowRunResponse = {
   run: FlowRun
   allowedOperations: FlowRunAllowedOperations
@@ -120,7 +121,7 @@ export function patchPlanEnabled(orgId: string, planId: string, enabled: boolean
 }
 
 export function postFlowPlanCheck(orgId: string, yaml: string) {
-  return apiFetch<{ ok: true; requestId: string }>('/api/flows/plans/check', {
+  return apiFetch<FlowPlanCheckResponse>('/api/flows/plans/check', {
     method: 'POST',
     headers: orgHeaders(orgId),
     body: JSON.stringify({ yaml }),
