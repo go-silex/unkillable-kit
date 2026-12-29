@@ -114,8 +114,8 @@ Expected failures are `SlackOutcome` values. The stable codes are `rate_limited`
 `auth_indeterminate`, `token_expired`, `installation_unavailable`,
 `installer_authority_lost`, `destination_invalid`, `identity_unavailable`,
 `payload_invalid`, `missing_scope`, `configuration_invalid`, `secret_unavailable`,
-`flow_invalid`, `workspace_conflict`, `workspace_unsupported`, `identity_invalid` and
-`provider_error`. `providerCode` is filtered to `[a-z0-9_]{1,64}` or `unknown_error`, never
+`flow_invalid`, `workspace_conflict`, `workspace_unsupported`, `identity_invalid`,
+`link_authority_lost`, `link_conflict` and `provider_error`. `providerCode` is filtered to `[a-z0-9_]{1,64}` or `unknown_error`, never
 provider text, a body, an email or a token. Unexpected database or programming errors stay
 exceptions. `resolveUser` creates neither a Notification nor a Delivery. `postMessage` does
 not choose the App User or a Notification rule. A receipt `ts` is a string, not an
