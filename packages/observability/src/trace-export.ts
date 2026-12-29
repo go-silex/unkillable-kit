@@ -1,7 +1,7 @@
 /** OTLP span encoding, the browser span relay contract and the isolate's trace exporter. */
 import * as z from 'zod'
 import { acknowledgment } from './acknowledgment'
-import { readBoundedText } from './intake'
+import { type IntakeFailure, readBoundedText } from './intake'
 import { resourceAttributes, type ServiceAttribution, stringAttribute } from './otlp-export'
 import {
   BROWSER_SPANS_MAX,
@@ -68,9 +68,7 @@ export function httpAttributes(method: string, status: number): OtlpSpan['attrib
   return attributes
 }
 
-type ParsedBrowserSpans =
-  | { outcome: 'parsed'; spans: BrowserSpan[] }
-  | { outcome: 'unsupported_media_type' | 'too_large' | 'invalid' }
+type ParsedBrowserSpans = { outcome: 'parsed'; spans: BrowserSpan[] } | { outcome: IntakeFailure }
 
 export async function parseBrowserSpans(request: Request): Promise<ParsedBrowserSpans> {
   const contentType = request.headers.get('content-type') ?? ''

@@ -7,6 +7,7 @@
  * It never patches the global `fetch`, never reads URLs, headers or bodies into a span, sends no
  * baggage and holds no ingestion key. The server decides sampling and attribution.
  */
+import type { BrowserHandleState } from './browser-state'
 import {
   BROWSER_SPANS_MAX,
   type BrowserSpan,
@@ -16,6 +17,7 @@ import {
   MAX_BROWSER_SPAN_DURATION_MS,
   newSpanId,
   newTraceId,
+  type RequestOutcome,
 } from './trace-context'
 import { isApprovedDestination } from './trace-propagation'
 
@@ -35,7 +37,7 @@ export interface TracedRequest {
 export interface TracedRequestSpan {
   readonly traceparent: string
   /** Record the response status, or a rejection. Later calls are ignored. */
-  end(outcome: { status: number } | { error: unknown }): void
+  end(outcome: RequestOutcome): void
 }
 
 export interface BrowserTracerOptions {
@@ -110,7 +112,7 @@ export function createBrowserTracer(options: BrowserTracerOptions): BrowserTrace
   let recorded = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let pausedUntil = Number.NEGATIVE_INFINITY
-  let state: 'active' | 'disabled' | 'closed' = 'active'
+  let state: BrowserHandleState = 'active'
   let flushing: Promise<void> | null = null
 
   function recording(): boolean {

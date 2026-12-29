@@ -14,7 +14,7 @@ import {
   isLocationId,
   type Runtime,
 } from './index'
-import { parseBrowserIntake } from './intake'
+import { type IntakeFailure, parseBrowserIntake } from './intake'
 import {
   assertAttribution,
   CREDENTIAL_RE,
@@ -73,15 +73,7 @@ export interface ExceptionReporterOptions {
 
 export type BrowserRelayResult =
   | { outcome: 'accepted'; delivery: Promise<void> }
-  | {
-      outcome:
-        | 'disabled'
-        | 'unsupported_media_type'
-        | 'too_large'
-        | 'invalid'
-        | 'rate_limited'
-        | 'overloaded'
-    }
+  | { outcome: IntakeFailure | 'disabled' | 'rate_limited' | 'overloaded' }
 
 export interface ExceptionReporter {
   /** Report a handled server exception. Resolves once delivered or dropped; never rejects. */

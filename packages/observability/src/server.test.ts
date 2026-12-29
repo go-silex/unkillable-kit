@@ -252,6 +252,10 @@ describe('createExceptionReporter capture', () => {
       relayRequest(JSON.stringify({ reports: [{ errorType: 'Error' }] })),
     )
     expect(relayed.outcome).toBe('overloaded')
+    // A malformed batch is refused as such, before the busy slot is considered.
+    const malformed = await reporter.relayBrowserReports(relayRequest('{"reports": ['))
+    expect(malformed.outcome).toBe('invalid')
+    expect(onDrop).toHaveBeenCalledTimes(2)
     release()
     await first
     await reporter.capture(new Error('x'))

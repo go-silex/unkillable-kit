@@ -7,9 +7,11 @@ import {
   isLocationId,
 } from './index'
 
+/** Why a relay request body was refused before any quota or export decision. */
+export type IntakeFailure = 'unsupported_media_type' | 'too_large' | 'invalid'
+
 export type IntakeResult =
-  | { outcome: 'parsed'; reports: BrowserReport[] }
-  | { outcome: 'unsupported_media_type' | 'too_large' | 'invalid' }
+  { outcome: 'parsed'; reports: BrowserReport[] } | { outcome: IntakeFailure }
 
 /** Strict projection: exactly `{ reports: [{ errorType, location? }] }`, nothing else. */
 const intakeSchema = z.strictObject({

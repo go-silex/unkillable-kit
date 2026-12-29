@@ -34,19 +34,19 @@ export function emptyCheckpoint(): ApplicationAlertsCheckpoint {
   return { nowMs: 0, evaluatedUntil: 0, book: EMPTY_INCIDENT_BOOK, scopes: {} }
 }
 
-/** One message to send, keyed by its transitions or its monitoring or regression episode. */
-export type Planned = {
+/** What identifies one decision, from planning to its receipt. */
+export type DecisionBase = {
+  /** Stable for one evaluator: its incident transitions, monitoring episode or release pair. */
   id: string
-  kind: DeliveryKind
   scope: IncidentScope
+  /** Ids of the grouped `opened`, `reopened` and `recovered` transitions, oldest first. */
   transitionIds: string[]
-  text: string
 }
 
-export type DeliveryResult = {
-  id: string
-  kind: DeliveryKind
-  scope: IncidentScope
+/** One message to send, keyed by its transitions or its monitoring or regression episode. */
+export type Planned = DecisionBase & { kind: DeliveryKind; text: string }
+
+export type DeliveryResult = Pick<Planned, 'id' | 'kind' | 'scope'> & {
   /** `planned` in a dry run; `duplicate` when a receipt with that id already existed. */
   outcome: SlackOutcome | 'planned' | 'duplicate'
   /** Rendered text, returned in a dry run only. */

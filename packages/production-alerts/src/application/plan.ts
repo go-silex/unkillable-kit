@@ -1,4 +1,4 @@
-import { type IncidentScope, iso, scopeKey } from '../incident-groups'
+import { type IncidentScope, iso, scopeKey, type TimeRange } from '../incident-groups'
 import type { ScopeMeasurement } from '../incident-policy'
 import type { IncidentBook, IncidentReport, IncidentTransition } from '../incident-types'
 import { advanceIncidents } from '../incidents'
@@ -7,21 +7,13 @@ import type { RegressionThresholds, ReleaseComparison } from '../regression-type
 import { type ApplicationAlertsConfig, type ApplicationTarget, WINDOW_MS } from './config'
 import { measureWindow, type ObservedWindow, releaseSample } from './measure'
 import { releaseWindows } from './regression-windows'
-import type { ApplicationAlertsCheckpoint, ScopeState } from './store'
+import type { ApplicationAlertsCheckpoint, DecisionBase, DeliveryKind, ScopeState } from './store'
 import type { TargetTelemetry } from './telemetry'
-
-type DecisionBase = {
-  /** Stable for one evaluator: its incident transitions, monitoring episode or release pair. */
-  id: string
-  scope: IncidentScope
-  /** Ids of the grouped `opened`, `reopened` and `recovered` transitions, oldest first. */
-  transitionIds: string[]
-}
 
 /** One thing to report about one scope; the scheduled evaluator posts each as one message. */
 export type ApplicationAlertDecision = DecisionBase &
   (
-    | { kind: 'incidents' | 'monitoring-degraded' | 'monitoring-restored' }
+    | { kind: Exclude<DeliveryKind, 'regression'> }
     | {
         kind: 'regression'
         /** The comparison, with status `regression`. */
@@ -32,7 +24,7 @@ export type ApplicationAlertDecision = DecisionBase &
 /** What one target's telemetry proved in each evaluated window, oldest first. */
 export type ApplicationAlertsCoverage = {
   scope: IncidentScope
-  windows: ({ start: string; end: string } & Pick<ScopeMeasurement, 'series' | 'exceptions'>)[]
+  windows: (TimeRange & Pick<ScopeMeasurement, 'series' | 'exceptions'>)[]
 }
 
 /** What the closed windows of one tick changed. */
@@ -45,7 +37,7 @@ export type Evaluation = {
   overflowed: Set<string>
   /** Scopes that lacked complete evidence in this tick: no monitoring recovery for them. */
   incomplete: Set<string>
-  windows: { start: string; end: string }[]
+  windows: TimeRange[]
   stale: number
 }
 

@@ -599,6 +599,21 @@ test('groupExceptions aggregates per scope and fingerprint with bounded groups a
   assert.deepEqual(grouping.overflow, [{ scope: scopeA, droppedGroups: 1, droppedOccurrences: 1 }])
 })
 
+test('groupExceptions counts an occurrence on a shared bound only in the later adjacent window', () => {
+  const occurrences = [occurrence(9), occurrence(10), occurrence(10, { orgId: scopeB.orgId })]
+  const counts = (start: number, end: number) =>
+    groupExceptions(
+      occurrences,
+      { start: at(start), end: at(end) },
+      { maxGroupsPerScope: 5, maxReleases: 3 },
+    ).groups.map((group) => [group.scope.orgId, group.count])
+  assert.deepEqual(counts(0, 10), [['org_a', 1]])
+  assert.deepEqual(counts(10, 20), [
+    ['org_a', 1],
+    ['org_b', 1],
+  ])
+})
+
 test('intermittent failures beyond the window limit are never counted twice on replay', () => {
   const windows = Array.from({ length: 300 }, (_, index) =>
     window(
