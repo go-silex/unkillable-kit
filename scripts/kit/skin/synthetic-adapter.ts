@@ -1,4 +1,3 @@
-import { COLOR_MODES } from '../../../packages/ui/src/display-theme.ts'
 import type { LocalSkinAdapter, SkinIdentity } from './local-skin.ts'
 
 type JsonObject = Record<string, unknown>
@@ -82,7 +81,8 @@ export const syntheticAdapter: LocalSkinAdapter = (readJson) => {
     const context = string(entry.context, `${path}.context`)
     if (Object.hasOwn(contexts, context))
       throw new Error(`synthetic skin: ${path}.context duplicates ${context}`)
-    const modes = object(entry.modes, `${path}.modes`, COLOR_MODES)
+    // Literal on purpose: a Product receives a copy of this file, so it has no runtime import.
+    const modes = object(entry.modes, `${path}.modes`, ['light', 'dark'])
     contexts[context] = {
       modes: {
         light: { colors: colors(modes.light, `${path}.modes.light`) },
