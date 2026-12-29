@@ -47,7 +47,7 @@
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
-import { type Document, isNode, LineCounter, parseDocument } from 'yaml'
+import { CST, type Document, isNode, LineCounter, parseDocument } from 'yaml'
 import { createGateIssues } from './lib/gate-issues'
 import { workflowSources } from './lib/workflow-sources'
 
@@ -71,6 +71,7 @@ type Loaded = {
   doc: unknown
   yaml: Document
   counter: LineCounter
+  comments: Map<number, string>
 }
 type JobStep = { step: Record<string, unknown>; file: string }
 type Walk = { steps: JobStep[]; unresolved: Set<unknown>; seen: Set<string> }
@@ -89,39 +90,37 @@ function isMapping(value: unknown): value is Record<string, unknown> {
 
 const sites = new WeakMap<object, Site>()
 
-function nodeLine(value: unknown, counter: LineCounter): number {
-  if (!(isNode(value) && value.range)) return 1
-  return counter.linePos(value.range[0]).line || 1
-}
-
-/** Comment token on the value line after the value, on that node or an enclosing collection. */
-function trailingComment(node: unknown, line: number, end: number, counter: LineCounter): string {
-  const token = isNode(node) ? node.srcToken : undefined
-  const trailing = token && 'end' in token ? token.end : undefined
-  if (!trailing) return ''
-  for (const part of trailing) {
-    if (part.type !== 'comment' || part.offset < end) continue
-    if (counter.linePos(part.offset).line !== line) continue
-    return part.source.slice(1)
+/** After a comma, YAML may attach the comment to the next entry. Only its line matters. */
+function commentsByLine(doc: Document, counter: LineCounter): Map<number, string> {
+  const comments = new Map<number, string>()
+  function collect(tokens?: CST.Token[]): void {
+    if (!tokens) return
+    for (const token of tokens) {
+      if (token.type === 'comment') comments.set(counter.linePos(token.offset).line, token.source)
+    }
   }
-  return ''
+  function collectNode(token?: CST.Token | null): void {
+    if (token && 'end' in token) collect(token.end)
+    if (token?.type === 'block-scalar') collect(token.props)
+  }
+  const value = doc.contents?.srcToken
+  if (value) {
+    CST.visit({ start: [], value }, (item) => {
+      collect(item.start)
+      collect(item.sep)
+      collectNode(item.key)
+      collectNode(item.value)
+    })
+  }
+  return comments
 }
 
 function pinSite(owner: object, source: Loaded, at: readonly (string | number)[]): void {
   if (sites.has(owner)) return
   const node = source.yaml.getIn(at, true)
-  const line = nodeLine(node, source.counter)
-  const end = isNode(node) && node.range ? node.range[1] : 0
-  let comment = ''
-  for (let depth = at.length; comment === '' && depth >= 0; depth -= 1) {
-    comment = trailingComment(
-      source.yaml.getIn(at.slice(0, depth), true),
-      line,
-      end,
-      source.counter,
-    )
-  }
-  sites.set(owner, { line, comment })
+  if (!(isNode(node) && node.range)) return
+  const line = source.counter.linePos(node.range[0]).line
+  sites.set(owner, { line, comment: source.comments.get(line)?.slice(1) ?? '' })
 }
 
 /** Parsed once per file, so a parse failure is reported once whichever walk reaches it first. */
@@ -142,6 +141,7 @@ function loadYaml(path: string, key = realpathSync(path)): Loaded | null {
       doc: document.toJS(),
       yaml: document,
       counter,
+      comments: commentsByLine(document, counter),
     }
   }
   loaded.set(key, result)

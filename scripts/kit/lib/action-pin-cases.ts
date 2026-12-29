@@ -214,39 +214,6 @@ export function pinRepeats(checkout: string): [string, string, string, string, n
       1,
     ],
     [
-      'flow-name-hash',
-      'plain hash in a flow step name is not the version comment on uses',
-      `jobs:
-  verify:
-    steps:
-      - {name: Draft# v4 build, uses: ${pin}}
-`,
-      `.github/workflows/pin-case.yml:5: ${fault}`,
-      1,
-    ],
-    [
-      'flow-name-hash-note',
-      'trailing note is not a version comment, and the name hash is not either',
-      `jobs:
-  verify:
-    steps:
-      - {name: Draft# v4 build, uses: ${pin}} # note
-`,
-      `.github/workflows/pin-case.yml:5: ${fault}`,
-      1,
-    ],
-    [
-      'flow-name-hash-ok',
-      'same flow line with a real trailing version comment',
-      `jobs:
-  verify:
-    steps:
-      - {name: Draft# v4 build, uses: ${pin}} # v4
-`,
-      'check-actions-pin: OK (3 pinned ref(s), 2 action(s), 1 local ref(s), 2 workflow file(s), 0 uncached Bun setup(s) in writer jobs)',
-      0,
-    ],
-    [
       'flow-enclosing-comment',
       'version comment on an enclosing flow collection stays on the value line',
       `jobs:
@@ -258,5 +225,26 @@ export function pinRepeats(checkout: string): [string, string, string, string, n
       0,
     ],
   )
+  const named = `{name: Draft# v4 build, uses: ${pin}}`
+  const comma = `{uses: ${pin},`
+  const next = '         name: Publish}'
+  for (const [dir, title, step, expected] of [
+    ['flow-name-hash', 'literal hash in a name is not an annotation', named, 1],
+    ['flow-name-hash-note', 'a note after a literal hash is not a version', `${named} # note`, 1],
+    ['flow-name-hash-ok', 'real version after a literal hash', `${named} # v4`, 0],
+    ['flow-comma', 'version after a comma on the value line', `${comma} # v4\n${next}`, 0],
+    ['flow-comma-note', 'note after a comma is not a version', `${comma} # note\n${next}`, 1],
+    ['flow-next', 'version on the following line', `${comma}\n         # v4\n${next}`, 1],
+  ] as const) {
+    out.push([
+      dir,
+      title,
+      `jobs:\n  verify:\n    steps:\n      - ${step}\n`,
+      expected === 0
+        ? 'check-actions-pin: OK (3 pinned ref(s), 2 action(s), 1 local ref(s), 2 workflow file(s), 0 uncached Bun setup(s) in writer jobs)'
+        : `.github/workflows/pin-case.yml:5: ${fault}`,
+      expected,
+    ])
+  }
   return out
 }
