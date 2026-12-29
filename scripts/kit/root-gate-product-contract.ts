@@ -26,7 +26,7 @@ const fullBarProductFiles: Record<string, true> = {
   'config/product/lock-policy.json': true,
 }
 
-export type ProductContractScope = 'product-contract' | 'product-compat'
+type ProductContractScope = 'product-contract' | 'product-compat'
 
 export type ProbeSelection = {
   scope: 'full' | ProductContractScope

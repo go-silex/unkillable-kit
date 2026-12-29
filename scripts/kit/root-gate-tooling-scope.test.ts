@@ -735,7 +735,7 @@ function testNoSelectToolingFixtureLeak(dir: string, env: NodeJS.ProcessEnv) {
   try {
     cloneFixture(dir, sub, env)
     copyFileSync(
-      join(import.meta.dirname, 'select-tooling.ts'),
+      new URL('./select-tooling.ts', import.meta.url),
       join(sub, 'scripts/kit', 'select-tooling.ts'),
     )
     copyFileSync(
