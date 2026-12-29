@@ -159,7 +159,7 @@ function PaletteSearch({
   // Preserve the active command if an earlier group finishes searching later.
   if (selectedId !== activeId) setSelectedId(activeId)
   useEffect(() => {
-    if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' })
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' })
   }, [activeId])
 
   function activateResult(id: string, newTab: boolean) {

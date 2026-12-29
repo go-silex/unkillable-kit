@@ -71,6 +71,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - `NavUser` keeps non-ASCII initials. Vertical toggle groups respond to the up and down arrow
   keys. An unsupported gallery language or viewport falls back to a valid preview.
+- `CommandPalette` and `ChangelogView` call `scrollIntoView` directly. Product tests that render
+  them in a DOM without this method, such as jsdom, must stub it; browsers and happy-dom are
+  unaffected (go-silex/unkillable-kit#1068).
 - `bun run gallery` also writes `.gallery/guidance.md`: the resolved visual values and their
   sources, layout and component slots, Skin gaps and links to previews, for coding agents
   (go-silex/unkillable-kit#805).

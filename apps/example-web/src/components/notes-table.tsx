@@ -37,7 +37,7 @@ const col = createColumnHelper<ListTableFeatures, Note>()
 const NO_NOTES: Note[] = []
 
 const revealSelectedNote = (row: HTMLTableRowElement | null) =>
-  row?.scrollIntoView?.({ block: 'nearest' })
+  row?.scrollIntoView({ block: 'nearest' })
 
 function statusMessage(notes: NotesQuery, hasData: boolean, loading: string, empty: string) {
   if (notes.isLoading) return loading
