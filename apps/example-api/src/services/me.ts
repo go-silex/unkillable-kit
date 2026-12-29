@@ -4,12 +4,9 @@
 import type { ImpersonationInfo, ImpersonationPermissions } from '@kit/api-client/me'
 import type { PlatformRole } from '@kit/auth'
 import type { AdmittedView } from '@kit/auth/hono'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import * as usersRepo from '../repos/users'
 import * as orgsService from './orgs'
-
-type Db = DrizzleD1Database<typeof schema>
 
 type MeOrg = Awaited<ReturnType<typeof orgsService.listMembershipOrgsForSubject>>[number]
 

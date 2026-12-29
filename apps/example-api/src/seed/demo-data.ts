@@ -2,6 +2,7 @@
  * SSoT for kit demo fixtures (local seed + ensureDemoUsers + docs).
  * No product/share domain — examples only.
  */
+import type { DemoItemRow } from '../repos/items'
 
 type KitRole = 'admin' | 'user'
 
@@ -62,13 +63,7 @@ export const SEED_NOTES: readonly SeedNote[] = [
   },
 ] as const
 
-export type SeedItem = {
-  id: string
-  subject: string
-  code: string
-  label: string
-  description: string
-}
+export type SeedItem = Pick<DemoItemRow, 'id' | 'subject' | 'code' | 'label' | 'description'>
 
 export const SEED_ITEMS: readonly SeedItem[] = [
   {

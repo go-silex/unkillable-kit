@@ -1,5 +1,6 @@
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi'
 import * as z from 'zod'
+import { createItemBodySchema, updateItemBodySchema } from '../lib/items-body-schemas'
 import {
   authErrorResponses,
   errorResponse,
@@ -13,23 +14,6 @@ import { requireAuth } from '../middleware/require-auth'
 import * as itemsService from '../services/items'
 import type { AppEnv } from '../types'
 
-const createItemSchema = z.object({
-  code: z
-    .string()
-    .min(1)
-    .max(64)
-    // Ranges, not /i: OpenAPI copies the regex source and keeps flags.
-    .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, 'code must be alphanumeric with _-'),
-  label: z.string().min(1).max(200),
-  description: z.string().max(2000).optional(),
-  active: z.boolean().optional(),
-})
-
-const updateItemSchema = z.object({
-  label: z.string().min(1).max(200).optional(),
-  description: z.string().max(2000).optional(),
-  active: z.boolean().optional(),
-})
 const itemSchema = z
   .object({
     id: z.string(),
@@ -91,7 +75,7 @@ const createItem = createRoute({
   description: personalKennelDescription,
   security: sessionOrKeySecurity,
   request: {
-    body: { content: { 'application/json': { schema: createItemSchema } }, required: true },
+    body: { content: { 'application/json': { schema: createItemBodySchema } }, required: true },
   },
   responses: {
     201: {
@@ -153,7 +137,7 @@ const updateItem = createRoute({
   security: sessionOrKeySecurity,
   request: {
     params: idParamSchema,
-    body: { content: { 'application/json': { schema: updateItemSchema } }, required: true },
+    body: { content: { 'application/json': { schema: updateItemBodySchema } }, required: true },
   },
   responses: {
     200: {

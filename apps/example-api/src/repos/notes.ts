@@ -1,8 +1,6 @@
 import { and, eq } from 'drizzle-orm'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import { demoNotes, type schema } from '../db/schema'
-
-type Db = DrizzleD1Database<typeof schema>
+import { demoNotes } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 
 export async function listNotes(db: Db, subject: string) {
   return db.select().from(demoNotes).where(eq(demoNotes.subject, subject)).all()

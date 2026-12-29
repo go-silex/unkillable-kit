@@ -1,10 +1,7 @@
 import { AppError } from '@kit/core'
 import { type KitR2Bucket, StorageClient } from '@kit/storage'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import * as notesRepo from '../repos/notes'
-
-type Db = DrizzleD1Database<typeof schema>
 
 function demoStorage(bucket: KitR2Bucket) {
   return new StorageClient(bucket, 'demo')

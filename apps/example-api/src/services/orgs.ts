@@ -1,4 +1,4 @@
-import type { OrgKind } from '@kit/auth'
+import type { OrgKind, OrgRoleKey, OrgStatus } from '@kit/auth'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
 import { assertRateLimit, RATE_LIMIT_MAX_WINDOW_MS } from '@kit/auth/repos/rate-limit'
@@ -6,11 +6,8 @@ import { baOrganization } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
 import { isUniqueConstraintError } from '@kit/db'
 import { sql } from 'drizzle-orm'
-import type { DrizzleD1Database } from 'drizzle-orm/d1'
-import type { schema } from '../db/schema'
+import type { KitDb as Db } from '../lib/db-type'
 import { systemRoleDefaults } from './org-roles'
-
-type Db = DrizzleD1Database<typeof schema>
 
 const CREATE_PER_USER_LIMIT = 10
 
@@ -37,9 +34,9 @@ export async function listMembershipOrgsForSubject(db: Db, subject: string) {
     id: m.organizationId,
     name: m.orgName,
     slug: m.orgSlug,
-    kind: m.orgKind as 'client' | 'internal',
-    status: m.orgStatus as 'active' | 'suspended' | 'archived',
-    role: m.role as 'owner' | 'admin' | 'member' | 'reader',
+    kind: m.orgKind as OrgKind,
+    status: m.orgStatus as OrgStatus,
+    role: m.role as OrgRoleKey,
   }))
 }
 
