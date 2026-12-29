@@ -13,6 +13,7 @@ import {
 } from 'playwright-core'
 import { matchesApiRequest, observeBrowserErrors } from './e2e-browser-errors'
 import { compositionJourney } from './e2e-composition'
+import { galleryFragmentJourney } from './e2e-gallery-fragment'
 import { galleryOverlays } from './e2e-gallery-overlays'
 import { surfacesJourney } from './e2e-surfaces'
 
@@ -100,6 +101,7 @@ async function login(page: Page, context: BrowserContext, email: string) {
 }
 
 async function designSystem() {
+  await galleryFragmentJourney((await newJourney('gallery-fragment')).page)
   const { page, context } = await newJourney('design-system')
   await login(page, context, 'demo@kit.local')
   console.log('  PASS: form login and HttpOnly session across reload')
