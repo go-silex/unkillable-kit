@@ -84,8 +84,9 @@ export function testE2eWorkflow(): void {
 
     const kit = zones.kit_origin_allowlist[0]
     const product = 'example/product-fixture'
-    assert.deepEqual(schedule(kit, 'push'), { browser: false, quickstart: true })
-    assert.deepEqual(schedule(kit, 'workflow_dispatch'), { browser: true, quickstart: true })
+    for (const event of ['push', 'workflow_dispatch']) {
+      assert.deepEqual(schedule(kit, event), { browser: true, quickstart: true })
+    }
     const unknown = run(classify, product)
     assert.equal(unknown.status, 1, 'an unclassified checkout fails closed')
     assert.equal(readFileSync(output, 'utf8'), '')

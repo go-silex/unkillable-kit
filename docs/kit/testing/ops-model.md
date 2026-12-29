@@ -355,6 +355,38 @@ bun run validate:full          # Root quality gate for Kit and Product workspace
 # See docs/kit/templates/product-validate.example.sh + product-ci.example.yml
 ```
 
+### Product browser journeys
+
+Copy [the optional workflow](../templates/product-e2e.example.yml) to `.github/workflows/product-e2e.yml`.
+Set `working-directory` to your Web App, align the action pins with your live workflows and run
+`bun run actions-pin:check` from Root. The copy runs on dispatch and non-draft PRs, not as a
+required Kit check. Leave Root validation and `product-ci.yml` unchanged.
+
+Declare `@playwright/test` in the Web App's dev dependencies and commit the updated lockfile.
+Put journeys in `e2e/*.e2e.ts` and this `playwright.config.ts` in the Web App. Adapt the sibling
+API path and readiness URLs. Each App supplies `dev:e2e`: the API starts on loopback with fresh
+local data, and the Web App targets that API. Neither command needs production credentials.
+
+```ts
+import { defineConfig } from '@playwright/test'
+
+const web = 'http://127.0.0.1:5173'
+export default defineConfig({
+  testDir: './e2e',
+  testMatch: '**/*.e2e.ts',
+  use: { baseURL: web },
+  webServer: [
+    { command: 'bun run --cwd ../shop-api dev:e2e', url: 'http://127.0.0.1:8787/health' },
+    { command: 'bun run dev:e2e', url: web },
+  ],
+})
+```
+
+Playwright waits for both servers and stops them after the run. From the Web App, run
+`bunx --no-install playwright install chromium` once, then `bunx --no-install playwright test`.
+Keep the journeys outside Vitest discovery. Do not start the Kit's Example Apps or repeat the
+[Root checks](../architecture/adr/0024-root-single-quality-gate.md#d1--one-quality-producer).
+
 ### Non-negotiable local discipline
 
 | Rule                            |                                                                                                                                                                                                                                                                |

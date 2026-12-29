@@ -217,19 +217,20 @@ async function tasksAndLogout() {
     .waitFor({ state: 'visible' })
   console.log('  PASS: task creation, update and reload')
   await page.getByRole('button', { name: /team-owner@kit\.local/ }).click()
-  const [logout, loginProfile] = await Promise.all([
+  const [logout] = await Promise.all([
     page.waitForResponse((response) => browserApiResponse(response, '/api/auth/sign-out', 'POST')),
-    page.waitForResponse(
-      (response) =>
-        browserApiResponse(response, '/api/me', 'GET') &&
-        new URL(response.frame().url()).pathname === '/login',
+    // Let the login profile finish before navigating away. Unlike Response.finished(),
+    // this event observes the page timeout even if only the headers arrive.
+    page.waitForEvent(
+      'requestfinished',
+      (request) =>
+        matchesApiRequest(request, API_ORIGINS, '/api/me', 'GET') &&
+        new URL(request.frame().url()).pathname === '/login',
     ),
     page.getByRole('menuitem', { name: 'Sign out' }).click(),
   ])
   assert.equal(logout.status(), 200)
   await page.waitForURL(/\/login(?:\?|$)/)
-  // Do not tear down the sign-in document with its own profile request still in flight.
-  await loginProfile.finished()
   const protectedUrl = `${BASE}/app/tasks`
   const profileUrl = `${API}/api/me`
   const protectedResponses = new WeakMap<Request, APIResponse>()
@@ -281,6 +282,8 @@ try {
   )
 } catch (error) {
   failed = true
+  // Trace collection can stall. Report the failing operation first.
+  console.error(error)
   const directory = process.env.E2E_ARTIFACTS_DIR ?? (await mkdtemp(join(tmpdir(), 'kit-e2e-')))
   await mkdir(directory, { recursive: true })
   for (const { context, page, name } of contexts) {
@@ -288,7 +291,6 @@ try {
     await context.tracing.stop({ path: join(directory, `${name}.zip`) }).catch(() => {})
   }
   console.error(`E2E diagnostics: ${directory}`)
-  console.error(error)
 } finally {
   if (!failed) {
     for (const { context } of contexts) await context.tracing.stop()
