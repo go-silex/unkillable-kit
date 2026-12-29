@@ -135,13 +135,12 @@ export function assertEmailTransportAllowed(transport: EmailTransport, environme
  * - recipient allowlist required
  * - From domain = example.com (or EMAIL_FROM_DOMAIN)
  */
-export function assertStagingEmailPolicy(opts: {
-  transport: EmailTransport
-  environment?: string
-  from?: CfEmailAddress
-  allowDomains?: string[] | null
-  fromDomain?: string | null
-}): void {
+export function assertStagingEmailPolicy(
+  opts: Pick<
+    CreateEmailPortOpts,
+    'transport' | 'environment' | 'from' | 'allowDomains' | 'fromDomain'
+  >,
+): void {
   if (!isStaging(opts.environment)) return
   if (opts.transport !== 'cf' && opts.transport !== 'resend') return
 

@@ -26,3 +26,5 @@ export type EmailPort = {
     purpose?: 'address-proof' | 'recovery'
   }): Promise<{ ok: boolean; transport: string }>
 }
+
+export type EmailEnvelope = Omit<Parameters<EmailPort['send']>[0], 'purpose'>

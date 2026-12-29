@@ -10,7 +10,13 @@ import {
 import { callSlack, type SlackResponse } from '../http'
 import type { SlackOutcome } from '../types'
 import { createVault } from '../vault'
-import type { HuddleCall, HuddleGrant, HuddleSubject, SlackHuddlesOptions } from './types'
+import {
+  type HuddleCall,
+  type HuddleGrant,
+  type HuddleSubject,
+  type SlackHuddlesOptions,
+  subjectSchema,
+} from './types'
 
 const SCOPES = [
   'files:read',
@@ -23,16 +29,6 @@ const SCOPES = [
   'groups:read',
   'groups:history',
 ] as const
-const subjectSchema = z.object({
-  orgId: z.string().min(1),
-  installationId: z.string().min(1),
-  generation: z.number().int().positive().safe(),
-  teamId: z.string().regex(SLACK_ID),
-  userId: z.string().min(1),
-  slackUserId: z.string().regex(SLACK_ID),
-  membershipId: z.string().min(1),
-  consentId: z.string().min(1),
-})
 const access = z.object({
   app_id: z.string(),
   team: z.object({ id: z.string() }),

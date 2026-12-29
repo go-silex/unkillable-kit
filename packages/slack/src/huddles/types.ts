@@ -1,13 +1,19 @@
-import type { SlackInstallationRef, SlackKeyring, SlackOutcome } from '../types'
+import * as z from 'zod'
+import { SLACK_ID } from '../config'
+import type { SlackMethod } from '../http'
+import type { SlackKeyring, SlackOutcome } from '../types'
 
-export type HuddleSubject = SlackInstallationRef &
-  Readonly<{
-    teamId: string
-    userId: string
-    slackUserId: string
-    membershipId: string
-    consentId: string
-  }>
+export const subjectSchema = z.object({
+  orgId: z.string().min(1),
+  installationId: z.string().min(1),
+  generation: z.number().int().positive().safe(),
+  teamId: z.string().regex(SLACK_ID),
+  userId: z.string().min(1),
+  slackUserId: z.string().regex(SLACK_ID),
+  membershipId: z.string().min(1),
+  consentId: z.string().min(1),
+})
+export type HuddleSubject = Readonly<z.infer<typeof subjectSchema>>
 export type HuddleGrant = HuddleSubject & Readonly<{ ciphertext: string }>
 export type HuddleCandidate = Readonly<{
   canvasId: string
@@ -46,13 +52,12 @@ export type HuddleRead = Readonly<{
   approvedChannelIds: readonly string[]
   signal?: AbortSignal
 }>
+type HuddleMethod = Extract<
+  SlackMethod,
+  'auth.test' | 'files.list' | 'files.info' | 'conversations.history' | 'conversations.info'
+>
 export type HuddleCall = (
-  method:
-    | 'auth.test'
-    | 'files.list'
-    | 'files.info'
-    | 'conversations.history'
-    | 'conversations.info',
+  method: HuddleMethod,
   form: Readonly<Record<string, string>>,
 ) => Promise<SlackOutcome<Readonly<Record<string, unknown>>>>
 

@@ -8,7 +8,7 @@
 
 import { isValidMailboxAddress } from './domain'
 import { scrubEmailAddress, scrubHeaderLine } from './scrub'
-import { EmailPolicyError } from './types'
+import { type EmailEnvelope, EmailPolicyError } from './types'
 
 export type CfEmailAddress = string | { email: string; name?: string }
 
@@ -31,12 +31,8 @@ export type SendEmailBinding = {
   }) => Promise<{ messageId?: string } | undefined>
 }
 
-export type SendCfInput = {
-  to: string
+export type SendCfInput = EmailEnvelope & {
   from: CfEmailAddress
-  subject: string
-  text: string
-  html?: string
 }
 
 /**
