@@ -2,6 +2,7 @@
 
 import { DEFAULT_INFER_MAX_TOKENS } from '../constants'
 import { type ReceiptBundle, type TaskReceipt, withTask } from '../receipts'
+import type { PlanTask } from '../schema'
 import type { RunnerView } from '../snapshot'
 import { DriveNonRetryableError } from './errors'
 import {
@@ -52,7 +53,7 @@ async function invokeAndCommit(
   infer: InferPort,
   view: RunnerView,
   taskId: string,
-  body: { prompt: string; max_tokens?: number; model?: string },
+  body: NonNullable<PlanTask['infer']>,
   base: ReceiptBundle,
   hard: number,
 ): Promise<StepResult> {
@@ -104,7 +105,7 @@ export async function runInferStep(input: {
   infer: InferPort | undefined
   view: RunnerView
   taskId: string
-  body: { prompt: string; max_tokens?: number; model?: string }
+  body: NonNullable<PlanTask['infer']>
   io: StepReceiptCtx
 }): Promise<void> {
   const { step, infer, view, taskId, body, io } = input

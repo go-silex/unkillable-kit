@@ -1,6 +1,8 @@
 import * as z from 'zod'
 import { deepFreeze } from './freeze'
+import { FLOW_TOOL_EFFECTS, type FlowToolEffect } from './registry'
 import {
+  ceilingsSchema,
   collectCeilingIssues,
   collectExecutionToolIssues,
   collectIdentityDigestIssues,
@@ -38,14 +40,10 @@ export type RunnerView = {
    * without bumping `RUNNER_VIEW_VERSION`. Absent map ⇒ every tool is write (no kit retry).
    * Driver reads this map, not the live registry (invariant 2). Unknown name ⇒ write.
    */
-  toolEffects?: Readonly<Record<string, 'read' | 'write'>>
+  toolEffects?: Readonly<Record<string, FlowToolEffect>>
   registryVersion: string
   registryContentDigest: string
-  ceilings: {
-    hardMaxTokens: number
-    staticTokenBudget: number
-    planMaxTokens?: number
-  }
+  ceilings: z.infer<typeof ceilingsSchema>
   allowsInfer: boolean
   createdAt: string
 }
@@ -74,16 +72,10 @@ export const runnerViewSchema = z
     sealedPlan: planDocumentSchema,
     executionTools: z.array(toolNameSchema).max(256),
     /** Optional: absent on pre-Roxabi/roxabi-boilerplate-cf#234 snapshots ⇒ treat every tool as write. */
-    toolEffects: z.record(toolNameSchema, z.enum(['read', 'write'])).optional(),
+    toolEffects: z.record(toolNameSchema, z.enum(FLOW_TOOL_EFFECTS)).optional(),
     registryVersion: z.string().min(1).max(256),
     registryContentDigest: z.string().min(1).max(64),
-    ceilings: z
-      .object({
-        hardMaxTokens: z.number().int().nonnegative(),
-        staticTokenBudget: z.number().int().nonnegative(),
-        planMaxTokens: z.number().int().positive().optional(),
-      })
-      .strict(),
+    ceilings: ceilingsSchema,
     allowsInfer: z.boolean(),
     createdAt: z.string().min(1).max(64),
   })

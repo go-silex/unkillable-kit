@@ -1,5 +1,5 @@
 import type { CapabilityGrant, EffectiveAuthority } from './authority'
-import { unionAfterWithBindings } from './bindings'
+import { type InvokeBindingIssueCode, unionAfterWithBindings } from './bindings'
 import {
   collectEffectPermitIssues,
   collectGrantMetaIssues,
@@ -25,15 +25,13 @@ export type CheckIssueCode =
   | 'INFER_NOT_GRANTED'
   | 'EMPTY_MODELS'
   | 'MODEL_NOT_GRANTED'
-  | 'UNKNOWN_TASK_EDGE'
   | 'CYCLE'
   | 'TOO_MANY_TASKS'
   | 'TOKEN_CEILING'
   | 'REGISTRY_VERSION_REQUIRED'
   | 'REGISTRY_VERSION_MISMATCH'
   | 'ORG_ID_REQUIRED'
-  | 'BINDING_NOT_WHOLE'
-  | 'ARG_KEY_FORBIDDEN'
+  | InvokeBindingIssueCode
 
 export type CheckIssue = {
   code: CheckIssueCode

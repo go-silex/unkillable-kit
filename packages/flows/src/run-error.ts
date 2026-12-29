@@ -1,14 +1,11 @@
-import type { InterpretStuckCode } from './interpret'
+import { INTERPRET_STUCK_CODES } from './interpret'
 
 /**
  * Codes written to `flow_runs.error_code` by the runner and the workflow bind.
- * Stuck codes are a subset: adding one without listing it fails this file.
+ * The head is the interpret stuck codes; the rest are runner-only.
  */
 export const FLOW_RUN_ERROR_CODES = [
-  'CYCLE',
-  'UNKNOWN_TASK_EDGE',
-  'DAG_STUCK',
-  'WAITING_NOT_SUPPORTED',
+  ...INTERPRET_STUCK_CODES,
   'RUNNER_VIEW_INVALID',
   'ORG_MISMATCH',
   'RECEIPTS_INVALID',
@@ -25,7 +22,3 @@ export const FLOW_RUN_ERROR_CODES = [
 ] as const
 
 export type FlowRunErrorCode = (typeof FLOW_RUN_ERROR_CODES)[number]
-
-const _stuckCovered = (code: InterpretStuckCode): FlowRunErrorCode => code
-
-void _stuckCovered

@@ -5,16 +5,13 @@ import { flowPlans } from './drizzle-schema'
 
 type Db = DrizzleD1Database<Record<string, unknown>>
 
-export type NewPlanVersion = {
-  id: string
-  orgId: string
-  planKey: string
+/** Version and enabled are filled by SQL. Nullable columns are required strings here. */
+export type NewPlanVersion = Omit<
+  typeof flowPlans.$inferInsert,
+  'version' | 'enabled' | 'yamlSource' | 'createdBy'
+> & {
   yamlSource: string
-  planJson: string
-  planDigest: string
   createdBy: string
-  createdAt: number
-  updatedAt: number
 }
 
 export type InsertPlanVersionResult =

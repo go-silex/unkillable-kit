@@ -14,7 +14,7 @@ import {
   driveFlowRun,
 } from './drive'
 import { INVOKE_ONLY_PLAN_YAML } from './fixtures'
-import { claimRun, persistBundle } from './persist'
+import { claimRun, type FlowRunRow, persistBundle } from './persist'
 import { createMemoryDb } from './test/memory-db'
 
 const DRIVE_ORG = 'org_a'
@@ -85,11 +85,7 @@ async function loadRunRow(db: ReturnType<typeof createMemoryDb>, runId: string) 
   return (await db
     .prepare(`SELECT status, error_code, receipt_json FROM flow_runs WHERE id = ? AND org_id = ?`)
     .bind(runId, DRIVE_ORG)
-    .first()) as {
-    status: string
-    error_code: string | null
-    receipt_json: string | null
-  } | null
+    .first()) as Pick<FlowRunRow, 'status' | 'error_code' | 'receipt_json'> | null
 }
 
 const INSTANCE_ID = 'wfinst_drive_fail'

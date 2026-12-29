@@ -105,15 +105,10 @@ export async function setPlanEnabled(
 /** Insert queued only if the plan is still enabled (closes disable TOCTOU). */
 export async function insertQueuedRunIfPlanEnabled(
   db: Db,
-  row: {
-    id: string
-    orgId: string
-    planId: string
-    actorId: string
-    snapshotJson: string
-    createdAt: number
-    updatedAt: number
-  },
+  row: Pick<
+    typeof flowRuns.$inferInsert,
+    'id' | 'orgId' | 'planId' | 'actorId' | 'snapshotJson' | 'createdAt' | 'updatedAt'
+  >,
 ): Promise<boolean> {
   const result = await db.run(sql`
     INSERT INTO flow_runs (
@@ -140,6 +135,9 @@ export { claimRun, persistRunBundle } from './run-mutations'
 
 export type FlowRunApprovalRow = typeof flowRunApprovals.$inferSelect
 
+/** Decisions the approval writer persists. Cancellation is not one of them. */
+export type RunApprovalDecision = 'approved' | 'rejected' | 'expired'
+
 export type RecordRunApprovalResult =
   { ok: true } | { ok: false; reason: 'not_found' | 'not_waiting' | 'conflict' }
 
@@ -153,7 +151,7 @@ export async function recordRunApproval(
     orgId: string
     runId: string
     taskId: string
-    decision: 'approved' | 'rejected' | 'expired'
+    decision: RunApprovalDecision
     decidedBy: string
     now?: number
   },

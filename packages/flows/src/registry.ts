@@ -29,7 +29,8 @@ export type ToolGrantClass = 'mintable' | 'never'
  * `contentDigest` (digest stays `name:grantClass`). Do not conflate with `grantClass` or with
  * the `@kit/mcp` descriptive `effect` (Roxabi/roxabi-boilerplate-cf#243 / Roxabi/roxabi-boilerplate-cf#234).
  */
-export type FlowToolEffect = 'read' | 'write'
+export const FLOW_TOOL_EFFECTS = ['read', 'write'] as const
+export type FlowToolEffect = (typeof FLOW_TOOL_EFFECTS)[number]
 
 export type FlowToolDefinition = {
   name: string

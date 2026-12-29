@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DriveNonRetryableError, type DriveStep, driveFlowRun } from './drive'
+import type { FlowRunRow } from './persist'
 import { createMemoryDb } from './test/memory-db'
 import { seedRun } from './test/seed-run'
 
@@ -49,7 +50,7 @@ async function insertApproval(
     .run()
 }
 
-type Row = { status: string; error_code: string | null; receipt_json: string | null }
+type Row = Pick<FlowRunRow, 'status' | 'error_code' | 'receipt_json'>
 
 async function load(db: ReturnType<typeof createMemoryDb>, runId: string, orgId: string) {
   return (await db

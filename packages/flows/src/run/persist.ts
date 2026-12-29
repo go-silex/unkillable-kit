@@ -4,9 +4,11 @@ import { drizzle } from 'drizzle-orm/d1'
 import { flowsDrizzleSchema } from '../drizzle-schema'
 import {
   claimRun as claimRunRepo,
+  type FlowRunApprovalRow,
   getRun,
   getRunApproval,
   persistRunBundle as persistRunBundleRepo,
+  type RunApprovalDecision,
   recordRunApproval as recordRunApprovalRepo,
 } from '../repos'
 import { persistReceiptJson as persistReceiptJsonRepo } from '../repos/events'
@@ -68,7 +70,7 @@ export async function loadRun(
  */
 export async function claimRun(
   db: D1Database,
-  input: { runId: string; orgId: string; instanceId: string; now?: number },
+  input: Parameters<typeof claimRunRepo>[1],
 ): Promise<number> {
   return claimRunRepo(dbFromD1(db), input)
 }
@@ -92,15 +94,13 @@ export async function persistBundle(
 /** Receipt-only scrub. Does not change status or error_code. */
 export async function scrubReceiptJson(
   db: D1Database,
-  input: { runId: string; orgId: string; receiptJson: string; now?: number },
+  input: Parameters<typeof persistReceiptJsonRepo>[1],
 ): Promise<number> {
   return persistReceiptJsonRepo(dbFromD1(db), input)
 }
 
-export type RunApproval = {
-  decision: 'approved' | 'rejected' | 'expired'
-  decidedBy: string
-  decidedAt: number
+export type RunApproval = Pick<FlowRunApprovalRow, 'decidedBy' | 'decidedAt'> & {
+  decision: RunApprovalDecision
 }
 
 /** Org+run scoped decision. Missing or other-org row → null. */

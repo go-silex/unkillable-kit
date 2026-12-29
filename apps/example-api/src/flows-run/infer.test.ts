@@ -11,6 +11,7 @@ import {
   DriveNonRetryableError,
   type DriveStep,
   driveFlowRun,
+  type FlowRunRow,
   type InferPort,
   type InvokePort,
 } from '@kit/flows/run'
@@ -19,12 +20,7 @@ import { dogfoodToolRegistry } from '../lib/flows-dogfood'
 import { createMemoryEnv } from '../test/memory-env'
 import { inferMock, invokeEcho } from './ports'
 
-type RunRow = {
-  status: string
-  error_code: string | null
-  receipt_json: string | null
-  workflow_instance_id: string | null
-}
+type RunRow = Pick<FlowRunRow, 'status' | 'error_code' | 'receipt_json' | 'workflow_instance_id'>
 
 type ReceiptTask = { outcome?: string; errorCode?: string }
 

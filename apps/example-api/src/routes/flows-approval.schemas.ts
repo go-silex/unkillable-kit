@@ -24,7 +24,7 @@ const decisionContent = {
     schema: z.object({
       runId: z.string(),
       taskId: z.string(),
-      decision: z.enum(['approved', 'rejected']),
+      decision: approvalDecisionBodySchema.shape.decision,
       woken: z.boolean(),
       requestId: z.string(),
     }),

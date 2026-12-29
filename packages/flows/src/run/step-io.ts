@@ -7,8 +7,10 @@ import {
   type ReceiptBundle,
   receiptsFromRow,
   type TaskReceipt,
+  type TaskReceiptOutcome,
   withTask,
 } from '../receipts'
+import type { PlanTask } from '../schema'
 import { DriveNonRetryableError } from './errors'
 import { type FlowRunRow, type persistBundle, scrubReceiptJson } from './persist'
 
@@ -26,12 +28,9 @@ export type InvokePort = (task: {
   args?: Record<string, unknown>
 }) => Promise<{ output?: string }>
 
-export type InferPort = (task: {
-  taskId: string
-  prompt: string
-  max_tokens?: number
-  model?: string
-}) => Promise<{ text: string; tokens: number }>
+export type InferPort = (
+  task: { taskId: string } & NonNullable<PlanTask['infer']>,
+) => Promise<{ text: string; tokens: number }>
 
 export const noRetry = { retries: { limit: 0 } } as const
 
@@ -88,7 +87,7 @@ export async function writeBundle(
   step: DriveStep,
   io: StepReceiptCtx,
   name: string,
-  input: { status: string; bundle: ReceiptBundle; errorCode?: string | null },
+  input: Parameters<typeof commitReceipts>[1],
 ): Promise<void> {
   await step(name, () => commitReceipts(io, input), noRetry)
 }
@@ -129,7 +128,11 @@ export type EffectEntry =
   | { kind: 'fresh'; bundle: ReceiptBundle; alreadyStarted?: boolean }
   | { kind: 'lost' }
   | { kind: 'waiting' }
-  | { kind: 'done'; outcome: 'ok' | 'fail' | 'skip'; errorCode?: string }
+  | {
+      kind: 'done'
+      outcome: Extract<TaskReceiptOutcome, 'ok' | 'fail' | 'skip'>
+      errorCode?: string
+    }
 
 /** Map leftover started receipts to fail/RECEIPT_LOST. `started` is in-flight only. */
 export function failStartedTasks(bundle: ReceiptBundle): { bundle: ReceiptBundle; lost: boolean } {

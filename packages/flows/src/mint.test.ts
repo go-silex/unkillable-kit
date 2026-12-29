@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { checkPlan } from './check'
 import { MAX_PERMIT_TOOLS } from './constants'
-import { mintCapabilityGrant, type OrgPolicyFacts } from './mint'
+import { type MintGrantInput, mintCapabilityGrant, type OrgPolicyFacts } from './mint'
 import { createToolRegistry, type ToolGrantClass, type ToolRegistry } from './registry'
 import { parsePlanDocument } from './schema'
 
@@ -20,7 +20,7 @@ const factsOf = (over: Partial<OrgPolicyFacts> = {}): OrgPolicyFacts => ({
   ...over,
 })
 
-const mint = (over: { orgId?: string; registry?: ToolRegistry; facts?: OrgPolicyFacts } = {}) =>
+const mint = (over: Partial<MintGrantInput> = {}) =>
   mintCapabilityGrant({
     orgId: over.orgId ?? 'org_1',
     registry: over.registry ?? mixedRegistry,
