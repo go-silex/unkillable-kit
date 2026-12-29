@@ -1,7 +1,9 @@
 import { type ResolvedVisualIdentity, resolveVisualIdentity } from './resolve'
 
+export { COLOR_MODES, type ColorMode } from '../display-theme'
 export type {
   ResolvedVisualIdentity,
+  VisualIdentityColorPatch,
   VisualIdentityColorRole,
   VisualIdentityInput,
   VisualIdentityLayer,

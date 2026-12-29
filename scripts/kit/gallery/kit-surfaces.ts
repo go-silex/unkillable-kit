@@ -8,7 +8,7 @@ import {
   buildResetPasswordEmailText,
   buildWelcomeSetPasswordEmailText,
   createEmailPresentation,
-  type EmailPresentation,
+  type EmailTemplateOptions,
 } from '../../../packages/email/src/index.ts'
 import {
   resolveVisualIdentity,
@@ -149,11 +149,8 @@ function localError([reason, title]: (typeof localErrors)[number]): PreviewSurfa
 }
 
 type EmailBuild = (
-  options: {
+  options: Required<Pick<EmailTemplateOptions, 'locale' | 'productName' | 'presentation'>> & {
     to: string
-    locale: PreviewSelection['locale']
-    productName: string
-    presentation: EmailPresentation
   } & typeof tokenPolicy,
 ) => { subject: string; text: string; html: string }
 

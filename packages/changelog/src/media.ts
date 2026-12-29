@@ -15,7 +15,8 @@ export const CHANGELOG_MEDIA_TYPES = {
 
 export type ChangelogMediaExtension = keyof typeof CHANGELOG_MEDIA_TYPES
 export type ChangelogMediaType = (typeof CHANGELOG_MEDIA_TYPES)[ChangelogMediaExtension]
-export type ChangelogMediaKind = 'image' | 'video'
+export const CHANGELOG_MEDIA_KINDS = ['image', 'video'] as const
+export type ChangelogMediaKind = (typeof CHANGELOG_MEDIA_KINDS)[number]
 
 /** Largest file the upload command accepts (50 MiB). */
 export const CHANGELOG_MEDIA_MAX_BYTES = 50 * 1024 * 1024

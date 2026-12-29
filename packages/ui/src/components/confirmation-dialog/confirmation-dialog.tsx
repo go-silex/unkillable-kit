@@ -29,8 +29,10 @@ type ConfirmationProps = {
   container?: ComponentProps<typeof AlertDialogContent>['container']
 }
 
+type ConfirmationLabels = { confirm: string; cancel: string; pending?: string }
+
 export type ConfirmationPromptProps = ConfirmationProps & {
-  labels: { confirm: string; cancel: string; pending?: string }
+  labels: ConfirmationLabels
   /** Starts the action. The caller owns `pending` and decides when to close. */
   onConfirm: () => void
   pending?: boolean
@@ -112,7 +114,7 @@ export function ConfirmationPrompt({
 }
 
 export type ConfirmationDialogProps = ConfirmationProps & {
-  labels: { confirm: string; cancel: string; pending: string }
+  labels: Required<ConfirmationLabels>
   onConfirm: () => void | Promise<void>
   /** Also called when the dialog closed before the action failed. */
   onError: (error: unknown) => void

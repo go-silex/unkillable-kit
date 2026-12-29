@@ -1,3 +1,4 @@
+import { COLOR_MODES } from '../../../packages/ui/src/display-theme.ts'
 import type { LocalSkinAdapter, SkinIdentity } from './local-skin.ts'
 
 type JsonObject = Record<string, unknown>
@@ -20,7 +21,7 @@ function string(value: unknown, path: string): string {
   return value
 }
 
-const colorRoles = ['background', 'foreground', 'primary', 'primary-foreground'] as const
+export const colorRoles = ['background', 'foreground', 'primary', 'primary-foreground'] as const
 
 function colors(value: unknown, path: string) {
   const input = object(value, path, colorRoles)
@@ -81,7 +82,7 @@ export const syntheticAdapter: LocalSkinAdapter = (readJson) => {
     const context = string(entry.context, `${path}.context`)
     if (Object.hasOwn(contexts, context))
       throw new Error(`synthetic skin: ${path}.context duplicates ${context}`)
-    const modes = object(entry.modes, `${path}.modes`, ['light', 'dark'])
+    const modes = object(entry.modes, `${path}.modes`, COLOR_MODES)
     contexts[context] = {
       modes: {
         light: { colors: colors(modes.light, `${path}.modes.light`) },

@@ -6,7 +6,10 @@ import {
   type SkinBindingCatalog,
 } from '../../../../scripts/kit/skin/local-skin.ts'
 import { installedSkinManifest } from '../../../../scripts/kit/skin/skin-state.ts'
-import type { CompositionSkins } from '../../src/components/design-system/composition-contract'
+import type {
+  CompositionSkin,
+  CompositionSkins,
+} from '../../src/components/design-system/composition-contract'
 
 const binding = { neutral: 'native', skins: ['shaped'] }
 const catalog = {
@@ -49,7 +52,7 @@ export function loadCompositionSkins(
   const styles: string[] = []
   const installedManifest =
     manifestPath === undefined ? undefined : installedSkinManifest(manifestPath)
-  function choice(recipe: 'native' | 'full' | 'partial') {
+  function choice(recipe: CompositionSkin) {
     const installed = recipe !== 'native'
     const localAdapter = adapter(recipe === 'partial' ? 'partial' : 'full')
     function select(context: 'home' | 'work') {
@@ -78,7 +81,7 @@ export function loadCompositionSkins(
     }
   }
   const native = choice('native')
-  const skins = installedManifest
+  const skins: CompositionSkins = installedManifest
     ? { native, full: choice('full'), partial: choice('partial') }
     : { native }
   return { skins, css: styles.join('\n') }

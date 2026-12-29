@@ -4,8 +4,10 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { COLOR_MODES } from '../../../packages/ui/src/display-theme.ts'
 import { visualIdentityCss } from '../../../packages/ui/src/visual-identity'
 import { buildSpecimen } from './build-specimen'
+import { colorRoles } from './synthetic-adapter.ts'
 import './skin-sync.test.ts'
 import './skin-sync-edges.test.ts'
 import './skin-sync-guards.test.ts'
@@ -25,8 +27,6 @@ try {
   const design = readDesign()
   const originalManifest = readManifest()
   const contexts = ['workspace', 'handout'] as const
-  const modes = ['light', 'dark'] as const
-  const roles = ['background', 'foreground', 'primary', 'primary-foreground'] as const
 
   for (const context of contexts) {
     const result = buildSpecimen(manifest, context)
@@ -47,8 +47,8 @@ try {
       readFileSync(result.assets.icon!, 'utf8'),
       readFileSync(join(fixture, 'materialized/icon.svg'), 'utf8'),
     )
-    for (const mode of modes)
-      for (const role of roles) {
+    for (const mode of COLOR_MODES)
+      for (const role of colorRoles) {
         assert.equal(
           result.identity.modes[mode].colors[role],
           entry.modes[mode][role],

@@ -23,10 +23,10 @@ import {
 import { useState } from 'react'
 import { useLocale } from '../../lib/locale'
 import { type CompositionCopy, compositionCopy } from '../../messages/composition-catalog'
+import { type CompositionSkin, compositionSkinOrder } from './composition-contract'
 import { Section } from './section'
 import './composition.css'
 
-type Skin = 'full' | 'partial' | 'native'
 type Context = 'home' | 'work'
 type Status = 'draft' | 'ready'
 type RecordItem = { id: string; name: string; status: Status; editable: boolean }
@@ -34,7 +34,7 @@ type RecordItem = { id: string; name: string; status: Status; editable: boolean 
 export function Composition() {
   const { locale } = useLocale()
   const t = compositionCopy[locale]
-  const [skin, setSkin] = useState<Skin>(compositionSkins.full ? 'full' : 'native')
+  const [skin, setSkin] = useState<CompositionSkin>(compositionSkins.full ? 'full' : 'native')
   const [context, setContext] = useState<Context>('home')
   const [records, setRecords] = useState<RecordItem[]>([
     { id: 'REC-01', name: 'Field notes', status: 'draft', editable: true },
@@ -44,9 +44,7 @@ export function Composition() {
   const { scope, bindings } = choice.contexts[context]
   const slot = (kind: 'templates' | 'components', name: string) =>
     bindings[kind][name] === 'shaped' ? `composition-${name}-shaped` : ''
-  const skins: Skin[] = (['full', 'partial', 'native'] as const).filter(
-    (key) => !!compositionSkins[key],
-  )
+  const skins = compositionSkinOrder.filter((key) => compositionSkins[key])
 
   return (
     <Section id="composition" title={t.title} description={t.description}>

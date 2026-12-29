@@ -41,11 +41,8 @@ export type ChangelogInput<L extends string = string> = {
   readonly releases: readonly ChangelogRelease<L>[]
 }
 
-export type ChangelogCatalog<L extends string = string> = {
-  readonly locales: readonly L[]
-  readonly defaultLocale: L
-  /** Newest first: date descending, then id ascending. */
-  readonly releases: readonly ChangelogRelease<L>[]
+/** Newest first: date descending, then id ascending. */
+export type ChangelogCatalog<L extends string = string> = ChangelogInput<L> & {
   /** Sorted keys referenced by the catalog, posters included: the only keys a media route serves. */
   readonly mediaKeys: readonly string[]
 }
