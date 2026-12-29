@@ -10,7 +10,7 @@ import {
 } from './drizzle-schema'
 import { permanent } from './failures'
 import { dropEmailHint, emailHint } from './identity'
-import { memberAuthority } from './install-authority'
+import { databaseNow, memberAuthority } from './install-authority'
 import { verifyIdentity } from './oidc'
 import { constantRow, installationAt, type SlackContext } from './store'
 import type { SlackFailure, SlackInstallationRef, SlackOutcome, SlackSessionActor } from './types'
@@ -73,7 +73,7 @@ async function writeExclusiveLink(
   const now = ctx.options.now()
   const installation = currentInstallation(proof)
   const flow = sql`EXISTS (SELECT 1 FROM ${tx} WHERE ${tx.stateHash} = ${row.stateHash}
-    AND ${tx.consumedAt} IS NOT NULL AND ${tx.expiresAt} > ${now})`
+    AND ${tx.consumedAt} IS NOT NULL AND ${tx.expiresAt} > ${databaseNow})`
   const authority = sql`(${memberAuthority(db, actor)} AND ${appGuard(actor, policy)})`
   const free = sql`NOT EXISTS (SELECT 1 FROM ${l} WHERE ${l.installationId} = ${ref.installationId}
     AND ${l.orgId} = ${ref.orgId}

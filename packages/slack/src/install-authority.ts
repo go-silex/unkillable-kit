@@ -8,6 +8,9 @@ function sameId(column: Column, value: Column | string): SQL {
   return sql`(${column} COLLATE BINARY = ${value} AND +${column} COLLATE BINARY = +${value})`
 }
 
+/** The database clock when the statement runs, in Unix milliseconds. */
+export const databaseNow = sql`cast(unixepoch('subsecond') * 1000 as integer)`
+
 /** Current session of an enabled User who is a member of the active Organization. */
 export function memberAuthority(db: SlackDb, actor: SlackSessionActor, role?: SQL): SQL {
   return exists(
@@ -25,7 +28,7 @@ export function memberAuthority(db: SlackDb, actor: SlackSessionActor, role?: SQ
           gte(baSession.credentialGeneration, 0),
           sql`typeof(${baSession.credentialGeneration}) = 'integer'`,
           sql`typeof(${baSession.expiresAt}) = 'integer'`,
-          gt(baSession.expiresAt, sql`cast(unixepoch('subsecond') * 1000 as integer)`),
+          gt(baSession.expiresAt, databaseNow),
           eq(baUser.disabled, false),
           sameId(baMember.organizationId, actor.orgId),
           eq(sql`${baOrganization.status} COLLATE BINARY`, 'active'),

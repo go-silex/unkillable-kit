@@ -21,7 +21,10 @@ type Flow = Readonly<{
   finish: (during?: () => unknown) => ReturnType<Harness['slack']['completeAuthorization']>
 }>
 
-/** Both Users belong to `org-a`; `null` keeps the default, replaceable links. */
+/**
+ * Both Users belong to `org-a`; `null` keeps the default, replaceable links. The App and D1
+ * share the settable clock, which D1 reads when a statement runs.
+ */
 async function rig(exclusiveUserLinks: SlackExclusiveUserLinks | null = {}): Promise<Rig> {
   const base = await createHarness()
   let pending: (() => unknown) | null = null
@@ -46,6 +49,7 @@ async function rig(exclusiveUserLinks: SlackExclusiveUserLinks | null = {}): Pro
     )
     .run()
   const view = await install(h)
+  h.sqlite.function('unixepoch', { varargs: true }, () => h.clock.now / 1000)
   const { sign } = await oidcSigner(h.fake)
   const answers = new Map<string, () => Promise<string>>()
   h.fake.on('openid.connect.token', async (call) => ({
@@ -178,15 +182,28 @@ describe('exclusive User links', () => {
     )
   })
 
-  it('refuses a flow whose exchange outlives its deadline', async () => {
-    const r = await rig()
-    const flow = await r.begin(OTHER, 'U1')
-    const result = await flow.finish(() => {
-      r.h.clock.now = T0 + 600_000
-    })
-    expect(result).toEqual({ status: 'permanent', code: 'flow_invalid' })
-    expect(links(r.h)).toEqual([])
-  })
+  it.each([
+    ['during the exchange', 0, 'flow_invalid'],
+    ['between the callback and the write', 0, 'flow_invalid'],
+    ['between the callback and the write', -1, 'ok'],
+  ] as const)(
+    'judges the flow deadline when D1 writes: %s, %i ms',
+    async (moment, offset, expected) => {
+      const r = await rig()
+      addHint(r, 'user-b')
+      const flow = await r.begin(OTHER, 'U1')
+      const elapse = () => {
+        r.h.clock.now = T0 + 600_000 + offset
+      }
+      if (moment !== 'during the exchange') r.beforeCommit(elapse)
+      const result = await flow.finish(moment === 'during the exchange' ? elapse : undefined)
+      if (expected === 'ok') return expect(result).toMatchObject({ status: 'ok' })
+      expect(result).toEqual({ status: 'permanent', code: expected })
+      expect(links(r.h)).toEqual([])
+      expect(hints(r.h)).toEqual(['user-b'])
+      expect(linkedAudits(r.h)).toBe(0)
+    },
+  )
 
   it('leaves another Organization’s installation out of the rule', async () => {
     const r = await rig()

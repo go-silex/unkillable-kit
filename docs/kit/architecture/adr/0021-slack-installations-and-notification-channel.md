@@ -398,7 +398,8 @@ The exchange with Slack leaves time for a session to end, a member to leave or a
 commit, so a check before it proves nothing at the write. An App may set `exclusiveUserLinks`.
 One conditional `INSERT` then requires the current installation, the claimed and unexpired
 transaction, a valid session of a member of the active Organization, the App's optional SQL
-`guard`, and no link in that installation for either the User or the Slack account. The email
+`guard`, and no link in that installation for either the User or the Slack account. The database
+clock judges expiry when the statement runs. The email
 hint is deleted in the same batch, only after a written link. A refusal is `permanent`:
 `installation_unavailable`, `flow_invalid`, `link_authority_lost` or `link_conflict`. It
 replaces nothing and is not audited. D1 runs these writes one at a time, so the condition needs
