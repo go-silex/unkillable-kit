@@ -14,6 +14,7 @@ import {
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
+import type { NewOtelEventRow } from './repos/rows'
 import {
   boundStoredText,
   decodeOtlpAttributes,
@@ -26,7 +27,6 @@ import {
   DEFAULT_MAX_ATTRIBUTES_BYTES,
   DEFAULT_MAX_BATCH_RECORDS,
   DEFAULT_MAX_STRING_CHARS,
-  type NewOtelEventRow,
 } from './types'
 
 export { otlpLogsRequestSchema, parseUnixNanoToMs } from './otlp-schemas'

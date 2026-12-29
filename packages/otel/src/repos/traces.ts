@@ -7,9 +7,6 @@ import {
   type GetOtelTraceQuery,
   type ListOtelSpansQuery,
   MAX_TRACE_SPANS,
-  type NewOtelSpanRow,
-  type OtelSpansPage,
-  type OtelTrace,
   type OtelTracesPurgeResult,
 } from '../trace-types'
 import type { OtelPurgeQuery } from '../types'
@@ -17,6 +14,7 @@ import { runBatch, runChangesBatch } from './d1-batch'
 import { admittedOf, jsonChunks, jsonProjection, keyAdmitted } from './ingest'
 import { assertOrgId, type MatchedOtelIngestKey, otelIngestKeyUsageStatement } from './keys'
 import { purgeScope, purgeStatement } from './purge'
+import type { NewOtelSpanRow, OtelSpansPage, OtelTrace } from './rows'
 
 const SPANS_PROJECTION = jsonProjection(otelSpans)
 const TRACE_ID_RE = /^[0-9a-f]{32}$/

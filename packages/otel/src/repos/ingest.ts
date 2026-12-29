@@ -9,8 +9,9 @@ import {
   type otelSpans,
 } from '../drizzle-schema'
 import type { OtelMetricLoss } from '../metric-losses'
-import type { AuthenticatedIngestKey, NewOtelEventRow, NewOtelMetricRow } from '../types'
+import type { AuthenticatedIngestKey } from '../types'
 import { changesOf, runBatch } from './d1-batch'
+import type { NewOtelEventRow, NewOtelMetricRow } from './rows'
 
 /**
  * Rows travel as one bound JSON array per statement (`json_each`), so each INSERT binds 4

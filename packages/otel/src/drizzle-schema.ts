@@ -94,6 +94,7 @@ export const otelMetrics = sqliteTable(
     id: text('id').notNull().primaryKey(),
     orgId: text('org_id').notNull(),
     recordedAt: integer('recorded_at').notNull(),
+    /** Start of the aggregation window for cumulative or delta points, when the exporter sends it. */
     startAt: integer('start_at'),
     receivedAt: integer('received_at').notNull(),
     serviceName: text('service_name'),
@@ -104,7 +105,9 @@ export const otelMetrics = sqliteTable(
     metricType: text('metric_type', { enum: OTEL_METRIC_TYPES }).notNull(),
     temporality: text('temporality', { enum: OTEL_AGGREGATION_TEMPORALITIES }),
     isMonotonic: integer('is_monotonic'),
+    /** Sum and gauge: the point value. Histogram family and summary: the sum of observations. */
     value: real('value'),
+    /** Histogram family and summary: the number of observations. */
     pointCount: integer('point_count'),
     userEmail: text('user_email'),
     sessionId: text('session_id'),
@@ -132,8 +135,11 @@ export const otelSpans = sqliteTable(
   {
     id: text('id').notNull().primaryKey(),
     orgId: text('org_id').notNull(),
+    /** 32 lowercase hex characters, never all zeros. */
     traceId: text('trace_id').notNull(),
+    /** 16 lowercase hex characters, never all zeros. */
     spanId: text('span_id').notNull(),
+    /** Null for a root span. */
     parentSpanId: text('parent_span_id'),
     startTimeUs: integer('start_time_us').notNull(),
     endTimeUs: integer('end_time_us').notNull(),
@@ -141,7 +147,9 @@ export const otelSpans = sqliteTable(
     kind: text('kind', { enum: OTEL_SPAN_KINDS }).notNull(),
     statusCode: text('status_code', { enum: OTEL_SPAN_STATUS_CODES }).notNull(),
     serviceName: text('service_name'),
+    /** The release: resource `service.version`. */
     serviceVersion: text('service_version'),
+    /** Resource `deployment.environment.name` (or legacy `deployment.environment`). */
     deploymentEnvironment: text('deployment_environment'),
     operationCategory: text('operation_category', { enum: OTEL_OPERATION_CATEGORIES }),
     httpMethod: text('http_method', { enum: OTEL_HTTP_METHODS }),

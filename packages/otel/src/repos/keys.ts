@@ -13,14 +13,13 @@ import {
 import { cleanBoundedString } from '../sanitize'
 import {
   type AuthenticatedIngestKey,
-  type CreatedOtelIngestKey,
   DEFAULT_RETENTION_DAYS,
   MAX_RETENTION_DAYS,
   MIN_RETENTION_DAYS,
-  type OtelIngestKeyRecord,
   type OtelOrgSettings,
 } from '../types'
 import { runBatch } from './d1-batch'
+import type { CreatedOtelIngestKey, OtelIngestKeyRecord } from './rows'
 
 const LAST_USED_THROTTLE_MS = 60_000
 
