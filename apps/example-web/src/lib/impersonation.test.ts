@@ -19,11 +19,8 @@ import {
   refreshImpersonation,
   switchImpersonation,
 } from './impersonation'
+import { notifyPrincipalChange } from './principal-notice'
 import { createAppQueryClient } from './query-client'
-
-// principal-notice fixes its channel at first evaluation: stub it before the imports
-// run so storage events exercise the fallback.
-vi.hoisted(() => vi.stubGlobal('BroadcastChannel', undefined))
 
 const me = createMe({ subject: 'user_x' })
 
@@ -619,4 +616,40 @@ it('keeps recovery when the last observer cancels and reverts the delegated me r
   expect(meRequests).toBe(2)
   expect(client.getQueryData(meQueryKey)).toEqual(delegated)
   expect(isImpersonationRecoveryPending()).toBe(false)
+})
+
+it('re-reads a channel receiver from storage-only and the native channel, not the storage echo', async () => {
+  let reads = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      reads += 1
+      return Response.json(me)
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(meQueryKey, me)
+  configureImpersonation(client, async () => {})
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: 'kit.impersonation.notice', newValue: 'remote' }),
+  )
+  await vi.waitFor(() => expect(reads).toBe(1))
+  notifyPrincipalChange()
+  const echo = localStorage.getItem('kit.impersonation.notice')
+  const cached = { secret: true }
+  client.setQueryData(['private'], cached)
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: 'kit.impersonation.notice', newValue: echo }),
+  )
+  expect(client.getQueryData(['private'])).toBe(cached)
+  const other = new BroadcastChannel('kit.impersonation')
+  try {
+    other.postMessage('changed')
+    await vi.waitFor(() => {
+      expect(client.getQueryData(['private'])).toBeUndefined()
+      expect(reads).toBe(2)
+    })
+  } finally {
+    other.close()
+  }
 })
