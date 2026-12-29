@@ -2,10 +2,21 @@
 /** Enforce package.json as the only Bun-version SSoT. No network access. */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
-import { LineCounter, parseDocument } from 'yaml'
+import {
+  type Document,
+  isAlias,
+  isMap,
+  isNode,
+  isScalar,
+  LineCounter,
+  type Pair,
+  parseDocument,
+  visit,
+  type YAMLMap,
+} from 'yaml'
 import { createGateIssues } from './lib/gate-issues'
 import { bunVersionKeyPaths } from './lib/stack-bun-keys'
-import { splitComment, workflowSources } from './lib/workflow-sources'
+import { workflowSources } from './lib/workflow-sources'
 
 const ROOT = realpathSync(
   resolve(process.env.BUN_VERSION_ROOT ?? join(import.meta.dirname, '../..')),
@@ -56,88 +67,92 @@ function checkStack(): void {
   const lines = new LineCounter()
   const document = parseDocument(text, { uniqueKeys: true, lineCounter: lines })
   for (const hit of bunVersionKeyPaths(document.toJS())) {
-    const node = document.getIn(hit.at, true)
-    const offset =
-      node && typeof node === 'object' && 'range' in node && Array.isArray(node.range)
-        ? node.range[0]
-        : undefined
-    const line = typeof offset === 'number' ? lines.linePos(offset).line || 1 : 1
     report(
       file,
-      line,
+      keyLine(document, hit.at, lines),
       `bun_version is forbidden at ${hit.path}; package.json packageManager is the SSoT`,
     )
   }
 }
 
-function indentation(line: string): number {
-  return line.match(/^\s*/)?.[0].length ?? 0
+function nodeLine(value: unknown, counter: LineCounter): number {
+  if (!(isNode(value) && value.range)) return 1
+  return counter.linePos(value.range[0]).line || 1
 }
 
-function stepBounds(lines: string[], useIndex: number): [number, number] {
-  const useIndent = indentation(lines[useIndex])
-  let start = useIndex
-  for (let index = useIndex; index >= 0; index -= 1) {
-    const clean = splitComment(lines[index])[0]
-    if (/^\s*-\s+/.test(clean) && indentation(lines[index]) <= useIndent) {
-      start = index
-      break
-    }
-  }
-  const stepIndent = indentation(lines[start])
-  let end = lines.length
-  for (let index = start + 1; index < lines.length; index += 1) {
-    const clean = splitComment(lines[index])[0]
-    if (/^\s*-\s+/.test(clean) && indentation(lines[index]) <= stepIndent) {
-      end = index
-      break
-    }
-  }
-  return [start, end]
+function pairNamed(map: YAMLMap, key: string): Pair | undefined {
+  return map.items.find((item) => isScalar(item.key) && item.key.value === key)
 }
 
-function yamlValue(line: string, key: string): string | null {
-  const match = splitComment(line)[0].match(new RegExp(`^\\s*${key}\\s*:\\s*(.*?)\\s*$`))
-  if (!match) return null
-  const value = match[1]
-  if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) {
-    return value.slice(1, -1)
-  }
-  return value
+function scalarText(value: unknown, doc: Document): string | undefined {
+  const node = isAlias(value) ? (value.resolve(doc) ?? null) : value
+  if (!isScalar(node) || node.value == null) return undefined
+  if (typeof node.value !== 'string' && typeof node.value !== 'number') return undefined
+  return String(node.value)
 }
-function scanSetupBunStep(path: string, lines: string[], useIndex: number): void {
-  const [start, end] = stepBounds(lines, useIndex)
-  let versionFileLine = -1
-  let validVersionFile = false
-  for (let cursor = start; cursor < end; cursor += 1) {
-    const versionFile = yamlValue(lines[cursor], 'bun-version-file')
-    if (versionFile !== null) {
-      versionFileLine = cursor
-      if (versionFile === 'package.json') validVersionFile = true
-    }
-    const version = yamlValue(lines[cursor], 'bun-version')
-    if (version !== null && /^\d/.test(version)) {
-      report(rel(path), cursor + 1, `numeric bun-version pin is forbidden: ${version}`)
-    }
+
+/** Line of the mapping key, not its value. */
+function keyLine(doc: Document, at: readonly (string | number)[], counter: LineCounter): number {
+  const key = at.at(-1)
+  const parent = at.length === 1 ? doc.contents : doc.getIn(at.slice(0, -1), true)
+  const node = isAlias(parent) ? parent.resolve(doc) : parent
+  if (typeof key !== 'string' || !isMap(node)) return 1
+  return nodeLine(pairNamed(node, key)?.key, counter)
+}
+
+function mapField(map: YAMLMap | undefined, key: string, doc: Document): YAMLMap | undefined {
+  const value = map ? pairNamed(map, key)?.value : undefined
+  const node = value && isAlias(value) ? value.resolve(doc) : value
+  return isMap(node) ? node : undefined
+}
+
+function noteSetup(
+  owner: unknown,
+  uses: Pair,
+  doc: Document,
+  counter: LineCounter,
+  file: string,
+): void {
+  const inputs = mapField(isMap(owner) ? owner : undefined, 'with', doc)
+  const version = inputs ? pairNamed(inputs, 'bun-version') : undefined
+  const versionText = version ? scalarText(version.value, doc) : undefined
+  if (versionText !== undefined && /^\d/.test(versionText)) {
+    const shown = versionText.split(/\r?\n/, 1)[0] ?? versionText
+    report(file, nodeLine(version?.key, counter), `numeric bun-version pin is forbidden: ${shown}`)
   }
-  if (!validVersionFile) {
-    const line = versionFileLine >= 0 ? versionFileLine + 1 : useIndex + 1
-    report(rel(path), line, 'setup-bun step must set bun-version-file: package.json')
-  }
+  const versionFile = inputs ? pairNamed(inputs, 'bun-version-file') : undefined
+  if (scalarText(versionFile?.value ?? null, doc) === 'package.json') return
+  report(
+    file,
+    nodeLine(versionFile?.key ?? uses.value, counter),
+    'setup-bun step must set bun-version-file: package.json',
+  )
+}
+
+function isSetupUses(pair: Pair, doc: Document): boolean {
+  if (!isScalar(pair.key) || pair.key.value !== 'uses') return false
+  const text = scalarText(pair.value, doc)
+  return text !== undefined && /^oven-sh\/setup-bun@/i.test(text.trim())
 }
 
 function checkSetupBun(path: string): number {
-  const lines = readFileSync(path, 'utf8').split(/\r?\n/)
-  let uses = 0
-  for (let index = 0; index < lines.length; index += 1) {
-    const clean = splitComment(lines[index])[0]
-    if (!/^\s*(?:-\s*)?uses\s*:\s*["']?oven-sh\/setup-bun@/i.test(clean)) continue
-    uses += 1
-    scanSetupBunStep(path, lines, index)
+  const text = readFileSync(path, 'utf8')
+  const counter = new LineCounter()
+  const document = parseDocument(text, { lineCounter: counter })
+  const problem = document.errors[0]
+  if (problem) {
+    report(rel(path), 1, `YAML parse failed — cannot verify Bun setup (${problem.message})`)
+    return 0
   }
+  let uses = 0
+  const file = rel(path)
+  visit(document, {
+    Pair(_key, pair, ancestors) {
+      if (!isSetupUses(pair, document)) return
+      uses += 1
+      noteSetup(ancestors.at(-1), pair, document, counter, file)
+    },
+  })
   return uses
 }
 

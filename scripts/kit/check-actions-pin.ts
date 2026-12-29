@@ -47,6 +47,7 @@
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { type Document, isNode, LineCounter, parseDocument } from 'yaml'
 import { createGateIssues } from './lib/gate-issues'
 import { splitComment, workflowSources } from './lib/workflow-sources'
 
@@ -65,10 +66,16 @@ const TRUE_INPUT = /^(?:true|True|TRUE)$/
 
 type Pin = { file: string; line: number; action: string; sha: string }
 type Counts = { local: number; remote: number; fresh: number }
-type Loaded = { file: string; lines: string[]; doc: unknown }
-type JobStep = { step: Record<string, unknown>; file: string; lines: string[] }
+type Loaded = {
+  file: string
+  lines: string[]
+  doc: unknown
+  yaml: Document
+  counter: LineCounter
+}
+type JobStep = { step: Record<string, unknown>; file: string }
 type Walk = { steps: JobStep[]; unresolved: Set<unknown>; seen: Set<string> }
-type Located = { file: string; start: number; end: number }
+type Site = { line: number; comment: string }
 
 const { report, failed } = createGateIssues('check-actions-pin')
 const loaded = new Map<string, Loaded | null>()
@@ -81,19 +88,39 @@ function isMapping(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+const sites = new WeakMap<object, Site>()
+
+function nodeLine(value: unknown, counter: LineCounter): number {
+  if (!(isNode(value) && value.range)) return 1
+  return counter.linePos(value.range[0]).line || 1
+}
+
+function pinSite(owner: object, source: Loaded, at: readonly (string | number)[]): void {
+  if (sites.has(owner)) return
+  const line = nodeLine(source.yaml.getIn(at, true), source.counter)
+  sites.set(owner, { line, comment: splitComment(source.lines[line - 1] ?? '')[1] })
+}
+
 /** Parsed once per file, so a parse failure is reported once whichever walk reaches it first. */
 function loadYaml(path: string, key = realpathSync(path)): Loaded | null {
   const cached = loaded.get(key)
   if (cached !== undefined) return cached
   const file = rel(path)
   const source = readFileSync(path, 'utf8')
-  const lines = source.split(/\r?\n/)
+  const counter = new LineCounter()
   let result: Loaded | null = null
-  try {
-    result = { file, lines, doc: Bun.YAML.parse(source) }
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : 'unknown error'
-    report(file, 1, `YAML parse failed — cannot verify pins (${detail})`)
+  const document = parseDocument(source, { lineCounter: counter })
+  const problem = document.errors[0]
+  if (problem) {
+    report(file, 1, `YAML parse failed — cannot verify pins (${problem.message})`)
+  } else {
+    result = {
+      file,
+      lines: source.split(/\r\n|\r|\n/),
+      doc: document.toJS(),
+      yaml: document,
+      counter,
+    }
   }
   loaded.set(key, result)
   return result
@@ -143,47 +170,42 @@ function resolveLocal(
 }
 
 function takeUses(
+  owner: object,
   raw: unknown,
   file: string,
-  lines: string[],
   pins: Pin[],
   counts: Counts,
   visited: Set<string>,
-  cursor: Map<string, number>,
-  located: Located,
 ): void {
   if (raw === undefined || raw === null) return
+  const site = sites.get(owner) ?? { line: 1, comment: '' }
   if (typeof raw !== 'string') {
-    report(file, 1, 'non-string `uses` — cannot verify pin')
+    report(file, site.line, 'non-string `uses` — cannot verify pin')
     return
   }
   const value = raw.trim()
   if (value === '') return
-  // Local refs are not pinned, but they still consume their spelling so a later copy is not the first hit.
   if (value.startsWith('./')) {
-    locate(file, lines, value, cursor, located)
     counts.local += 1
     followLocal(value, pins, counts, visited)
     return
   }
   counts.remote += 1
-  const line = locate(file, lines, value, cursor, located)
   const action = value.match(ACTION)
   if (!(action && SHA.test(action[3]))) {
     const ref = action ? action[3] : value
-    report(file, line, `unpinned ref \`${ref}\`: third-party uses must be a 40-hex commit SHA`)
+    report(file, site.line, `unpinned ref \`${ref}\`: third-party uses must be a 40-hex commit SHA`)
     return
   }
-  takePin(action, value, file, line, lines, pins)
+  takePin(action, file, site.line, site.comment, pins)
 }
 
 /** A SHA pin: one canonical action path, and a version comment on its value line. */
 function takePin(
   action: RegExpMatchArray,
-  value: string,
   file: string,
   line: number,
-  lines: string[],
+  comment: string,
   pins: Pin[],
 ): void {
   if (action[2] !== undefined && !canonical(action[2].slice(1))) {
@@ -194,8 +216,6 @@ function takePin(
     )
     return
   }
-  const sourceLine = lines[line - 1] ?? ''
-  const comment = sourceLine.includes(value) ? splitComment(sourceLine)[1] : ''
   if (!VERSION_COMMENT.test(comment.trim().split(/\s+/)[0] ?? '')) {
     report(file, line, 'SHA pin needs a trailing version comment (for example `# v7.0.1`)')
   }
@@ -219,21 +239,24 @@ function scanSteps(
   steps: unknown,
   owner: string,
   file: string,
-  lines: string[],
   pins: Pin[],
   counts: Counts,
   visited: Set<string>,
-  located: Located,
+  source: Loaded,
+  at: readonly (string | number)[],
 ): void {
   if (steps === undefined) return
   if (!Array.isArray(steps)) {
     report(file, 1, `${owner} steps is not a list — cannot verify pins`)
     return
   }
-  const cursor = new Map<string, number>()
   steps.forEach((step, index) => {
-    if (isMapping(step)) takeUses(step.uses, file, lines, pins, counts, visited, cursor, located)
-    else report(file, 1, `${owner} step ${index + 1} is not a mapping — cannot verify pins`)
+    if (!isMapping(step)) {
+      report(file, 1, `${owner} step ${index + 1} is not a mapping — cannot verify pins`)
+      return
+    }
+    if (Object.hasOwn(step, 'uses')) pinSite(step, source, [...at, index, 'uses'])
+    takeUses(step, step.uses, file, pins, counts, visited)
   })
 }
 
@@ -255,7 +278,7 @@ function checkWorkflowTrigger(doc: unknown, path: string): void {
 }
 
 function scanWorkflow(workflow: Loaded, pins: Pin[], counts: Counts, visited: Set<string>): void {
-  const { file, lines, doc } = workflow
+  const { file, doc } = workflow
   if (!(isMapping(doc) && isMapping(doc.jobs))) {
     report(file, 1, '`jobs` is not a mapping — cannot verify pins')
     return
@@ -265,27 +288,26 @@ function scanWorkflow(workflow: Loaded, pins: Pin[], counts: Counts, visited: Se
       report(file, 1, `job '${id}' is not a mapping — cannot verify pins`)
       continue
     }
-    const [start, end] = jobRange(lines, id)
-    const located = { file, start, end }
-    takeUses(job.uses, file, lines, pins, counts, visited, new Map(), located)
-    scanSteps(job.steps, `job '${id}'`, file, lines, pins, counts, visited, located)
-    checkFreshBun(id, job, doc, file, lines, counts)
+    if (Object.hasOwn(job, 'uses')) pinSite(job, workflow, ['jobs', id, 'uses'])
+    takeUses(job, job.uses, file, pins, counts, visited)
+    scanSteps(job.steps, `job '${id}'`, file, pins, counts, visited, workflow, [
+      'jobs',
+      id,
+      'steps',
+    ])
+    checkFreshBun(id, job, doc, file, counts)
   }
 }
 
 function scanComposite(path: string, pins: Pin[], counts: Counts, visited: Set<string>): void {
   const loaded = loadYaml(path)
   if (!loaded) return
-  const { file, lines, doc } = loaded
+  const { file, doc } = loaded
   if (!(isMapping(doc) && isMapping(doc.runs))) {
     report(file, 1, '`runs` is not a mapping — cannot verify pins')
     return
   }
-  scanSteps(doc.runs.steps, 'runs', file, lines, pins, counts, visited, {
-    file,
-    start: 0,
-    end: lines.length,
-  })
+  scanSteps(doc.runs.steps, 'runs', file, pins, counts, visited, loaded, ['runs', 'steps'])
 }
 
 /** `owner/repo[/path]` of a remote `uses`, lowercased as GitHub resolves it; a sub-path is another action. */
@@ -346,11 +368,11 @@ function checksOutElsewhere(step: Record<string, unknown>): boolean {
 }
 
 /** A job's steps, each followed by those of the local composite action it runs. Shape faults belong to the pin walk. */
-function jobSteps(steps: unknown, file: string, lines: string[], walk: Walk): void {
+function jobSteps(steps: unknown, file: string, walk: Walk): void {
   if (!Array.isArray(steps)) return
   for (const step of steps) {
     if (!isMapping(step)) continue
-    walk.steps.push({ step, file, lines })
+    walk.steps.push({ step, file })
     // The runner opens a local path as written: resolve the raw value, not a trimmed one.
     const uses = typeof step.uses === 'string' ? step.uses : ''
     if (uses.trim().startsWith('./')) expandLocal(step, uses, walk)
@@ -370,7 +392,7 @@ function expandLocal(step: Record<string, unknown>, uses: string, walk: Walk): v
   walk.seen.add(key)
   const action = loadYaml(local.path)
   if (action && isMapping(action.doc) && isMapping(action.doc.runs)) {
-    jobSteps(action.doc.runs.steps, action.file, action.lines, walk)
+    jobSteps(action.doc.runs.steps, action.file, walk)
   }
 }
 
@@ -387,58 +409,6 @@ function writeAuthority(
   const levels = isMapping(permissions) ? Object.values(permissions) : ['unreadable']
   if (levels.every((level) => level === 'read' || level === 'none')) return undefined
   return 'has `permissions` that are not read-only'
-}
-
-/** Lines [start, end) of the job key under `jobs:` at the jobs-list indent. A nested key of the same name is not the job. The whole file when the key is not found. */
-function jobRange(lines: string[], id: string): [number, number] {
-  const jobs = lines.findIndex((text) => /^jobs\s*:/.test(text))
-  const name = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const key = new RegExp(`^(\\s+)["']?${name}["']?\\s*:`)
-  let depth = -1
-  if (jobs >= 0) {
-    const block = lines[jobs].search(/\S/)
-    for (let index = jobs + 1; index < lines.length; index += 1) {
-      if (!/^\s*[^\s#]/.test(lines[index])) continue
-      const indent = lines[index].search(/\S/)
-      if (indent <= block) break
-      depth = indent
-      break
-    }
-  }
-  const start = lines.findIndex(
-    (text, index) => index > jobs && key.test(text) && (depth < 0 || text.search(/\S/) === depth),
-  )
-  if (start < 0) return [0, lines.length]
-  const indent = lines[start].search(/\S/)
-  const end = lines.findIndex(
-    (text, index) => index > start && /^\s*[^\s#]/.test(text) && text.search(/\S/) <= indent,
-  )
-  return [start, end < 0 ? lines.length : end]
-}
-
-/** 1-based line of the next `uses` field for this spelling, forward in its file and within the job; else the job's first line. A name or run that mentions the spelling is not the field. Repeated refs advance the cursor, so a later copy is not read from the first hit. */
-function locate(
-  file: string,
-  lines: string[],
-  uses: string,
-  cursor: Map<string, number>,
-  job: Located,
-): number {
-  const own = file === job.file
-  const first = own ? job.start : 0
-  const end = own ? job.end : lines.length
-  const key = /(?:^\s*(?:-\s+)?|[{,]\s*)["']?uses["']?\s*:/
-  const bare = /^(?:-\s+)?["']?uses["']?\s*:\s*(?:[|>][+-]?)?\s*$/
-  for (let index = cursor.get(file) ?? first; index < end; index += 1) {
-    const code = splitComment(lines[index])[0]
-    if (!code.includes(uses)) continue
-    const above = splitComment(lines[index - 1] ?? '')[0]
-    const wrapped = bare.test(above.trim()) && code.search(/\S/) > above.search(/\S/)
-    if (!(key.test(code) || wrapped)) continue
-    cursor.set(file, index + 1)
-    return index + 1
-  }
-  return first + 1
 }
 
 /** The breach of the fresh-Bun rule by one step, or undefined. A local action that may not be this tree's copy is opaque. */
@@ -470,27 +440,23 @@ function checkFreshBun(
   job: Record<string, unknown>,
   workflow: Record<string, unknown>,
   file: string,
-  lines: string[],
   counts: Counts,
 ): void {
   const walk: Walk = { steps: [], unresolved: new Set(), seen: new Set() }
-  jobSteps(job.steps, file, lines, walk)
+  jobSteps(job.steps, file, walk)
   const reason = writeAuthority(job, workflow, walk.steps)
   const divergent = walk.steps.some(({ step }) => checksOutElsewhere(step))
-  const [start, end] = jobRange(lines, id)
-  const cursor = new Map<string, number>()
   for (const entry of walk.steps) {
     const uses = typeof entry.step.uses === 'string' ? entry.step.uses.trim() : ''
     const setup = reason !== undefined && actionName(uses) === SETUP_BUN
     if (!(setup || uses.startsWith('./'))) continue
-    const line = locate(entry.file, entry.lines, uses, cursor, { file, start, end })
     const fault = freshBunFault(entry, walk, divergent, reason)
     if (fault === undefined) {
       if (setup) counts.fresh += 1
       continue
     }
     const via = entry.file === file ? '' : ` (in ${file})`
-    report(entry.file, line, `job '${id}'${via} ${fault}`)
+    report(entry.file, sites.get(entry.step)?.line ?? 1, `job '${id}'${via} ${fault}`)
   }
 }
 

@@ -912,6 +912,7 @@ async function missingParsersStayOffline(fixture: string, env: NodeJS.ProcessEnv
     const endpoint = registry.url.href
     for (const [task, parser] of [
       ['bun-version:check', 'yaml'],
+      ['actions-pin:check', 'yaml'],
       ['import-boundary', 'oxc-parser'],
     ] as const) {
       writeTaskRecipe(fixture, task)

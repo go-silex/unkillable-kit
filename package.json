@@ -56,7 +56,7 @@
     "test:stack-contract": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-stack-contract.ts",
     "deps-guard": "bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/check-deps-guard.ts",
     "test:deps-guard": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-deps-guard.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-deps-label.ts",
-    "actions-pin:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/check-actions-pin.ts",
+    "actions-pin:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/check-actions-pin.ts",
     "test:actions-pin": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-actions-pin.ts",
     "changelog:media": "bun --no-env-file scripts/kit/changelog-media.ts",
     "env:check": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/check-env-sync.ts",
