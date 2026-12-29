@@ -33,15 +33,15 @@ export type RecoveryReservation = {
   tokenExpiresAt: number
 }
 
+/** Reset handoff without `deliver`: reserving does not send. */
+type RecoveryReset = Omit<Parameters<ResetHandoff>[0], 'deliver'>
+
 /**
  * Reserves `userId` for a reset to `to` with `token`, only while `to` is that User's primary and
  * the stored token is that User's and unexpired. The reservation expires `tokenLifetime`
  * milliseconds after the token. `null`: a condition failed, and nothing was written. Throws when
  * the store cannot be written; the error never names the address (D10).
  */
-/** Reset handoff without `deliver`: reserving does not send. */
-type RecoveryReset = Omit<Parameters<ResetHandoff>[0], 'deliver'>
-
 export async function reserveRecovery(
   db: KitRepoDb,
   reset: RecoveryReset,
