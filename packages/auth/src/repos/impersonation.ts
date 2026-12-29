@@ -4,20 +4,13 @@ import {
   impersonationSessions,
   organizationRepresentationSessions,
 } from '../impersonation-schema'
+import type { PlatformRole } from '../org-roles'
 import { auditEvents } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
-export type ImpersonationRole = 'staff' | 'super_admin'
-export type ImpersonationPermission = { role: ImpersonationRole; read: boolean; write: boolean }
-export type ImpersonationSession = {
-  id: string
-  sessionId: string
-  actorUserId: string
-  subjectUserId: string
-  organizationId: string
-  mode: 'read' | 'write'
-  createdAt: number
-}
+export type ImpersonationRole = PlatformRole
+export type ImpersonationPermission = typeof impersonationRolePermissions.$inferSelect
+export type ImpersonationSession = typeof impersonationSessions.$inferSelect
 export type ImpersonationAuditContext = { actorUserId: string; requestId?: string; ip?: string }
 export type ImpersonationRequestContext = {
   requestId: string

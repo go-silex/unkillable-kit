@@ -8,16 +8,10 @@ export type InvitationStatus = 'pending' | 'accepted' | 'canceled'
 
 export async function insertInvitation(
   db: Db,
-  row: {
-    id: string
-    organizationId: string
-    email: string
-    role: string
-    status: InvitationStatus
-    expiresAt: Date
-    createdAt: Date
-    inviterId: string
-  },
+  row: Pick<
+    typeof baInvitation.$inferSelect,
+    'id' | 'organizationId' | 'email' | 'role' | 'createdAt' | 'inviterId'
+  > & { status: InvitationStatus; expiresAt: Date },
 ) {
   await db.insert(baInvitation).values({
     id: row.id,

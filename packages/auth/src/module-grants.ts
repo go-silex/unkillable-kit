@@ -36,11 +36,11 @@ export function systemRoleDefaultAccess(role: OrgRoleKey): ModuleAccess {
   return 'write'
 }
 
+type SystemRoleGrant = { roleKey: OrgRoleKey; moduleId: string; access: ModuleAccess }
+
 /** Seed grant matrix for all system roles × module ids. */
-export function systemRoleGrantSeed(
-  moduleIds: readonly string[],
-): Array<{ roleKey: OrgRoleKey; moduleId: string; access: ModuleAccess }> {
-  const rows: Array<{ roleKey: OrgRoleKey; moduleId: string; access: ModuleAccess }> = []
+export function systemRoleGrantSeed(moduleIds: readonly string[]): SystemRoleGrant[] {
+  const rows: SystemRoleGrant[] = []
   for (const roleKey of ORG_ROLE_KEYS) {
     const access = systemRoleDefaultAccess(roleKey)
     for (const moduleId of moduleIds) {

@@ -2,6 +2,7 @@ import { normalizeEmail } from '@kit/auth'
 import * as invitationsRepo from '@kit/auth/repos/invitations'
 import * as orgsRepo from '@kit/auth/repos/orgs'
 import { assertRateLimit } from '@kit/auth/repos/rate-limit'
+import type { baInvitation } from '@kit/auth/schema'
 import { AppError } from '@kit/core'
 import { createLogEmailPort, type EmailPort } from '@kit/email'
 import type { KitDb as Db } from '../lib/db-type'
@@ -21,16 +22,7 @@ function newInviteId(): string {
   return `inv_${crypto.randomUUID().replace(/-/g, '')}`
 }
 
-function publicInvitation(row: {
-  id: string
-  organizationId: string
-  email: string
-  role: string
-  status: string
-  expiresAt: Date | null
-  createdAt: Date
-  inviterId: string
-}) {
+function publicInvitation(row: typeof baInvitation.$inferSelect) {
   return {
     id: row.id,
     organizationId: row.organizationId,

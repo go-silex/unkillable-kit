@@ -2,31 +2,11 @@ import { and, desc, eq, lt, or, sql } from 'drizzle-orm'
 import { auditEvents } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
-export type AuditRow = {
-  id: string
-  createdAt: number
-  actorUserId: string | null
-  action: string
-  targetType: string | null
-  targetId: string | null
-  orgId: string | null
-  ip: string | null
-  metaJson: string | null
-}
+export type AuditRow = typeof auditEvents.$inferSelect
 
 export async function insertAuditEvent(
   db: KitRepoDb,
-  row: {
-    id: string
-    createdAt: number
-    actorUserId?: string | null
-    action: string
-    targetType?: string | null
-    targetId?: string | null
-    orgId?: string | null
-    ip?: string | null
-    metaJson?: string | null
-  },
+  row: typeof auditEvents.$inferInsert,
 ): Promise<void> {
   await db.insert(auditEvents).values({
     id: row.id,
@@ -44,14 +24,8 @@ export async function insertAuditEvent(
 /** Insert first_login if absent (partial unique index). True only when this statement inserted the row. */
 export async function insertFirstLoginIfAbsent(
   db: KitRepoDb,
-  row: {
-    id: string
-    createdAt: number
-    actorUserId?: string | null
-    targetId: string
-    ip?: string | null
-    metaJson?: string | null
-  },
+  row: Pick<AuditRow, 'id' | 'createdAt'> &
+    Partial<Pick<AuditRow, 'actorUserId' | 'ip' | 'metaJson'>> & { targetId: string },
 ): Promise<boolean> {
   // Partial unique index is not a simple PK — the insert result owns absence, not a prior read.
   const result = await db.run(
