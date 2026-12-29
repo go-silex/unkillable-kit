@@ -2,14 +2,12 @@ import { AppError, clampListLimit, decodeListCursor, takeListPage } from '@kit/c
 import { createDb, type KitD1Database } from '@kit/db'
 import { and, asc, desc, eq, gte, isNull, lt, lte, or, type SQL, sql } from 'drizzle-orm'
 import { otelSpans, otelTracesDrizzleSchema } from '../drizzle-schema'
+import type { NewOtelSpanRow, OtelSpansPage, OtelTrace } from '../rows'
 import {
   DEFAULT_TRACE_SPANS,
   type GetOtelTraceQuery,
   type ListOtelSpansQuery,
   MAX_TRACE_SPANS,
-  type NewOtelSpanRow,
-  type OtelSpansPage,
-  type OtelTrace,
   type OtelTracesPurgeResult,
 } from '../trace-types'
 import type { OtelPurgeQuery } from '../types'

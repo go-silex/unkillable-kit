@@ -1,4 +1,3 @@
-import type { ListPage } from '@kit/types'
 import type { SQL } from 'drizzle-orm'
 
 export const DEFAULT_RETENTION_DAYS = 90
@@ -34,93 +33,9 @@ export interface OtelOrgSettings {
   updatedAt: number
 }
 
-export interface OtelIngestKeyRecord {
-  id: string
-  orgId: string
-  name: string
-  keyPrefix: string
-  createdByUserId: string | null
-  createdAt: number
-  lastUsedAt: number | null
-  revokedAt: number | null
-}
-
-export interface CreatedOtelIngestKey {
-  key: OtelIngestKeyRecord
-  /** Plaintext `otlp_…` credential shown once at creation time; never stored. */
-  plaintextKey: string
-}
-
 export interface AuthenticatedIngestKey {
   keyId: string
   orgId: string
-}
-
-export interface NewOtelEventRow {
-  id: string
-  orgId: string
-  observedAt: number
-  receivedAt: number
-  serviceName: string | null
-  serviceVersion: string | null
-  eventName: string
-  severityText: string | null
-  userEmail: string | null
-  userId: string | null
-  sessionId: string | null
-  promptId: string | null
-  toolName: string | null
-  skillName: string | null
-  commandName: string | null
-  mcpServer: string | null
-  mcpTool: string | null
-  model: string | null
-  success: number | null
-  decision: string | null
-  durationMs: number | null
-  costUsd: number | null
-  inputTokens: number | null
-  outputTokens: number | null
-  cacheReadTokens: number | null
-  cacheCreationTokens: number | null
-  errorType: string | null
-  errorMessage: string | null
-  bodyText: string | null
-  attributesJson: string
-}
-
-export interface OtelEventRecord extends Omit<NewOtelEventRow, 'success' | 'attributesJson'> {
-  success: boolean | null
-  attributes: Record<string, unknown>
-}
-
-export interface NewOtelMetricRow {
-  id: string
-  orgId: string
-  recordedAt: number
-  /** Start of the aggregation window for cumulative or delta points, when the exporter sends it. */
-  startAt: number | null
-  receivedAt: number
-  serviceName: string | null
-  serviceVersion: string | null
-  metricName: string
-  metricUnit: string | null
-  metricType: OtelMetricType
-  temporality: OtelAggregationTemporality | null
-  isMonotonic: number | null
-  /** Sum and gauge: the point value. Histogram family and summary: the sum of observations. */
-  value: number | null
-  /** Histogram family and summary: the number of observations. */
-  pointCount: number | null
-  userEmail: string | null
-  sessionId: string | null
-  model: string | null
-  attributesJson: string
-}
-
-export interface OtelMetricRecord extends Omit<NewOtelMetricRow, 'isMonotonic' | 'attributesJson'> {
-  isMonotonic: boolean | null
-  attributes: Record<string, unknown>
 }
 
 export interface ListOtelEventsQuery {
@@ -143,8 +58,6 @@ export interface ListOtelEventsQuery {
   cursor?: string
 }
 
-export type OtelEventsPage = ListPage<OtelEventRecord>
-
 export interface ListOtelMetricsQuery {
   orgId: string
   fromMs?: number
@@ -155,8 +68,6 @@ export interface ListOtelMetricsQuery {
   limit?: number
   cursor?: string
 }
-
-export type OtelMetricsPage = ListPage<OtelMetricRecord>
 
 export interface OtelSummaryQuery {
   orgId: string

@@ -23,6 +23,7 @@ import {
   recordOtelIngestKeyUsage,
 } from './repos/keys'
 import { insertOtelSpans } from './repos/traces'
+import type { NewOtelMetricRow } from './rows'
 import { type OtelIngestSelection, partialMessage, SelectionError, selector } from './selection'
 import type { OtlpTracesResponse } from './trace-types'
 import {
@@ -31,7 +32,6 @@ import {
   DEFAULT_MAX_BATCH_RECORDS,
   DEFAULT_MAX_BODY_BYTES,
   DEFAULT_MAX_STRING_CHARS,
-  type NewOtelMetricRow,
   type OtlpLogsResponse,
   type OtlpMetricsResponse,
   type OtlpStatusResponse,

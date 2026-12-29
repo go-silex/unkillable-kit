@@ -3,6 +3,7 @@
  * scoped to an Organization, service and environment can tell a period it holds every point of
  * from one that lost points. A marker carries no metric value.
  */
+import type { OtelMetricLossRow } from './drizzle-schema'
 
 /** Width of a loss bucket, aligned on the Unix epoch. */
 export const METRIC_LOSS_BUCKET_MS = 300_000
@@ -17,21 +18,9 @@ const MAX_SCOPE_CHARS = 256
  * bucket of `firstAt`. Empty `serviceName`, `environment` and `metricName` stand for every scope
  * of the Organization.
  */
-export interface OtelMetricLoss {
-  serviceName: string
-  environment: string
-  metricName: string
-  bucketStart: number
-  firstAt: number
-  lastAt: number
-  rejectedPoints: number
-}
+export type OtelMetricLoss = Omit<OtelMetricLossRow, 'orgId' | 'receivedAt'>
 
-interface MetricLossScope {
-  serviceName: string
-  environment: string
-  metricName: string
-}
+type MetricLossScope = Pick<OtelMetricLoss, 'serviceName' | 'environment' | 'metricName'>
 
 interface Range {
   firstAt: number

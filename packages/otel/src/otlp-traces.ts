@@ -1,3 +1,4 @@
+import type { ParseOtlpOptions } from './otlp-parser'
 import { asString } from './otlp-schemas'
 import {
   type OtlpSpan,
@@ -6,9 +7,9 @@ import {
   type SpanAnyValueInput,
   type SpanKeyValueInput,
 } from './otlp-trace-schemas'
+import type { NewOtelSpanRow } from './rows'
 import { spanIdOrNull, traceIdOrNull } from './trace-ids'
 import {
-  type NewOtelSpanRow,
   OTEL_HTTP_METHODS,
   OTEL_SPAN_KINDS,
   OTEL_SPAN_STATUS_CODES,
@@ -20,11 +21,10 @@ import { DEFAULT_MAX_BATCH_RECORDS } from './types'
 export { otlpTracesRequestSchema } from './otlp-trace-schemas'
 
 /** Traces have no content capture: no span text is ever stored. */
-export interface ParseOtlpTracesOptions {
-  orgId: string
-  receivedAt: number
-  maxBatchRecords?: number
-}
+export type ParseOtlpTracesOptions = Pick<
+  ParseOtlpOptions,
+  'orgId' | 'receivedAt' | 'maxBatchRecords'
+>
 
 export interface ParsedOtlpTraces {
   spans: NewOtelSpanRow[]
@@ -148,11 +148,10 @@ function httpStatusCode(attrs: Map<string, SpanAnyValueInput>): number | null {
   return null
 }
 
-interface ResourceFields {
-  serviceName: string | null
-  serviceVersion: string | null
-  deploymentEnvironment: string | null
-}
+type ResourceFields = Pick<
+  NewOtelSpanRow,
+  'serviceName' | 'serviceVersion' | 'deploymentEnvironment'
+>
 
 /** A plain technical token: letters, digits, `.`, `_`, `+`, `-`; never a URL, path or address. */
 function isTechnicalToken(value: string): boolean {

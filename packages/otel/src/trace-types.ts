@@ -1,5 +1,3 @@
-import type { ListPage } from '@kit/types'
-
 export const OTEL_SPAN_KINDS = [
   'unspecified',
   'internal',
@@ -50,50 +48,11 @@ export type OtelHttpMethod = (typeof OTEL_HTTP_METHODS)[number]
 export const DEFAULT_TRACE_SPANS = 500
 export const MAX_TRACE_SPANS = 1000
 
-/**
- * One stored span: a structural projection without names, messages, attributes or events.
- * Times are epoch microseconds, exact for OTLP nanosecond timestamps truncated to the microsecond.
- */
-export interface NewOtelSpanRow {
-  id: string
-  orgId: string
-  /** 32 lowercase hex characters, never all zeros. */
-  traceId: string
-  /** 16 lowercase hex characters, never all zeros. */
-  spanId: string
-  /** Null for a root span. */
-  parentSpanId: string | null
-  startTimeUs: number
-  endTimeUs: number
-  receivedAt: number
-  kind: OtelSpanKind
-  statusCode: OtelSpanStatusCode
-  serviceName: string | null
-  /** The release: resource `service.version`. */
-  serviceVersion: string | null
-  /** Resource `deployment.environment.name` (or legacy `deployment.environment`). */
-  deploymentEnvironment: string | null
-  operationCategory: OtelOperationCategory | null
-  httpMethod: OtelHttpMethod | null
-  httpStatusCode: number | null
-}
-
-export type OtelSpanRecord = NewOtelSpanRow
-
 export interface GetOtelTraceQuery {
   orgId: string
   traceId: string
   /** Spans returned, ordered by start time (default 500, at most 1000). */
   limit?: number
-}
-
-export interface OtelTrace {
-  orgId: string
-  traceId: string
-  /** Empty when the Organization stores no span of this trace. */
-  spans: OtelSpanRecord[]
-  /** True when the trace holds more spans than `limit`. */
-  truncated: boolean
 }
 
 export interface ListOtelSpansQuery {
@@ -109,8 +68,6 @@ export interface ListOtelSpansQuery {
   limit?: number
   cursor?: string
 }
-
-export type OtelSpansPage = ListPage<OtelSpanRecord>
 
 export interface OtelTracesPurgeResult {
   deletedSpans: number

@@ -17,7 +17,7 @@ import {
   type ParseOtlpTracesOptions,
 } from './otlp-traces'
 import { InvalidProtobufError, MAX_PROTOBUF_DEPTH, ProtobufReader, WireType } from './protobuf-wire'
-import type { NewOtelMetricRow } from './types'
+import type { NewOtelMetricRow } from './rows'
 
 interface Message {
   [field: string]: string | boolean | number | Message | Message[]

@@ -9,7 +9,8 @@ import {
   type otelSpans,
 } from '../drizzle-schema'
 import type { OtelMetricLoss } from '../metric-losses'
-import type { AuthenticatedIngestKey, NewOtelEventRow, NewOtelMetricRow } from '../types'
+import type { NewOtelEventRow, NewOtelMetricRow } from '../rows'
+import type { AuthenticatedIngestKey } from '../types'
 import { changesOf, runBatch } from './d1-batch'
 
 /**
