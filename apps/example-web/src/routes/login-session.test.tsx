@@ -3,12 +3,15 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { describe, expect, it, vi } from 'vitest'
+import type { HealthResponse } from '../lib/health'
 import { configureImpersonation, refreshImpersonation } from '../lib/impersonation'
+import type { NotesResponse } from '../lib/notes'
 import { createAppQueryClient } from '../lib/query-client'
 import { en } from '../messages/en'
 import { routeTree } from '../routeTree'
 import { createMe } from '../test/factories'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
+import type { ItemsResponse } from './items'
 
 it('switches sign-in modes and resets the sent magic-link state', async () => {
   localStorage.setItem('kit.locale', 'en')
@@ -21,8 +24,9 @@ it('switches sign-in modes and resets the sent magic-link state', async () => {
           { error: { code: 'UNAUTHORIZED', message: 'anonymous' }, requestId: 'r' },
           { status: 401 },
         )
-      if (path === '/health' || path === '/api/auth/sign-in/magic-link')
-        return Response.json({ ok: true })
+      if (path === '/health')
+        return Response.json({ ok: true, requestId: 'r' } satisfies HealthResponse)
+      if (path === '/api/auth/sign-in/magic-link') return Response.json({})
       throw new Error(`Unexpected request: ${path}`)
     }),
   )
@@ -76,9 +80,9 @@ describe('password sign-in session', () => {
             { status: 401 },
           )
         case '/health':
-          return Response.json({ ok: true, requestId: 'r' })
+          return Response.json({ ok: true, requestId: 'r' } satisfies HealthResponse)
         case '/api/notes':
-          return Response.json({ notes: [] })
+          return Response.json({ notes: [] } satisfies NotesResponse)
         case '/api/items':
           if (!signedIn) {
             rejectedItems += 1
@@ -89,7 +93,7 @@ describe('password sign-in session', () => {
           }
           return Response.json({
             items: [{ id: 'i1', code: 'A', label: 'Private item', description: '', active: true }],
-          })
+          } satisfies ItemsResponse)
         default:
           throw new Error(`Unexpected request: ${path}`)
       }

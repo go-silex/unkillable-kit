@@ -13,7 +13,7 @@ import { deferred } from '../test/deferred'
 import { createMe, createMeOrg } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
-import { InviteAcceptPage } from './invite-accept'
+import { type InvitationAcceptResponse, InviteAcceptPage } from './invite-accept'
 
 vi.mock('../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api')
@@ -25,6 +25,10 @@ vi.mock('sonner', () => ({
 const api = vi.mocked(apiFetch)
 const a = createMeOrg({ id: 'a', name: 'Alpha', slug: 'alpha' })
 const b = createMeOrg({ id: 'b', name: 'Beta', slug: 'beta' })
+const accepted = {
+  org: b,
+  membership: { role: 'member' },
+} satisfies InvitationAcceptResponse
 
 beforeEach(() => {
   localStorage.setItem('kit.locale', 'en')
@@ -98,9 +102,7 @@ function setup(orgs = [a]) {
 describe('invitation acceptance', () => {
   it.each([[[]], [[a]]])('refreshes cached memberships before the app gate (%s)', async (orgs) => {
     api.mockImplementation(async (path) =>
-      path === '/api/me'
-        ? createMe({ orgs: [...orgs, b] })
-        : { org: b, membership: { role: 'member' } },
+      path === '/api/me' ? createMe({ orgs: [...orgs, b] }) : accepted,
     )
     setup(orgs)
     await userEvent.click(await screen.findByRole('button', { name: en.inviteAcceptSubmit }))
@@ -124,7 +126,7 @@ describe('invitation acceptance', () => {
   it('retries only the profile read after acceptance', async () => {
     let reads = 0
     api.mockImplementation(async (path) => {
-      if (path !== '/api/me') return { org: b, membership: { role: 'member' } }
+      if (path !== '/api/me') return accepted
       if (++reads === 1) throw new Error('offline')
       return createMe({ orgs: [a, b] })
     })
@@ -145,7 +147,7 @@ describe('invitation acceptance', () => {
     })
     let reads = 0
     api.mockImplementation(async (path) => {
-      if (path !== '/api/me') return { org: b, membership: { role: 'member' } }
+      if (path !== '/api/me') return accepted
       return ++reads === 1 ? old : createMe({ orgs: [a, b] })
     })
     const { qc } = setup()
@@ -167,7 +169,7 @@ describe('invitation acceptance', () => {
     const { qc, router, unmount } = setup()
     await userEvent.click(await screen.findByRole('button', { name: en.inviteAcceptSubmit }))
     unmount()
-    post.resolve({ org: b, membership: { role: 'member' } })
+    post.resolve(accepted)
     await whenAcceptanceSettles(qc)
     expect(router.state.location.pathname).toBe('/invite/accept')
     expect(api.mock.calls.filter(([path]) => path === '/api/me')).toHaveLength(0)
@@ -183,7 +185,7 @@ describe('invitation acceptance', () => {
     router.history.push('/invite/accept?invitationId=inv_ffffffffffffffffffffffffffffffff')
     await waitFor(() => expect(router.state.location.searchStr).toContain('ffffffff'))
     expect(await screen.findByRole('button', { name: en.inviteAcceptSubmit })).toBeEnabled()
-    post.resolve({ org: b, membership: { role: 'member' } })
+    post.resolve(accepted)
     await whenAcceptanceSettles(qc)
     expect(router.state.location.pathname).toBe('/invite/accept')
     expect(api.mock.calls.filter(([path]) => path === '/api/me')).toHaveLength(0)
@@ -197,7 +199,7 @@ describe('invitation acceptance', () => {
     let reads = 0
     let firstSignal: AbortSignal | null | undefined
     api.mockImplementation(async (path, init) => {
-      if (path !== '/api/me') return { org: b, membership: { role: 'member' } }
+      if (path !== '/api/me') return accepted
       reads += 1
       if (reads === 1) {
         firstSignal = init?.signal

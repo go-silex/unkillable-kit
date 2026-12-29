@@ -3,14 +3,14 @@ import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tan
 import { apiFetch } from './api'
 import type { CreateOrgRoleValues, InviteMemberValues } from './schemas'
 
-export type Member = {
+type Member = {
   id: string
   userId: string
   role: string
   createdAt?: string | number | Date
 }
 
-export type Invitation = {
+type Invitation = {
   id: string
   email: string
   role: string
@@ -62,7 +62,11 @@ export type OrgRoleRow = {
   grants: Array<{ moduleId: string; access: ModuleAccess }>
 }
 
-export type OrgRolesQuery = UseQueryResult<{ roles: OrgRoleRow[] }>
+export type OrgMembersResponse = { members: Member[] }
+export type OrgInvitationsResponse = { invitations: Invitation[] }
+export type OrgRolesResponse = { roles: OrgRoleRow[] }
+
+export type OrgRolesQuery = UseQueryResult<OrgRolesResponse>
 
 function orgMembersQueryKey(orgId: string) {
   return ['org-members', orgId] as const
@@ -79,7 +83,7 @@ function orgRolesQueryKey(orgId: string) {
 export function useOrgMembers(orgId: string, enabled: boolean) {
   return useQuery({
     queryKey: orgMembersQueryKey(orgId),
-    queryFn: () => apiFetch<{ members: Member[] }>(`/api/orgs/${orgId}/members`),
+    queryFn: () => apiFetch<OrgMembersResponse>(`/api/orgs/${orgId}/members`),
     enabled,
   })
 }
@@ -87,7 +91,7 @@ export function useOrgMembers(orgId: string, enabled: boolean) {
 export function useOrgInvitations(orgId: string, enabled: boolean) {
   return useQuery({
     queryKey: orgInvitationsQueryKey(orgId),
-    queryFn: () => apiFetch<{ invitations: Invitation[] }>(`/api/orgs/${orgId}/invitations`),
+    queryFn: () => apiFetch<OrgInvitationsResponse>(`/api/orgs/${orgId}/invitations`),
     enabled,
   })
 }
@@ -95,7 +99,7 @@ export function useOrgInvitations(orgId: string, enabled: boolean) {
 export function useOrgRoles(orgId: string, enabled: boolean) {
   return useQuery({
     queryKey: orgRolesQueryKey(orgId),
-    queryFn: () => apiFetch<{ roles: OrgRoleRow[] }>(`/api/orgs/${orgId}/roles`),
+    queryFn: () => apiFetch<OrgRolesResponse>(`/api/orgs/${orgId}/roles`),
     enabled,
   })
 }

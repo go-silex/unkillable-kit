@@ -16,12 +16,14 @@ export type OrgRow = {
   role: string | null
 }
 
+export type OrgsResponse = { orgs: OrgRow[] }
+
 export function AdminOrgsPage() {
   const { m } = useLocale()
 
   const orgs = useQuery({
     queryKey: ['orgs'],
-    queryFn: () => apiFetch<{ orgs: OrgRow[] }>('/api/orgs'),
+    queryFn: () => apiFetch<OrgsResponse>('/api/orgs'),
   })
 
   return (

@@ -1,25 +1,29 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
+import type { RepresentationJournalPage } from '../lib/auth'
 import { renderWithAppProviders } from '../test/render'
 import { RepresentationJournal } from './representation-journal'
 
-vi.mock('../lib/api', () => ({ apiFetch: vi.fn() }))
+vi.mock(import('../lib/api'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  apiFetch: vi.fn(),
+}))
 afterEach(() => vi.resetAllMocks())
 
 it('loads account journal pages without organization scope', async () => {
+  const first = {
+    items: [{ actorName: 'First Actor', startedAt: 1000 }],
+    nextCursor: 'next',
+    requestId: 'r',
+  } satisfies RepresentationJournalPage
+  const second = {
+    items: [{ actorName: 'Second Actor', startedAt: 2000 }],
+    nextCursor: null,
+    requestId: 'r',
+  } satisfies RepresentationJournalPage
   vi.mocked(apiFetch).mockImplementation(async (path) =>
-    path.includes('cursor=next')
-      ? ({
-          items: [{ actorName: 'Second Actor', startedAt: 2000 }],
-          nextCursor: null,
-          requestId: 'r',
-        } as never)
-      : ({
-          items: [{ actorName: 'First Actor', startedAt: 1000 }],
-          nextCursor: 'next',
-          requestId: 'r',
-        } as never),
+    path.includes('cursor=next') ? second : first,
   )
   renderWithAppProviders(<RepresentationJournal />)
   expect(await screen.findByText(/First Actor/)).toBeTruthy()

@@ -37,6 +37,8 @@ import {
 
 type Item = { id: string; code: string; label: string; description: string; active: boolean }
 
+export type ItemsResponse = { items: Item[] }
+
 const itemsKey = ['items'] as const
 
 export function ItemsPage() {
@@ -61,7 +63,7 @@ export function ItemsPage() {
     queryKey: [...itemsKey, q],
     queryFn: () => {
       const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''
-      return apiFetch<{ items: Item[] }>(`/api/items${qs}`)
+      return apiFetch<ItemsResponse>(`/api/items${qs}`)
     },
   })
 

@@ -8,21 +8,24 @@ import { createApiDispatcher } from '../test/api-mock'
 import { createMe, createMeOrg } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { renderWithAppProviders } from '../test/render'
-import { TasksPage } from './tasks'
+import {
+  type TaskCommentsResponse,
+  type TaskStagesResponse,
+  TasksPage,
+  type TasksResponse,
+} from './tasks'
+import type { TaskRow } from './tasks-list'
 
 vi.mock('../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api')
   return { ...actual, apiFetch: vi.fn() }
 })
 
-const rows = ['a', 'b'].map((id) => ({
+const rows: TaskRow[] = ['a', 'b'].map((id) => ({
   id,
   title: `Task ${id}`,
-  boardKey: 'board',
   stageId: 'stage',
   visibility: 'shared',
-  done: false,
-  createdAt: 0,
 }))
 
 function OrgSwitch() {
@@ -44,9 +47,13 @@ function setup(post: () => unknown = () => ({})) {
   const queryClient = createTestQueryClient()
   vi.mocked(apiFetch).mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/tasks', () => ({ tasks: rows }))
-      .on('GET', '/api/tasks/stages', () => ({ stages: [] }))
-      .on('GET', /^\/api\/tasks\/[ab]\/comments$/, () => ({ comments: [] }))
+      .on('GET', '/api/tasks', () => ({ tasks: rows }) satisfies TasksResponse)
+      .on('GET', '/api/tasks/stages', () => ({ stages: [] }) satisfies TaskStagesResponse)
+      .on(
+        'GET',
+        /^\/api\/tasks\/[ab]\/comments$/,
+        () => ({ comments: [] }) satisfies TaskCommentsResponse,
+      )
       .on('POST', /^\/api\/tasks\/[ab]\/comments$/, post).fetch,
   )
   const view = renderWithAppProviders(
@@ -105,7 +112,7 @@ it('updates stage labels without losing the selected task draft', async () => {
   act(() => {
     queryClient.setQueryData(['task-stages', 'org-a', { 'X-Org-Id': 'org-a' }], {
       stages: [{ id: 'stage', label: 'In progress', boardKey: 'board', isTerminal: false }],
-    })
+    } satisfies TaskStagesResponse)
   })
 
   expect(await screen.findAllByText('In progress')).toHaveLength(2)

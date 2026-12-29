@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, apiFetch } from '../../lib/api'
 import type { MeResponse } from '../../lib/auth'
+import type { FlowApprovalResponse, FlowRunResponse } from '../../lib/flows'
 import { en } from '../../messages/en'
 import { createApiDispatcher } from '../../test/api-mock'
 import { createMe, createMeOrg } from '../../test/factories'
@@ -46,7 +47,7 @@ const acme = createMeOrg({
 describe('AdminFlowRunPage HITL approve (Roxabi/roxabi-boilerplate-cf#288)', () => {
   const runId = 'run_b2d0cdbe1c23499385a2fcf6d84c5628'
 
-  function waitingRun(ops: { decideApproval: boolean }) {
+  function waitingRun(ops: { decideApproval: boolean }): FlowRunResponse {
     return {
       run: {
         id: runId,
@@ -108,7 +109,7 @@ describe('AdminFlowRunPage HITL approve (Roxabi/roxabi-boilerplate-cf#288)', () 
           decision: 'approved',
           woken: true,
           requestId: 'r',
-        }
+        } satisfies FlowApprovalResponse
       })
       .on('GET', /^\/api\/flows\/runs\/[^/]+$/, () => {
         if (decided) {
@@ -133,7 +134,7 @@ describe('AdminFlowRunPage HITL approve (Roxabi/roxabi-boilerplate-cf#288)', () 
             },
             allowedOperations: { decideApproval: true },
             requestId: 'r',
-          }
+          } satisfies FlowRunResponse
         }
         return waitingRun({ decideApproval: true })
       })

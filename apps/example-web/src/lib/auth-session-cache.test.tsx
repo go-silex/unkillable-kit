@@ -4,6 +4,8 @@ import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthGate } from '../components/auth-gates'
+import type { OrgsResponse } from '../routes/admin/orgs'
+import type { ItemsResponse } from '../routes/items'
 import { routeTree } from '../routeTree'
 import { createApiDispatcher } from '../test/api-mock'
 import { createMe } from '../test/factories'
@@ -11,6 +13,7 @@ import { createTestQueryClient } from '../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
 import { ApiError, apiFetch, HttpError } from './api'
 import { onSessionUnauthorized, signOutAndClearSession } from './auth'
+import type { HealthResponse } from './health'
 import { configureImpersonation, refreshImpersonation } from './impersonation'
 import { createAppQueryClient } from './query-client'
 
@@ -181,14 +184,19 @@ describe('protected query unmount boundary', () => {
 describe('protected session errors', () => {
   const itemsKey = ['items', '']
   const items = [{ id: 'i1', code: 'A', label: 'Private item', description: '', active: true }]
+  const listedItems = { items } satisfies ItemsResponse
 
   async function openItems() {
     const readMe = vi.fn(() => bob)
-    const readItems = vi.fn(() => ({ items }))
+    const readItems = vi.fn(() => listedItems)
     const api = createApiDispatcher()
       .on('GET', '/api/me', readMe)
       .on('GET', '/api/items', readItems)
-      .on('GET', '/health', () => ({ ok: true, environment: 'test', requestId: 'r' }))
+      .on(
+        'GET',
+        '/health',
+        () => ({ ok: true, environment: 'test', requestId: 'r' }) satisfies HealthResponse,
+      )
     fetchMock.mockImplementation(api.fetch)
     localStorage.setItem('kit.locale', 'en')
     const qc = createAppQueryClient()
@@ -392,8 +400,12 @@ describe('sign-in principal boundary', () => {
         if (!signedIn) throw unauthorized
         return bob
       })
-      .on('GET', '/health', () => ({ ok: true, environment: 'test', requestId: 'r' }))
-      .on('GET', '/api/orgs', () => ({ orgs: [] }))
+      .on(
+        'GET',
+        '/health',
+        () => ({ ok: true, environment: 'test', requestId: 'r' }) satisfies HealthResponse,
+      )
+      .on('GET', '/api/orgs', () => ({ orgs: [] }) satisfies OrgsResponse)
     fetchMock.mockImplementation(api.fetch)
     localStorage.setItem('kit.locale', 'en')
     const qc = createTestQueryClient()

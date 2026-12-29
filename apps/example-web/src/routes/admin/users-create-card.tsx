@@ -22,7 +22,7 @@ import { apiErrorToMessage, apiFetch } from '../../lib/api'
 import { hasPlatformRole, type PlatformRole, useMe } from '../../lib/auth'
 import { useLocale } from '../../lib/locale'
 import { type CreateAdminUserValues, createAdminUserSchema } from '../../lib/schemas'
-import type { OrgRow } from './orgs'
+import type { OrgsResponse } from './orgs'
 
 /** Form-only: '' is the unassigned choice, sent as null. */
 type PlatformRoleSelection = PlatformRole | ''
@@ -76,7 +76,7 @@ export function AdminUsersCreateCard() {
 
   const orgs = useQuery({
     queryKey: ['orgs'],
-    queryFn: () => apiFetch<{ orgs: OrgRow[] }>('/api/orgs'),
+    queryFn: () => apiFetch<OrgsResponse>('/api/orgs'),
   })
   const planeItems = [
     { value: null, label: m.adminUserPlaneClient },

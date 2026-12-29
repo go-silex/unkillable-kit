@@ -7,7 +7,7 @@ import { apiErrorToMessage, apiFetch } from '../../lib/api'
 import { hasPlatformRole, meQueryKey, useMe } from '../../lib/auth'
 import { useLocale } from '../../lib/locale'
 
-type PermissionsResponse = { permissions: ImpersonationRolePermission[]; requestId: string }
+export type PermissionsResponse = { permissions: ImpersonationRolePermission[]; requestId: string }
 const queryKey = ['admin-impersonation-permissions'] as const
 
 function PermissionRow({ permission }: { permission: ImpersonationRolePermission }) {

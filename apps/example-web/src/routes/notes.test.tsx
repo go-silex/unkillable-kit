@@ -2,8 +2,10 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
+import type { NotesResponse } from '../lib/notes'
 import { en } from '../messages/en'
 import { createApiDispatcher } from '../test/api-mock'
+import { createNote } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { renderWithAppProviders } from '../test/render'
 import { NotesPage } from './notes'
@@ -17,6 +19,8 @@ vi.mock('../lib/api', async () => ({
   apiFetch: vi.fn(),
 }))
 
+const onlyNote = createNote({ title: 'Only note' })
+
 beforeEach(() => localStorage.setItem('kit.locale', 'en'))
 
 it('hides the new create action when a refresh empties the list under confirmation', async () => {
@@ -24,9 +28,14 @@ it('hides the new create action when a refresh empties the list under confirmati
   const queryClient = createTestQueryClient()
   let empty = false
   vi.mocked(apiFetch).mockImplementation(
-    createApiDispatcher().on('GET', '/api/notes', () => ({
-      notes: empty ? [] : [{ id: 'n1', title: 'Only note', body: '', createdAt: 1 }],
-    })).fetch,
+    createApiDispatcher().on(
+      'GET',
+      '/api/notes',
+      () =>
+        ({
+          notes: empty ? [] : [onlyNote],
+        }) satisfies NotesResponse,
+    ).fetch,
   )
   renderWithAppProviders(<NotesPage />, { queryClient })
   const row = await screen.findByRole('row', { name: /Only note/ })
@@ -52,9 +61,14 @@ it('returns focus to the create control after deleting the last note', async () 
   let deleted = false
   vi.mocked(apiFetch).mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/notes', () => ({
-        notes: deleted ? [] : [{ id: 'n1', title: 'Only note', body: '', createdAt: 1 }],
-      }))
+      .on(
+        'GET',
+        '/api/notes',
+        () =>
+          ({
+            notes: deleted ? [] : [onlyNote],
+          }) satisfies NotesResponse,
+      )
       .on('DELETE', '/api/notes/n1', () => {
         deleted = true
         return {}
@@ -80,9 +94,14 @@ it('returns focus to the create control after deleting the last note', async () 
 it('returns focus to the same delete button on cancel', async () => {
   const user = userEvent.setup()
   vi.mocked(apiFetch).mockImplementation(
-    createApiDispatcher().on('GET', '/api/notes', () => ({
-      notes: [{ id: 'n1', title: 'First note', body: '', createdAt: 1 }],
-    })).fetch,
+    createApiDispatcher().on(
+      'GET',
+      '/api/notes',
+      () =>
+        ({
+          notes: [createNote({ title: 'First note' })],
+        }) satisfies NotesResponse,
+    ).fetch,
   )
   renderWithAppProviders(<NotesPage />)
   const row = await screen.findByRole('row', { name: /First note/ })
@@ -98,12 +117,17 @@ it('focuses create, not a surviving row, after deleting the first of several not
   let deleted = false
   vi.mocked(apiFetch).mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/notes', () => ({
-        notes: [
-          ...(!deleted ? [{ id: 'n1', title: 'First note', body: '', createdAt: 1 }] : []),
-          { id: 'n2', title: 'Second note', body: '', createdAt: 2 },
-        ],
-      }))
+      .on(
+        'GET',
+        '/api/notes',
+        () =>
+          ({
+            notes: [
+              ...(!deleted ? [createNote({ title: 'First note' })] : []),
+              createNote({ id: 'n2', title: 'Second note', createdAt: 2 }),
+            ],
+          }) satisfies NotesResponse,
+      )
       .on('DELETE', '/api/notes/n1', () => {
         deleted = true
         return {}

@@ -8,6 +8,8 @@ import { fetchMe, isUnauthorized, meQueryKey, useMe } from '../lib/auth'
 import { parseInvitationId } from '../lib/invitation-id'
 import { useLocale } from '../lib/locale'
 
+export type InvitationAcceptResponse = { org: { name: string }; membership: { role: string } }
+
 function inviteLoginNext(invitationId: string): string {
   return `/invite/accept?invitationId=${encodeURIComponent(invitationId)}`
 }
@@ -71,7 +73,7 @@ function Invitation({ invitationId }: { invitationId: string }) {
 
   const accept = useMutation({
     mutationFn: () =>
-      apiFetch<{ org: { name: string }; membership: { role: string } }>(
+      apiFetch<InvitationAcceptResponse>(
         `/api/invitations/${encodeURIComponent(invitationId)}/accept`,
         { method: 'POST', body: '{}' },
       ),

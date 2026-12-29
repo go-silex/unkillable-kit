@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
-import { useOrgRoles } from '../lib/org-members'
+import { type OrgRolesResponse, useOrgRoles } from '../lib/org-members'
 import { en } from '../messages/en'
 import { createTestQueryClient } from '../test/query-client'
 import { renderWithAppProviders } from '../test/render'
@@ -40,7 +40,7 @@ it('keeps the confirmation on failure and deletes the role on retry', async () =
         roles: exists
           ? [{ id: 'r1', key: 'custom', name: 'Custom', isSystem: false, grants: [] }]
           : [],
-      })
+      } satisfies OrgRolesResponse)
     throw new Error(`unexpected ${path}`)
   })
   const view = renderWithAppProviders(<Card orgId="a" />)
@@ -74,7 +74,7 @@ it.each(['success', 'failure'] as const)(
       if (String(path).endsWith('/roles'))
         return Promise.resolve({
           roles: [{ id: 'r1', key: 'custom', name: 'Custom', isSystem: false, grants: [] }],
-        })
+        } satisfies OrgRolesResponse)
       throw new Error(`unexpected ${path}`)
     })
     const qc = createTestQueryClient()
@@ -115,7 +115,7 @@ it('does not carry a pending grant or draft to another Organization', async () =
             grants: [{ moduleId: 'notes', access: 'read' }],
           },
         ],
-      })
+      } satisfies OrgRolesResponse)
     throw new Error(`unexpected ${path}`)
   })
   const qc = createTestQueryClient()

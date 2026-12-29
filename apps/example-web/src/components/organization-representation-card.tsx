@@ -9,6 +9,9 @@ import { useLocale } from '../lib/locale'
 
 type Subject = { id: string; name: string }
 
+export type RepresentationEligibility = { subjects: Subject[]; requestId: string }
+export type RepresentationConfirmation = { confirmationId: string }
+
 export function OrganizationRepresentationCard({
   orgId,
   orgName,
@@ -22,7 +25,7 @@ export function OrganizationRepresentationCard({
   const eligibility = useQuery({
     queryKey: ['organization-representation-eligibility', orgId],
     queryFn: ({ signal }) =>
-      apiFetch<{ subjects: Subject[]; requestId: string }>(
+      apiFetch<RepresentationEligibility>(
         `/api/organization-representation/eligibility?organizationId=${encodeURIComponent(orgId)}`,
         { signal },
       ),
@@ -31,7 +34,7 @@ export function OrganizationRepresentationCard({
   const start = useMutation({
     mutationFn: async (subject: Subject) => {
       const selection = { organizationId: orgId, subjectUserId: subject.id, mode: 'read' as const }
-      const confirmation = await apiFetch<{ confirmationId: string }>(
+      const confirmation = await apiFetch<RepresentationConfirmation>(
         '/api/organization-representation/confirm',
         {
           method: 'POST',

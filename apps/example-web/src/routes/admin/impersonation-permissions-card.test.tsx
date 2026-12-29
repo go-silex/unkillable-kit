@@ -8,7 +8,10 @@ import { deferred } from '../../test/deferred'
 import { createMe } from '../../test/factories'
 import { createTestQueryClient } from '../../test/query-client'
 import { renderWithAppProviders } from '../../test/render'
-import { ImpersonationPermissionsCard } from './impersonation-permissions-card'
+import {
+  ImpersonationPermissionsCard,
+  type PermissionsResponse,
+} from './impersonation-permissions-card'
 
 vi.mock('../../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../../lib/api')>('../../lib/api')
@@ -17,11 +20,11 @@ vi.mock('../../lib/api', async () => {
 
 const path = '/api/admin/impersonation/permissions'
 const key = ['admin-impersonation-permissions']
-const response = (read: boolean, write: boolean) => ({
+const response = (read: boolean, write: boolean): PermissionsResponse => ({
   permissions: [{ role: 'staff', read, write }],
   requestId: 'test',
 })
-const policies = (staff: boolean, superAdmin: boolean) => ({
+const policies = (staff: boolean, superAdmin: boolean): PermissionsResponse => ({
   permissions: [
     { role: 'staff', read: staff, write: false },
     { role: 'super_admin', read: superAdmin, write: false },

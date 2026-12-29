@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Note } from '../lib/notes'
+import type { Note, NotesResponse } from '../lib/notes'
 import { en } from '../messages/en'
 import { renderWithAppProviders } from '../test/render'
 import { NotesTable } from './notes-table'
@@ -14,7 +14,7 @@ function note(id: string, title: string, body: string): Note {
 function LoadedNotesTable({ notes, selectedNoteId }: { notes: Note[]; selectedNoteId?: string }) {
   const query = useQuery({
     queryKey: ['notes-table-test', notes],
-    queryFn: () => Promise.resolve({ notes }),
+    queryFn: () => Promise.resolve({ notes } satisfies NotesResponse),
   })
   return (
     <NotesTable
@@ -30,7 +30,8 @@ function DeletableNotesTable() {
   const client = useQueryClient()
   const query = useQuery({
     queryKey: ['deletable-notes-test'],
-    queryFn: () => Promise.resolve({ notes: [note('n1', 'Only note', '')] }),
+    queryFn: () =>
+      Promise.resolve({ notes: [note('n1', 'Only note', '')] } satisfies NotesResponse),
   })
   return (
     <NotesTable

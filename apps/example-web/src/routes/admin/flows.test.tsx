@@ -4,6 +4,18 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, apiFetch } from '../../lib/api'
 import type { MeResponse } from '../../lib/auth'
+import type {
+  FlowAllowedOperations,
+  FlowApprovalResponse,
+  FlowPlan,
+  FlowPlanResponse,
+  FlowPlansResponse,
+  FlowRunAcceptedResponse,
+  FlowRunResponse,
+  FlowRunsResponse,
+} from '../../lib/flows'
+import type { HealthResponse } from '../../lib/health'
+import type { NotesResponse } from '../../lib/notes'
 import { OrgProvider, useOrgContext } from '../../lib/org-context'
 import { en } from '../../messages/en'
 import { fr } from '../../messages/fr'
@@ -50,10 +62,68 @@ const acme = createMeOrg({
 })
 const beta = createMeOrg({ ...acme, id: 'org_beta', name: 'Beta', slug: 'beta', role: 'reader' })
 
-const caps = { setPlanEnabled: true, createPlan: true, createRun: true }
-const readOnly = { setPlanEnabled: false, createPlan: false, createRun: false }
+const caps = {
+  setPlanEnabled: true,
+  createPlan: true,
+  createRun: true,
+} satisfies FlowAllowedOperations
+const readOnly = {
+  setPlanEnabled: false,
+  createPlan: false,
+  createRun: false,
+} satisfies FlowAllowedOperations
+const emptyRuns = { runs: [], requestId: 'r' } satisfies FlowRunsResponse
+const emptyPlansCaps = {
+  plans: [],
+  allowedOperations: caps,
+  requestId: 'r',
+} satisfies FlowPlansResponse
+const emptyPlansReadOnly = {
+  plans: [],
+  allowedOperations: readOnly,
+  requestId: 'r',
+} satisfies FlowPlansResponse
 
-function plan(orgId: string, key: string) {
+function requireOrg(org: string | undefined): string {
+  if (org === 'org_acme' || org === 'org_beta') return org
+  throw new Error(`unexpected Organization ${org}`)
+}
+
+function runsFor(org: string | undefined): FlowRunsResponse {
+  const orgId = requireOrg(org)
+  return {
+    runs: [
+      {
+        id: org === 'org_beta' ? 'run_beta' : 'run_acme',
+        orgId,
+        planId: 'plan_1',
+        status: 'queued',
+        errorCode: null,
+        receipts: null,
+      },
+    ],
+    requestId: 'r',
+  }
+}
+
+function queuedRun(org: string | undefined): FlowRunResponse {
+  return {
+    run: {
+      id: 'run_b2d0cdbe1c23499385a2fcf6d84c5628',
+      orgId: requireOrg(org),
+      planId: 'plan_1',
+      status: 'queued',
+      errorCode: null,
+      receipts: null,
+    },
+    allowedOperations: { decideApproval: false },
+    requestId: 'r',
+  }
+}
+const healthOk = { ok: true, environment: 'test', requestId: 'r' } satisfies HealthResponse
+const emptyNotes = { notes: [] } satisfies NotesResponse
+
+function plan(orgId: string, key: string): FlowPlan {
   return {
     id: `plan_${orgId}`,
     orgId,
@@ -113,8 +183,8 @@ function orgFromInit(init?: RequestInit): string | undefined {
 
 function mockPlansForOrg(
   org: string | undefined,
-  allowedOperations: { setPlanEnabled: boolean; createPlan: boolean; createRun: boolean },
-) {
+  allowedOperations: FlowAllowedOperations,
+): FlowPlansResponse {
   return {
     plans: [plan(org ?? 'org_acme', org === 'org_beta' ? 'beta-plan' : 'acme-plan')],
     allowedOperations,
@@ -131,11 +201,14 @@ function createToggleFetchMock(
     const org = orgFromInit(init)
     if (path === '/api/flows/plans/plan_org_acme' && init?.method === 'PATCH') {
       await gate
-      return { plan: { ...plan('org_acme', 'acme-plan'), enabled: false }, requestId: 'r' }
+      return {
+        plan: { ...plan('org_acme', 'acme-plan'), enabled: false },
+        requestId: 'r',
+      } satisfies FlowPlanResponse
     }
     if (org === 'org_beta' && path === '/api/flows/plans') betaFetches.push(path)
     if (path === '/api/flows/plans') return mockPlansForOrg(org, allowedOperations)
-    if (path === '/api/flows/runs') return { runs: [], requestId: 'r' }
+    if (path === '/api/flows/runs') return emptyRuns
     return failUnexpectedApiRequest(path, init)
   }
 }
@@ -149,11 +222,14 @@ function createRunFetchMock(
     const org = orgFromInit(init)
     if (path === '/api/flows/plans/plan_org_acme/runs' && init?.method === 'POST') {
       await gate
-      return { id: 'run_queued', status: 'queued', requestId: 'r' }
+      return {
+        run: { id: 'run_queued', status: 'queued' },
+        requestId: 'r',
+      } satisfies FlowRunAcceptedResponse
     }
     if (org === 'org_beta' && path === '/api/flows/runs') betaFetches.push(path)
     if (path === '/api/flows/plans') return mockPlansForOrg(org, allowedOperations)
-    if (path === '/api/flows/runs') return { runs: [], requestId: 'r' }
+    if (path === '/api/flows/runs') return emptyRuns
     return failUnexpectedApiRequest(path, init)
   }
 }
@@ -163,8 +239,12 @@ describe('AdminFlowsPage allowedOperations', () => {
     fetchMock.mockImplementation(
       mockFlowApi(async (path: string) => {
         if (path === '/api/flows/plans')
-          return { plans: [plan('org_acme', 'echo-only')], allowedOperations: caps, requestId: 'r' }
-        if (path === '/api/flows/runs') return { runs: [], requestId: 'r' }
+          return {
+            plans: [plan('org_acme', 'echo-only')],
+            allowedOperations: caps,
+            requestId: 'r',
+          } satisfies FlowPlansResponse
+        if (path === '/api/flows/runs') return emptyRuns
         return failUnexpectedApiRequest(path)
       }),
     )
@@ -180,9 +260,9 @@ describe('AdminFlowsPage allowedOperations', () => {
             plans: [plan('org_acme', 'echo-only')],
             allowedOperations: readOnly,
             requestId: 'r',
-          }
+          } satisfies FlowPlansResponse
         }
-        if (path === '/api/flows/runs') return { runs: [], requestId: 'r' }
+        if (path === '/api/flows/runs') return emptyRuns
         return failUnexpectedApiRequest(path)
       }),
     )
@@ -200,7 +280,7 @@ describe('AdminFlowsPage allowedOperations', () => {
             requestId: 'r',
           })
         })
-        .on('GET', '/api/flows/runs', () => ({ runs: [], requestId: 'r' })).fetch,
+        .on('GET', '/api/flows/runs', () => emptyRuns).fetch,
     )
     renderList(meWith([{ ...acme, role: 'member' }]))
     expect(await screen.findByText(en.errForbidden)).toBeTruthy()
@@ -217,7 +297,7 @@ describe('AdminFlowsPage allowedOperations', () => {
             requestId: 'r',
           }
         }
-        if (path === '/api/flows/runs') return { runs: [], requestId: 'r' }
+        if (path === '/api/flows/runs') return emptyRuns
         return failUnexpectedApiRequest(path)
       }),
     )
@@ -238,9 +318,9 @@ describe('AdminFlowsPage allowedOperations', () => {
             plans: [plan(org ?? '', org === 'org_beta' ? 'beta-plan' : 'acme-plan')],
             allowedOperations: readOnly,
             requestId: 'r',
-          }
+          } satisfies FlowPlansResponse
         }
-        if (path === '/api/flows/runs') return { runs: [], requestId: 'r' }
+        if (path === '/api/flows/runs') return emptyRuns
         return failUnexpectedApiRequest(path, init)
       }),
     )
@@ -315,9 +395,9 @@ describe('AdminFlowsPage allowedOperations', () => {
     fetchMock.mockImplementation(
       mockFlowApi(async (path: string) => {
         if (path === '/api/flows/plans') {
-          return { plans: [], allowedOperations: caps, requestId: 'r' }
+          return emptyPlansCaps
         }
-        if (path === '/api/flows/runs') return { runs: [], requestId: 'r' }
+        if (path === '/api/flows/runs') return emptyRuns
         return failUnexpectedApiRequest(path)
       }),
     )
@@ -330,9 +410,9 @@ describe('AdminFlowsPage allowedOperations', () => {
     fetchMock.mockImplementation(
       mockFlowApi(async (path: string) => {
         if (path === '/api/flows/plans') {
-          return { plans: [], allowedOperations: readOnly, requestId: 'r' }
+          return emptyPlansReadOnly
         }
-        if (path === '/api/flows/runs') return { runs: [], requestId: 'r' }
+        if (path === '/api/flows/runs') return emptyRuns
         return failUnexpectedApiRequest(path)
       }),
     )
@@ -348,23 +428,9 @@ describe('AdminFlowsPage allowedOperations', () => {
         const org = (init?.headers as Record<string, string> | undefined)?.['X-Org-Id']
         if (org === 'org_beta') await betaGate
         if (path === '/api/flows/plans') {
-          return { plans: [], allowedOperations: readOnly, requestId: 'r' }
+          return emptyPlansReadOnly
         }
-        if (path === '/api/flows/runs') {
-          return {
-            runs: [
-              {
-                id: org === 'org_beta' ? 'run_beta' : 'run_acme',
-                orgId: org,
-                planId: 'plan_1',
-                status: 'queued',
-                errorCode: null,
-                receipts: null,
-              },
-            ],
-            requestId: 'r',
-          }
-        }
+        if (path === '/api/flows/runs') return runsFor(org)
         return failUnexpectedApiRequest(path, init)
       }),
     )
@@ -412,8 +478,9 @@ describe('AdminFlowRunPage', () => {
                 },
               },
             },
+            allowedOperations: { decideApproval: false },
             requestId: 'r',
-          }
+          } satisfies FlowRunResponse
         }
         return failUnexpectedApiRequest(path)
       }),
@@ -450,8 +517,9 @@ describe('AdminFlowRunPage', () => {
                 },
               },
             },
+            allowedOperations: { decideApproval: false },
             requestId: 'r',
-          }
+          } satisfies FlowRunResponse
         }
         return failUnexpectedApiRequest(path)
       }),
@@ -470,19 +538,7 @@ describe('AdminFlowRunPage', () => {
       mockFlowApi(async (path: string, init?: RequestInit) => {
         const org = (init?.headers as Record<string, string> | undefined)?.['X-Org-Id']
         if (org === 'org_beta') await betaGate
-        if (path.startsWith('/api/flows/runs/')) {
-          return {
-            run: {
-              id: 'run_b2d0cdbe1c23499385a2fcf6d84c5628',
-              orgId: org,
-              planId: 'plan_1',
-              status: 'queued',
-              errorCode: null,
-              receipts: null,
-            },
-            requestId: 'r',
-          }
-        }
+        if (path.startsWith('/api/flows/runs/')) return queuedRun(org)
         return failUnexpectedApiRequest(path, init)
       }),
     )
@@ -505,7 +561,7 @@ describe('app flow run route', () => {
     orgs: [createMeOrg({ ...acme, role: 'owner' })],
   })
 
-  function runResponse(decided: boolean) {
+  function runResponse(decided: boolean): FlowRunResponse {
     return {
       run: {
         id: runId,
@@ -536,7 +592,7 @@ describe('app flow run route', () => {
     let decided = false
     const responses: Record<string, (init?: RequestInit) => unknown> = {
       '/api/me': () => owner,
-      '/health': () => ({ ok: true, environment: 'test', requestId: 'r' }),
+      '/health': () => healthOk,
       [`/api/flows/runs/${runId}/tasks/gate/approval`]: (init) => {
         expect(init).toMatchObject({
           method: 'POST',
@@ -544,7 +600,13 @@ describe('app flow run route', () => {
           body: JSON.stringify({ decision: 'approved' }),
         })
         decided = true
-        return { runId, taskId: 'gate', decision: 'approved', woken: true, requestId: 'r' }
+        return {
+          runId,
+          taskId: 'gate',
+          decision: 'approved',
+          woken: true,
+          requestId: 'r',
+        } satisfies FlowApprovalResponse
       },
       [`/api/flows/runs/${runId}`]: (init) => {
         expect(init?.headers).toEqual({ 'X-Org-Id': 'org_acme' })
@@ -572,8 +634,8 @@ describe('app flow run route', () => {
     fetchMock.mockImplementation(
       mockFlowApi((path) => {
         if (path === '/api/me') return owner
-        if (path === '/health') return { ok: true, environment: 'test', requestId: 'r' }
-        if (path === '/api/notes') return { notes: [], requestId: 'r' }
+        if (path === '/health') return healthOk
+        if (path === '/api/notes') return emptyNotes
         return failUnexpectedApiRequest(path)
       }),
     )
@@ -590,7 +652,7 @@ describe('app flow run route', () => {
     fetchMock.mockImplementation(
       mockFlowApi((path) => {
         if (path === '/api/me') return owner
-        if (path === '/health') return { ok: true, environment: 'test', requestId: 'r' }
+        if (path === '/health') return healthOk
         return failUnexpectedApiRequest(path)
       }),
     )
@@ -609,7 +671,7 @@ describe('run route param', () => {
     fetchMock.mockImplementation(
       mockFlowApi((path: string) => {
         if (path === '/api/me') return meWith([acme])
-        if (path === '/health') return { ok: true, environment: 'test', requestId: 'r' }
+        if (path === '/health') return healthOk
         return failUnexpectedApiRequest(path)
       }),
     )

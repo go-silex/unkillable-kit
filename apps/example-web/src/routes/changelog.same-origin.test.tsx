@@ -1,3 +1,4 @@
+import type { ChangelogView } from '@kit/changelog'
 import { screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { renderWithAppProviders } from '../test/render'
@@ -33,7 +34,7 @@ function renderRelease(url: string, posterUrl: string) {
           ],
         },
       ],
-    }),
+    } satisfies ChangelogView),
   )
   vi.stubGlobal('fetch', fetch)
   renderWithAppProviders(<ChangelogPage />)

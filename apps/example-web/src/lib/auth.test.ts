@@ -11,6 +11,7 @@ import {
   isClientOnly,
   isPlatformActor,
   isUnauthorized,
+  type MeResponse,
   meOrgSchema,
   meQueryKey,
   meResponseSchema,
@@ -249,7 +250,7 @@ describe('auth helpers (S1 shells)', () => {
             impersonationPermissions: { read: false, write: false },
             orgs: [],
             requestId: 'req_1',
-          }),
+          } satisfies MeResponse),
       }),
     )
     const recovered = await ensureMe(qc)

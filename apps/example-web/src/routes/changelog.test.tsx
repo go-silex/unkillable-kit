@@ -1,3 +1,4 @@
+import type { ChangelogReleaseView, ChangelogView } from '@kit/changelog'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
@@ -24,7 +25,7 @@ const release = {
   latest: true,
   items: [],
   media: [],
-}
+} satisfies Omit<ChangelogReleaseView, 'title'>
 
 function LocaleButton() {
   const { setLocale } = useLocale()
@@ -48,7 +49,7 @@ it('renders API-hosted media and shows loading while switching locales', async (
         alt: 'Demo clip',
       },
     ],
-  }
+  } satisfies Omit<ChangelogReleaseView, 'title'>
   let finishEnglish!: (response: Response) => void
   const english = new Promise<Response>((resolve) => {
     finishEnglish = resolve
@@ -58,7 +59,7 @@ it('renders API-hosted media and shows loading while switching locales', async (
       return Response.json({
         locale: 'fr',
         releases: [{ ...illustratedRelease, title: 'Notes illustrées' }],
-      })
+      } satisfies ChangelogView)
     }
     if (url === `${apiBase}/api/changelog?locale=en`) return english
     return new Response(null, { status: 404 })
@@ -98,7 +99,7 @@ it('renders API-hosted media and shows loading while switching locales', async (
     Response.json({
       locale: 'en',
       releases: [{ ...illustratedRelease, title: 'Illustrated notes' }],
-    }),
+    } satisfies ChangelogView),
   )
 
   expect(await screen.findByRole('region', { name: 'Illustrated notes' })).toBeVisible()
@@ -114,7 +115,7 @@ it('offers retry for malformed release notes instead of treating them as an empt
   expect(await screen.findByRole('alert')).toHaveTextContent('Chargement impossible')
   expect(screen.queryByText('Aucune note de version pour le moment.')).not.toBeInTheDocument()
 
-  payload = { locale: 'fr', releases: [] }
+  payload = { locale: 'fr', releases: [] } satisfies ChangelogView
   await userEvent.setup().click(screen.getByRole('button', { name: 'Réessayer' }))
 
   expect(await screen.findByText('Aucune note de version pour le moment.')).toBeVisible()
@@ -169,7 +170,10 @@ it.each([500, 403])('hides releases after a background %i until retry succeeds',
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(
-      Response.json({ locale: 'fr', releases: [{ ...release, title: 'Notes illustrées' }] }),
+      Response.json({
+        locale: 'fr',
+        releases: [{ ...release, title: 'Notes illustrées' }],
+      } satisfies ChangelogView),
     )
     .mockResolvedValueOnce(new Response(null, { status }))
     .mockResolvedValueOnce(new Response(null, { status: 500 }))
@@ -199,7 +203,10 @@ it.each([500, 403])('hides releases after a background %i until retry succeeds',
   expect(screen.queryByRole('region', { name: 'Notes illustrées' })).not.toBeInTheDocument()
 
   finishRetry(
-    Response.json({ locale: 'fr', releases: [{ ...release, title: 'Notes actualisées' }] }),
+    Response.json({
+      locale: 'fr',
+      releases: [{ ...release, title: 'Notes actualisées' }],
+    } satisfies ChangelogView),
   )
   expect(await screen.findByRole('region', { name: 'Notes actualisées' })).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()

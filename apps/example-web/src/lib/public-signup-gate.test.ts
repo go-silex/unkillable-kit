@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiDispatcher } from '../test/api-mock'
 import { createTestQueryClient } from '../test/query-client'
 import { apiFetch } from './api'
+import type { HealthResponse } from './health'
 import { isPublicSignupAllowed, optionalNextSearch } from './public-signup-gate'
 
 vi.mock('./api', () => ({
@@ -33,20 +34,30 @@ describe('isPublicSignupAllowed', () => {
   it('is true only when /health.allowPublicSignup is true', async () => {
     const qc = createTestQueryClient()
     fetchMock.mockImplementation(
-      createApiDispatcher().on('GET', '/health', () => ({
-        allowPublicSignup: true,
-        ok: true,
-        requestId: 'r',
-      })).fetch,
+      createApiDispatcher().on(
+        'GET',
+        '/health',
+        () =>
+          ({
+            allowPublicSignup: true,
+            ok: true,
+            requestId: 'r',
+          }) satisfies HealthResponse,
+      ).fetch,
     )
     expect(await isPublicSignupAllowed(qc)).toBe(true)
     qc.clear()
     fetchMock.mockImplementation(
-      createApiDispatcher().on('GET', '/health', () => ({
-        allowPublicSignup: false,
-        ok: true,
-        requestId: 'r',
-      })).fetch,
+      createApiDispatcher().on(
+        'GET',
+        '/health',
+        () =>
+          ({
+            allowPublicSignup: false,
+            ok: true,
+            requestId: 'r',
+          }) satisfies HealthResponse,
+      ).fetch,
     )
     expect(await isPublicSignupAllowed(qc)).toBe(false)
   })

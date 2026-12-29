@@ -3,6 +3,7 @@ import { fireEvent, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as ApiModule from '../lib/api'
 import { ApiError, apiFetch } from '../lib/api'
+import type { HealthResponse } from '../lib/health'
 import { routeTree } from '../routeTree'
 import { createApiDispatcher } from '../test/api-mock'
 import { createTestQueryClient } from '../test/query-client'
@@ -17,7 +18,7 @@ beforeEach(() => {
   localStorage.setItem('kit.locale', 'en')
   vi.mocked(apiFetch).mockImplementation(
     createApiDispatcher()
-      .on('GET', '/health', () => ({ ok: true, requestId: 'r' }))
+      .on('GET', '/health', () => ({ ok: true, requestId: 'r' }) satisfies HealthResponse)
       .on('GET', '/api/me', () => {
         throw new ApiError(401, {
           error: { code: 'UNAUTHORIZED', message: 'anonymous' },
