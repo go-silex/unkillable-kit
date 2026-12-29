@@ -15,16 +15,13 @@ import {
 
 const defaultExceptionsFile = 'config/product/zero-edit-exceptions.json'
 const productProbeBatchCount = 2
-const compatConfigFiles: Record<string, true> = Object.fromEntries(
-  productCompatToolConfigFiles.map((path) => [path, true]),
-)
-const fullBarProductFiles: Record<string, true> = {
-  'config/product/inheritance.json': true,
-  'config/product/coverage-order.txt': true,
-  'config/product/coverage-partitions.txt': true,
-  'config/product/coverage-file-weights.json': true,
-  'config/product/lock-policy.json': true,
-}
+const fullBarProductFiles = new Set([
+  'config/product/inheritance.json',
+  'config/product/coverage-order.txt',
+  'config/product/coverage-partitions.txt',
+  'config/product/coverage-file-weights.json',
+  'config/product/lock-policy.json',
+])
 
 type ProductContractScope = 'product-contract' | 'product-compat'
 
@@ -106,7 +103,7 @@ function validateCarriedExceptionsBlob(blob: string): string | undefined {
     const entryPath = raw.path
     if (!isRelativePath(entryPath)) return 'invalid zero-edit exception path'
     if (seen.has(entryPath)) return `duplicate zero-edit exception: ${entryPath}`
-    if (!compatConfigFiles[entryPath])
+    if (!productCompatToolConfigFiles.includes(entryPath))
       return `zero-edit exception outside compat scope: ${entryPath}`
     seen.add(entryPath)
   }
@@ -158,7 +155,7 @@ function firstFullBarPath(
     if (
       path === exceptionsFile ||
       path.startsWith(exceptionsPrefix) ||
-      fullBarProductFiles[path] ||
+      fullBarProductFiles.has(path) ||
       /^apps\/[^/]+\/package\.json$/.test(path) ||
       /(?:^|\/)\.git(?:attributes|modules)$/.test(path)
     )

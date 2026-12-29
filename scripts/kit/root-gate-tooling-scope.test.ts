@@ -468,6 +468,15 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
     'product-contract',
     'carried scripts/kit exception forces product-contract',
   )
+  check(
+    `${JSON.stringify({
+      version: 1,
+      exceptions: [carriedBiome, makeExceptionEntry('constructor')],
+    })}\n`,
+    [sampleChange],
+    'product-contract',
+    'an exception named after an inherited object key forces product-contract',
+  )
 }
 
 function testCommittedPolicyIgnoresWorkingTree(dir: string, env: NodeJS.ProcessEnv) {
@@ -1558,6 +1567,25 @@ function testStrippedProductContract() {
     assert.equal(compatBatches.length, 2)
     assert.notDeepEqual(contractBatches[0], compatBatches[0])
     assert.notDeepEqual(contractBatches[1], compatBatches[1])
+    // The producers and the join run in the same stripped tree; only the probe bodies are stand-ins.
+    const standIns = { ...productScripts }
+    for (const task of productContractToolingTasks) standIns[task] = 'bun -e "process.exit(0)"'
+    put('package.json', `${JSON.stringify({ ...manifest, scripts: standIns })}\n`)
+    git('add', '--all')
+    git('commit', '-qm', 'stand-in probes')
+    const contractGate = (runEnv: NodeJS.ProcessEnv, ...args: string[]) =>
+      runRecipe(dir, runEnv, 'validate:full', '--product-contract', ...args)
+    const producerEnv = hosted('workflow_dispatch', 'refs/heads/main')
+    const receipts = join(dir, '.git/stripped-receipts')
+    runShards(contractGate, producerEnv, receipts)
+    const joined = contractGate(
+      producerEnv,
+      '--ci-tooling-join',
+      receipts,
+      '--producers-result',
+      'success',
+    )
+    assert.equal(joined.status, 0, `stripped contract join: ${joined.stderr}`)
 
     delete productScripts['test:merge-gate']
     put('package.json', `${JSON.stringify({ ...manifest, scripts: productScripts })}\n`)

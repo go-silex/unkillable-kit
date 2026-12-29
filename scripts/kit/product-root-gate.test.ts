@@ -21,6 +21,7 @@ import { linkModules } from './lib/fixture-modules'
 import { OMISSION_FILE, ZONES_FILE } from './lib/kit-apps'
 import { packCoverage } from './root-gate-coverage'
 import { weightsFromBlobs } from './root-gate-coverage-measure'
+import { productPushToolingTasks } from './root-gate-product-probes'
 import { gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 
 const repo = join(import.meta.dirname, '../..')
@@ -180,7 +181,21 @@ async function setup(fixtureRoot: string) {
   mkdirSync(join(fixtureRoot, 'receipts'))
   await git('init', '-q', '-b', 'main')
 
-  return { root: fixtureRoot, manifest, workspace, source, put, json, commit, bun, gate, git, env }
+  return {
+    root: fixtureRoot,
+    manifest,
+    workspace,
+    source,
+    put,
+    json,
+    copy,
+    commit,
+    command,
+    bun,
+    gate,
+    git,
+    env,
+  }
 }
 // Product-only inventories use the default weight and retain bar order within each bin.
 for (const [count, expectedGroups] of [
@@ -841,7 +856,8 @@ export default { test: {
 async function runLocalSuite() {
   const localRoot = realpathSync(mkdtempSync(join(tmpdir(), 'product-local-gate-')))
   try {
-    const { workspace, source, put, json, commit, bun, gate, git, env } = await setup(localRoot)
+    const { workspace, source, put, json, copy, commit, command, bun, gate, git, env } =
+      await setup(localRoot)
     delete env.GITHUB_ACTIONS
     await git('remote', 'add', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
     env.COVERAGE_LIST_KIT = '1'
@@ -893,8 +909,26 @@ test('value', () => expect(value).toBe(1))
     workspace(shared, { typecheck, 'test:coverage': coverage })
     passingSuite(shared, 'product-shared')
     checked(await bun('install', '--lockfile-only', '--offline'))
+    // From here the Product holds the real hook and Root gate, and no Kit tooling file.
+    for (const path of [
+      '.lefthook/pre-push/validate.sh',
+      'scripts/kit/pre-push-validate.ts',
+      'scripts/kit/lib/physical-path.ts',
+    ])
+      copy(path)
+    for (const name of ['root-gate-tooling.ts', 'root-gate-tooling-scope.ts'])
+      rmSync(join(localRoot, 'scripts/kit', name))
+    for (const name of ['select-tooling.ts', 'outer-proof.ts', 'lib/tooling-shards.ts'])
+      assert.equal(existsSync(join(localRoot, 'scripts/kit', name)), false, name)
+    const rootManifest = JSON.parse(readFileSync(join(localRoot, 'package.json'), 'utf8'))
+    for (const task of productPushToolingTasks) rootManifest.scripts[task] = `echo ran ${task}`
+    json('package.json', rootManifest)
     const baseline = await commit('Product baseline')
     await git('update-ref', 'refs/remotes/origin/main', baseline)
+    const remote = join(localRoot, '.git/remote.git')
+    await git('init', '-q', '--bare', remote)
+    await git('push', '-q', remote, `${baseline}:refs/heads/main`)
+    await git('config', `url.${remote}.insteadOf`, 'https://github.com/example/product.git')
     put(`${app}/src/extra.txt`, 'Product change\n')
     const head = await commit('Product change')
     const updates = `refs/heads/feature ${head} refs/heads/feature ${'0'.repeat(40)}`
@@ -912,7 +946,26 @@ test('value', () => expect(value).toBe(1))
       await gate('--local-pre-push', '--coverage-plan', encoded),
       /invalid or ambiguous local pre-push/,
     )
-    const result = checked(await gate('--local-pre-push', 'origin', encoded))
+    // A new branch selects both lanes: real typecheck and coverage, then every Product proof.
+    const push = () =>
+      command('bash', [
+        '-c',
+        'printf "%s\\n" "$1" | bash .lefthook/pre-push/validate.sh origin',
+        'pre-push',
+        updates,
+      ])
+    const result = checked(await push())
+    assert.match(result, /pre-push: validate:full exit 0, Product tooling exit 0/)
+    for (const task of productPushToolingTasks)
+      assert.match(result, new RegExp(`^ran ${task}$`, 'm'), task)
+    // A file the Product must keep is refused by both lanes, unlike the Kit-only ones above.
+    const mandatory = join(localRoot, 'scripts/kit/root-gate-product-contract.ts')
+    renameSync(mandatory, `${mandatory}.absent`)
+    const refused = await push()
+    renameSync(`${mandatory}.absent`, mandatory)
+    failed(refused, /Cannot find module '\.\/root-gate-product-contract'/)
+    assert.match(refused.stdout, /validate:full exit 1, Product tooling exit 1/)
+    assert.doesNotMatch(refused.stdout, /^ran /m)
     assert.match(result, /local pre-push coverage: Product workspaces only \(1\//)
     assert.match(result, /root-gate: running typecheck/)
     assert.match(result, /coverage: product-fixture \(apps\/product-fixture\)/)
