@@ -20,7 +20,7 @@ function string(value: unknown, path: string): string {
   return value
 }
 
-const colorRoles = ['background', 'foreground', 'primary', 'primary-foreground'] as const
+export const colorRoles = ['background', 'foreground', 'primary', 'primary-foreground'] as const
 
 function colors(value: unknown, path: string) {
   const input = object(value, path, colorRoles)
@@ -81,6 +81,7 @@ export const syntheticAdapter: LocalSkinAdapter = (readJson) => {
     const context = string(entry.context, `${path}.context`)
     if (Object.hasOwn(contexts, context))
       throw new Error(`synthetic skin: ${path}.context duplicates ${context}`)
+    // Literal on purpose: a Product receives a copy of this file, so it has no runtime import.
     const modes = object(entry.modes, `${path}.modes`, ['light', 'dark'])
     contexts[context] = {
       modes: {

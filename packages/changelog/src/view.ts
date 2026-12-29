@@ -6,13 +6,13 @@ import {
   releaseAnchor,
   resolveChangelogText,
 } from './catalog'
-import { CHANGELOG_MEDIA_TYPES, parseMediaKey } from './media'
+import { CHANGELOG_MEDIA_KINDS, CHANGELOG_MEDIA_TYPES, parseMediaKey } from './media'
 
 const mediaTypes = Object.values(CHANGELOG_MEDIA_TYPES)
 
 /** Media of one release in the response DTO; URLs come from the Product's `mediaUrl`. */
 export const changelogMediaViewSchema = z.object({
-  kind: z.enum(['image', 'video']),
+  kind: z.enum(CHANGELOG_MEDIA_KINDS),
   type: z.enum(mediaTypes),
   url: z.string(),
   alt: z.string(),

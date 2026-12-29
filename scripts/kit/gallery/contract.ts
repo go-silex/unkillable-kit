@@ -1,7 +1,8 @@
+import { COLOR_MODES } from '../../../packages/ui/src/display-theme.ts'
 import type { ResolvedVisualIdentity } from '../../../packages/ui/src/visual-identity/index.ts'
 
 export const PREVIEW_LOCALES = ['en', 'fr'] as const
-export const PREVIEW_MODES = ['light', 'dark'] as const
+export const PREVIEW_MODES = COLOR_MODES
 
 type PreviewLocale = (typeof PREVIEW_LOCALES)[number]
 export type PreviewMode = (typeof PREVIEW_MODES)[number]

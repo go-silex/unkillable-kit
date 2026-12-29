@@ -4,8 +4,7 @@ import { neutralColors, neutralTokens } from './neutral'
 export type VisualIdentitySource = 'neutral' | 'skin' | 'document' | 'overrides'
 export type VisualIdentityColorRole = keyof typeof neutralColors.light
 export type VisualIdentityShadow = { x: number; y: number; blur: number; color: string }
-
-type ColorPatch = Partial<Record<VisualIdentityColorRole, string>>
+export type VisualIdentityColorPatch = Partial<Record<VisualIdentityColorRole, string>>
 type VisualIdentityPatch = {
   displayName?: string
   assets?: { logo?: string; icon?: string }
@@ -16,7 +15,10 @@ type VisualIdentityPatch = {
     shadows?: { raised?: Partial<VisualIdentityShadow> }
     density?: { scale?: number }
   }
-  modes?: { light?: { colors?: ColorPatch }; dark?: { colors?: ColorPatch } }
+  modes?: {
+    light?: { colors?: VisualIdentityColorPatch }
+    dark?: { colors?: VisualIdentityColorPatch }
+  }
 }
 export type VisualIdentityLayer = VisualIdentityPatch & {
   contexts?: Record<string, VisualIdentityPatch>

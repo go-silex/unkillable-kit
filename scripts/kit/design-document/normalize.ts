@@ -1,5 +1,6 @@
 import {
   resolveVisualIdentity,
+  type VisualIdentityColorPatch,
   type VisualIdentityColorRole,
   type VisualIdentityLayer,
 } from '../../../packages/ui/src/visual-identity'
@@ -20,8 +21,6 @@ export type DocumentDiagnostic = {
   path: string
   message: string
 }
-
-type Colors = Partial<Record<VisualIdentityColorRole, string>>
 
 const componentProperties = {
   backgroundColor: 'color',
@@ -76,7 +75,11 @@ function normalizeColors(
   unsupported: ReportUnsupported,
 ): VisualIdentityLayer['modes'] {
   if (!index.groups.has('colors')) return
-  const scopes = { shared: {} as Colors, light: {} as Colors, dark: {} as Colors }
+  const scopes = {
+    shared: {} as VisualIdentityColorPatch,
+    light: {} as VisualIdentityColorPatch,
+    dark: {} as VisualIdentityColorPatch,
+  }
   const claimed = new Map<string, string>()
   for (const [path, raw] of index.values) {
     if (!path.startsWith('colors.')) continue

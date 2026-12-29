@@ -1,3 +1,7 @@
+/** Specimen button order. `native` is always present; `full` and `partial` are optional. */
+export const compositionSkinOrder = ['full', 'partial', 'native'] as const
+export type CompositionSkin = (typeof compositionSkinOrder)[number]
+
 type SkinChoice = {
   gaps: string[]
   contexts: Record<
@@ -10,4 +14,4 @@ type SkinChoice = {
 }
 
 export type CompositionSkins = Record<'native', SkinChoice> &
-  Partial<Record<'full' | 'partial', SkinChoice>>
+  Partial<Record<Exclude<CompositionSkin, 'native'>, SkinChoice>>

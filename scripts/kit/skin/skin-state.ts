@@ -24,13 +24,16 @@ const manifestName = 'manifest.json'
 const stateName = 'state.json'
 const copyName = 'copy'
 
-type SkinState = {
+export type SkinCopy = {
+  source: string
+  sourceVersion: string
+  tree: SkinTree
+}
+
+type SkinState = SkinCopy & {
   manifest: string
   manifestDigest: string
   manifestMode: number
-  sourceVersion: string
-  source: string
-  tree: SkinTree
   recorded?: Recorded
 }
 
@@ -160,12 +163,6 @@ export function readGeneration(entry: Generation): SkinState | undefined {
     tree: readSkinTree(source),
     recorded: entry.recorded,
   }
-}
-
-export type SkinCopy = {
-  source: string
-  sourceVersion: string
-  tree: SkinTree
 }
 
 /** Prepare an unpublished bundle without ever writing into the Product. */

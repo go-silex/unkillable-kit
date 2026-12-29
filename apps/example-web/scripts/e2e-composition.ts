@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { COLOR_MODES, type ColorMode } from '@kit/ui/visual-identity'
 import type { Locator, Page } from 'playwright-core'
 
 const viewports = [
@@ -8,8 +9,6 @@ const viewports = [
   { width: 390, height: 844 },
 ] as const
 const contexts = ['Home', 'Work'] as const
-const colors = ['light', 'dark'] as const
-type Color = (typeof colors)[number]
 type Context = (typeof contexts)[number]
 type Status = 'Draft' | 'Ready'
 const palette = {
@@ -66,7 +65,7 @@ function background(locator: Locator) {
   return locator.evaluate((element) => getComputedStyle(element).backgroundColor)
 }
 
-async function setMode(page: Page, color: Color) {
+async function setMode(page: Page, color: ColorMode) {
   await page.emulateMedia({ colorScheme: color, reducedMotion: 'reduce' })
   await page.locator(color === 'dark' ? 'html.dark' : 'html:not(.dark)').waitFor()
 }
@@ -79,7 +78,7 @@ async function visualContext(
   section: Locator,
   field: Locator,
   context: Context,
-  color: Color,
+  color: ColorMode,
   noSkin: boolean,
   directory?: string,
 ) {
@@ -124,7 +123,7 @@ async function compareContexts(
   const heading = section.getByRole('heading', { name: 'Ideas in progress' })
   for (const viewport of viewports) {
     await page.setViewportSize(viewport)
-    for (const color of colors) {
+    for (const color of COLOR_MODES) {
       await setMode(page, color)
       const sizes: number[] = []
       for (const context of contexts) {

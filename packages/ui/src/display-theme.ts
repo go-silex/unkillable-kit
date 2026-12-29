@@ -1,4 +1,6 @@
-export type ColorMode = 'light' | 'dark'
+/** Light then dark. Theme boot still accepts `system` separately. */
+export const COLOR_MODES = ['light', 'dark'] as const
+export type ColorMode = (typeof COLOR_MODES)[number]
 export type Theme = ColorMode | 'system'
 
 export function parseTheme(value: string | null | undefined): Theme | undefined {

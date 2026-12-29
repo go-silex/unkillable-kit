@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
-  type ResolvedVisualIdentity,
   resolveVisualIdentity,
   type VisualIdentityColorRole,
 } from '../../../packages/ui/src/visual-identity/index.ts'
@@ -32,7 +31,7 @@ const countOf = (values: readonly string[]) => {
   return [...counts].map(([value, count]) => `${count} ${value}`).join(', ')
 }
 
-type Identity = Omit<ResolvedVisualIdentity, 'context'>
+type Identity = GalleryResolution['identity']
 
 /** Values with the layer that supplies each; without `all`, only those that replace neutral. */
 function identityTables(identity: Identity, all = false) {
