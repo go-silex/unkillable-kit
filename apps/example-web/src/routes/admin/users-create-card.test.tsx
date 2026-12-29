@@ -10,6 +10,7 @@ import { createApiDispatcher } from '../../test/api-mock'
 import { createMe } from '../../test/factories'
 import { createTestQueryClient } from '../../test/query-client'
 import { renderWithAppProviders } from '../../test/render'
+import type { OrgRow } from './orgs'
 import { AdminUsersCreateCard } from './users-create-card'
 
 vi.mock('../../lib/api', async () => {
@@ -22,7 +23,14 @@ vi.mock('sonner', () => ({
 }))
 
 const fetchMock = vi.mocked(apiFetch)
-const acme = { id: 'org_acme', name: 'Acme', slug: 'acme' }
+const acme = {
+  id: 'org_acme',
+  name: 'Acme',
+  slug: 'acme',
+  kind: 'client',
+  status: 'active',
+  role: null,
+} satisfies OrgRow
 
 beforeEach(() => {
   localStorage.setItem('kit.locale', 'en')
@@ -39,7 +47,7 @@ function renderCard(
   fetchMock.mockImplementation(
     createApiDispatcher()
       .on('GET', '/api/me', () => me)
-      .on('GET', '/api/orgs', () => ({ orgs: [acme] }))
+      .on('GET', '/api/orgs', () => ({ orgs: [acme] }) satisfies { orgs: OrgRow[] })
       .on('POST', '/api/admin/users', createUser).fetch,
   )
   renderWithAppProviders(<AdminUsersCreateCard />, { queryClient: client })

@@ -4,6 +4,7 @@ import { createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as ApiModule from './lib/api'
 import { ApiError, apiFetch } from './lib/api'
+import type { HealthResponse } from './lib/health'
 import { routeTree } from './routeTree'
 import { createApiDispatcher } from './test/api-mock'
 import { createTestQueryClient } from './test/query-client'
@@ -56,7 +57,9 @@ describe('/sign-up beforeLoad', () => {
   })
 
   it('keeps next on the login redirect', async () => {
-    mockAnonymous(() => ({ allowPublicSignup: false, ok: true, requestId: 'r' }))
+    mockAnonymous(
+      () => ({ allowPublicSignup: false, ok: true, requestId: 'r' }) satisfies HealthResponse,
+    )
     const router = await renderSignUp('/sign-up?next=/app')
     expect(router.state.location.pathname).toBe('/login')
     expect(router.state.location.search).toEqual({ next: '/app' })

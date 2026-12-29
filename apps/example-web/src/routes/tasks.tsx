@@ -19,7 +19,7 @@ import { type CommentRow, TaskCommentsPanel } from './tasks-comments-panel'
 import { TaskCreateDialog, type TaskCreateInput } from './tasks-create-dialog'
 import { TaskList, type TaskRow } from './tasks-list'
 
-type StageRow = {
+export type StageRow = {
   id: string
   label: string
   boardKey: string

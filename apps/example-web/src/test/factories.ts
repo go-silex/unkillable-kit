@@ -1,4 +1,5 @@
 import type { MeOrg, MeResponse } from '../lib/auth'
+import type { Note } from '../lib/notes'
 
 export function createMeOrg(overrides: Partial<MeOrg> = {}): MeOrg {
   return {
@@ -8,6 +9,16 @@ export function createMeOrg(overrides: Partial<MeOrg> = {}): MeOrg {
     kind: 'client',
     status: 'active',
     role: 'member',
+    ...overrides,
+  }
+}
+
+export function createNote(overrides: Partial<Note> = {}): Note {
+  return {
+    id: 'n1',
+    title: 'Note',
+    body: '',
+    createdAt: 1,
     ...overrides,
   }
 }

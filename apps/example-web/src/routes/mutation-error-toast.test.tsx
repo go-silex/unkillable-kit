@@ -5,19 +5,22 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { OrgRolesCard } from '../components/org-roles-card'
 import { ApiError, apiFetch } from '../lib/api'
+import type { NotesResponse } from '../lib/notes'
 import { useCreateNote } from '../lib/notes'
+import type { Invitation, Member, OrgRoleRow } from '../lib/org-members'
 import { useOrgRoles } from '../lib/org-members'
 import { createAppQueryClient } from '../lib/query-client'
 import { en } from '../messages/en'
 import { fr } from '../messages/fr'
 import { createApiDispatcher } from '../test/api-mock'
 import { deferred } from '../test/deferred'
-import { createMe, createMeOrg } from '../test/factories'
+import { createMe, createMeOrg, createNote } from '../test/factories'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
-import { ItemsPage } from './items'
+import { ItemsPage, type ItemsResponse } from './items'
 import { NotesPage } from './notes'
 import { OrgMembersPage } from './org-members'
-import { TasksPage } from './tasks'
+import { type StageRow, TasksPage } from './tasks'
+import type { TaskRow } from './tasks-list'
 
 vi.mock('@tanstack/react-router', async () => ({
   ...(await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router')),
@@ -63,9 +66,21 @@ function RolesCard() {
   return <OrgRolesCard orgId="org_1" roles={roles} />
 }
 
-const note = { id: 'n1', title: 'Only note', body: 'kept', createdAt: 1 }
-const item = { id: 'i1', code: 'SKU', label: 'First item', description: 'draft', active: true }
-const role = { id: 'r1', key: 'custom', name: 'Custom', isSystem: false, grants: [] }
+const note = createNote({ title: 'Only note', body: 'kept' })
+const item = {
+  id: 'i1',
+  code: 'SKU',
+  label: 'First item',
+  description: 'draft',
+  active: true,
+} satisfies ItemsResponse['items'][number]
+const role = {
+  id: 'r1',
+  key: 'custom',
+  name: 'Custom',
+  isSystem: false,
+  grants: [],
+} satisfies OrgRoleRow
 
 beforeEach(() => {
   localStorage.setItem('kit.locale', 'en')
@@ -89,7 +104,7 @@ it('shows note field errors inline and does not toast', async () => {
   const user = userEvent.setup()
   fetchMock.mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/notes', () => ({ notes: [note] }))
+      .on('GET', '/api/notes', () => ({ notes: [note] }) satisfies NotesResponse)
       .on('POST', '/api/notes', () => Promise.reject(fieldError())).fetch,
   )
   renderWithAppProviders(<NotesPage />, { queryClient: createAppQueryClient() })
@@ -106,7 +121,7 @@ it('toasts a note create failure once in the active locale and keeps the draft',
   const user = userEvent.setup()
   fetchMock.mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/notes', () => ({ notes: [note] }))
+      .on('GET', '/api/notes', () => ({ notes: [note] }) satisfies NotesResponse)
       .on('POST', '/api/notes', () => Promise.reject(internalError())).fetch,
   )
   renderWithAppProviders(<NotesPage />, { queryClient: createAppQueryClient() })
@@ -123,7 +138,7 @@ it('toasts a note deletion once in the active locale and keeps the confirmation'
   const user = userEvent.setup()
   fetchMock.mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/notes', () => ({ notes: [note] }))
+      .on('GET', '/api/notes', () => ({ notes: [note] }) satisfies NotesResponse)
       .on('DELETE', '/api/notes/n1', () => Promise.reject(internalError())).fetch,
   )
   renderWithAppProviders(<NotesPage />, { queryClient: createAppQueryClient() })
@@ -138,7 +153,7 @@ it('toasts an item deletion once in the active locale', async () => {
   const user = userEvent.setup()
   fetchMock.mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/items', () => ({ items: [item] }))
+      .on('GET', '/api/items', () => ({ items: [item] }) satisfies ItemsResponse)
       .on('DELETE', '/api/items/i1', () => Promise.reject(internalError())).fetch,
   )
   renderWithAppProviders(<ItemsPage />, { queryClient: createAppQueryClient() })
@@ -156,7 +171,7 @@ it.each(['create', 'edit'] as const)(
     const creating = operation === 'create'
     fetchMock.mockImplementation(
       createApiDispatcher()
-        .on('GET', '/api/items', () => ({ items: creating ? [] : [item] }))
+        .on('GET', '/api/items', () => ({ items: creating ? [] : [item] }) satisfies ItemsResponse)
         .on(creating ? 'POST' : 'PATCH', creating ? '/api/items' : '/api/items/i1', () =>
           Promise.reject(internalError()),
         ).fetch,
@@ -215,9 +230,17 @@ it('toasts an invitation failure once in the active locale', async () => {
   renderMembers(
     createApiDispatcher()
       .on('GET', '/api/me', () => createMe({ orgs: [createMeOrg({ id: 'org_1', role: 'admin' })] }))
-      .on('GET', '/api/orgs/org_1/roles', () => ({ roles: [role] }))
-      .on('GET', '/api/orgs/org_1/members', () => ({ members: [] }))
-      .on('GET', '/api/orgs/org_1/invitations', () => ({ invitations: [] }))
+      .on(
+        'GET',
+        '/api/orgs/org_1/roles',
+        () => ({ roles: [role] }) satisfies { roles: OrgRoleRow[] },
+      )
+      .on('GET', '/api/orgs/org_1/members', () => ({ members: [] }) satisfies { members: Member[] })
+      .on(
+        'GET',
+        '/api/orgs/org_1/invitations',
+        () => ({ invitations: [] }) satisfies { invitations: Invitation[] },
+      )
       .on('POST', '/api/orgs/org_1/invitations', () => Promise.reject(internalError())),
   )
   await user.type(await screen.findByLabelText(en.email), 'member@example.com')
@@ -231,19 +254,28 @@ it('toasts a cancelled invitation once in the active locale', async () => {
   renderMembers(
     createApiDispatcher()
       .on('GET', '/api/me', () => createMe({ orgs: [createMeOrg({ id: 'org_1', role: 'admin' })] }))
-      .on('GET', '/api/orgs/org_1/roles', () => ({ roles: [role] }))
-      .on('GET', '/api/orgs/org_1/members', () => ({ members: [] }))
-      .on('GET', '/api/orgs/org_1/invitations', () => ({
-        invitations: [
-          {
-            id: 'inv_1',
-            email: 'a@kit.local',
-            role: 'member',
-            status: 'pending',
-            expiresAt: '2026-12-31T00:00:00.000Z',
-          },
-        ],
-      }))
+      .on(
+        'GET',
+        '/api/orgs/org_1/roles',
+        () => ({ roles: [role] }) satisfies { roles: OrgRoleRow[] },
+      )
+      .on('GET', '/api/orgs/org_1/members', () => ({ members: [] }) satisfies { members: Member[] })
+      .on(
+        'GET',
+        '/api/orgs/org_1/invitations',
+        () =>
+          ({
+            invitations: [
+              {
+                id: 'inv_1',
+                email: 'a@kit.local',
+                role: 'member',
+                status: 'pending',
+                expiresAt: '2026-12-31T00:00:00.000Z',
+              },
+            ],
+          }) satisfies { invitations: Invitation[] },
+      )
       .on('DELETE', '/api/orgs/org_1/invitations/inv_1', () => Promise.reject(internalError())),
   )
   await user.click(await screen.findByRole('button', { name: en.inviteCancel }))
@@ -255,7 +287,11 @@ it('toasts a role create failure once in the active locale and keeps the draft',
   const user = userEvent.setup()
   fetchMock.mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/orgs/org_1/roles', () => ({ roles: [role] }))
+      .on(
+        'GET',
+        '/api/orgs/org_1/roles',
+        () => ({ roles: [role] }) satisfies { roles: OrgRoleRow[] },
+      )
       .on('POST', '/api/orgs/org_1/roles', () => Promise.reject(internalError())).fetch,
   )
   renderWithAppProviders(<RolesCard />, { queryClient: createAppQueryClient() })
@@ -272,7 +308,11 @@ it('toasts a role deletion once in the active locale and keeps the confirmation'
   const user = userEvent.setup()
   fetchMock.mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/orgs/org_1/roles', () => ({ roles: [role] }))
+      .on(
+        'GET',
+        '/api/orgs/org_1/roles',
+        () => ({ roles: [role] }) satisfies { roles: OrgRoleRow[] },
+      )
       .on('DELETE', '/api/orgs/org_1/roles/r1', () => Promise.reject(internalError())).fetch,
   )
   renderWithAppProviders(<RolesCard />, { queryClient: createAppQueryClient() })
@@ -287,8 +327,8 @@ it('toasts a task create failure once in the active locale', async () => {
   const org = createMeOrg({ id: 'org_1', role: 'admin' })
   fetchMock.mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/tasks', () => ({ tasks: [] }))
-      .on('GET', '/api/tasks/stages', () => ({ stages: [] }))
+      .on('GET', '/api/tasks', () => ({ tasks: [] }) satisfies { tasks: TaskRow[] })
+      .on('GET', '/api/tasks/stages', () => ({ stages: [] }) satisfies { stages: StageRow[] })
       .on('POST', '/api/tasks', () => Promise.reject(internalError())).fetch,
   )
   renderWithAppProviders(<TasksPage />, {

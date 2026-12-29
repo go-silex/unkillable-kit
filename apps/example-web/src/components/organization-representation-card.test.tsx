@@ -3,13 +3,21 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
 import { switchImpersonation } from '../lib/impersonation'
 import { renderWithAppProviders } from '../test/render'
-import { OrganizationRepresentationCard } from './organization-representation-card'
+import {
+  OrganizationRepresentationCard,
+  type RepresentationConfirmation,
+  type RepresentationEligibility,
+} from './organization-representation-card'
 
 vi.mock('@tanstack/react-router', async () => ({
   ...(await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router')),
   useNavigate: () => vi.fn(),
 }))
-vi.mock('../lib/api', () => ({ apiFetch: vi.fn(), apiErrorToMessage: () => 'error' }))
+vi.mock(import('../lib/api'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  apiFetch: vi.fn(),
+  apiErrorToMessage: () => 'error',
+}))
 vi.mock('../lib/impersonation', () => ({ switchImpersonation: vi.fn() }))
 
 afterEach(() => vi.resetAllMocks())
@@ -17,8 +25,12 @@ afterEach(() => vi.resetAllMocks())
 it('requires explicit confirmation of the app, organization, subject and read-only mode', async () => {
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path.includes('/eligibility'))
-      return { subjects: [{ id: 'subject-1', name: 'Subject One' }], requestId: 'r' } as never
-    if (path.endsWith('/confirm')) return { confirmationId: 'confirmation-1' } as never
+      return {
+        subjects: [{ id: 'subject-1', name: 'Subject One' }],
+        requestId: 'r',
+      } satisfies RepresentationEligibility
+    if (path.endsWith('/confirm'))
+      return { confirmationId: 'confirmation-1' } satisfies RepresentationConfirmation
     throw new Error(`Unexpected ${path}`)
   })
   renderWithAppProviders(
@@ -58,8 +70,9 @@ it('distinguishes homonyms in selection and confirmation and submits the selecte
           { id: 'user-second', name: 'Same Name' },
         ],
         requestId: 'r',
-      } as never
-    if (path.endsWith('/confirm')) return { confirmationId: 'confirmation-second' } as never
+      } satisfies RepresentationEligibility
+    if (path.endsWith('/confirm'))
+      return { confirmationId: 'confirmation-second' } satisfies RepresentationConfirmation
     throw new Error(`Unexpected ${path}`)
   })
   renderWithAppProviders(
@@ -91,7 +104,10 @@ it('distinguishes homonyms in selection and confirmation and submits the selecte
 })
 
 it('does not expose an entry when eligibility supplies no candidates', async () => {
-  vi.mocked(apiFetch).mockResolvedValue({ subjects: [], requestId: 'r' } as never)
+  vi.mocked(apiFetch).mockResolvedValue({
+    subjects: [],
+    requestId: 'r',
+  } satisfies RepresentationEligibility)
   const view = renderWithAppProviders(
     <OrganizationRepresentationCard orgId="org-1" orgName="Example Organization" />,
   )

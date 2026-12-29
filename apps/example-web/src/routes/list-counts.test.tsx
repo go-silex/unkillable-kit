@@ -3,12 +3,15 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch, HttpError } from '../lib/api'
+import type { HealthResponse } from '../lib/health'
+import type { NotesResponse } from '../lib/notes'
 import { en } from '../messages/en'
 import { routeTree } from '../routeTree'
 import { createApiDispatcher } from '../test/api-mock'
 import { createMe, createMeOrg } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
+import type { OrgRow } from './admin/orgs'
 
 vi.mock('../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api')
@@ -27,7 +30,20 @@ const listed = {
   kind: 'client',
   status: 'active',
   role: null,
+} satisfies OrgRow
+const notesEmpty = { notes: [] } satisfies NotesResponse
+const notesFilled = {
+  notes: [{ id: 'n1', title: 'Kept', body: '', createdAt: 1 }],
+} satisfies NotesResponse
+const orgsEmpty = { orgs: [] } satisfies { orgs: OrgRow[] }
+const orgsFilled = { orgs: [listed] } satisfies { orgs: OrgRow[] }
+
+function listBody(path: string, filled: boolean): NotesResponse | { orgs: OrgRow[] } {
+  if (path === '/api/notes') return (filled ? notesFilled : notesEmpty) satisfies NotesResponse
+  if (path === '/api/orgs') return (filled ? orgsFilled : orgsEmpty) satisfies { orgs: OrgRow[] }
+  throw new Error(`unexpected list ${path}`)
 }
+
 const pages = [
   {
     name: 'dashboard notes',
@@ -36,8 +52,6 @@ const pages = [
     key: ['notes'],
     zero: '0',
     kept: '1',
-    empty: { notes: [] },
-    filled: { notes: [{ id: 'n1', title: 'Kept', body: '', createdAt: 1 }] },
     hidden: [en.empty],
     emptyCopy: [] as string[],
     keptCopy: [] as string[],
@@ -49,8 +63,6 @@ const pages = [
     key: ['orgs'],
     zero: '0',
     kept: '1',
-    empty: { orgs: [] },
-    filled: { orgs: [listed] },
     hidden: [en.orgPickerEmpty],
     emptyCopy: [] as string[],
     keptCopy: [] as string[],
@@ -62,8 +74,6 @@ const pages = [
     key: ['orgs'],
     zero: '0 org(s)',
     kept: '1 org(s)',
-    empty: { orgs: [] },
-    filled: { orgs: [listed] },
     hidden: [en.orgPickerEmpty],
     emptyCopy: [en.orgPickerEmpty],
     keptCopy: [listed.name],
@@ -79,7 +89,7 @@ function mount(path: string, list: (path: string) => unknown) {
   const client = createTestQueryClient()
   vi.mocked(apiFetch).mockImplementation(
     createApiDispatcher()
-      .on('GET', '/health', () => ({ ok: true, requestId: 'health' }))
+      .on('GET', '/health', () => ({ ok: true, requestId: 'health' }) satisfies HealthResponse)
       .on('GET', '/api/me', () => me)
       .on('GET', '/api/notes', () => list('/api/notes'))
       .on('GET', '/api/orgs', () => list('/api/orgs')).fetch,
@@ -92,8 +102,8 @@ function mount(path: string, list: (path: string) => unknown) {
 it.each(pages)('$name shows the load error, then zero after retry', async (page) => {
   let fail = true
   mount(page.path, (path) => {
-    if (path !== page.list || !fail) return page.empty
-    throw failure
+    if (path === page.list && fail) throw failure
+    return listBody(path, false)
   })
   const user = userEvent.setup()
 
@@ -114,8 +124,8 @@ it.each(pages)('$name shows the load error, then zero after retry', async (page)
 it.each(pages)('$name keeps the loaded count when a refresh fails', async (page) => {
   let fail = false
   const client = mount(page.path, (path) => {
-    if (path !== page.list || !fail) return page.filled
-    throw failure
+    if (path === page.list && fail) throw failure
+    return listBody(path, true)
   })
 
   expect(await screen.findByText(page.kept)).toBeVisible()

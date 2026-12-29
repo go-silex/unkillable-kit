@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as ApiModule from '../lib/api'
 import { ApiError, apiFetch } from '../lib/api'
+import type { HealthResponse } from '../lib/health'
 import { routeTree } from '../routeTree'
 import { createApiDispatcher } from '../test/api-mock'
 import { createTestQueryClient } from '../test/query-client'
@@ -47,7 +48,11 @@ describe('password route fields', () => {
       .mockReset()
       .mockImplementation(
         createApiDispatcher()
-          .on('GET', '/health', () => ({ allowPublicSignup: true, ok: true, requestId: 'r' }))
+          .on(
+            'GET',
+            '/health',
+            () => ({ allowPublicSignup: true, ok: true, requestId: 'r' }) satisfies HealthResponse,
+          )
           .on('GET', '/api/me', () => {
             throw unauthenticated
           }).fetch,
@@ -92,7 +97,11 @@ describe('password route fields', () => {
             })
       fetch.mockImplementation(
         createApiDispatcher()
-          .on('GET', '/health', () => ({ allowPublicSignup: true, ok: true, requestId: 'r' }))
+          .on(
+            'GET',
+            '/health',
+            () => ({ allowPublicSignup: true, ok: true, requestId: 'r' }) satisfies HealthResponse,
+          )
           .on('POST', '/api/auth/sign-up/email', () => {
             signedUp = true
             return {}

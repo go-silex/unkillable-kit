@@ -1,6 +1,7 @@
 import { act, fireEvent, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../../lib/api'
+import type { FlowPlansResponse, FlowRunsResponse } from '../../lib/flows'
 import { OrgProvider, useOrgContext } from '../../lib/org-context'
 import { deferred } from '../../test/deferred'
 import { createMe, createMeOrg } from '../../test/factories'
@@ -35,8 +36,8 @@ it.each(['save', 'check'] as const)(
       plans: [],
       allowedOperations: { setPlanEnabled: true, createPlan: true, createRun: true },
       requestId: 'r',
-    }
-    const runs = { runs: [], requestId: 'r' }
+    } satisfies FlowPlansResponse
+    const runs = { runs: [], requestId: 'r' } satisfies FlowRunsResponse
     vi.mocked(apiFetch).mockImplementation((path, init) => {
       if (init?.method === 'POST') return pending
       if (path === '/api/flows/plans') return Promise.resolve(plans)

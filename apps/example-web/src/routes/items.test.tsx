@@ -4,12 +4,13 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
 import type { MeResponse } from '../lib/auth'
+import type { NotesResponse } from '../lib/notes'
 import { en } from '../messages/en'
 import { createApiDispatcher } from '../test/api-mock'
-import { createMe } from '../test/factories'
+import { createMe, createNote } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { renderWithAppProviders } from '../test/render'
-import { ItemsPage } from './items'
+import { ItemsPage, type ItemsResponse } from './items'
 
 vi.mock('../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api')
@@ -21,11 +22,15 @@ vi.mock('../lib/api', async () => {
 
 const fetchMock = vi.mocked(apiFetch)
 
+function itemsOf(items: ItemsResponse['items']): ItemsResponse {
+  return { items }
+}
+
 beforeEach(() => {
   localStorage.setItem('kit.locale', 'en')
   fetchMock.mockImplementation(
     createApiDispatcher()
-      .on('GET', '/api/items', () => ({ items: [] }))
+      .on('GET', '/api/items', () => itemsOf([]))
       .on('POST', '/api/items', () => ({ item: { id: 'i1' } })).fetch,
   )
 })
@@ -126,7 +131,7 @@ describe('ItemsPage deletion', () => {
     const queryClient = createTestQueryClient()
     let empty = false
     fetchMock.mockImplementation(
-      createApiDispatcher().on('GET', '/api/items', () => ({ items: empty ? [] : [second] })).fetch,
+      createApiDispatcher().on('GET', '/api/items', () => itemsOf(empty ? [] : [second])).fetch,
     )
     renderWithAppProviders(<ItemsPage />, { queryClient, me: meWith([adminOrg]) })
     const row = (await screen.findByText('Second item')).closest('tr')!
@@ -152,7 +157,7 @@ describe('ItemsPage deletion', () => {
     let deleted = false
     fetchMock.mockImplementation(
       createApiDispatcher()
-        .on('GET', '/api/items', () => ({ items: deleted ? [] : [second] }))
+        .on('GET', '/api/items', () => itemsOf(deleted ? [] : [second]))
         .on('DELETE', '/api/items/i2', () => {
           deleted = true
           return {}
@@ -177,7 +182,7 @@ describe('ItemsPage deletion', () => {
     try {
       fetchMock.mockImplementation(
         createApiDispatcher()
-          .on('GET', '/api/items', () => ({ items: [first, second] }))
+          .on('GET', '/api/items', () => itemsOf([first, second]))
           .on('DELETE', '/api/items/i2', () => Promise.reject(error)).fetch,
       )
       renderWithAppProviders(<ItemsPage />, { me: meWith([adminOrg]) })
@@ -193,14 +198,14 @@ describe('ItemsPage deletion', () => {
   })
 
   it('closes only after the successful deletion refreshes the list without an org header', async () => {
-    let releaseRefresh!: (value: { items: (typeof first)[] }) => void
-    const refresh = new Promise<{ items: (typeof first)[] }>((resolve) => {
+    let releaseRefresh!: (value: ItemsResponse) => void
+    const refresh = new Promise<ItemsResponse>((resolve) => {
       releaseRefresh = resolve
     })
     let reads = 0
     fetchMock.mockImplementation(
       createApiDispatcher()
-        .on('GET', '/api/items', () => (++reads === 1 ? { items: [first, second] } : refresh))
+        .on('GET', '/api/items', () => (++reads === 1 ? itemsOf([first, second]) : refresh))
         .on('DELETE', '/api/items/i2', () => ({})).fetch,
     )
     renderWithAppProviders(<ItemsPage />, { me: meWith([adminOrg]) })
@@ -213,7 +218,7 @@ describe('ItemsPage deletion', () => {
     )
     expect(request).toBeDefined()
     expect(new Headers(request?.[1]?.headers).has('X-Org-Id')).toBe(false)
-    releaseRefresh({ items: [first] })
+    releaseRefresh(itemsOf([first]))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(screen.queryByText('Second item')).not.toBeInTheDocument()
     expect(screen.getByText('First item')).toBeInTheDocument()
@@ -228,7 +233,9 @@ describe('ItemsPage catalog cache', () => {
   it('refreshes filtered and default lists after a mutation when search is cleared inside staleTime', async () => {
     const queryClient = createTestQueryClient()
     queryClient.setQueryDefaults(['items'], { staleTime: 10_000 })
-    const notes = { notes: [{ id: 'n1', title: 'Keep' }] }
+    const notes = {
+      notes: [createNote({ id: 'n1', title: 'Keep' })],
+    } satisfies NotesResponse
     queryClient.setQueryData(['notes'], notes)
 
     let catalog = [alpha, beta]
@@ -242,7 +249,7 @@ describe('ItemsPage catalog cache', () => {
                   item.code.toLowerCase().includes(q) || item.label.toLowerCase().includes(q),
               )
             : catalog
-          return { items: items.map((item) => ({ ...item })) }
+          return itemsOf(items.map((item) => ({ ...item })))
         })
         .on('POST', '/api/items', () => {
           catalog = [...catalog, created]

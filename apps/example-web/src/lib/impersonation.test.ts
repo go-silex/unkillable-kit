@@ -1,3 +1,4 @@
+import type { ImpersonationInfo } from '@kit/api-client/me'
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { expect, it, vi } from 'vitest'
 import { deferred } from '../test/deferred'
@@ -9,7 +10,7 @@ import {
   setImpersonationFence,
   settlePrincipal,
 } from './api'
-import { fetchMe, meQueryKey, signOutAndClearSession } from './auth'
+import { fetchMe, type MeResponse, meQueryKey, signOutAndClearSession } from './auth'
 import {
   configureImpersonation,
   isImpersonationRecoveryPending,
@@ -24,7 +25,7 @@ vi.hoisted(() => vi.stubGlobal('BroadcastChannel', undefined))
 
 const me = createMe({ subject: 'user_x' })
 
-function delegation(id: string) {
+function delegation(id: string): ImpersonationInfo {
   return {
     id,
     mode: 'read',
@@ -36,10 +37,18 @@ function delegation(id: string) {
   }
 }
 
+function impersonationStart(info: ImpersonationInfo) {
+  return { impersonation: info } satisfies { impersonation: ImpersonationInfo }
+}
+
+function delegatedMe(info: ImpersonationInfo): MeResponse {
+  return { ...me, subject: 'subject', impersonation: info }
+}
+
 it('fences representation transitions, recovers a terminal remote session, and returns with its expected id', async () => {
   const session = {
     id: 'rep-1',
-    mode: 'read',
+    mode: 'read' as const,
     organizationId: 'org-1',
     actor: { id: 'user_x', name: 'Actor' },
     subject: { id: 'subject-1', name: 'Subject' },
@@ -64,7 +73,7 @@ it('fences representation transitions, recovers a terminal remote session, and r
             ...me,
             subject: represented ? 'subject-1' : 'user_x',
             organizationRepresentation: { enabled: true, session: represented ? session : null },
-          }),
+          } satisfies MeResponse),
         ),
       )
     return Promise.resolve(new Response('{}'))
@@ -83,7 +92,7 @@ it('fences representation transitions, recovers a terminal remote session, and r
     },
   )
   await expect(apiFetch('/api/tasks')).rejects.toBeInstanceOf(StalePrincipalError)
-  releaseStart(new Response(JSON.stringify({ id: 'rep-1' })))
+  releaseStart(new Response(JSON.stringify({ id: 'rep-1' } satisfies { id: string })))
   await switching
   expect(client.getQueryData(['private'])).toBeUndefined()
   expect(client.getQueryData(meQueryKey)).toMatchObject({
@@ -219,9 +228,7 @@ it('retains confirmed start and stop recovery until an authoritative refresh suc
   let failMe = true
   const fetchMock = vi.fn((url: string) => {
     if (url.endsWith('/start'))
-      return Promise.resolve(
-        new Response(JSON.stringify({ impersonation: info, requestId: 'req' })),
-      )
+      return Promise.resolve(new Response(JSON.stringify(impersonationStart(info))))
     if (url.endsWith('/stop'))
       return Promise.resolve(new Response(JSON.stringify({ stopped: true, requestId: 'req' })))
     if (failMe) return Promise.resolve(new Response('{}', { status: 503 }))
@@ -262,9 +269,7 @@ it('joins focus refresh to the lifecycle refresh without cancelling it', async (
   const { promise: response, resolve: finishMe } = deferred<Response>()
   const fetchMock = vi.fn((url: string) => {
     if (url.endsWith('/start'))
-      return Promise.resolve(
-        new Response(JSON.stringify({ impersonation: info, requestId: 'req' })),
-      )
+      return Promise.resolve(new Response(JSON.stringify(impersonationStart(info))))
     startedMe()
     return response
   })
@@ -275,7 +280,7 @@ it('joins focus refresh to the lifecycle refresh without cancelling it', async (
   const switching = switchImpersonation('start', {})
   await started
   window.dispatchEvent(new Event('focus'))
-  finishMe(new Response(JSON.stringify({ ...me, subject: 'subject', impersonation: info })))
+  finishMe(new Response(JSON.stringify(delegatedMe(info))))
   await switching
   expect(fetchMock.mock.calls.filter(([url]) => url === '/api/me')).toHaveLength(1)
 })
@@ -293,9 +298,7 @@ it('discards a pre-notice actor response and refreshes the remote delegation', a
         oldStarted()
         return oldResponse
       }
-      return Promise.resolve(
-        new Response(JSON.stringify({ ...me, subject: 'subject', impersonation: info })),
-      )
+      return Promise.resolve(new Response(JSON.stringify(delegatedMe(info))))
     }),
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -336,14 +339,14 @@ it('dispatches Return without waiting for a hung delegated refresh', async () =>
     }),
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  client.setQueryData(meQueryKey, { ...me, subject: 'subject', impersonation: info })
+  client.setQueryData(meQueryKey, delegatedMe(info))
   configureImpersonation(client, async () => {})
   const refreshing = refreshImpersonation()
   await started
   const switching = switchImpersonation('stop', { impersonationId: info.id })
   expect(stopped).toBe(true)
   await switching
-  releaseOld(new Response(JSON.stringify({ ...me, subject: 'subject', impersonation: info })))
+  releaseOld(new Response(JSON.stringify(delegatedMe(info))))
   await refreshing
   expect(client.getQueryData(meQueryKey)).toMatchObject({ subject: 'user_x', impersonation: null })
 })
@@ -352,7 +355,7 @@ it.each(['start', 'stop'] as const)(
   'holds automatic /me refetch until the committed %s POST response settles',
   async (path) => {
     const info = delegation(`automatic_${path}`)
-    const delegated = { ...me, subject: 'subject', impersonation: info }
+    const delegated = delegatedMe(info)
     const { promise: postResponse, resolve: releasePost } = deferred<Response>()
     let postHeld = true
     let prematureReads = 0
@@ -381,9 +384,7 @@ it.each(['start', 'stop'] as const)(
     releasePost(
       new Response(
         JSON.stringify(
-          path === 'start'
-            ? { impersonation: info, requestId: 'req' }
-            : { stopped: true, requestId: 'req' },
+          path === 'start' ? impersonationStart(info) : { stopped: true, requestId: 'req' },
         ),
       ),
     )
@@ -428,13 +429,13 @@ it.each(['success', 'unauthorized'] as const)(
     const switching = switchImpersonation('start', {})
     releaseOld(
       outcome === 'success'
-        ? new Response(JSON.stringify({ ...me, impersonation: info }))
+        ? new Response(JSON.stringify({ ...me, impersonation: info } satisfies MeResponse))
         : new Response('{}', { status: 401 }),
     )
     await expect(oldRead).rejects.toBeInstanceOf(StalePrincipalError)
     await apiFetch('/probe')
     expect(probeFence).toBe('original')
-    releasePost(new Response(JSON.stringify({ impersonation: info, requestId: 'req' })))
+    releasePost(new Response(JSON.stringify(impersonationStart(info))))
     await expect(switching).resolves.toBeUndefined()
   },
 )
@@ -482,15 +483,15 @@ it('serializes three queued lifecycle POSTs and then unblocks direct readers', a
   await dispatches[0]
   expect(postCount).toBe(1)
   expect(reads).toBe(0)
-  releases[0](new Response(JSON.stringify({ impersonation: info, requestId: 'req' })))
+  releases[0](new Response(JSON.stringify(impersonationStart(info))))
   await dispatches[1]
   expect(postCount).toBe(2)
   expect(reads).toBe(0)
-  releases[1](new Response(JSON.stringify({ impersonation: info, requestId: 'req' })))
+  releases[1](new Response(JSON.stringify(impersonationStart(info))))
   await dispatches[2]
   expect(postCount).toBe(3)
   expect(reads).toBe(0)
-  releases[2](new Response(JSON.stringify({ impersonation: info, requestId: 'req' })))
+  releases[2](new Response(JSON.stringify(impersonationStart(info))))
   await Promise.all([first, second, third, reader])
   expect(reads).toBeGreaterThan(0)
 })
@@ -498,7 +499,7 @@ it('serializes three queued lifecycle POSTs and then unblocks direct readers', a
 it('accepts a fresh representation read started by an observer during recovery', async () => {
   const session = {
     id: 'rep-observer',
-    mode: 'read',
+    mode: 'read' as const,
     organizationId: 'org-1',
     actor: { id: 'user_x', name: 'Actor' },
     subject: { id: 'subject-1', name: 'Subject' },
@@ -513,7 +514,9 @@ it('accepts a fresh representation read started by an observer during recovery',
     'fetch',
     vi.fn((url: string) => {
       if (url === '/api/organization-representation/start')
-        return Promise.resolve(new Response(JSON.stringify({ id: session.id })))
+        return Promise.resolve(
+          new Response(JSON.stringify({ id: session.id } satisfies { id: string })),
+        )
       startedMe()
       return meResponse
     }),
@@ -557,7 +560,7 @@ it('accepts a fresh representation read started by an observer during recovery',
         ...me,
         subject: 'subject-1',
         organizationRepresentation: { enabled: true, session },
-      }),
+      } satisfies MeResponse),
     ),
   )
   await switching
@@ -570,7 +573,7 @@ it('accepts a fresh representation read started by an observer during recovery',
 
 it('keeps recovery when the last observer cancels and reverts the delegated me refresh', async () => {
   const info = delegation('imp_departure')
-  const delegated = { ...me, subject: 'subject', impersonation: info }
+  const delegated = delegatedMe(info)
   const { promise: started, resolve: startedMe } = deferred<void>()
   let aborted = false
   let meRequests = 0
@@ -578,9 +581,7 @@ it('keeps recovery when the last observer cancels and reverts the delegated me r
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
       if (url.endsWith('/start'))
-        return Promise.resolve(
-          new Response(JSON.stringify({ impersonation: info, requestId: 'req' })),
-        )
+        return Promise.resolve(new Response(JSON.stringify(impersonationStart(info))))
       meRequests += 1
       if (meRequests > 1) return Promise.resolve(new Response(JSON.stringify(delegated)))
       return new Promise<Response>((_resolve, reject) => {

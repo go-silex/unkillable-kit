@@ -9,6 +9,7 @@ import { deferred } from '../../test/deferred'
 import { createMe } from '../../test/factories'
 import { createTestQueryClient } from '../../test/query-client'
 import { renderWithAppProviders } from '../../test/render'
+import type { OrgRow } from './orgs'
 import { type AdminUser, AdminUsersPage, type AdminUsersPageResponse } from './users'
 
 vi.mock('../../lib/api', async () => {
@@ -66,7 +67,7 @@ function renderUsers(
   vi.mocked(apiFetch).mockImplementation(
     createApiDispatcher()
       .on('GET', '/api/me', () => createMe())
-      .on('GET', '/api/orgs', () => ({ orgs: [] }))
+      .on('GET', '/api/orgs', () => ({ orgs: [] }) satisfies { orgs: OrgRow[] })
       .on('GET', /^\/api\/admin\/users\?/, ({ path }) => onUsers(path)).fetch,
   )
   renderWithAppProviders(<AdminUsersPage />, { queryClient: client })

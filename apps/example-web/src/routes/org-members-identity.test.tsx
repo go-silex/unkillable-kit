@@ -4,6 +4,7 @@ import { act, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { apiFetch } from '../lib/api'
+import type { Invitation, Member, OrgRoleRow } from '../lib/org-members'
 import { createMe, createMeOrg } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
@@ -93,20 +94,22 @@ it.each(['resolve', 'reject'] as const)(
           grants: [{ moduleId: 'notes', access: 'read' }],
         },
       ],
-    }
+    } satisfies { roles: OrgRoleRow[] }
+    const members = { members: [] } satisfies { members: Member[] }
+    const invitations = { invitations: [] } satisfies { invitations: Invitation[] }
     const qc = createTestQueryClient()
     qc.setQueryData(['me'], me)
     for (const org of ['a', 'b']) {
       qc.setQueryData(['org-roles', org], roles)
-      qc.setQueryData(['org-members', org], { members: [] })
-      qc.setQueryData(['org-invitations', org], { invitations: [] })
+      qc.setQueryData(['org-members', org], members)
+      qc.setQueryData(['org-invitations', org], invitations)
     }
     vi.mocked(apiFetch).mockImplementation((path, init) => {
       if (init?.method === 'PATCH') return path.includes('/a/') ? a : b
       if (path === '/api/me') return Promise.resolve(me)
       if (path.endsWith('/roles')) return Promise.resolve(roles)
-      if (path.endsWith('/members')) return Promise.resolve({ members: [] })
-      if (path.endsWith('/invitations')) return Promise.resolve({ invitations: [] })
+      if (path.endsWith('/members')) return Promise.resolve(members)
+      if (path.endsWith('/invitations')) return Promise.resolve(invitations)
       throw new Error(`unexpected ${path}`)
     })
     const { router, view } = renderMembers(qc, 'a')

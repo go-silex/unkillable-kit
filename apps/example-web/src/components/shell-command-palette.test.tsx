@@ -5,12 +5,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as api from '../lib/api'
 import { apiFetch, HttpError } from '../lib/api'
 import { meQueryKey, useMe } from '../lib/auth'
+import type { HealthResponse } from '../lib/health'
 import { configureImpersonation } from '../lib/impersonation'
+import type { NotesResponse } from '../lib/notes'
 import { useCreateNote, useDeleteNote } from '../lib/notes'
 import { createAppQueryClient } from '../lib/query-client'
 import { fr } from '../messages/fr'
 import { routeTree } from '../routeTree'
-import { createMe } from '../test/factories'
+import { createMe, createNote } from '../test/factories'
 import { createTestQueryClient } from '../test/query-client'
 import { createTestRouter, renderWithAppProviders } from '../test/render'
 import { ShellCommandPalette } from './shell-command-palette'
@@ -19,6 +21,10 @@ vi.mock(import('../lib/api'), async (importOriginal) => ({
   ...(await importOriginal()),
   apiFetch: vi.fn(),
 }))
+
+const privateNotes = {
+  notes: [createNote({ id: 'a', title: 'Private note', body: 'body' })],
+} satisfies NotesResponse
 
 afterEach(() => onlineManager.setOnline(true))
 
@@ -66,7 +72,10 @@ it('rechecks the session before using warm notes and does not expose a changed p
   queryClient.setQueryData(meQueryKey, createMe())
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path === '/api/me') return createMe({ subject: 'another-user' })
-    if (path === '/api/notes') return { notes: [{ id: 'old', title: 'Private old', body: 'body' }] }
+    if (path === '/api/notes')
+      return {
+        notes: [createNote({ id: 'old', title: 'Private old', body: 'body' })],
+      } satisfies NotesResponse
     throw new Error(`Unexpected request: ${path}`)
   })
   renderWithAppProviders(
@@ -90,7 +99,7 @@ it('keeps the session and query after a transient warm check failure and retries
   queryClient.setQueryData(meQueryKey, createMe())
   let checks = 0
   vi.mocked(apiFetch).mockImplementation(async (path) => {
-    if (path === '/api/notes') return { notes: [{ id: 'a', title: 'Private note', body: 'body' }] }
+    if (path === '/api/notes') return privateNotes
     if (++checks === 1) throw new HttpError(503)
     return createMe()
   })
@@ -118,8 +127,7 @@ it.each(['supersede', 'escape'] as const)(
     queryClient.setQueryData(meQueryKey, createMe())
     let checkSignal: AbortSignal | undefined
     vi.mocked(apiFetch).mockImplementation((path, options) => {
-      if (path === '/api/notes')
-        return Promise.resolve({ notes: [{ id: 'a', title: 'Private note', body: 'body' }] })
+      if (path === '/api/notes') return Promise.resolve(privateNotes)
       checkSignal = options?.signal ?? undefined
       return new Promise(() => {})
     })
@@ -147,7 +155,7 @@ it('does not cancel a concurrent shared session read during a warm check', async
     })
     .catch(() => {})
   vi.mocked(apiFetch).mockImplementation(async (path) =>
-    path === '/api/me' ? createMe() : { notes: [{ id: 'a', title: 'Private note', body: 'body' }] },
+    path === '/api/me' ? createMe() : privateNotes,
   )
   await startWarmCheck(queryClient)
   expect(screen.getByRole('option', { name: 'Private note' })).toBeInTheDocument()
@@ -160,8 +168,7 @@ it('rejects warm notes when the current principal changes during the check', asy
   queryClient.setQueryData(meQueryKey, createMe())
   let finishCheck!: (value: unknown) => void
   vi.mocked(apiFetch).mockImplementation((path) => {
-    if (path === '/api/notes')
-      return Promise.resolve({ notes: [{ id: 'a', title: 'Private note', body: 'body' }] })
+    if (path === '/api/notes') return Promise.resolve(privateNotes)
     return new Promise((resolve) => {
       finishCheck = resolve
     })
@@ -178,7 +185,9 @@ it('offers retry on the first offline search', async () => {
   onlineManager.setOnline(false)
   vi.mocked(apiFetch)
     .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValueOnce({ notes: [{ id: 'a', title: 'Online note', body: 'body' }] })
+    .mockResolvedValueOnce({
+      notes: [createNote({ id: 'a', title: 'Online note', body: 'body' })],
+    } satisfies NotesResponse)
   renderWithAppProviders(<ShellCommandPalette mode="app" delegated={false} onNavigate={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: fr.paletteTitle }))
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'note' } })
@@ -203,7 +212,9 @@ it.each(['Create', 'Delete'] as const)(
           return new Promise((resolve) => {
             finishOld = resolve
           })
-        return Promise.resolve({ notes: [{ id: 'new', title: 'Fresh note', body: 'body' }] })
+        return Promise.resolve({
+          notes: [createNote({ id: 'new', title: 'Fresh note', body: 'body' })],
+        } satisfies NotesResponse)
       }
       throw new Error(`Unexpected request: ${path}`)
     })
@@ -222,7 +233,11 @@ it.each(['Create', 'Delete'] as const)(
     await act(async () =>
       fireEvent.click(screen.getByRole('button', { name: action, hidden: true })),
     )
-    await act(async () => finishOld({ notes: [{ id: 'old', title: 'Stale note', body: 'body' }] }))
+    await act(async () =>
+      finishOld({
+        notes: [createNote({ id: 'old', title: 'Stale note', body: 'body' })],
+      } satisfies NotesResponse),
+    )
     fireEvent.change(input, { target: { value: 'fresh' } })
     await act(() => vi.advanceTimersByTimeAsync(200))
     expect(screen.getByRole('option', { name: 'Fresh note' })).toBeInTheDocument()
@@ -234,10 +249,10 @@ it('registers navigation and cancelable notes search, and passes the result href
   vi.useFakeTimers()
   vi.mocked(apiFetch).mockResolvedValueOnce({
     notes: [
-      { id: 'a', title: 'Project kickoff', body: 'Agenda for the next meeting' },
-      { id: 'b', title: 'Project kickoff', body: 'Something else' },
+      createNote({ id: 'a', title: 'Project kickoff', body: 'Agenda for the next meeting' }),
+      createNote({ id: 'b', title: 'Project kickoff', body: 'Something else', createdAt: 2 }),
     ],
-  })
+  } satisfies NotesResponse)
   const navigate = vi.fn()
   renderWithAppProviders(<ShellCommandPalette mode="app" delegated={false} onNavigate={navigate} />)
   fireEvent.click(screen.getByRole('button', { name: fr.paletteTitle }))
@@ -261,12 +276,12 @@ it('registers navigation and cancelable notes search, and passes the result href
 it('reveals the same note again after filtering it out without leaving Notes', async () => {
   const me = createMe()
   const notes = [
-    { id: 'a', title: 'Project kickoff', body: 'Agenda', createdAt: 1 },
-    { id: 'b', title: 'Other record', body: 'Other body', createdAt: 2 },
+    createNote({ id: 'a', title: 'Project kickoff', body: 'Agenda' }),
+    createNote({ id: 'b', title: 'Other record', body: 'Other body', createdAt: 2 }),
   ]
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path === '/api/me') return me
-    if (path === '/api/notes') return { notes }
+    if (path === '/api/notes') return { notes } satisfies NotesResponse
     throw new Error(`Unexpected request: ${path}`)
   })
   const queryClient = createTestQueryClient()
@@ -313,9 +328,15 @@ it('reveals the same note again after filtering it out without leaving Notes', a
 it('reuses notes while open, then refreshes after invalidation and reopening', async () => {
   vi.useFakeTimers()
   const responses = [
-    { notes: [{ id: 'a', title: 'First note', body: 'Agenda', createdAt: 1 }] },
-    { notes: [{ id: 'b', title: 'Updated note', body: 'Agenda', createdAt: 2 }] },
-    { notes: [{ id: 'c', title: 'Reopened note', body: 'Agenda', createdAt: 3 }] },
+    {
+      notes: [createNote({ id: 'a', title: 'First note', body: 'Agenda' })],
+    } satisfies NotesResponse,
+    {
+      notes: [createNote({ id: 'b', title: 'Updated note', body: 'Agenda', createdAt: 2 })],
+    } satisfies NotesResponse,
+    {
+      notes: [createNote({ id: 'c', title: 'Reopened note', body: 'Agenda', createdAt: 3 })],
+    } satisfies NotesResponse,
   ]
   vi.mocked(apiFetch).mockImplementation(async (path) =>
     path === '/api/me' ? createMe() : responses.shift(),
@@ -370,8 +391,8 @@ it('cancels obsolete downloads and retries a failed search', async () => {
     })
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce({
-      notes: [{ id: 'a', title: 'Recovered', body: 'second', createdAt: 1 }],
-    })
+      notes: [createNote({ id: 'a', title: 'Recovered', body: 'second' })],
+    } satisfies NotesResponse)
   renderWithAppProviders(<ShellCommandPalette mode="app" delegated={false} onNavigate={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: fr.paletteTitle }))
   const input = screen.getByRole('combobox', { name: fr.palettePlaceholder })
@@ -420,9 +441,8 @@ it('goes to login after a confirmed warm 401 despite cancellation and later 503s
   let identityReads = 0
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     if (path === '/api/me') throw new HttpError(++identityReads === 1 ? 401 : 503)
-    if (path === '/api/notes')
-      return { notes: [{ id: 'a', title: 'Private note', body: 'body', createdAt: 1 }] }
-    if (path === '/health') return { ok: true, requestId: 'r' }
+    if (path === '/api/notes') return privateNotes
+    if (path === '/health') return { ok: true, requestId: 'r' } satisfies HealthResponse
     throw new Error(`Unexpected request: ${path}`)
   })
   configureImpersonation(queryClient, () => router.invalidate())

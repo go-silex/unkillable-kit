@@ -4,6 +4,7 @@ import { createApiDispatcher } from '../test/api-mock'
 import { ApiError, apiFetch, HttpError } from './api'
 import {
   denialFromError,
+  type FlowApprovalResponse,
   fetchFlowRun,
   isFlowRunId,
   patchPlanEnabled,
@@ -54,13 +55,14 @@ describe('flow fetch paths', () => {
       createApiDispatcher().on(
         'POST',
         '/api/flows/runs/run_..%2Fx/tasks/task%2Fa/approval',
-        () => ({
-          runId: 'run_1',
-          taskId: 'gate',
-          decision: 'approved',
-          woken: true,
-          requestId: 'r',
-        }),
+        () =>
+          ({
+            runId: 'run_1',
+            taskId: 'gate',
+            decision: 'approved',
+            woken: true,
+            requestId: 'r',
+          }) satisfies FlowApprovalResponse,
       ).fetch,
     )
     await postFlowApproval('org_acme', 'run_../x', 'task/a', 'approved')
