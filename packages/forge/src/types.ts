@@ -3,7 +3,9 @@ import type {
   ForgeDirectoryGroup,
   ForgeDirectoryMember,
   ForgeGroupPage,
+  ForgeGroupStatus,
   ForgeMemberPage,
+  ForgeMemberWriteStatus,
   ForgeReplaceGroupMembersResult,
   ForgeReplaceMemberGroupsResult,
   ForgeSubjectPage,
@@ -33,8 +35,9 @@ export interface ForgeDirectoryClientOptions {
   maxPages?: number
 }
 
-export type ForgeMemberStatusFilter = 'all' | 'active' | 'removed'
-export type ForgeGroupStatusFilter = 'all' | 'active' | 'archived'
+/** `all` selects every listed status of that operation. It is not itself a status. */
+export type ForgeMemberStatusFilter = 'all' | ForgeMemberWriteStatus
+export type ForgeGroupStatusFilter = 'all' | ForgeGroupStatus
 
 export interface ForgePageOptions {
   /** Opaque `nextCursor` from the previous page of the same endpoint and filters. */
@@ -56,7 +59,7 @@ export interface ForgeMemberInput {
   /** Metadata only. Omitting it clears the stored email. */
   email?: string | null
   affiliation: ForgeAffiliation
-  status: 'active' | 'removed'
+  status: ForgeMemberWriteStatus
 }
 
 export interface ForgeGroupInput {
@@ -65,7 +68,7 @@ export interface ForgeGroupInput {
   affiliation: ForgeAffiliation
   /** Used only when the group is created. */
   slugHint?: string
-  status: 'active' | 'archived'
+  status: ForgeGroupStatus
 }
 
 export interface ForgeGroupKey {

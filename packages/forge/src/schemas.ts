@@ -3,10 +3,15 @@ import * as z from 'zod'
 // Response shapes of the Directory Sync API (unkill-forge ADR-0001 § 3). Every object is strict:
 // an undocumented field is a contract change, reported instead of silently accepted.
 
-const affiliation = z.enum(['internal', 'external'])
+export const affiliation = z.enum(['internal', 'external'])
 const role = z.enum(['admin', 'member'])
 const count = z.number().int().nonnegative()
 const cursor = z.string().min(1).nullable()
+
+// A write is active|removed. A listed member may also be pending. `all` is a list filter only.
+export const memberWriteStatus = z.enum(['active', 'removed'])
+const memberStatus = z.enum([...memberWriteStatus.options, 'pending'])
+export const groupStatus = z.enum(['active', 'archived'])
 
 const binding = z.strictObject({
   source: z.string(),
@@ -21,7 +26,7 @@ const memberSchema = z.strictObject({
   name: z.string(),
   email: z.string().nullable(),
   affiliation,
-  status: z.enum(['active', 'removed', 'pending']),
+  status: memberStatus,
   role,
 })
 
@@ -31,7 +36,7 @@ const groupSchema = z.strictObject({
   name: z.string(),
   kind: z.string().nullable(),
   affiliation,
-  status: z.enum(['active', 'archived']),
+  status: groupStatus,
   binding,
   memberCount: count,
 })
@@ -52,29 +57,20 @@ export const upsertMemberResultSchema = z.union([
     subject: z.string(),
     name: z.string(),
     affiliation,
-    status: z.enum(['active', 'removed']),
+    status: memberWriteStatus,
     role,
     created: z.boolean(),
   }),
   z.strictObject({
     memberId: z.null(),
     subject: z.string(),
-    status: z.literal('removed'),
+    status: z.literal(memberWriteStatus.enum.removed),
     created: z.literal(false),
   }),
 ])
 
 export const upsertGroupResultSchema = z.union([
-  z.strictObject({
-    groupId: z.string(),
-    slug: z.string(),
-    name: z.string(),
-    kind: z.string().nullable(),
-    affiliation,
-    status: z.enum(['active', 'archived']),
-    binding,
-    created: z.boolean(),
-  }),
+  groupSchema.omit({ memberCount: true }).extend({ created: z.boolean() }),
   z.strictObject({ archived: z.literal(true), created: z.literal(false) }),
 ])
 
@@ -99,6 +95,8 @@ export const errorBodySchema = z.strictObject({
 })
 
 export type ForgeAffiliation = z.infer<typeof affiliation>
+export type ForgeMemberWriteStatus = z.infer<typeof memberWriteStatus>
+export type ForgeGroupStatus = z.infer<typeof groupStatus>
 export type ForgeDirectoryMember = z.infer<typeof memberSchema>
 export type ForgeDirectoryGroup = z.infer<typeof groupSchema>
 export type ForgeGroupBinding = z.infer<typeof binding>
