@@ -16,7 +16,7 @@ import {
 import { constants as osConstants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git.ts'
-import { gateFlags } from './lib/hook-runtime.ts'
+import { gateFlags, type HookSignal, hookSignals } from './lib/hook-runtime.ts'
 import { killFixtureGroup } from './lib/kill-fixture-group.ts'
 import { preCommitDriverFiles, testBlobRace } from './lib/lefthook-blob-test.ts'
 import { lengthWitness, waitForSignal } from './lib/lefthook-test-witness.ts'
@@ -188,12 +188,11 @@ process.exit(23)
   assert.equal(scanner.stderr, 'trufflehog-check: refused fixture\n')
 }
 
-const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const
 async function interrupt(
   args: string[],
   dir: string,
   childEnv: NodeJS.ProcessEnv,
-  signal: (typeof signals)[number],
+  signal: HookSignal,
   target: 'group' | 'driver' = 'group',
 ): Promise<{ status: number; ready: string }> {
   const marker = join(dir, 'signal-ready')
@@ -326,7 +325,7 @@ try {
     join(signalCheckout, 'scripts/kit/check_file_length.ts'),
     lengthWitness('exit 0\n', waitForSignal),
   )
-  for (const signal of signals) {
+  for (const signal of hookSignals) {
     atSignalCheckout('checkout', 'HEAD', '--', 'gone.txt')
     atSignalCheckout('rm', '-q', 'gone.txt')
     atSignalCheckout('rm', '--cached', '-q', '--ignore-unmatch', 'concurrent.txt')
@@ -413,7 +412,7 @@ try {
     { mode: 0o755 },
   )
   git('-C', messageCheckout, 'init', '-q', '--template=')
-  for (const signal of signals) {
+  for (const signal of hookSignals) {
     const { status, ready } = await interrupt(
       [...bunArgs('commit-msg', messageCheckout), join(cwd, 'COMMIT_EDITMSG')],
       messageCheckout,

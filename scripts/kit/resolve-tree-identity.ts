@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-type Mode = 'kit' | 'product'
+export type Mode = 'kit' | 'product'
 type Options = {
   root: string
   zonesFile?: string

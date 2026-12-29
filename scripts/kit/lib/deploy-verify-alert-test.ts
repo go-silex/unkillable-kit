@@ -2,14 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { run, tempDir } from './self-test'
+import type { Step } from './workflow-expressions'
 
-type AlertStep = {
-  id?: string
-  if?: string
-  run?: string
-  uses?: string
-  env?: Record<string, string>
-}
+type AlertStep = Pick<Step, 'id' | 'if' | 'run' | 'uses' | 'env'>
 type Context = { [name: string]: string | boolean | Context }
 type Artifact = { name: string; expired: boolean; workflow_run: { id: number } }
 

@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { deployAlertCases } from './deploy-verify-alert-test'
 import { run, type SelfTestSuite, tempDir } from './self-test'
-import { workflowValue } from './workflow-expressions'
+import { type Step as WorkflowStep, workflowValue } from './workflow-expressions'
 
 function workflow(root: string, name: string): unknown {
   return Bun.YAML.parse(readFileSync(join(root, '.github/workflows', `${name}.yml`), 'utf8'))
@@ -96,14 +96,7 @@ export async function verifyWorkflowCases(
   root: string,
   check: (name: string, body: () => void) => Promise<void>,
 ) {
-  type Step = {
-    id?: string
-    if?: string
-    run?: string
-    uses?: string
-    env?: Record<string, string>
-    with?: Record<string, string>
-  }
+  type Step = Pick<WorkflowStep, 'id' | 'if' | 'run' | 'uses' | 'env' | 'with'>
   const { jobs: caller } = workflow(root, 'deploy-verify') as {
     jobs: {
       evaluated: { steps: Step[] }

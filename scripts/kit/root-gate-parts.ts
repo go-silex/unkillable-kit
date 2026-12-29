@@ -17,7 +17,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { productPartitionLocation } from './lib/kit-apps.ts'
-import { requireInventory } from './lib/root-gate-receipt.ts'
+import { type ReceiptIdentity, requireInventory } from './lib/root-gate-receipt.ts'
 import { commandInert } from './lib/workflow-log.ts'
 import { kitAppPrefixes } from './root-gate-enrollment'
 import { gateEnv, gateFlags } from './root-gate-recipe'
@@ -25,14 +25,6 @@ import { gateEnv, gateFlags } from './root-gate-recipe'
 const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 const fail = (message: string): never => {
   throw new Error(message)
-}
-type Identity = {
-  repository: string
-  checkoutSha: string
-  runId: string
-  runAttempt: string
-  recipeHash: string
-  runnerHash: string
 }
 const regular = (path: string) => {
   if (!lstatSync(path).isFile()) fail(`not a regular file: ${path}`)
@@ -63,7 +55,7 @@ export function runPart(
   index: number,
   count: number,
   raw: string,
-  bound: Identity,
+  bound: ReceiptIdentity,
 ) {
   const files = discoveredFiles(root, workspace)
   if (count > files) {
@@ -90,7 +82,7 @@ function executePart(
   index: number,
   count: number,
   raw: string,
-  bound: Identity,
+  bound: ReceiptIdentity,
 ) {
   const dir = resolve(raw)
   mkdirSync(dir, { recursive: false })
@@ -133,7 +125,7 @@ function validatePartManifest(
   index: number,
   count: number,
   vitestVersion: string,
-  bound: Identity,
+  bound: ReceiptIdentity,
 ) {
   if (
     item.version !== 1 ||
@@ -155,7 +147,7 @@ export function stageParts(
   workspace: string,
   count: number,
   raw: string,
-  bound: Identity,
+  bound: ReceiptIdentity,
   stage: string,
 ): string[] {
   const safe = workspace.replace('/', '__')
@@ -245,7 +237,7 @@ export function mergeParts(
   count: number,
   raw: string,
   receipt: string,
-  bound: Identity,
+  bound: ReceiptIdentity,
 ) {
   const stage = mkdtempSync(join(tmpdir(), 'kit-coverage-merge-'))
   try {

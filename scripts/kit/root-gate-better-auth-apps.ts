@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { type Program, Visitor } from 'oxc-parser'
 import { dependency } from './root-gate-better-auth-lock'
+import type { AttestedCallee } from './root-gate-better-auth-namespace'
 import {
   adapterName,
   importsServerFactory,
@@ -20,7 +21,7 @@ type BetterAuthComposition = {
   workspace: string
   dir: string
   composition: string
-  factoryCallee: { start: number; end: number; name: string; hash: string }
+  factoryCallee: AttestedCallee & { hash: string }
   targets: EnrolledWorkerTarget[]
   disableUserSql?: string
   admitUserSql?: string
@@ -53,7 +54,7 @@ function kitFactoryBindings(program: Program) {
   return kitNames
 }
 
-function findKitFactoryCallee(program: Program) {
+function findKitFactoryCallee(program: Program): AttestedCallee | undefined {
   const kitNames = kitFactoryBindings(program)
   let factoryCalls = 0
   new Visitor({

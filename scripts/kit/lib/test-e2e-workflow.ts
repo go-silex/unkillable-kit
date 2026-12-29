@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { tempDir } from './self-test'
-import { workflowValue as evaluate } from './workflow-expressions'
+import { workflowValue as evaluate, type Step } from './workflow-expressions'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 const WORKFLOW = '.github/workflows/e2e.yml'
@@ -13,7 +13,7 @@ type Job = {
   if?: string
   needs?: string
   outputs?: Record<string, string>
-  steps: { id?: string; name?: string; run?: string; with?: Record<string, string> }[]
+  steps: Pick<Step, 'id' | 'name' | 'run' | 'with'>[]
 }
 
 export function testE2eWorkflow(): void {

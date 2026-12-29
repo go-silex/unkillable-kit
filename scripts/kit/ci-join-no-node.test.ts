@@ -15,12 +15,13 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { OMISSION_FILE, readKitRoster, ZONES_FILE } from './lib/kit-apps'
 import { copyLoader } from './lib/omission-fixture'
+import type { Step as WorkflowStep } from './lib/workflow-expressions'
 import { toolingShardTasks } from './root-gate-tooling'
 
 const source = resolve(import.meta.dirname, '../..')
 const productApp = 'apps/gate-product-api'
 const marker = 'config/product/inheritance.json'
-type Step = { id?: string; name?: string; run?: string; uses?: string }
+type Step = Pick<WorkflowStep, 'id' | 'name' | 'run' | 'uses'>
 const { jobs } = Bun.YAML.parse(readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8')) as {
   jobs: Record<'ci' | 'coverage-plan', { steps: Step[] }>
 }

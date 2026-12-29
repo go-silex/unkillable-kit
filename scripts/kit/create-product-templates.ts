@@ -1,6 +1,7 @@
 // Materialize Product-owned CI and optional stdio MCP from Kit contracts.
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { readUtf8 } from './lib/create-product-process'
+import type { Job, Step } from './lib/workflow-expressions'
 
 export function validProductName(name: string): boolean {
   return /^[a-z][a-z0-9-]{0,38}$/.test(name) && !name.endsWith('-')
@@ -15,7 +16,9 @@ const WORKFLOWS = '.github/workflows'
 const ACTION_PIN =
   /^([ \t]*(?:-[ \t]+)?(?:uses|'uses'|"uses"):[ \t]+)(['"]?)([\w.-]+\/[\w.-]+(?:\/[^/@\s'"]+)*)@([0-9a-f]{40})\2([ \t]+#[ \t]*)(v\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)(?=[ \t]*$)/gm
 
-type Workflow = { jobs?: Record<string, { uses?: string; steps?: { uses?: string }[] }> }
+type Workflow = {
+  jobs?: Record<string, Pick<Job, 'uses'> & { steps?: Pick<Step, 'uses'>[] }>
+}
 
 function workflowUses(source: string): Set<string> {
   const workflow = Bun.YAML.parse(source) as Workflow | undefined

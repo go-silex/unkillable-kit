@@ -3,7 +3,7 @@ import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 
 /** Evaluates checked-in GitHub Actions conditions for the workflow self-tests. */
 
-type Step = {
+export type Step = {
   'continue-on-error'?: boolean | string
   id?: string
   name?: string
@@ -91,6 +91,7 @@ export function evaluate(
     .coerceString()
 }
 
+export type WorkflowEvent = 'push' | 'pull_request' | 'workflow_dispatch'
 export type Result = 'success' | 'failure' | 'skipped' | 'cancelled'
 export type Plan = {
   groups?: string
@@ -103,7 +104,7 @@ export function dependencies(job: Job): string[] {
   return job.needs === undefined ? [] : Array.isArray(job.needs) ? job.needs : [job.needs]
 }
 export function context(
-  event: 'push' | 'pull_request' | 'workflow_dispatch',
+  event: WorkflowEvent,
   results: Record<string, Result>,
   tooling = '',
   plan: Plan = {},
@@ -129,7 +130,7 @@ export function context(
 }
 export function enabled(
   job: Job,
-  event: 'push' | 'pull_request' | 'workflow_dispatch',
+  event: WorkflowEvent,
   results: Record<string, Result>,
   tooling = '',
   plan: Plan = {},

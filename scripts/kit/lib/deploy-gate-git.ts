@@ -6,9 +6,14 @@
  * A missing path is null. Any non-zero git exit throws: a read failure is not absence.
  */
 import { spawnSync } from 'node:child_process'
-import { INHERITANCE_MARKER, PRODUCT_CONFIG, parseDeclaration } from './product-declaration.ts'
+import {
+  type DeclarationFinding,
+  INHERITANCE_MARKER,
+  PRODUCT_CONFIG,
+  parseDeclaration,
+} from './product-declaration.ts'
 
-type RevisionFinding = { file: string; finding: string; refusal: string }
+type RevisionFinding = DeclarationFinding & { file: string }
 
 export type RevisionDeclaration = { product: string[]; findings: RevisionFinding[] }
 

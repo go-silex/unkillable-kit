@@ -29,7 +29,7 @@ import {
   type VerifyIo,
   verify,
 } from './lib/deploy-verify'
-import { verifyConfigCliCases } from './lib/deploy-verify-config-test'
+import { type HealthAnswer, type Run, verifyConfigCliCases } from './lib/deploy-verify-config-test'
 import { verifyWorkflowCases } from './lib/satellite-workflow-test'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -452,7 +452,7 @@ chmodSync(join(BIN, 'curl'), 0o755)
 
 await verifyWorkflowCases(ROOT, check)
 
-function health(url: string, answer: { status?: number; body?: unknown; exit?: number }): void {
+function health(url: string, answer: HealthAnswer): void {
   const key = createHash('md5').update(url).digest('hex')
   for (const ext of ['exit', 'body', 'status'])
     rmSync(join(HEALTH, `${key}.${ext}`), { force: true })
@@ -464,14 +464,6 @@ function health(url: string, answer: { status?: number; body?: unknown; exit?: n
 }
 
 const longAgo = new Date(Date.now() - 2 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z')
-type Run = {
-  code: number
-  stdout: string
-  stderr: string
-  outputs: string
-  alert: string | null
-  calls: string
-}
 function runCli(config: unknown, env: Record<string, string> = {}): Run {
   const work = mkdtempSync(join(TMP, 'work-'))
   if (env.STUB_LOCAL_CONFIG) {

@@ -7,7 +7,7 @@ import {
   validateResults,
 } from './lib/root-gate-receipt'
 
-type Group = 'core' | 'coverage'
+export type Group = 'core' | 'coverage'
 
 function fail(message: string): never {
   throw new Error(message)
