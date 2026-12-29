@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import type { Zones } from './lib/create-product-destinations'
 
 try {
   const root = resolve(import.meta.dirname, '../..')
@@ -11,12 +12,9 @@ try {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim()
-  const zones: {
-    inheritance_file: string
-    kit_origin_allowlist: string[]
-    protected_files: string[]
-    protected_prefixes: string[]
-  } = JSON.parse(readFileSync(join(root, 'config/kit/zero-edit-zones.json'), 'utf8'))
+  const zones: Zones & { inheritance_file: string } = JSON.parse(
+    readFileSync(join(root, 'config/kit/zero-edit-zones.json'), 'utf8'),
+  )
   const marker: { upstreamCommit: string } = JSON.parse(
     readFileSync(join(root, zones.inheritance_file), 'utf8'),
   )

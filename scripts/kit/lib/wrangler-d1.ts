@@ -1,9 +1,6 @@
 #!/usr/bin/env bun
-/** Wrangler config and D1 journal discovery, including omission-aware path resolution.
- * TOML/JSONC configs include all environments; absent migrations_dir defaults to `migrations`.
- * Unreadable, unparseable or non-string values throw: callers fail closed.
- * CLI: pass a config to list dirs, `--configs <root>` to list configs, or `--resolve <base> <path>`.
- */
+/** Scan D1 journals across all environments, refusing malformed paths and omitted Apps.
+ * CLI: pass a config to list dirs, `--configs <root>` to list configs, or `--resolve <base> <path>`. */
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -103,6 +100,7 @@ export function inheritedWranglerApps(
   return apps.filter((app) => shipping.has(app))
 }
 
+export type RegisterOwner = 'kit' | 'product'
 export type JournalPathGuard = (path: string, original: string) => void
 
 /** Discovery and path resolution must both stop at an omitted App's root. */

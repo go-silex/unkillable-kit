@@ -1,21 +1,15 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { type createSuite, run } from './self-test'
+import { run } from './self-test'
 import { checkCompilerParity } from './tsconfig-compiler-parity-selftest'
-import { testCompilerOutput } from './tsconfig-output-selftest'
+import { type CompilerOutputFixture, testCompilerOutput } from './tsconfig-output-selftest'
 
-export function testCompilerRecords(c: {
-  tmp: string
-  seedTree: (tree: string) => void
-  put: (tree: string, path: string, contents: string) => void
-  stage: (tree: string) => void
-  assertCase: (name: string, expected: number, tree: string, marker: string) => void
-  suite: ReturnType<typeof createSuite>
-  env: NodeJS.ProcessEnv
-  scanner: string
-  config: string
-}) {
+export function testCompilerRecords(
+  c: CompilerOutputFixture & {
+    assertCase: (name: string, expected: number, tree: string, marker: string) => void
+  },
+) {
   const tree = join(c.tmp, 'compiler-failed-root')
   c.seedTree(tree)
   const orphan = 'scripts/kit/orphan.ts'

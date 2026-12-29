@@ -2,16 +2,18 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { type createSuite, run } from './self-test'
+import { run, type SelfTestSuite } from './self-test'
+
+export type GitlinkHarness = {
+  suite: SelfTestSuite
+  dir: string
+  env: NodeJS.ProcessEnv
+  git: (...args: string[]) => void
+  commit: () => void
+}
 
 export function checkUnsafeGitlink(
-  c: {
-    suite: ReturnType<typeof createSuite>
-    dir: string
-    env: NodeJS.ProcessEnv
-    git: (...args: string[]) => void
-    commit: () => void
-  },
+  c: GitlinkHarness,
   source: string,
   refuses: (where: string) => void,
 ) {

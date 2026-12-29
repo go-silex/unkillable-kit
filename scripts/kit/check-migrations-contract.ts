@@ -52,7 +52,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { isUnderKitApp, loadKitApps } from './lib/kit-apps.ts'
 import { KIT_SCHEMA_SOURCE, readCatalog, type SchemaModule } from './lib/kit-schema-input'
 import { kitSchemaPayloadSha256 } from './lib/kit-schema-payload'
-import { discoverAppJournals, journalSqlNames, wranglerOmissionPolicy } from './lib/wrangler-d1.ts'
+import {
+  discoverAppJournals,
+  journalSqlNames,
+  type RegisterOwner,
+  wranglerOmissionPolicy,
+} from './lib/wrangler-d1.ts'
 
 const ROOT = resolve(process.env.MIGRATIONS_CONTRACT_ROOT ?? join(import.meta.dirname, '../..'))
 const KIT_REGISTER = 'config/kit/migrations-contract-grandfathered.txt'
@@ -75,7 +80,6 @@ type Chain = { dir: string; files: string[]; source: boolean }
 type Catalog = { sourceRoot: string; modules: SchemaModule[] }
 type Note = (file: string, problem: string) => void
 type Row = Record<string, unknown>
-type RegisterOwner = 'kit' | 'product'
 type IsKitApp = (path: string) => boolean
 
 /** A register holds its owner's app paths only: a pin in the other one escapes that owner's check (Roxabi/roxabi-boilerplate-cf#318). */

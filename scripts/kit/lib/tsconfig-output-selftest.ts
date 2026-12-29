@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict'
 import { chmodSync, copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { type createSuite, run } from './self-test'
+import { run, type SelfTestSuite } from './self-test'
 
-/** Exercise whole-record handling with explicit compiler output bytes. */
-export function testCompilerOutput(c: {
+export type CompilerOutputFixture = {
   tmp: string
   scanner: string
   config: string
   env: NodeJS.ProcessEnv
-  suite: ReturnType<typeof createSuite>
+  suite: SelfTestSuite
   seedTree: (tree: string) => void
   put: (tree: string, path: string, contents: string) => void
   stage: (tree: string) => void
-}) {
+}
+
+/** Exercise whole-record handling with explicit compiler output bytes. */
+export function testCompilerOutput(c: CompilerOutputFixture) {
   const kit = join(c.tmp, 'compiler-output-kit')
   const scanner = join(kit, 'scripts/kit/check-tsconfig-orphans.ts')
   const tsc = join(kit, 'node_modules/.bin/tsc')

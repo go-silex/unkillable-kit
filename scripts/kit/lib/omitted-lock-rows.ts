@@ -1,19 +1,12 @@
 import { parseJsoncStrict } from './jsonc-strict.ts'
 
 /**
- * ADR-0027 open point 4: a Product keeps the inherited bun.lock rows of the Kit Apps it omits,
- * and any non-frozen Bun install prunes them. The lock-ranges stability probe tolerates exactly
- * that pruning: the install removes the omitted workspaces the candidate still holds and keeps
- * every other workspace row and top-level key, except the `patchedDependencies` entry of a
- * package version only the omitted workspaces reached, which Bun drops with that version's row;
- * every remaining workspace resolves every
- * dependency, transitively, to the same package rows as before (Bun may re-hoist a package the
- * omitted workspaces shared, drop an optional or peer resolution to a row it prunes, and clear
- * the `unresolved` marker of an optional dependency it no longer sees); the candidate holds no
- * row that no workspace reaches and the result none that no remaining workspace reaches; each
- * pruned workspace row, each patch entry and each row the install discards from the omitted
- * workspaces is one the inherited Kit lock holds. A lock already without these rows needs no
- * tolerance.
+ * ADR-0027 open point 4: tolerate only Bun pruning inherited rows of omitted Kit Apps.
+ * Every removed workspace, package and patch must match the inherited lock. Only patches
+ * exclusive to pruned versions may disappear; keep all other top-level keys and workspaces.
+ * No unreachable rows before or after. Retained workspaces must resolve the same transitive
+ * packages, allowing re-hoisting, optional or peer edges to pruned rows and clearance of
+ * obsolete `unresolved` markers. An already pruned lock needs no tolerance.
  */
 
 export type LockOmission = {
@@ -23,12 +16,11 @@ export type LockOmission = {
   inheritedLock: () => string
 }
 
-type Lock = Record<string, unknown> & {
-  workspaces: Record<string, unknown>
-  packages: Record<string, unknown>
-}
+export type Rows = Record<string, unknown>
+export type Lock = Rows & { workspaces: Rows; packages: Rows }
 
 // Bun may leave an optional or peer edge unresolved; a required edge always resolves.
+// A later section overwrites the same dependency name, so this is not manifest order.
 const OPTIONAL_SECTIONS = ['optionalDependencies', 'peerDependencies']
 const SECTIONS = [...OPTIONAL_SECTIONS, 'dependencies', 'devDependencies']
 const WORKSPACE_LINK = /^(?:@[^/@]+\/)?[^@/]+@workspace:(.*)$/
@@ -43,11 +35,14 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+export function isLock(value: unknown): value is Lock {
+  return isRecord(value) && isRecord(value.workspaces) && isRecord(value.packages)
+}
+
 function parseLockRows(text: string): Lock {
-  const value: unknown = parseJsoncStrict(text)
-  if (!(isRecord(value) && isRecord(value.workspaces) && isRecord(value.packages)))
-    throw new Error('bun.lock must hold workspaces and packages objects')
-  return { ...value, workspaces: value.workspaces, packages: value.packages }
+  const value = parseJsoncStrict(text)
+  if (!isLock(value)) throw new Error('bun.lock must hold workspaces and packages objects')
+  return value
 }
 
 /** Package names along a lock key: `@a/b/c/@d/e` → [`@a/b`, `c`, `@d/e`]. */

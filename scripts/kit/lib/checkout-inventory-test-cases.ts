@@ -9,9 +9,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { checkUnsafeGitlink } from './checkout-gitlink-test-cases'
+import { checkUnsafeGitlink, type GitlinkHarness } from './checkout-gitlink-test-cases'
 import { createGateLaunch } from './gate-launch'
-import { type createSuite, run } from './self-test'
+import { run, type SelfTestSuite } from './self-test'
 
 const scanners = [
   ['check-import-boundaries.ts', 'IMPORT_BOUNDARY_ROOT'],
@@ -20,12 +20,7 @@ const scanners = [
   ['check-banned-strings.ts', 'ZERO_EDIT_ROOT'],
 ] as const
 
-type Context = {
-  suite: ReturnType<typeof createSuite>
-  dir: string
-  env: NodeJS.ProcessEnv
-  git: (...args: string[]) => void
-  commit: () => void
+type Context = GitlinkHarness & {
   scan: (file: string, variable: string, extra?: NodeJS.ProcessEnv) => ReturnType<typeof run>
 }
 
@@ -231,7 +226,7 @@ function checkManifests(c: Context) {
 
 /** Exercises real scanner exits, not inventory wiring. */
 export function checkInventoryRegressions(
-  suite: ReturnType<typeof createSuite>,
+  suite: SelfTestSuite,
   dir: string,
   root: string,
   env: NodeJS.ProcessEnv,

@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 
+// Peer is visited before optional: the first invalid spec is the diagnostic, so this is not
+// manifest order.
 const DEP_SECTIONS = [
   'dependencies',
   'devDependencies',

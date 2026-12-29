@@ -19,6 +19,7 @@ import { refuseCrossingRenames } from './lib/kit-upgrade-omissions'
 import { registerRefTests } from './lib/kit-upgrade-ref-tests'
 import {
   createUpgradeHoistFixtures,
+  type OmissionFixtureOptions,
   passed,
   refused,
   reusableOmissionFixture,
@@ -226,13 +227,7 @@ process.exitCode = result.status ?? 1
       )
     }
 
-    type LockFixtureOptions = {
-      manifests?: () => void
-      lock?: () => void
-      graphPackages?: boolean
-    }
-
-    function plantLockFixture(keepLowHoisted: boolean, options: LockFixtureOptions) {
+    function plantLockFixture(keepLowHoisted: boolean, options: OmissionFixtureOptions) {
       for (const path of [
         lockScript,
         provenanceScript,
@@ -307,7 +302,7 @@ process.exitCode = result.status ?? 1
       apps = ['demo'],
       withLock = false,
       stableLayout = false,
-      options: LockFixtureOptions = {},
+      options: OmissionFixtureOptions = {},
     ) {
       fixture(
         name,

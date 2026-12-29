@@ -2,6 +2,8 @@ import { type Dict, isRange, nameShape, names, record, splitId, version } from '
 import { parentPath } from './metadata'
 import { type Policy, scopeSourceListed, sourceListed } from './policy'
 
+// Package rows omit devDependencies. Workspace roots append that group last, so an invalid
+// dev map is diagnosed after the others.
 const rowGroups = ['dependencies', 'optionalDependencies', 'peerDependencies'] as const
 const workspaceGroups = [...rowGroups, 'devDependencies']
 const lockKeys = [

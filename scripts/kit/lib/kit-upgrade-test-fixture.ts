@@ -9,6 +9,12 @@ const gateConfig = 'config/kit/bunfig.gates.toml'
 
 export type CommandResult = { code: number; stdout: string; stderr: string }
 
+export type OmissionFixtureOptions = {
+  manifests?: () => void
+  lock?: () => void
+  graphPackages?: boolean
+}
+
 export function write(base: string, path: string, bytes: string, mode?: number) {
   const dest = join(base, path)
   mkdirSync(dirname(dest), { recursive: true })
@@ -30,7 +36,7 @@ export function refused(result: CommandResult, notice?: RegExp, expected?: numbe
 export function reusableOmissionFixture(
   apps: string[],
   stableLayout: boolean,
-  options: { manifests?: () => void; lock?: () => void; graphPackages?: boolean },
+  options: OmissionFixtureOptions,
 ) {
   return (
     apps.length === 1 &&

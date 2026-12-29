@@ -39,12 +39,14 @@ export const LEFTOVER_DIRECTORIES: ReadonlySet<string> = new Set([
   'coverage',
 ])
 
-const dependencySections = [
-  'dependencies',
-  'devDependencies',
-  'optionalDependencies',
-  'peerDependencies',
-] as const
+/**
+ * Sections read by lock-ranges and the typescript major pin. Peers are omitted
+ * there: a peer spec is not the workspace range an inherit merge can desync,
+ * nor the installed typescript pin.
+ */
+export const rangeSections = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
+
+export const dependencySections = [...rangeSections, 'peerDependencies'] as const
 
 export class KitAppsError extends Error {
   override name = 'KitAppsError'
