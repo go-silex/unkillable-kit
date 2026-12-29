@@ -2,6 +2,7 @@ import type {
   AuthorizationRecord,
   Comment,
   Policy,
+  Projection,
   Proof,
   Receipt,
   Scope,
@@ -17,15 +18,7 @@ import {
 
 export type Repo = { owner: string; repo: string }
 export type Snapshot = Scope & { previous: number | null }
-export type GateAuthorization = { scope: Scope; createdAt: string | undefined } & (
-  | {
-      allowed: true
-      receipt: Receipt & { record: AuthorizationRecord }
-      reason: null
-      previous: number
-    }
-  | { allowed: false; receipt: Receipt | null; reason: string; previous: number | null }
-)
+export type GateAuthorization = { scope: Scope; createdAt: string | undefined } & Projection
 type CommentNode = {
   __typename: string
   id: string

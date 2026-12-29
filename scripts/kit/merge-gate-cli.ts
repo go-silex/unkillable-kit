@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import type { Snapshot } from './lib/head-authorization.ts'
-import type { land, MergerPort } from './lib/merge-gate.ts'
+import type { EventPayload, MergerPort, QueueEntry } from './lib/merge-gate.ts'
 import type { PublicationWriter, Reader } from './lib/merge-gate-github.ts'
 import type { GuardChildResult } from './lib/merge-gate-guard.ts'
 
@@ -31,13 +31,11 @@ type Core = {
   error: (message: string, properties?: Annotation) => void
   setFailed: (message: string) => void
 }
-type Payload = {
+type Payload = EventPayload & {
   issue?: { number: number; url: string; pull_request?: object }
   comment?: { id: number }
-  pull_request?: { number: number }
   repository?: { owner: { login: string }; name: string }
-  inputs?: { pr?: string }
-  workflow_run?: { id?: number; pull_requests?: { number: number }[] }
+  workflow_run?: { id?: number }
 }
 type Context = {
   eventName: string
@@ -366,7 +364,7 @@ async function captureDepsAuthorization(context: Context, deps: Dependencies) {
 }
 
 async function dispatchAuthorizedCommand(
-  command: 'evaluate' | 'land' | 'deps-withdraw-failed',
+  command: Extract<GateCommand, 'evaluate' | 'land' | 'deps-withdraw-failed'>,
   context: Context,
   deps: Dependencies,
 ) {
@@ -400,7 +398,7 @@ async function dispatchAuthorizedCommand(
         repo,
         core,
         policy: authorization.policyFromEnv(env),
-        queue: parseJson(env.TO_MERGE || '[]', 'TO_MERGE') as Parameters<typeof land>[0]['queue'],
+        queue: parseJson(env.TO_MERGE || '[]', 'TO_MERGE') as QueueEntry[],
       })
       core.setOutput('unreadable', JSON.stringify(unreadable))
       const failure = landingFailure({ stale, stacked })
