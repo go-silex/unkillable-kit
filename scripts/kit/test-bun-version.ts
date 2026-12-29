@@ -137,6 +137,71 @@ note: |
   )
   check('string decoy is not a bun_version key', 0, decoy, 'check-bun-version: OK')
 
+  const multilineKey = join(tmp, 'multiline-key')
+  cpSync(base, multilineKey, { recursive: true })
+  writeFileSync(
+    join(multilineKey, '.dev/stack.yml'),
+    `schema_version: "1.0"
+runtime: bun
+note: bun-version appears in this scalar
+pins:
+  - bun-version:
+      1.3.14
+`,
+  )
+  check(
+    'multiline bun-version key, not the value or an earlier scalar',
+    1,
+    multilineKey,
+    '.dev/stack.yml:5: bun_version is forbidden at pins[0].bun-version',
+  )
+
+  const multilineStep = join(tmp, 'multiline-step')
+  cpSync(base, multilineStep, { recursive: true })
+  writeFileSync(
+    join(multilineStep, '.github/workflows/ci.yml'),
+    `name: CI
+jobs:
+  test:
+    steps:
+      - name: "earlier bun-version: 9.9.9"
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+          bun-version: |
+            1.3.14
+`,
+  )
+  check(
+    'multiline with.bun-version reports the mapping key',
+    1,
+    multilineStep,
+    '.github/workflows/ci.yml:9: numeric bun-version pin is forbidden: 1.3.14',
+  )
+
+  const stepMention = join(tmp, 'step-mention')
+  cpSync(base, stepMention, { recursive: true })
+  writeFileSync(
+    join(stepMention, '.github/workflows/ci.yml'),
+    `name: CI
+jobs:
+  test:
+    steps:
+      - name: "earlier bun-version: 9.9.9"
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+        run: |
+          bun-version: 1.2.3
+`,
+  )
+  check(
+    'scalar mention of bun-version is not a setup-bun input',
+    0,
+    stepMention,
+    'check-bun-version: OK',
+  )
+
   const pinned = join(tmp, 'pinned-workflow')
   cpSync(base, pinned, { recursive: true })
   writeFileSync(
@@ -151,6 +216,45 @@ jobs:
 `,
   )
   check('numeric workflow pin', 1, pinned, 'numeric bun-version pin is forbidden: 1.3.14')
+
+  const envUses = join(tmp, 'env-uses')
+  cpSync(base, envUses, { recursive: true })
+  writeFileSync(
+    join(envUses, '.github/workflows/ci.yml'),
+    `name: CI
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+        env: {uses: oven-sh/setup-bun@v2}
+`,
+  )
+  check(
+    'inline env.uses is not a setup-bun step',
+    0,
+    envUses,
+    'check-bun-version: OK (bun@1.3.14, 1 setup-bun step(s)',
+  )
+
+  const aliased = join(tmp, 'aliased-stack')
+  cpSync(base, aliased, { recursive: true })
+  writeFileSync(
+    join(aliased, '.dev/stack.yml'),
+    `schema_version: "1.0"
+runtime: bun
+source: &versionBlock
+  settings:
+    bun-version: "1.3.14"
+alternate: *versionBlock
+`,
+  )
+  check(
+    'intermediate alias reports the anchored bun-version key',
+    1,
+    aliased,
+    '.dev/stack.yml:5: bun_version is forbidden at alternate.settings.bun-version',
+  )
   gate.assertLaunch(suite, tmp, 'BUN_VERSION_ROOT', duplicate, 'bun_version is forbidden')
 } finally {
   rmSync(tmp, { recursive: true, force: true })
