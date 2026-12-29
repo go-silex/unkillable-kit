@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { InferenceBinding, InferenceRunInputs, InferenceRunOptions } from './codes'
+import type { InferenceBinding } from './codes'
 import { complete, configuredProfile } from './index'
+
+type Run = Parameters<InferenceBinding['run']>
+type RecordedCall = { model: Run[0]; inputs: Run[1]; options: Run[2] }
 
 const CANARY = 'canary-secret-value'
 
@@ -48,9 +51,9 @@ function splitInsideE(text: string): { head: Uint8Array; tail: Uint8Array } {
 }
 
 function binding(response: Response | (() => Promise<Response> | Response)): InferenceBinding & {
-  calls: { model: string; inputs: InferenceRunInputs; options: InferenceRunOptions }[]
+  calls: RecordedCall[]
 } {
-  const calls: { model: string; inputs: InferenceRunInputs; options: InferenceRunOptions }[] = []
+  const calls: RecordedCall[] = []
   return {
     calls,
     run: async (model, inputs, options) => {

@@ -7,10 +7,9 @@
  */
 
 import { parseBearer } from '@kit/auth'
-import type { WhoamiStatus } from './agentWire'
 import type { HostedMcpIdentity } from './identity'
 import { isLoopbackHostname } from './loopback-host'
-import { meResponseSchema } from './schemas'
+import { meResponseSchema, type PingResult, type WhoamiResultParsed } from './schemas'
 
 export {
   DEFAULT_EXAMPLE_TOOL_NAMES,
@@ -77,21 +76,15 @@ export function extractBearerFromEnv(env: Record<string, string | undefined>): s
   return asSkKey(env.API_KEY)
 }
 
-export async function handlePing(): Promise<{ ok: true }> {
+export async function handlePing(): Promise<PingResult> {
   return { ok: true }
 }
 
-export type WhoamiResult = {
-  keyPresent: boolean
-  verified: boolean
-  /** Subject from GET /api/me (stdio) or MCP userId (hosted); never key material. */
-  subject: string | null
-  /** Domain channel — machine-readable fail reason when not verified. */
-  status: WhoamiStatus
-  /** Hosted MCP identity; omitted on the stdio sk_ path. */
-  userId?: string | null
-  email?: string | null
-}
+/**
+ * Whoami tool result owned by `whoamiResultSchema`. Subject is from GET /api/me (stdio) or the
+ * MCP userId (hosted), never key material. `userId` and `email` are omitted on the stdio path.
+ */
+export type WhoamiResult = WhoamiResultParsed
 
 export type WhoamiFetch = (
   input: string,

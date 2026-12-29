@@ -8,6 +8,7 @@ import {
   text,
   unique,
 } from 'drizzle-orm/sqlite-core'
+import { INSTRUCTION_REVISION_ORIGINS, INSTRUCTION_TRIAL_FAILURES } from './types'
 
 /** Module `instruction_history`: immutable revisions per Organization and Automation. */
 export const kitInstructionRevisions = sqliteTable(
@@ -19,7 +20,7 @@ export const kitInstructionRevisions = sqliteTable(
     sequence: integer('sequence').notNull(),
     parentId: text('parent_id'),
     content: text('content').notNull(),
-    origin: text('origin', { enum: ['edit', 'default-copy'] }).notNull(),
+    origin: text('origin', { enum: INSTRUCTION_REVISION_ORIGINS }).notNull(),
     defaultVersion: text('default_version'),
     actorId: text('actor_id').notNull(),
     createdAt: integer('created_at').notNull(),
@@ -60,15 +61,7 @@ export const kitInstructionTrials = sqliteTable(
     outputTokens: integer('output_tokens').notNull(),
     totalTokens: integer('total_tokens').notNull(),
     outcome: text('outcome', { enum: ['succeeded', 'failed'] }),
-    failure: text('failure', {
-      enum: [
-        'inference-failed',
-        'budget-refused',
-        'output-invalid',
-        'validator-error',
-        'ceiling-exceeded',
-      ],
-    }),
+    failure: text('failure', { enum: INSTRUCTION_TRIAL_FAILURES }),
     attempts: integer('attempts'),
     tokens: integer('tokens'),
     finishedAt: integer('finished_at'),

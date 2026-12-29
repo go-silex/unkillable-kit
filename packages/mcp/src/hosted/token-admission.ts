@@ -1,9 +1,12 @@
 import { OAuthError, type TokenExchangeCallbackOptions } from '@cloudflare/workers-oauth-provider'
-import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
+import { authorizeHostedPrincipal, type HostedPrincipal } from '@kit/auth/snapshot'
 import { type HostedMcpEnv, stripOauthHelper } from './env'
 import { normalizeIdentity } from './identity-props'
 
-export type GrantPrincipal = { userId: string; grantId: string; clientId: string }
+/** OAuth grant key of a hosted principal. Credential generation is added only at authorize. */
+export type GrantPrincipal = {
+  [Key in 'userId' | 'grantId' | 'clientId']: NonNullable<HostedPrincipal[Key]>
+}
 type GrantType = 'authorization_code' | 'refresh_token'
 type GrantAdmissionInput = GrantPrincipal &
   ({ phase: 'request' } | { phase: 'token'; grantType: GrantType })

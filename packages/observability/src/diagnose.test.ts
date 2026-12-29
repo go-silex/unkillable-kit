@@ -1,4 +1,4 @@
-import type { InferenceBinding, InferenceRunInputs, InferenceRunOptions } from '@kit/infer'
+import type { InferenceBinding } from '@kit/infer'
 import {
   advanceIncidents,
   EMPTY_INCIDENT_BOOK,
@@ -21,7 +21,8 @@ const RELEASE = 'v1.4.2'
 const START = '2026-01-01T00:00:00.000Z'
 const END = '2026-01-01T00:05:00.000Z'
 
-type Call = { model: string; inputs: InferenceRunInputs; options: InferenceRunOptions }
+type Run = Parameters<InferenceBinding['run']>
+type Call = { model: Run[0]; inputs: Run[1]; options: Run[2] }
 
 /** Local synthetic Workers AI binding: records each call and answers like the gateway. */
 function localBinding(

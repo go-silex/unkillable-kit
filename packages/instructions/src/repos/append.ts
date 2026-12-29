@@ -3,7 +3,13 @@ import * as z from 'zod'
 import { isInstructionContent } from '../content'
 import { declaredAutomation, type InstructionAutomations } from '../definitions'
 import { InstructionsError } from '../errors'
-import type { InstructionRefusal, InstructionRevisionSummary, InstructionScope } from '../types'
+import {
+  INSTRUCTION_DEFAULT_COPY_ORIGIN,
+  INSTRUCTION_EDIT_ORIGIN,
+  type InstructionRefusal,
+  type InstructionRevisionSummary,
+  type InstructionScope,
+} from '../types'
 import { identitySchema, parseInput, parseScope, resultRows, summaryFromRow } from './rows'
 
 export type AppendInstructionRevisionInput = {
@@ -12,8 +18,8 @@ export type AppendInstructionRevisionInput = {
   readonly expectedHeadId: string | null
   /** New content, or a copy of the definition's current Product default (no content passed). */
   readonly revision:
-    | { readonly origin: 'edit'; readonly content: string }
-    | { readonly origin: 'default-copy' }
+    | { readonly origin: typeof INSTRUCTION_EDIT_ORIGIN; readonly content: string }
+    | { readonly origin: typeof INSTRUCTION_DEFAULT_COPY_ORIGIN }
   /** From the App's authenticated principal. */
   readonly actorId: string
   /** The set built once by `defineInstructionAutomations`. */
@@ -54,8 +60,8 @@ const statementSchema = z.custom<KitD1Statement>(
 const inputSchema = z.object({
   expectedHeadId: identitySchema.nullable(),
   revision: z.discriminatedUnion('origin', [
-    z.strictObject({ origin: z.literal('edit'), content: z.unknown() }),
-    z.strictObject({ origin: z.literal('default-copy') }),
+    z.strictObject({ origin: z.literal(INSTRUCTION_EDIT_ORIGIN), content: z.unknown() }),
+    z.strictObject({ origin: z.literal(INSTRUCTION_DEFAULT_COPY_ORIGIN) }),
   ]),
   actorId: identitySchema,
   precondition: statementSchema.optional(),
@@ -87,7 +93,7 @@ export function planAppendInstructionRevision(
   const automation = declaredAutomation(input.definitions, key)
   let content: string
   let defaultVersion: string | null = null
-  if (revision.origin === 'edit') {
+  if (revision.origin === INSTRUCTION_EDIT_ORIGIN) {
     if (!isInstructionContent(revision.content)) return { ok: false, reason: 'content-invalid' }
     content = revision.content
   } else {
