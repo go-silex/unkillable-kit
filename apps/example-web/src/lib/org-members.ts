@@ -3,14 +3,14 @@ import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tan
 import { apiFetch } from './api'
 import type { CreateOrgRoleValues, InviteMemberValues } from './schemas'
 
-export type Member = {
+type Member = {
   id: string
   userId: string
   role: string
   createdAt?: string | number | Date
 }
 
-export type Invitation = {
+type Invitation = {
   id: string
   email: string
   role: string
