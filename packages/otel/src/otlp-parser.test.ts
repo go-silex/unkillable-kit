@@ -2,10 +2,25 @@ import { describe, expect, it } from 'vitest'
 import { logsRequest, nanos, str } from './otel.fixture'
 import { parseOtlpLogsRequest, parseUnixNanoToMs } from './otlp-parser'
 import { parseProtobufLogsRequest } from './otlp-protobuf'
-import { logsJson, otlpProtobufBytes } from './otlp-protobuf.fixture'
+import { concat, field, logsJson, otlpProtobufBytes } from './otlp-protobuf.fixture'
+import type { OtlpKeyValueInput } from './sanitize'
 
 const RECEIVED_AT = Date.UTC(2026, 11, 11, 12, 0, 0)
 const base = { orgId: 'org-a', receivedAt: RECEIVED_AT }
+
+/** Wire bytes of string and key-value list attributes, as the repeated field `tag`. */
+function wireAttributes(tag: number, attributes: readonly OtlpKeyValueInput[]): Uint8Array {
+  const utf8 = new TextEncoder()
+  return concat(
+    ...attributes.map(({ key, value }) => {
+      const nested = value?.kvlistValue?.values
+      const anyValue = nested
+        ? field(6, wireAttributes(1, nested))
+        : field(1, utf8.encode(value?.stringValue ?? ''))
+      return field(tag, concat(field(1, utf8.encode(key)), field(2, anyValue)))
+    }),
+  )
+}
 
 describe('OTLP/HTTP JSON log parser', () => {
   it('converts unix nanoseconds to epoch ms and treats zero or malformed values as unknown', () => {
@@ -96,6 +111,90 @@ describe('OTLP/HTTP JSON log parser', () => {
       errorMessage: '429 for [redacted]',
     })
     expect(second?.costUsd).toBeCloseTo(0.042)
+  })
+
+  it('drops tool payloads and workstation details unless content capture is on, over both encodings', () => {
+    const attributes: OtlpKeyValueInput[] = [
+      str('event.name', 'codex.tool_result'),
+      str('tool_name', 'lookup'),
+      str('session.id', 'session-a'),
+      str('prompt.id', 'turn-a'),
+      str('arguments', '{"query":"private question"}'),
+      str(' Output ', 'private answer'),
+      str('context', '[{"output":"private nested result","success":true}]'),
+      {
+        key: 'details',
+        value: {
+          kvlistValue: {
+            values: [
+              str('Process.Owner', 'private-login'),
+              str('x-api-key', 'PLACEHOLDER'),
+              str('output_format', 'text'),
+            ],
+          },
+        },
+      },
+      str('output_tokens', '31'),
+      str('x-api-key', 'PLACEHOLDER'),
+    ]
+    const resource = [
+      str('user.email', 'agent@example.test'),
+      str('process.owner', 'private-login'),
+      str('workspace.host_paths', '["/private/path"]'),
+    ]
+    const json = logsRequest([{ attributes }], resource)
+    const wire = field(
+      1,
+      concat(
+        field(1, wireAttributes(1, resource)),
+        field(2, field(2, wireAttributes(6, attributes))),
+      ),
+    )
+    const kept = {
+      'user.email': 'agent@example.test',
+      'event.name': 'codex.tool_result',
+      'session.id': 'session-a',
+      'prompt.id': 'turn-a',
+      tool_name: 'lookup',
+      output_tokens: '31',
+    }
+    const expected = [
+      {
+        captureContent: false,
+        stored: { ...kept, context: [{ success: true }], details: { output_format: 'text' } },
+      },
+      {
+        captureContent: true,
+        stored: {
+          ...kept,
+          'process.owner': 'private-login',
+          'workspace.host_paths': ['/private/path'],
+          arguments: { query: 'private question' },
+          Output: 'private answer',
+          context: [{ output: 'private nested result', success: true }],
+          details: { 'Process.Owner': 'private-login', output_format: 'text' },
+        },
+      },
+    ]
+    for (const { captureContent, stored } of expected) {
+      const options = { ...base, captureContent }
+      for (const { events } of [
+        parseOtlpLogsRequest(json, options),
+        parseProtobufLogsRequest(wire, options),
+      ]) {
+        expect(events).toHaveLength(1)
+        expect(events[0]).toMatchObject({
+          orgId: 'org-a',
+          eventName: 'codex.tool_result',
+          userEmail: 'agent@example.test',
+          toolName: 'lookup',
+          promptId: 'turn-a',
+          sessionId: 'session-a',
+          outputTokens: 31,
+        })
+        expect(JSON.parse(events[0]!.attributesJson)).toEqual(stored)
+      }
+    }
   })
 
   it('normalizes only completed Codex token aliases, without persisting them', () => {
