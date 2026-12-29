@@ -21,6 +21,13 @@ type PrincipalOwnership =
   { kind: 'anonymous' | 'established' } | { kind: 'transition'; blockBusiness: boolean }
 
 let ownership: PrincipalOwnership = { kind: 'anonymous' }
+let ownershipWaiters: Array<() => void> = []
+
+function wakeOwnershipWaiters(): void {
+  const waiters = ownershipWaiters
+  ownershipWaiters = []
+  for (const wake of waiters) wake()
+}
 
 export function readPrincipalOwnership(): PrincipalOwnership['kind'] {
   return ownership.kind
@@ -28,6 +35,7 @@ export function readPrincipalOwnership(): PrincipalOwnership['kind'] {
 
 export function settlePrincipal(kind: 'anonymous' | 'established'): void {
   if (ownership.kind !== kind) ownership = { kind }
+  wakeOwnershipWaiters()
 }
 
 export function beginPrincipalTransition(blockBusiness: boolean): void {
@@ -51,6 +59,7 @@ export function isCurrentIdentityLoss(error: unknown): boolean {
 
 export function invalidatePrincipalGeneration(): void {
   principalGeneration += 1
+  wakeOwnershipWaiters()
 }
 
 export function setImpersonationFence(id: string | null): boolean {
@@ -93,6 +102,20 @@ export function apiErrorToMessage(err: unknown, m: Messages): string {
   return kitApiErrorToMessage(err, { fallback: m.error, messages })
 }
 
+/** Hold a business outcome while its principal is unconfirmed; refuse it once the principal changed. */
+async function assertPrincipalUnchanged(
+  generation: number,
+  lane: 'business' | 'session-lifecycle',
+): Promise<void> {
+  while (lane === 'business' && generation === principalGeneration && blocksBusiness()) {
+    // ES2022 does not include Promise.withResolvers.
+    await new Promise<void>((resolve) => {
+      ownershipWaiters.push(resolve)
+    })
+  }
+  if (generation !== principalGeneration) throw new StalePrincipalError()
+}
+
 /** Only identity reads and session lifecycle actions may dispatch while switching principal. */
 export async function apiFetch<T>(
   path: string,
@@ -109,10 +132,10 @@ export async function apiFetch<T>(
       { ...init, headers },
       { baseUrl: API_BASE, trace: requestTracer() },
     )
-    if (generation !== principalGeneration) throw new StalePrincipalError()
+    await assertPrincipalUnchanged(generation, lane)
     return result
   } catch (error) {
-    if (generation !== principalGeneration) throw new StalePrincipalError()
+    await assertPrincipalUnchanged(generation, lane)
     throw error
   }
 }

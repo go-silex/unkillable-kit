@@ -93,6 +93,7 @@ export function clearImpersonationRecovery(): void {
 /** Handle all committed identity read errors, regardless of which observer read the identity. */
 export function onIdentityReadError(client: QueryClient, error: unknown): void {
   if (client !== queryClient || !isCurrentIdentityLoss(error)) return
+  meReads.discardUnconfirmed()
   // Keep business requests fenced until the shell has unmounted.
   beginPrincipalTransition(true)
   revision += 1
@@ -126,8 +127,7 @@ async function resyncAttempt(
     if (!meReads.committed(client, fetched, readSequence, updateCount)) {
       throw new Error('Impersonation refresh did not complete a current network read')
     }
-    if (previous && previous.subject !== fetched.subject) {
-      invalidatePrincipalGeneration()
+    if (meReads.confirmChanged(previous, fetched)) {
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
     }
     setRecovery(null)
@@ -137,6 +137,8 @@ async function resyncAttempt(
   } catch (error) {
     if (isUnauthorized(error)) throw error
     if (started !== revision) return false
+    // Before the router reload, which may itself wait for a held response.
+    meReads.discardUnconfirmed()
     await invalidateRouter()
     if (started !== revision) return false
     throw error
@@ -168,11 +170,18 @@ function refreshInBackground(): void {
   void refreshImpersonation().catch(() => {})
 }
 
+function refreshOnFocus(): void {
+  const joined = refresh
+  refreshInBackground()
+  // A read already in flight may predate a change whose notice never arrived: read once more.
+  if (joined) void joined.then(refreshInBackground, () => {})
+}
+
 function receiveNotice(): void {
   revision += 1
   if (readPrincipalOwnership() !== 'anonymous') {
     beginPrincipalTransition(true)
-    if (!lifecycle) invalidatePrincipalGeneration()
+    if (!lifecycle) meReads.doubt(queryClient?.getQueryData<MeResponse>(meQueryKey))
     queryClient?.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
   }
   // Start a post-notice identity read even on an anonymous tab, without retiring sign-in.
@@ -197,7 +206,7 @@ export function configureImpersonation(
     if (!refresh) void invalidateRouter()
   })
   listenForPrincipalNotice(receiveNotice)
-  window.addEventListener('focus', refreshInBackground)
+  window.addEventListener('focus', refreshOnFocus)
 }
 
 export async function switchImpersonation(
