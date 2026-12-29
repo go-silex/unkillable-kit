@@ -17,6 +17,7 @@
 
 import { eq, type SQL, sql } from 'drizzle-orm'
 import { DrizzleQueryError } from 'drizzle-orm/errors'
+import type { ResetHandoff } from '../auth-email'
 import { baUser, baVerification } from '../better-auth-schema'
 import type { KitRepoDb } from '../repos/db-type'
 import { resetPasswordIdentifier } from '../verification-identifier'
@@ -38,9 +39,12 @@ export type RecoveryReservation = {
  * milliseconds after the token. `null`: a condition failed, and nothing was written. Throws when
  * the store cannot be written; the error never names the address (D10).
  */
+/** Reset handoff without `deliver`: reserving does not send. */
+type RecoveryReset = Omit<Parameters<ResetHandoff>[0], 'deliver'>
+
 export async function reserveRecovery(
   db: KitRepoDb,
-  reset: { userId: string; to: string; token: string; tokenLifetime: number },
+  reset: RecoveryReset,
 ): Promise<RecoveryReservation | null> {
   const { userId, to, tokenLifetime } = reset
   const key = loginAddressKey(to)

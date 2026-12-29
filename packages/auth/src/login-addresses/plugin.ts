@@ -41,7 +41,7 @@ import { loginAddressKey } from './schema'
 /** Proof sends per holder per {@link BA_THROTTLE_WINDOW_MS}, across addresses and sessions (D8). */
 export const LOGIN_ADDRESS_PROOF_LIMIT = 5
 
-type Dependencies = {
+export type LoginAddressProofDependencies = {
   db: KitRepoDb
   emailPort: AuthEmailPort
   emailConfig: AuthEmailConfig
@@ -174,7 +174,7 @@ async function spendProofBudgets(db: KitRepoDb, userId: string, address: string)
   }
 }
 
-export function loginAddressProofPlugin(deps: Dependencies) {
+export function loginAddressProofPlugin(deps: LoginAddressProofDependencies) {
   const { db } = deps
   return {
     id: 'kit-login-address-proofs',

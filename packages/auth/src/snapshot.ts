@@ -28,12 +28,14 @@ export type HostedKeyAdmission =
     }>
   | Readonly<{ status: 'denied' | 'forbidden' | 'unavailable' }>
 
-/** Probe the actual issuer's read-only session path without a refresh or cookie write. */
-export async function resolveRequestSession(input: {
+type SessionProbe = {
   db: KitD1Database
   headers: Headers
   auth: BetterAuthLike
-}): Promise<SessionIdentity | null> {
+}
+
+/** Probe the actual issuer's read-only session path without a refresh or cookie write. */
+export async function resolveRequestSession(input: SessionProbe): Promise<SessionIdentity | null> {
   const { identity } = await loadCore({
     db: () => input.db,
     cookie: requestSessionCookie(input.auth, input.headers.get('cookie')),
@@ -49,11 +51,9 @@ function isAttested(identity: Identity | null): identity is AttestedSessionIdent
  * `resolveRequestSession` plus the session's credential generation, verified against the User
  * generation in the same statement. Hosted MCP credentials minted for this session carry that stamp.
  */
-export async function attestRequestSession(input: {
-  db: KitD1Database
-  headers: Headers
-  auth: BetterAuthLike
-}): Promise<AttestedSessionIdentity | null> {
+export async function attestRequestSession(
+  input: SessionProbe,
+): Promise<AttestedSessionIdentity | null> {
   const { identity } = await loadCore({
     db: () => input.db,
     cookie: requestSessionCookie(input.auth, input.headers.get('cookie')),

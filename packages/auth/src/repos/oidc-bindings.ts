@@ -5,12 +5,13 @@
  */
 import { and, eq, sql } from 'drizzle-orm'
 import { baUser } from '../better-auth-schema'
+import type { OidcIdentity } from '../oidc/oidc-client'
 import { oidcSubject } from '../oidc/oidc-subject-schema'
 import { isAccountActive } from './account-state'
 import type { KitRepoDb } from './db-type'
 
 /** The issuer and subject of an identity `@kit/auth/oidc-client` verified, never of raw input. */
-export type OidcSubject = { issuer: string; subject: string }
+export type OidcSubject = Pick<OidcIdentity, 'issuer' | 'subject'>
 
 export type OidcUser = { status: 'active' | 'disabled'; userId: string } | { status: 'missing' }
 

@@ -11,11 +11,13 @@ import { rejectOidcSignupPrompt, withOidcPromptPolicy } from './oidc-prompt-crea
 
 export { endOidcUserSessions } from './oidc-logout'
 
+type OidcClaimUser = { id: string; email: string; emailVerified: boolean; name: string }
+
 export type OidcProviderOptions = {
   loginPage: string
   consentPage?: string
   claims?: (input: {
-    user: { id: string; email: string; emailVerified: boolean; name: string }
+    user: OidcClaimUser
   }) => Promise<Record<string, unknown>> | Record<string, unknown>
   /** Bind to the execution context of the request that created the auth instance. */
   waitUntil: (promise: Promise<unknown>) => void
@@ -54,10 +56,7 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProviderCo
         }
         if (!active) throw new APIError('UNAUTHORIZED', { message: 'Unauthorized' })
       }
-      const userClaims = async (
-        user: { id: string; email: string; emailVerified: boolean; name: string },
-        scopes: string[],
-      ) => {
+      const userClaims = async (user: OidcClaimUser, scopes: string[]) => {
         const custom = options.claims ? await options.claims({ user }) : {}
         const safe = Object.fromEntries(
           Object.entries(custom).filter(([key]) => !protectedClaims.includes(key)),

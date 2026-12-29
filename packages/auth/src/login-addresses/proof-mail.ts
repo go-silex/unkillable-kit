@@ -3,42 +3,27 @@
  * a Kit template, or the App's dedicated proof renderer supplied with the opt-in. The configured
  * `emailConfig.render` keeps its two kinds and never receives a proof.
  */
+import { assertSafeTokenHref, buildAddressProofEmailText } from '@kit/email'
 import {
-  assertSafeTokenHref,
-  buildAddressProofEmailText,
-  type EmailLocale,
-  type TokenHrefPolicy,
-} from '@kit/email'
-import {
-  type AuthEmailConfig,
+  type AuthEmailContent,
+  type AuthEmailInput,
   type AuthEmailPort,
+  type AuthEmailRenderInput,
   resolveRecipientEmailLocale,
 } from '../auth-email'
 
 /** A proof token is valid for at most one hour (ADR-0031 D4). */
 export const ADDRESS_PROOF_EXPIRES_IN_SEC = 3600
 
-type AddressProofRenderInput = {
-  kind: 'address-proof'
-  to: string
-  url: string
-  locale: EmailLocale
-  productName: string
-  expiresInSec: number
-}
-
-type AddressProofContent = { subject: string; text: string; html: string }
+type AddressProofRenderInput = Omit<AuthEmailRenderInput, 'kind'> & { kind: 'address-proof' }
 
 export type AddressProofRenderer = (
   input: AddressProofRenderInput,
-) => AddressProofContent | Promise<AddressProofContent>
+) => AuthEmailContent | Promise<AuthEmailContent>
 
-type AddressProofMailInput = {
-  email: string
-  url: string
-  emailConfig: AuthEmailConfig
+type AddressProofMailInput = Omit<AuthEmailInput, 'expiresInSec'> & {
   render?: AddressProofRenderer
-} & TokenHrefPolicy
+}
 
 /** Sends one proof mail tagged `address-proof`, or throws; the caller records nothing verified. */
 export async function sendAddressProofMail(
@@ -48,7 +33,7 @@ export async function sendAddressProofMail(
   const { email, emailConfig, render } = input
   const locale = await resolveRecipientEmailLocale(emailConfig, email)
   const { productName } = emailConfig
-  let message: AddressProofContent & { to: string }
+  let message: AuthEmailContent & { to: string }
   if (render !== undefined) {
     const url = assertSafeTokenHref(input.url, input)
     try {
