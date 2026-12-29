@@ -1,6 +1,6 @@
 import { isRateLimited, isServerError } from '@kit/auth/react'
 import type { Messages } from '../messages/fr'
-import { ApiError, apiErrorToMessage, HttpError } from './api'
+import { ApiError, apiErrorToMessage, HttpError, StalePrincipalError } from './api'
 
 export { isRateLimited, isServerError }
 
@@ -20,7 +20,9 @@ export function profileErrorMessage(err: unknown, m: Messages): string {
   if (status === 401 || code === 'UNAUTHORIZED') return m.errUnauthorized
   if (status === 429 || code === 'RATE_LIMITED') return m.errRateLimited
   if (status === 400 || code === 'VALIDATION_ERROR') return m.errValidation
-  if (isServerError(err)) return m.errInternal
+  // An error without a status counts as a server error, which would hide an accepted write.
+  const writeAccepted = err instanceof StalePrincipalError && err.writeAccepted
+  if (isServerError(err) && !writeAccepted) return m.errInternal
   return apiErrorToMessage(err, m)
 }
 

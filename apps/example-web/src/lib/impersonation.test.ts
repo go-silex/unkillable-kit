@@ -23,10 +23,6 @@ import { notifyPrincipalChange } from './principal-notice'
 import { createAppQueryClient } from './query-client'
 
 const me = createMe({ subject: 'user_x' })
-const meInAnotherOrganization: MeResponse = {
-  ...me,
-  orgs: [{ id: 'o', name: 'O', slug: 'o', kind: 'client', status: 'active', role: 'member' }],
-}
 
 function delegation(id: string): ImpersonationInfo {
   return {
@@ -320,56 +316,31 @@ it('replaces an identity read that predates a remote change when focus returns w
 })
 
 it.each([
-  ['the same principal', () => Response.json(me), true],
-  ['another delegation', () => Response.json(delegatedMe(delegation('next'))), false],
-  ['another User', () => Response.json({ ...me, subject: 'user_y' }), false],
-  ['other Organization access', () => Response.json(meInAnotherOrganization), false],
-  ['an expired session', () => new Response('{}', { status: 401 }), false],
-  ['no confirmed principal', () => new Response('{}', { status: 503 }), false],
+  ['an accepted write', 'POST', 201, true],
+  ['a refused write', 'POST', 403, false],
+  ['a read', 'GET', 200, false],
 ] as const)(
-  'holds a created task answered after a notice until the read returns %s',
-  async (_name, identity, kept) => {
-    const { promise: writeResponse, resolve: finishWrite } = deferred<Response>()
-    const { promise: meResponse, resolve: finishMe } = deferred<Response>()
-    let reads = 0
-    let created = 0
+  'withholds %s answered after a notice and says whether it was accepted',
+  async (_name, method, status, writeAccepted) => {
+    const { promise: response, resolve: finish } = deferred<Response>()
     vi.stubGlobal(
       'fetch',
-      vi.fn((url: string) => {
-        if (url === '/api/tasks') {
-          created += 1
-          return writeResponse
-        }
-        if (url === '/probe') return writeResponse.then(() => Response.json({}))
-        reads += 1
-        return reads === 1 ? Promise.resolve(Response.json(me)) : meResponse
-      }),
+      vi.fn((url: string) => (url === '/api/me' ? Promise.resolve(Response.json(me)) : response)),
     )
     const client = createAppQueryClient()
     client.setQueryData(meQueryKey, me)
     configureImpersonation(client, async () => {})
-    await refreshImpersonation()
-    let settled = false
-    const write = apiFetch('/api/tasks', { method: 'POST' })
-      .then(
-        (value) => ({ value }),
-        (error: unknown) => ({ error }),
-      )
-      .finally(() => {
-        settled = true
-      })
-    // Same response path outside the business lane: it settles after an unheld write would have.
-    const probe = apiFetch('/probe', undefined, 'session-lifecycle')
+    const request = apiFetch('/api/tasks', { method })
     window.dispatchEvent(
       new StorageEvent('storage', { key: 'kit.impersonation.notice', newValue: 'late' }),
     )
-    finishWrite(Response.json({ created: true }, { status: 201 }))
-    await probe
-    expect(settled).toBe(false)
-    finishMe(identity())
-    if (kept) expect(await write).toEqual({ value: { created: true } })
-    else expect(await write).toEqual({ error: expect.any(StalePrincipalError) })
-    expect(created).toBe(1)
+    // The read confirms the same principal; the response must still not come back.
+    await refreshImpersonation()
+    finish(Response.json({ private: true }, { status }))
+    const error = await request.catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(StalePrincipalError)
+    expect(error).toMatchObject({ writeAccepted })
+    expect(JSON.stringify(error)).not.toContain('private')
   },
 )
 

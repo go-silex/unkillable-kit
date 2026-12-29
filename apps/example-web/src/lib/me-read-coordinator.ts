@@ -1,16 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { invalidatePrincipalGeneration, StalePrincipalError } from './api'
+import { StalePrincipalError } from './api'
 import { type MeResponse, meQueryKey, principalIdentity } from './auth'
-
-function accessScope(me: MeResponse): string {
-  return JSON.stringify([
-    principalIdentity(me),
-    me.platformRole,
-    me.impersonation?.organizationId,
-    me.organizationRepresentation?.session?.organizationId,
-    me.orgs.map((org) => [org.id, org.role]),
-  ])
-}
 
 /** Tracks the exact identity reads admitted under the current lifecycle revision. */
 export function createMeReadCoordinator(
@@ -18,8 +8,6 @@ export function createMeReadCoordinator(
   getLifecycle: () => Promise<void> | undefined,
 ) {
   let sequence = 0
-  // Access scope shown when a notice arrived; in-flight responses wait until a read confirms it.
-  let unconfirmed: string | undefined
   const receipts = new WeakMap<
     MeResponse,
     { sequence: number; revision: number; signal?: AbortSignal }
@@ -47,29 +35,6 @@ export function createMeReadCoordinator(
         cached.dataUpdateCount > updateCount &&
         principalIdentity(cached.data) === principalIdentity(me),
     )
-  }
-
-  /** A notice may be late: let the next read decide whether in-flight responses are still valid. */
-  function doubt(shown: MeResponse | undefined): void {
-    if (shown) unconfirmed ??= accessScope(shown)
-    else invalidatePrincipalGeneration()
-  }
-
-  /** Refuse in-flight responses and return true when the read shows another principal or access. */
-  function confirmChanged(previous: MeResponse | undefined, fetched: MeResponse): boolean {
-    const changed =
-      unconfirmed === undefined
-        ? previous !== undefined && previous.subject !== fetched.subject
-        : unconfirmed !== accessScope(fetched)
-    unconfirmed = undefined
-    if (changed) invalidatePrincipalGeneration()
-    return changed
-  }
-
-  function discardUnconfirmed(): void {
-    if (unconfirmed === undefined) return
-    unconfirmed = undefined
-    invalidatePrincipalGeneration()
   }
 
   async function barrier(signal?: AbortSignal): Promise<() => void> {
@@ -103,13 +68,5 @@ export function createMeReadCoordinator(
     }
   }
 
-  return {
-    record,
-    committed,
-    doubt,
-    confirmChanged,
-    discardUnconfirmed,
-    barrier,
-    checkpoint: () => sequence,
-  }
+  return { record, committed, barrier, checkpoint: () => sequence }
 }

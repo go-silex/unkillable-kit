@@ -12,7 +12,7 @@ import {
   profileErrorMessage,
   signupErrorMessage,
 } from './account-errors'
-import { ApiError, apiFetch, HttpError } from './api'
+import { ApiError, apiFetch, HttpError, StalePrincipalError } from './api'
 
 function apiErr(status: number, code: ErrorCodeName): ApiError {
   return new ApiError(status, {
@@ -106,6 +106,7 @@ describe('profileErrorMessage', () => {
   })
 
   it('maps empty-body HTTP 500 and status-less failures to catalog internal copy', () => {
+    expect(profileErrorMessage(new StalePrincipalError(true), en)).toBe(en.errSavedSessionChanged)
     expect(profileErrorMessage(new HttpError(500), en)).toBe(en.errInternal)
     expect(profileErrorMessage(new Error('network down'), en)).toBe(en.errInternal)
     expect(profileErrorMessage(apiErr(500, 'INTERNAL_ERROR'), en)).toBe(en.errInternal)

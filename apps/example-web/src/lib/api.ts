@@ -21,13 +21,6 @@ type PrincipalOwnership =
   { kind: 'anonymous' | 'established' } | { kind: 'transition'; blockBusiness: boolean }
 
 let ownership: PrincipalOwnership = { kind: 'anonymous' }
-let ownershipWaiters: Array<() => void> = []
-
-function wakeOwnershipWaiters(): void {
-  const waiters = ownershipWaiters
-  ownershipWaiters = []
-  for (const wake of waiters) wake()
-}
 
 export function readPrincipalOwnership(): PrincipalOwnership['kind'] {
   return ownership.kind
@@ -35,7 +28,6 @@ export function readPrincipalOwnership(): PrincipalOwnership['kind'] {
 
 export function settlePrincipal(kind: 'anonymous' | 'established'): void {
   if (ownership.kind !== kind) ownership = { kind }
-  wakeOwnershipWaiters()
 }
 
 export function beginPrincipalTransition(blockBusiness: boolean): void {
@@ -59,7 +51,6 @@ export function isCurrentIdentityLoss(error: unknown): boolean {
 
 export function invalidatePrincipalGeneration(): void {
   principalGeneration += 1
-  wakeOwnershipWaiters()
 }
 
 export function setImpersonationFence(id: string | null): boolean {
@@ -71,8 +62,12 @@ export function setImpersonationFence(id: string | null): boolean {
 }
 
 export class StalePrincipalError extends Error {
-  constructor() {
+  /** The server accepted a write; its content is withheld, but a retry could repeat the write. */
+  readonly writeAccepted: boolean
+
+  constructor(writeAccepted = false) {
     super('Response belongs to an earlier principal')
+    this.writeAccepted = writeAccepted
   }
 }
 
@@ -93,6 +88,7 @@ const CODE_TO_MSG: Record<ErrorCodeName, keyof Messages> = {
  * App-owned i18n bridge over `@kit/api-client`.
  */
 export function apiErrorToMessage(err: unknown, m: Messages): string {
+  if (err instanceof StalePrincipalError && err.writeAccepted) return m.errSavedSessionChanged
   const messages = Object.fromEntries(
     (Object.keys(CODE_TO_MSG) as ErrorCodeName[]).map((code) => {
       const key = CODE_TO_MSG[code]
@@ -100,20 +96,6 @@ export function apiErrorToMessage(err: unknown, m: Messages): string {
     }),
   ) as Partial<Record<ErrorCodeName, string>>
   return kitApiErrorToMessage(err, { fallback: m.error, messages })
-}
-
-/** Hold a business outcome while its principal is unconfirmed; refuse it once the principal changed. */
-async function assertPrincipalUnchanged(
-  generation: number,
-  lane: 'business' | 'session-lifecycle',
-): Promise<void> {
-  while (lane === 'business' && generation === principalGeneration && blocksBusiness()) {
-    // ES2022 does not include Promise.withResolvers.
-    await new Promise<void>((resolve) => {
-      ownershipWaiters.push(resolve)
-    })
-  }
-  if (generation !== principalGeneration) throw new StalePrincipalError()
 }
 
 /** Only identity reads and session lifecycle actions may dispatch while switching principal. */
@@ -126,16 +108,19 @@ export async function apiFetch<T>(
   const generation = principalGeneration
   const headers = new Headers(init?.headers)
   headers.set('X-Impersonation-Id', impersonationId)
+  let result: T
   try {
-    const result = await kitApiFetch<T>(
+    result = await kitApiFetch<T>(
       path,
       { ...init, headers },
       { baseUrl: API_BASE, trace: requestTracer() },
     )
-    await assertPrincipalUnchanged(generation, lane)
-    return result
   } catch (error) {
-    await assertPrincipalUnchanged(generation, lane)
+    if (generation !== principalGeneration) throw new StalePrincipalError()
     throw error
   }
+  if (generation !== principalGeneration) {
+    throw new StalePrincipalError(lane === 'business' && (init?.method ?? 'GET') !== 'GET')
+  }
+  return result
 }

@@ -93,7 +93,6 @@ export function clearImpersonationRecovery(): void {
 /** Handle all committed identity read errors, regardless of which observer read the identity. */
 export function onIdentityReadError(client: QueryClient, error: unknown): void {
   if (client !== queryClient || !isCurrentIdentityLoss(error)) return
-  meReads.discardUnconfirmed()
   // Keep business requests fenced until the shell has unmounted.
   beginPrincipalTransition(true)
   revision += 1
@@ -127,7 +126,8 @@ async function resyncAttempt(
     if (!meReads.committed(client, fetched, readSequence, updateCount)) {
       throw new Error('Impersonation refresh did not complete a current network read')
     }
-    if (meReads.confirmChanged(previous, fetched)) {
+    if (previous && previous.subject !== fetched.subject) {
+      invalidatePrincipalGeneration()
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
     }
     setRecovery(null)
@@ -137,8 +137,6 @@ async function resyncAttempt(
   } catch (error) {
     if (isUnauthorized(error)) throw error
     if (started !== revision) return false
-    // Before the router reload, which may itself wait for a held response.
-    meReads.discardUnconfirmed()
     await invalidateRouter()
     if (started !== revision) return false
     throw error
@@ -181,7 +179,7 @@ function receiveNotice(): void {
   revision += 1
   if (readPrincipalOwnership() !== 'anonymous') {
     beginPrincipalTransition(true)
-    if (!lifecycle) meReads.doubt(queryClient?.getQueryData<MeResponse>(meQueryKey))
+    if (!lifecycle) invalidatePrincipalGeneration()
     queryClient?.removeQueries({ predicate: (query) => query.queryKey[0] !== meQueryKey[0] })
   }
   // Start a post-notice identity read even on an anonymous tab, without retiring sign-in.
