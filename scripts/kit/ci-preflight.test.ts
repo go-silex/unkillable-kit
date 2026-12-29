@@ -467,8 +467,18 @@ function toolingLaneCommands(event: 'push' | 'pull_request', results: Record<str
         ...context(event, results, 'true', plan),
         matrix: { shard: { index: '2', count } },
       }
-      const tree = evaluate(shardStep.env.TREE_ROLE, shard, true)
-      assert.deepEqual(replayRun(shardStep.run, shard, runnerTemp, { TREE_ROLE: tree }), [
+      const shardEnv: Record<string, string> = Object.fromEntries(
+        Object.entries(shardStep.env).map(([key, value]) => [key, evaluate(value, shard, true)]),
+      )
+      // The probes inherit this step's environment, and TREE_ROLE changes how Root packs coverage:
+      // the step must leave the runner's own value alone.
+      const guarded: string = `bun() {
+  [ "$(printenv TREE_ROLE)" = ambient ] || { echo 'the step gives its probes a TREE_ROLE' >&2; return 1; }
+  printf '%s\\0' "$@"
+}
+${shardStep.run}`
+      const inherited = { TREE_ROLE: 'ambient', ...shardEnv }
+      assert.deepEqual(replayRun(guarded, shard, runnerTemp, inherited), [
         'run',
         ...recipe,
         '--ci-tooling-shard',

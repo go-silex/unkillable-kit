@@ -324,10 +324,10 @@ jobs:
       - name: Validate tooling
         if: needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
         env:
-          TREE_ROLE: ${{ needs.coverage-plan.outputs.outer-proof-role }}
+          TOOLING_ROLE: ${{ needs.coverage-plan.outputs.outer-proof-role }}
         run: |
           mkdir -p "$RUNNER_TEMP/tooling-receipts"
-          case "$TREE_ROLE" in
+          case "$TOOLING_ROLE" in
             kit) recipe=(validate:tooling --) ;;
             product) recipe=(validate:full -- --product-contract) ;;
             *) echo 'Invalid tree role' >&2; exit 1 ;;
