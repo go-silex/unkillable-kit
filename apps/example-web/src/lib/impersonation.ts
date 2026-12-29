@@ -168,6 +168,13 @@ function refreshInBackground(): void {
   void refreshImpersonation().catch(() => {})
 }
 
+function refreshOnFocus(): void {
+  const joined = refresh
+  refreshInBackground()
+  // A read already in flight may predate a change whose notice never arrived: read once more.
+  if (joined) void joined.then(refreshInBackground, () => {})
+}
+
 function receiveNotice(): void {
   revision += 1
   if (readPrincipalOwnership() !== 'anonymous') {
@@ -197,7 +204,7 @@ export function configureImpersonation(
     if (!refresh) void invalidateRouter()
   })
   listenForPrincipalNotice(receiveNotice)
-  window.addEventListener('focus', refreshInBackground)
+  window.addEventListener('focus', refreshOnFocus)
 }
 
 export async function switchImpersonation(
