@@ -15,16 +15,10 @@ export type Scope = {
   baseSha: string
   authorId: number
 }
-export type AuthorizationRecord = {
+export type AuthorizationRecord = Omit<Scope, 'authorId'> & {
   version: number
   kind: string
   operationId: string
-  repositoryId: number
-  pullRequestId: number
-  pullRequest: number
-  headSha: string
-  baseRef: string
-  baseSha: string
   lane: string
   source: string
   previous: number | null
@@ -52,7 +46,7 @@ export type Receipt = {
   body: string
   record: AuthorizationRecord | null
 }
-type Projection =
+export type Projection =
   | {
       allowed: true
       receipt: Receipt & { record: AuthorizationRecord }

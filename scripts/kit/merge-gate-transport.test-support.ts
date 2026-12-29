@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict'
+import type { ListBody } from './lib/merge-gate'
 import contract from './merge-gate-transport.fixture.json'
 
 const accept = {
   raw: 'application/vnd.github.v3.raw',
   sha: 'application/vnd.github.v3.sha',
 }
-
-type ListBody<R> =
-  | R[]
-  | { total_count: number; workflow_runs: R[] }
-  | { total_count: number; jobs: R[] }
-  | { total_count: number; check_runs: R[] }
 
 function unwrap<R>(data: ListBody<R>) {
   if (Array.isArray(data)) return data

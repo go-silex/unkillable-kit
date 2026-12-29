@@ -3,7 +3,18 @@ import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
-import { type GitHubPort, productHold } from './lib/merge-gate'
+import type { Comment as AuthorizationComment } from './lib/head-authorization-core'
+import {
+  type CheckRun,
+  type EventPayload,
+  type GitHubPort,
+  type Job,
+  type MergerPort,
+  type PullRequest,
+  productHold,
+  type QueueEntry,
+  type WorkflowRun,
+} from './lib/merge-gate'
 import { dispatchGateCommand, logText, runnerCore } from './merge-gate-cli'
 import { assertGuardJournalIsolation, outputsFrom, runGuard } from './merge-gate-guard.test-support'
 import externalReceipts from './merge-gate-omp-build.fixture.json'
@@ -33,28 +44,9 @@ if (process.argv.length > 2) {
   process.exit(1)
 }
 
-type Queue = { number: number; sha: string; receipt: { id: number; body: string } }
-type EventPayload = Parameters<typeof evaluate>[0]['payload']
-type Check = {
-  id?: number
-  name: string
-  status: string
-  conclusion: string | null
-  app?: { slug: string } | null
-  check_suite?: { id: number }
-}
-type Workflow = {
-  id: number
-  path: string
-  status: string
-  conclusion: string | null
+type Queue = Required<QueueEntry>
+type Workflow = WorkflowRun & {
   run_attempt: number
-  head_sha: string
-  workflow_id?: number
-  check_suite_id?: number
-  event?: string
-  head_branch?: string
-  head_repository?: { id: number }
   pull_requests?: Array<{
     id: number
     number: number
@@ -62,19 +54,14 @@ type Workflow = {
     base: { ref: string; sha: string; repo: { id: number } }
   }>
 }
-type Job = { id?: number; name: string; status: string; conclusion: string | null }
-type Pull = {
-  number: number
-  id: number
-  state: string
-  mergeable: boolean
+// Complete successful reads; rejected and partial replies override single fields in their case.
+type Pull = PullRequest & {
   draft: boolean
   merged: boolean
-  base: { ref: string; sha: string }
-  head: { sha: string; ref: string; repo: { id: number; owner: { login: string } } }
+  base: { sha: string }
+  head: { ref: string; repo: { id: number; owner: { login: string } } }
   labels: Array<{ name: string }>
   user: { login: string; id: number }
-  stack?: { number: number } | null
 }
 
 const HEAD = 'a'.repeat(40)
@@ -88,14 +75,7 @@ const CI = '.github/workflows/product-ci.yml'
 const E2E = '.github/workflows/product-e2e.yml'
 const repo = { owner: 'kit', repo: 'fixture' }
 const policy = { repositoryId: 1, operatorIds: [10], appId: 20, botUserId: 21 }
-type Comment = {
-  id: number
-  node_id: string
-  body: string
-  created_at: string
-  user: { id: number; type: string }
-  performed_via_github_app: { id: number } | null
-}
+type Comment = AuthorizationComment & { created_at: string }
 const ROOT = join(import.meta.dirname, '../..')
 const current = implementation(ROOT)
 const { PREFIX, render } = current.receipt
@@ -164,7 +144,7 @@ class Fake {
   branches: Record<string, string>
   trees: Record<string, Record<string, string>>
   prs: Record<number, Pull>
-  checks: Record<string, Check[]>
+  checks: Record<string, CheckRun[]>
   statuses: Record<string, { total_count: number; state: string }>
   runs: Record<string, Workflow[]>
   jobs: Record<number, Record<number, Job[]>> = {}
@@ -353,36 +333,14 @@ class Fake {
     paginate: paginatePages,
     rest: {
       issues: {
-        listComments: async ({
-          issue_number,
-          page = 1,
-          per_page = 100,
-        }: {
-          issue_number: number
-          page?: number
-          per_page?: number
-        }) => {
+        listComments: async ({ issue_number, page = 1, per_page = 100 }) => {
           this.fail(`comments:${issue_number}:${page}`)
           const items = this.comments[issue_number] ?? []
           return this.page(items, page, per_page)
         },
       },
       pulls: {
-        list: async ({
-          owner,
-          repo: repoName,
-          head,
-          state,
-          page,
-          per_page,
-        }: {
-          owner: string
-          repo: string
-          head?: string
-          state?: string
-          page?: number
-          per_page?: number
-        }) => {
+        list: async ({ owner, repo: repoName, head, state, page, per_page }) => {
           this.assertRepo({ owner, repo: repoName })
           this.fail(`pulls.list:${page ?? 1}`)
           const pulls = Object.values(this.prs).filter(
@@ -392,15 +350,7 @@ class Fake {
           )
           return this.page(pulls, page, per_page)
         },
-        get: async ({
-          owner,
-          repo: repoName,
-          pull_number,
-        }: {
-          owner: string
-          repo: string
-          pull_number: number
-        }) => {
+        get: async ({ owner, repo: repoName, pull_number }) => {
           this.assertRepo({ owner, repo: repoName })
           this.calls.push(`pulls.get:${pull_number}`)
           this.fail(`pulls.get:${pull_number}`)
@@ -408,19 +358,7 @@ class Fake {
         },
       },
       checks: {
-        listForRef: async ({
-          owner,
-          repo: repoName,
-          ref,
-          page,
-          per_page,
-        }: {
-          owner: string
-          repo: string
-          ref: string
-          page?: number
-          per_page?: number
-        }) => {
+        listForRef: async ({ owner, repo: repoName, ref, page, per_page }) => {
           this.assertRepo({ owner, repo: repoName })
           this.calls.push(`checks:${ref}`)
           this.fail(`checks:${ref}`)
@@ -432,17 +370,7 @@ class Fake {
       },
       repos: {
         get: async () => ({ data: { id: 1 } }),
-        getCommit: async ({
-          owner,
-          repo: repoName,
-          ref,
-          mediaType,
-        }: {
-          owner: string
-          repo: string
-          ref: string
-          mediaType?: { format?: string }
-        }) => {
+        getCommit: async ({ owner, repo: repoName, ref, mediaType }) => {
           this.assertRepo({ owner, repo: repoName })
           assertMediaType('sha', mediaType)
           this.fail(`commit:${ref}`)
@@ -453,19 +381,7 @@ class Fake {
           this.calls.push(`commit:${ref}:${sha}`)
           return { data: this.commitBodies[ref] ?? (this.commitAsObject ? { sha } : sha) }
         },
-        getContent: async ({
-          owner,
-          repo: repoName,
-          ref = 'refs/heads/main',
-          path,
-          mediaType,
-        }: {
-          owner: string
-          repo: string
-          ref?: string
-          path: string
-          mediaType?: { format?: string }
-        }) => {
+        getContent: async ({ owner, repo: repoName, ref = 'refs/heads/main', path, mediaType }) => {
           this.assertRepo({ owner, repo: repoName })
           this.fail(`content:${ref}`)
           const sha = this.resolve(ref)
@@ -478,34 +394,14 @@ class Fake {
           assertMediaType('raw', mediaType)
           return { data: value }
         },
-        getCombinedStatusForRef: async ({
-          owner,
-          repo: repoName,
-          ref,
-        }: {
-          owner: string
-          repo: string
-          ref: string
-        }) => {
+        getCombinedStatusForRef: async ({ owner, repo: repoName, ref }) => {
           this.assertRepo({ owner, repo: repoName })
           this.fail(`status:${ref}`)
           return { data: structuredClone(this.statuses[ref]) }
         },
       },
       actions: {
-        listWorkflowRunsForRepo: async ({
-          owner,
-          repo: repoName,
-          head_sha,
-          page,
-          per_page,
-        }: {
-          owner: string
-          repo: string
-          head_sha: string
-          page?: number
-          per_page?: number
-        }) => {
+        listWorkflowRunsForRepo: async ({ owner, repo: repoName, head_sha, page, per_page }) => {
           this.assertRepo({ owner, repo: repoName })
           this.fail(`runs:${head_sha}`)
           const items = this.runs[head_sha] ?? []
@@ -519,13 +415,6 @@ class Fake {
           attempt_number,
           page,
           per_page,
-        }: {
-          owner: string
-          repo: string
-          run_id: number
-          attempt_number: number
-          page?: number
-          per_page?: number
         }) => {
           this.assertRepo({ owner, repo: repoName })
           this.fail(`jobs:${run_id}`)
@@ -535,15 +424,7 @@ class Fake {
           this.afterJobs?.()
           return { data: { total_count: jobs.length, jobs: data }, headers }
         },
-        getWorkflowRun: async ({
-          owner,
-          repo: repoName,
-          run_id,
-        }: {
-          owner: string
-          repo: string
-          run_id: number
-        }) => {
+        getWorkflowRun: async ({ owner, repo: repoName, run_id }) => {
           this.assertRepo({ owner, repo: repoName })
           this.fail(`run:${run_id}`)
           const value = Object.values(this.runs)
@@ -554,7 +435,7 @@ class Fake {
         },
       },
     },
-  }
+  } satisfies GitHubPort
   writer = {
     rest: {
       issues: {
@@ -598,19 +479,7 @@ class Fake {
   merger = {
     rest: {
       pulls: {
-        merge: async ({
-          owner,
-          repo: repoName,
-          pull_number,
-          sha,
-          merge_method = 'merge',
-        }: {
-          owner: string
-          repo: string
-          pull_number: number
-          sha: string
-          merge_method?: string
-        }) => {
+        merge: async ({ owner, repo: repoName, pull_number, sha, merge_method = 'merge' }) => {
           this.assertRepo({ owner, repo: repoName })
           if (merge_method !== 'merge') throw new Error('non-merge method')
           this.fail(`merge:${pull_number}`)
@@ -626,15 +495,12 @@ class Fake {
         },
       },
     },
-  }
+  } satisfies MergerPort
 }
 const evaluateFake = (fake: Fake, log = core()) =>
   evaluate({ github: fake.github, repo, payload: { inputs: { pr: '7' } }, core: log, policy })
-const landFake = (
-  fake: Fake,
-  queue: Array<{ number: number; sha?: string; receipt?: { id: number; body: string } }>,
-  log = core(),
-) => land({ github: fake.github, merger: fake.merger, repo, queue, core: log, policy })
+const landFake = (fake: Fake, queue: QueueEntry[], log = core()) =>
+  land({ github: fake.github, merger: fake.merger, repo, queue, core: log, policy })
 
 // Two reviewed, green PRs (7 on HEAD, 8 on OTHER). `declared` makes every tree a Product tree.
 const pair = (declared?: string[]) => {
@@ -1374,13 +1240,7 @@ test('a pinned merge 409 is stale evidence for that candidate and does not starv
   const selected = await evaluateFake(fake)
   const merge = fake.merger.rest.pulls.merge
   let first = true
-  fake.merger.rest.pulls.merge = async (params: {
-    owner: string
-    repo: string
-    pull_number: number
-    sha: string
-    merge_method?: string
-  }) => {
+  fake.merger.rest.pulls.merge = async (params: Parameters<typeof merge>[0]) => {
     if (first) {
       first = false
       throw Object.assign(new Error('head moved'), { status: 409 })
@@ -1803,13 +1663,7 @@ test('authorization adapter fences stale work, conflict, reissue and edited reco
     baseSha: BASE_A,
     authorId: 10,
   }
-  const comments: Array<{
-    id: number
-    node_id: string
-    body: string
-    user: { id: number; type: string }
-    performed_via_github_app: null
-  }> = []
+  const comments: AuthorizationComment[] = []
   const edited = new Set<number>()
   let failPage = false
   for (let id = 1; id <= 110; id++)
@@ -3000,7 +2854,7 @@ const actionsCheck = (
   name: string,
   suite: number,
   conclusion: string | null = 'success',
-): Check => ({
+): CheckRun => ({
   id: suite * 1000,
   name,
   status: 'completed',
@@ -3304,6 +3158,9 @@ test('Actions incomplete or conflicting freshness proof holds rather than using 
     },
     (f: Fake) => {
       f.checks[HEAD][0].check_suite = undefined
+    },
+    (f: Fake) => {
+      f.checks[HEAD][0].check_suite = null
     },
     (f: Fake) => {
       f.checks[HEAD][0].check_suite = { id: 99 }

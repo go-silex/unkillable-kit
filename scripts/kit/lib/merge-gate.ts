@@ -9,18 +9,19 @@ import {
 import type {
   Policy as AuthorizationPolicy,
   AuthorizationRecord,
+  Receipt,
 } from './head-authorization-core.ts'
 import { assessDeclaredWorkflows } from './latest-run.ts'
 import { readLandingDeclarations } from './product-declaration.ts'
 
-type AuthorizationReceipt = { id: number; body: string }
+export type QueueEntry = { number: number; sha?: string; receipt?: Pick<Receipt, 'id' | 'body'> }
 type Core = {
   info: (message: string) => void
   notice: (message: string, properties?: { title?: string }) => void
   warning: (message: string) => void
   error: (message: string) => void
 }
-type CheckRun = {
+export type CheckRun = {
   id?: number
   name: string
   status: string
@@ -28,7 +29,7 @@ type CheckRun = {
   app?: { slug: string } | null
   check_suite?: { id: number } | null
 }
-type Job = { id?: number; name: string; status: string; conclusion: string | null }
+export type Job = { id?: number; name: string; status: string; conclusion: string | null }
 export type WorkflowRun = {
   id: number
   workflow_id?: number
@@ -69,7 +70,7 @@ export type PullRequest = PullSummary &
     body?: string | null
     html_url?: string
   }
-type ListBody<R> =
+export type ListBody<R> =
   | R[]
   | { total_count: number; workflow_runs: R[] }
   | { total_count: number; jobs: R[] }
@@ -148,7 +149,7 @@ type GateApi = {
   listJobs: (runId: number, attempt: number) => Promise<Job[]>
   getWorkflowRun: (runId: number) => Promise<WorkflowRun>
 }
-type EventPayload = {
+export type EventPayload = {
   inputs?: { pr?: string }
   pull_request?: { number: number }
   workflow_run?: { pull_requests?: Array<{ number: number }> }
@@ -885,7 +886,7 @@ async function evaluate({
     core.error(`${OPEN_PR_LIST} unreadable — only the event's PRs are judged: ${errorText(error)}`)
   }
   const gate = fromGitHub(github, repo)
-  const toMerge: Array<{ number: number; sha: string; receipt: { id: number; body: string } }> = []
+  const toMerge: Required<QueueEntry>[] = []
   const staleReviewed: number[] = []
   for (const number of candidates) {
     try {
@@ -935,7 +936,7 @@ async function landCandidate(
   merger: MergerPort,
   repo: Repo,
   gate: GateApi,
-  { number, sha, receipt }: { number: number; sha?: string; receipt?: AuthorizationReceipt },
+  { number, sha, receipt }: QueueEntry,
   core: Core,
   policy: AuthorizationPolicy,
   { stale, stacked }: { stale: string[]; stacked: string[] },
@@ -1054,7 +1055,7 @@ async function land({
   github: GitHubPort
   merger: MergerPort
   repo: Repo
-  queue: Array<{ number: number; sha?: string; receipt?: AuthorizationReceipt }>
+  queue: QueueEntry[]
   core: Core
   policy: AuthorizationPolicy
 }) {
