@@ -151,18 +151,28 @@ try {
   assert.doesNotMatch(identities(removed), /win over these values/)
 
   // A build whose renderers cannot load, as before a reinstall, still drops the old guidance.
-  const broken = join(temp, 'broken')
-  const stale = join(broken, '.gallery/guidance.md')
-  cpSync(import.meta.dirname, join(broken, 'scripts/kit/gallery'), { recursive: true })
-  mkdirSync(join(broken, '.gallery'))
-  writeGuidance(stale, installed)
-  const build = Bun.spawnSync(
-    [process.execPath, '--no-install', 'run', join(broken, 'scripts/kit/gallery/cli.ts')],
-    { cwd: broken },
-  )
+  const checkout = join(temp, 'checkout')
+  const guidance = join(checkout, '.gallery/guidance.md')
+  const page = join(checkout, '.gallery/index.html')
+  cpSync(import.meta.dirname, join(checkout, 'scripts/kit/gallery'), { recursive: true })
+  mkdirSync(join(checkout, '.gallery'))
+  const cli = [process.execPath, '--no-env-file', '--no-install', 'scripts/kit/gallery/cli.ts']
+  writeGuidance(guidance, installed)
+  const build = Bun.spawnSync(cli, { cwd: checkout })
   assert.equal(build.exitCode, 1)
   assert.match(build.stderr.toString(), /Cannot find module/)
-  assert.ok(!existsSync(stale))
+  assert.ok(!existsSync(guidance))
+
+  // Run the browser build inside the manual writer's discard → exclusive create window.
+  for (const dir of ['packages', 'scripts/kit/skin', 'node_modules'])
+    symlinkSync(join(root, dir), join(checkout, dir))
+  discardGuidance(guidance)
+  const preview = Bun.spawnSync([...cli, '--html'], { cwd: checkout })
+  assert.equal(preview.exitCode, 0, preview.stderr.toString())
+  assert.match(preview.stdout.toString(), /^<!doctype html>[\s\S]*kit-surface-gallery/)
+  writeGuidance(guidance, removed)
+  assert.equal(readFileSync(guidance, 'utf8'), removed)
+  assert.ok(!existsSync(page))
 
   // A failed rebuild leaves no earlier guidance, and a file it did not write stays.
   const file = join(temp, 'guidance.md')

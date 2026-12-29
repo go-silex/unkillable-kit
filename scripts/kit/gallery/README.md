@@ -12,6 +12,9 @@ bun run gallery   # writes .gallery/index.html and prints its file:// URL
 Open the printed URL in a browser. No signed-in user, application server, database, Worker
 binding or credential is needed. Rebuild after a source change; the page is a static snapshot.
 
+`bun run gallery --html` writes only the page to stdout, without touching `.gallery/`.
+The Chromium journey uses this mode to open its own temporary file during a local build.
+
 Choose the surface, a viewport (390, 768 or 1440 px), light or dark mode, English or French, the
 visual context and, for email, HTML or plain text. **Neutral fallback** counts the Visual Identity
 properties a surface takes from the Kit neutral defaults; open **Properties** for the list.
