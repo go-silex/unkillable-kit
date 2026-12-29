@@ -1,4 +1,5 @@
 import { DriveNonRetryableError, type DriveStep } from '../drive'
+import type { FlowRunRow } from '../persist'
 import { createMemoryDb } from './memory-db'
 import { seedRun } from './seed-run'
 
@@ -44,7 +45,7 @@ export async function state(db: D1Database) {
   const row = await db
     .prepare('SELECT status, error_code, receipt_json FROM flow_runs WHERE org_id = ? AND id = ?')
     .bind(ORG, RUN)
-    .first<{ status: string; error_code: string | null; receipt_json: string | null }>()
+    .first<Pick<FlowRunRow, 'status' | 'error_code' | 'receipt_json'>>()
   if (!row) throw new Error('missing run')
   const receipt: { tasks?: Record<string, { outcome: string; errorCode?: string }> } = JSON.parse(
     row.receipt_json ?? '{}',

@@ -6,15 +6,11 @@ type Db = DrizzleD1Database<Record<string, unknown>>
 export type FlowRunEventRow = typeof flowRunEvents.$inferSelect
 export type FlowRunEventKind = 'status' | 'receipt'
 
-type EventInput = {
-  orgId: string
-  runId: string
+type EventInput = Pick<
+  typeof flowRunEvents.$inferInsert,
+  'orgId' | 'runId' | 'statusFrom' | 'statusTo' | 'taskId' | 'outcome' | 'errorCode'
+> & {
   kind: FlowRunEventKind
-  statusFrom?: string | null
-  statusTo?: string | null
-  taskId?: string | null
-  outcome?: string | null
-  errorCode?: string | null
   now?: number
 }
 

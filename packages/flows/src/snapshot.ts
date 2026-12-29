@@ -5,7 +5,7 @@ import { type CheckIssue, checkPlan } from './check'
 import { digestPlan } from './digest-plan'
 import { deepFreeze } from './freeze'
 import { isKitRegistry, isMintedGrant } from './provenance'
-import type { ToolRegistry } from './registry'
+import type { FlowToolEffect, ToolRegistry } from './registry'
 import {
   executionTools,
   type ParseRunnerViewResult,
@@ -159,8 +159,8 @@ function sealBindingAfter(sealedPlan: PlanDocument): PlanDocument {
 function sealReadToolEffects(
   tools: readonly string[],
   registry: ToolRegistry,
-): { toolEffects: Readonly<Record<string, 'read' | 'write'>> } | Record<string, never> {
-  const toolEffects: Record<string, 'read' | 'write'> = {}
+): { toolEffects: Readonly<Record<string, FlowToolEffect>> } | Record<string, never> {
+  const toolEffects: Record<string, FlowToolEffect> = {}
   let anyRead = false
   for (const name of tools) {
     const effect = registry.tools.get(name)?.effect === 'read' ? 'read' : 'write'

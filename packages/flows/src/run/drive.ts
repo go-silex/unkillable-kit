@@ -1,11 +1,10 @@
 /** Snapshot-only driver. Dispatch is interpret.readyTaskIds only. */
 
 import * as z from 'zod'
-import type { interpretRun } from '../interpret'
 import { parseReceipts } from '../receipts'
 import { parseRunnerView } from '../snapshot'
-import type { ApprovalNotificationPorts, AwaitApprovalPort } from './approve-step'
-import { driveWaves } from './drive-waves'
+import type { AwaitApprovalPort } from './approve-step'
+import { type DriveWavesInput, driveWaves } from './drive-waves'
 import { DriveNonRetryableError } from './errors'
 import { claimRun, closeOwnedRun, loadRun as defaultLoadRun, persistBundle } from './persist'
 import {
@@ -106,17 +105,8 @@ async function closeAndRethrow(
   throw error
 }
 
-export type DriveFlowRunInput = {
-  step: DriveStep
+export type DriveFlowRunInput = DriveWavesInput & {
   db: D1Database
-  invoke: InvokePort
-  infer?: InferPort
-  hasTool?: (name: string) => boolean
-  /** Live registry sensitiveOutput — not sealed into RunnerView (Roxabi/roxabi-boilerplate-cf#231). */
-  isSensitive?: (name: string) => boolean
-  awaitApproval?: AwaitApprovalPort
-  approvalNotifications?: ApprovalNotificationPorts
-  interpret?: typeof interpretRun
   persistBundle?: typeof persistBundle
   loadRun?: typeof defaultLoadRun
   payload: unknown

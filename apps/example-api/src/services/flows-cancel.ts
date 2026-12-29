@@ -1,7 +1,6 @@
 import { AppError, createLogger, parseOrThrow } from '@kit/core'
 import { canCancelFlowRun, isApproveTask, parseRunnerView } from '@kit/flows'
 import * as flowsRepo from '@kit/flows/repos'
-import type { flowRuns } from '../db/schema'
 import type { Env } from '../env'
 import type { KitDb as Db } from '../lib/db-type'
 import { cancelRunBodySchema } from '../lib/flows-body-schemas'
@@ -9,11 +8,9 @@ import { toPublicRun } from './flows'
 import { createAppNotificationResolver } from './notifications/app'
 import { resolveFlowApproval } from './notifications/flow-producer'
 
-type RunRow = typeof flowRuns.$inferSelect
-
 const log = createLogger({ service: 'example-api', component: 'flows-cancel' })
 
-async function repairCancelledApprovals(db: Db, row: RunRow): Promise<void> {
+async function repairCancelledApprovals(db: Db, row: flowsRepo.FlowRunRow): Promise<void> {
   let taskIds: string[]
   try {
     const parsed = parseRunnerView(JSON.parse(row.snapshotJson) as unknown)

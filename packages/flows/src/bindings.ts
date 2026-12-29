@@ -24,6 +24,9 @@ export type BindingWalkIssue = {
   path: string
 }
 
+/** Walk codes plus an unknown binding edge. Check issues include this union. */
+export type InvokeBindingIssueCode = BindingWalkIssue['code'] | 'UNKNOWN_TASK_EDGE'
+
 function looksLikeBinding(value: string): boolean {
   return value.includes('${{')
 }
@@ -161,12 +164,12 @@ export type PlanTasksForBindings = Readonly<
 
 /** Check-time issues for invoke.args bindings + derived edges (codes only). */
 export function collectInvokeBindingIssues(tasks: PlanTasksForBindings): Array<{
-  code: 'BINDING_NOT_WHOLE' | 'ARG_KEY_FORBIDDEN' | 'UNKNOWN_TASK_EDGE'
+  code: InvokeBindingIssueCode
   message: string
   path: string
 }> {
   const issues: Array<{
-    code: 'BINDING_NOT_WHOLE' | 'ARG_KEY_FORBIDDEN' | 'UNKNOWN_TASK_EDGE'
+    code: InvokeBindingIssueCode
     message: string
     path: string
   }> = []

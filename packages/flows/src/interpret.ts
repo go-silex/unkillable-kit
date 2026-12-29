@@ -1,12 +1,19 @@
 import { isApproveTask } from './approve'
 import { type AfterGraph, graphHasCycle } from './graph'
-import type { ReceiptBundle, TaskReceipt } from './receipts'
+import type { FlowRunStatus, ReceiptBundle, TaskReceipt } from './receipts'
 import type { RunnerView } from './runner-view'
 
-export type InterpretStuckCode =
-  'CYCLE' | 'UNKNOWN_TASK_EDGE' | 'DAG_STUCK' | 'WAITING_NOT_SUPPORTED'
+export const INTERPRET_STUCK_CODES = [
+  'CYCLE',
+  'UNKNOWN_TASK_EDGE',
+  'DAG_STUCK',
+  'WAITING_NOT_SUPPORTED',
+] as const
 
-export type InterpretRollup = 'running' | 'succeeded' | 'failed'
+export type InterpretStuckCode = (typeof INTERPRET_STUCK_CODES)[number]
+
+/** Driver states `queued` and `cancelled` are not interpret rollups. */
+export type InterpretRollup = Extract<FlowRunStatus, 'running' | 'succeeded' | 'failed'>
 
 export type InterpretRunResult = {
   receipts: ReceiptBundle

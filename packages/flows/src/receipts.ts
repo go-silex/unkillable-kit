@@ -15,24 +15,6 @@ export const RECEIPT_OUTPUT_MAX_CHARS = 4096
 /** Whole-value replace for sensitive tool text at D1 write (Roxabi/roxabi-boilerplate-cf#231). */
 export const REDACTED_OUTPUT_MARKER = '[redacted]' as const
 
-export type TaskReceipt = {
-  taskId: string
-  outcome: TaskReceiptOutcome
-  errorCode?: string
-  output?: string
-  approval?: { by: string; at: string }
-}
-
-export type ReceiptBundle = {
-  receiptVersion: 1
-  tokensUsed: number
-  tasks: Record<string, TaskReceipt>
-}
-
-export type ParseReceiptsResult =
-  | { ok: true; receipts: ReceiptBundle }
-  | { ok: false; issues: Array<{ code: string; message: string; path?: string }> }
-
 const taskIdSchema = z
   .string()
   .min(1)
@@ -93,6 +75,13 @@ export const receiptBundleSchema = z
       }
     }
   })
+
+export type TaskReceipt = z.infer<typeof taskReceiptSchema>
+export type ReceiptBundle = z.infer<typeof receiptBundleSchema>
+
+export type ParseReceiptsResult =
+  | { ok: true; receipts: ReceiptBundle }
+  | { ok: false; issues: Array<{ code: string; message: string; path?: string }> }
 
 export function emptyBundle(): ReceiptBundle {
   return { receiptVersion: 1, tokensUsed: 0, tasks: {} }

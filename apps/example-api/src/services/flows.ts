@@ -11,7 +11,6 @@ import {
   readRunRollup,
 } from '@kit/flows'
 import * as flowsRepo from '@kit/flows/repos'
-import type { flowPlans, flowRuns } from '../db/schema'
 import type { Env } from '../env'
 import type { KitDb as Db } from '../lib/db-type'
 import {
@@ -23,12 +22,9 @@ import { dogfoodToolRegistry } from '../lib/flows-dogfood'
 import { allowedModelsForPlan, mintGrantForOrg } from './flows-grant'
 import { insertOrMatchPlanVersion } from './flows-plan-version'
 
-type PlanRow = typeof flowPlans.$inferSelect
-type RunRow = typeof flowRuns.$inferSelect
-
 const log = createLogger({ service: 'example-api', component: 'flows' })
 
-function toPublicPlan(row: PlanRow) {
+function toPublicPlan(row: flowsRepo.FlowPlanRow) {
   return {
     id: row.id,
     orgId: row.orgId,
@@ -39,7 +35,7 @@ function toPublicPlan(row: PlanRow) {
   }
 }
 
-export function toPublicRun(row: RunRow) {
+export function toPublicRun(row: flowsRepo.FlowRunRow) {
   const rollup = readRunRollup({
     status: row.status,
     receiptJson: row.receiptJson,

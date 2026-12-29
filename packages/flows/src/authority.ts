@@ -14,6 +14,7 @@ import type { PlanDocument } from './schema'
  *
  * **registryVersion** is required and must match the tool registry.version label.
  * Snapshot also seals registry.contentDigest for tool-set fingerprinting.
+ * Tool and model lists stay readonly. grant.ts checks the same fields at runtime.
  */
 export type CapabilityGrant = {
   orgId: string

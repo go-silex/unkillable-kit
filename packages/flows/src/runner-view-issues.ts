@@ -1,8 +1,18 @@
 /** Consistency issue collectors for parseRunnerView (Roxabi/roxabi-boilerplate-cf#287 cog-authz). */
 
+import * as z from 'zod'
 import { hardMaxTokens, staticTokenBudget } from './budget'
 import { digestPlan } from './digest-plan'
+import type { FlowToolEffect } from './registry'
 import type { PlanDocument } from './schema'
+
+export const ceilingsSchema = z
+  .object({
+    hardMaxTokens: z.number().int().nonnegative(),
+    staticTokenBudget: z.number().int().nonnegative(),
+    planMaxTokens: z.number().int().positive().optional(),
+  })
+  .strict()
 
 export type RunnerViewIssue = { code: string; message: string; path?: string }
 
@@ -99,11 +109,7 @@ export function collectIdentityDigestIssues(
 
 export function collectCeilingIssues(
   sealedPlan: PlanDocument,
-  ceilings: {
-    hardMaxTokens: number
-    staticTokenBudget: number
-    planMaxTokens?: number
-  },
+  ceilings: z.infer<typeof ceilingsSchema>,
 ): {
   issues: RunnerViewIssue[]
   expectedStatic: number
@@ -147,7 +153,7 @@ export function collectCeilingIssues(
 
 export function collectToolEffectIssues(
   executionTools: string[],
-  toolEffects: Record<string, 'read' | 'write'> | undefined,
+  toolEffects: Record<string, FlowToolEffect> | undefined,
 ): RunnerViewIssue[] {
   if (toolEffects === undefined) return []
   const execSet = new Set(executionTools)

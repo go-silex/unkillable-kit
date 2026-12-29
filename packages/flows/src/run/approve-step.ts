@@ -1,6 +1,7 @@
 /** Approve dispatch. A D1 decision row is the only authorization; a wake only retries the read. */
 
 import { type TaskReceipt, withTask } from '../receipts'
+import type { RunApprovalDecision } from '../repos'
 import { DriveNonRetryableError } from './errors'
 import { loadRunApproval, type RunApproval, recordRunApproval } from './persist'
 import {
@@ -26,8 +27,7 @@ export type ApprovalNotice = Readonly<{ orgId: string; runId: string; taskId: st
 export type ApprovalNotificationPorts = Readonly<{
   opened?: (notice: ApprovalNotice) => Promise<void>
   closed?: (
-    notice: ApprovalNotice &
-      Readonly<{ outcome: 'approved' | 'rejected' | 'expired' | 'cancelled' }>,
+    notice: ApprovalNotice & Readonly<{ outcome: RunApprovalDecision | 'cancelled' }>,
   ) => Promise<void>
 }>
 

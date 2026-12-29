@@ -30,6 +30,7 @@ export type DriveWavesInput = {
   invoke: InvokePort
   infer?: InferPort
   hasTool?: (name: string) => boolean
+  /** Live registry sensitiveOutput — not sealed into RunnerView (Roxabi/roxabi-boilerplate-cf#231). */
   isSensitive?: (name: string) => boolean
   awaitApproval?: AwaitApprovalPort
   approvalNotifications?: ApprovalNotificationPorts

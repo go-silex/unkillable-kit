@@ -1,19 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { createRunSnapshot, createToolRegistry, loadPlanFromYaml, mintCapabilityGrant } from '..'
-import { DriveNonRetryableError, type DriveStep, driveFlowRun } from './drive'
+import { DriveNonRetryableError, type DriveStep, driveFlowRun, type InvokePort } from './drive'
 import {
   INVOKE_ONLY_PLAN_YAML,
   MIXED_EFFECT_INVOKE_PLAN_YAML,
   TWO_SIBLING_INVOKE_PLAN_YAML,
 } from './fixtures'
+import type { FlowRunRow } from './persist'
 import { createMemoryDb } from './test/memory-db'
 
-type RunRow = {
-  status: string
-  error_code: string | null
-  receipt_json: string | null
-  workflow_instance_id: string | null
-}
+type RunRow = Pick<FlowRunRow, 'status' | 'error_code' | 'receipt_json' | 'workflow_instance_id'>
 
 const immediateStep: DriveStep = async (_name, fn) => fn()
 
@@ -295,9 +291,7 @@ describe('driveFlowRun invoke retries from sealed toolEffects (Roxabi/roxabi-boi
     opts?: {
       planYaml?: string
       step?: DriveStep
-      invoke?: (task: { taskId: string; tool: string; args?: Record<string, unknown> }) => Promise<{
-        output?: string
-      }>
+      invoke?: InvokePort
       snapshotJson?: string
       planDigest?: string
     },

@@ -19,6 +19,34 @@ import {
 
 type StepResult = { outcome: 'ok' } | { outcome: 'fail'; errorCode: string }
 
+type InvokeStepInput = {
+  step: DriveStep
+  invoke: InvokePort
+  hasTool?: (name: string) => boolean
+  /** Live Worker registry: sensitiveOutput tools → marker at D1 write (Roxabi/roxabi-boilerplate-cf#231). */
+  isSensitive?: (name: string) => boolean
+  view: RunnerView
+  taskId: string
+  tool: string
+  args?: Record<string, unknown>
+  io: StepReceiptCtx
+}
+
+/** `rethrowPortThrows` lets a sealed read reach step.do so CF can retry. */
+type InvokeEffectInput = Omit<InvokeStepInput, 'step'> & { rethrowPortThrows?: boolean }
+
+type InvokeFreshInput = InvokeEffectInput & {
+  bundle: ReceiptBundle
+  alreadyStarted?: boolean
+}
+
+type CallToolInput = Pick<
+  InvokeStepInput,
+  'invoke' | 'isSensitive' | 'taskId' | 'tool' | 'args'
+> & {
+  rethrowPortThrows?: boolean
+}
+
 /** Kit retry only when the sealed effect is `'read'`; missing / write / unknown → limit 0 (Roxabi/roxabi-boilerplate-cf#234). */
 function invokeRetries(view: RunnerView, tool: string): { retries: { limit: number } } {
   return { retries: { limit: view.toolEffects?.[tool] === 'read' ? 3 : 0 } }
@@ -71,15 +99,7 @@ function isSealedReadPortFailure(error: unknown): boolean {
   return error.name === 'Error' && error.message === `${PORT_RETRY_CODE}: ${PORT_RETRY_CODE}`
 }
 
-async function callTool(input: {
-  invoke: InvokePort
-  isSensitive?: (name: string) => boolean
-  taskId: string
-  tool: string
-  args?: Record<string, unknown>
-  /** When true, port throws reach step.do so CF can retry (Roxabi/roxabi-boilerplate-cf#234). */
-  rethrowPortThrows?: boolean
-}): Promise<TaskReceipt> {
+async function callTool(input: CallToolInput): Promise<TaskReceipt> {
   const { invoke, isSensitive, taskId, tool, args, rethrowPortThrows } = input
   try {
     const out = await invoke({ taskId, tool, args })
@@ -92,19 +112,7 @@ async function callTool(input: {
   }
 }
 
-async function invokeFresh(input: {
-  invoke: InvokePort
-  hasTool?: (name: string) => boolean
-  isSensitive?: (name: string) => boolean
-  view: RunnerView
-  taskId: string
-  tool: string
-  args?: Record<string, unknown>
-  io: StepReceiptCtx
-  bundle: ReceiptBundle
-  rethrowPortThrows?: boolean
-  alreadyStarted?: boolean
-}): Promise<StepResult> {
+async function invokeFresh(input: InvokeFreshInput): Promise<StepResult> {
   const {
     invoke,
     hasTool,
@@ -141,17 +149,7 @@ async function invokeFresh(input: {
     : { outcome: 'fail', errorCode: rec.errorCode ?? 'INVOKE_FAILED' }
 }
 
-async function runInvokeEffect(input: {
-  invoke: InvokePort
-  hasTool?: (name: string) => boolean
-  isSensitive?: (name: string) => boolean
-  view: RunnerView
-  taskId: string
-  tool: string
-  args?: Record<string, unknown>
-  io: StepReceiptCtx
-  rethrowPortThrows?: boolean
-}): Promise<StepResult> {
+async function runInvokeEffect(input: InvokeEffectInput): Promise<StepResult> {
   const { taskId, io, rethrowPortThrows } = input
   const statusRow = await io.load(io.db, io.ids.runId, io.ids.orgId)
   if (statusRow?.status === 'cancelled') throw new DriveNonRetryableError('cancelled')
@@ -170,18 +168,7 @@ async function runInvokeEffect(input: {
   })
 }
 
-export async function runInvokeStep(input: {
-  step: DriveStep
-  invoke: InvokePort
-  hasTool?: (name: string) => boolean
-  /** Live Worker registry: sensitiveOutput tools → marker at D1 write (Roxabi/roxabi-boilerplate-cf#231). */
-  isSensitive?: (name: string) => boolean
-  view: RunnerView
-  taskId: string
-  tool: string
-  args?: Record<string, unknown>
-  io: StepReceiptCtx
-}): Promise<void> {
+export async function runInvokeStep(input: InvokeStepInput): Promise<void> {
   const { step, invoke, hasTool, isSensitive, view, taskId, tool, args, io } = input
   const retries = invokeRetries(view, tool)
   // Port throws must reach step.do so CF can retry; catch-converting first kills limit 3.
