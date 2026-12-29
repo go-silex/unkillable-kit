@@ -5,14 +5,15 @@ import { CHANNEL_ID } from './config'
 import { permanent } from './failures'
 import type { SlackResponse } from './http'
 import { dropEmailHint, resolveIdentity } from './identity'
-import { callerMetadata, userInput } from './inputs'
 import type { SlackContext } from './store'
-import type {
-  PostMessageInput,
-  SlackAddress,
-  SlackMessageMetadata,
-  SlackOutcome,
-  SlackReceipt,
+import {
+  callerMetadata,
+  type PostMessageInput,
+  type SlackAddress,
+  type SlackMessageMetadata,
+  type SlackOutcome,
+  type SlackReceipt,
+  userInput,
 } from './types'
 
 const echoedMetadata = z.looseObject({

@@ -1,17 +1,19 @@
 import { installationScopes, OAUTH_AUTHORIZE_URL, OIDC_AUTHORIZE_URL } from './config'
 import type { SlackOAuthTransactionRow } from './drizzle-schema'
 import { permanent } from './failures'
-import { actorSchema, callbackSchema, purposeSchema } from './inputs'
 import { completeInstallation } from './install'
 import { completeUserLink } from './link'
 import { installationByOrg, type SlackContext, toView } from './store'
 import { consumeTransaction, openTransaction, releaseTransaction } from './transactions'
-import type {
-  BeginAuthorizationInput,
-  CompleteAuthorizationInput,
-  SlackInstallationView,
-  SlackOutcome,
-  SlackSessionActor,
+import {
+  actorSchema,
+  type BeginAuthorizationInput,
+  type CompleteAuthorizationInput,
+  callbackSchema,
+  purposeSchema,
+  type SlackInstallationView,
+  type SlackOutcome,
+  type SlackSessionActor,
 } from './types'
 
 /**
