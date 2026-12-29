@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { gateFlags, run, statusOf } from './lib/hook-runtime.ts'
+import { gateFlags, hookSignals, run, statusOf } from './lib/hook-runtime.ts'
 import { materializeStaged } from './lib/lefthook-snapshot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -57,8 +57,7 @@ async function checkGate(
 }
 
 let brokenPipe = false
-const signals = ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const
-const handlers = signals.map((signal) => {
+const handlers = hookSignals.map((signal) => {
   const handler = () => {
     if (signal === 'SIGQUIT') return
     if (signal === 'SIGPIPE') {

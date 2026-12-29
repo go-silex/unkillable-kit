@@ -9,7 +9,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { literalProjectPath, parseBunCheckFlags } from './lib/bun-check-flags'
 import { parsePackageManifest } from './lib/jsonc-strict'
 import { gitBase } from './lock-provenance/git-base'
-import { resolveTreeIdentity } from './resolve-tree-identity'
+import { type Mode, resolveTreeIdentity } from './resolve-tree-identity'
 
 const ROOT = realpathSync(resolve(import.meta.dirname, '../..'))
 const TSC = join(ROOT, 'node_modules/.bin/tsc')
@@ -160,7 +160,7 @@ function compareProject(project: string, tsc: CheckResult, bun: CheckResult) {
 }
 
 function referenceProjects(): string[] | undefined {
-  let mode: 'kit' | 'product' | undefined
+  let mode: Mode | undefined
   try {
     mode = resolveTreeIdentity({ root: ROOT }).mode
   } catch (error) {

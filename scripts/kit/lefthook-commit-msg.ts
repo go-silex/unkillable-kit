@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { accessSync, constants, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { constants as osConstants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { gateFlags, statusOf } from './lib/hook-runtime.ts'
+import { gateFlags, hookSignals, statusOf } from './lib/hook-runtime.ts'
 
 const root = realpathSync(resolve(import.meta.dirname, '../..'))
 const arg = process.argv[2]
@@ -14,7 +14,7 @@ const message = arg.startsWith('/') ? arg : `${process.cwd()}/${arg}`
 const cwd = mkdtempSync(join(tmpdir(), 'kit-commit-msg.'))
 // Keep the scratch cwd until the foreground lint has stopped, including on group signals.
 let interrupted = 0
-const handlers = (['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGPIPE'] as const).map((signal) => {
+const handlers = hookSignals.map((signal) => {
   const handler = () => {
     // Bash ignores QUIT at the wrapper; the foreground command's status decides its outcome.
     if (signal !== 'SIGQUIT') interrupted ||= 128 + osConstants.signals[signal]

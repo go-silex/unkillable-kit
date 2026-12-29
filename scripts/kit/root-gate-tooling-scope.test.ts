@@ -16,7 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { OMISSION_FILE } from './lib/kit-apps'
-import { toolingShardCount } from './lib/tooling-shards.ts'
+import { type ToolingScope, toolingShardCount } from './lib/tooling-shards.ts'
 import {
   productCompatToolConfigFiles,
   productCompatToolingTasks,
@@ -192,7 +192,7 @@ function buildFixture() {
 function assertPlanScope(
   runGate: (e: NodeJS.ProcessEnv, ...a: string[]) => SpawnSyncReturns<string>,
   runEnv: NodeJS.ProcessEnv,
-  expectedScope: 'full' | 'product-contract' | 'product-compat',
+  expectedScope: ToolingScope,
   label: string,
 ) {
   const res = runGate(runEnv, '--plan')
@@ -404,7 +404,7 @@ function testPreExistingExceptions(dir: string, env: NodeJS.ProcessEnv) {
   const check = (
     content: string,
     prChanges: [string, string][],
-    expected: 'full' | 'product-contract' | 'product-compat',
+    expected: ToolingScope,
     label: string,
     baseChanges: [string, string][] = [],
   ) => {

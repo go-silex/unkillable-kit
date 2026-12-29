@@ -1,5 +1,5 @@
 import { kitAppPrefix, parseKitRoster, ZONES_FILE } from './lib/kit-apps.ts'
-import { type ToolingScope, toolingShardCount } from './lib/tooling-shards.ts'
+import { type ToolingScope, type TreeRole, toolingShardCount } from './lib/tooling-shards.ts'
 import {
   committedPaths,
   keepsFullSelection,
@@ -32,11 +32,7 @@ export type ResolvedToolingScope = {
   reason: string
 }
 
-function fullScope(
-  role: 'kit' | 'product',
-  fullTasks: string[],
-  reason: string,
-): ResolvedToolingScope {
+function fullScope(role: TreeRole, fullTasks: string[], reason: string): ResolvedToolingScope {
   return {
     scope: 'full',
     tasks: fullTasks,
@@ -190,7 +186,7 @@ function collectPullRequestDiff(
  */
 export function resolveToolingScope(
   root: string,
-  role: 'kit' | 'product',
+  role: TreeRole,
   fullTasks: string[],
 ): ResolvedToolingScope {
   if (role !== 'product') return fullScope('kit', fullTasks, 'Kit mode')

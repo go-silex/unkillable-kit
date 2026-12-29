@@ -3,9 +3,9 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { workflowValue } from './workflow-expressions'
+import { type Step as WorkflowStep, workflowValue } from './workflow-expressions'
 
-type Run = {
+export type Run = {
   code: number
   stdout: string
   stderr: string
@@ -13,9 +13,10 @@ type Run = {
   alert: string | null
   calls: string
 }
+export type HealthAnswer = { status?: number; body?: unknown; exit?: number }
 type Check = (name: string, body: () => void | Promise<void>) => Promise<void>
 type RunCli = (config: unknown, env?: Record<string, string>) => Run
-type Step = { id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string> }
+type Step = Pick<WorkflowStep, 'id' | 'if' | 'uses' | 'run' | 'env'>
 const rootTree = '1'.repeat(40)
 const configTree = '2'.repeat(40)
 const productTree = '3'.repeat(40)
@@ -51,7 +52,7 @@ export async function verifyConfigCliCases(
   root: string,
   check: Check,
   runCli: RunCli,
-  health: (url: string, answer: { status?: number; body?: unknown; exit?: number }) => void,
+  health: (url: string, answer: HealthAnswer) => void,
   { SHA, NEXT, API, WEB }: { SHA: string; NEXT: string; API: string; WEB: string },
 ): Promise<void> {
   const workflow = Bun.YAML.parse(

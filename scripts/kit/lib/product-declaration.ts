@@ -2,7 +2,7 @@ const PRODUCT_CONFIG = 'config/product/deploy-gate.json'
 const INHERITANCE_MARKER = 'config/product/inheritance.json'
 const PRODUCT_WORKFLOW_PATH = /^\.github\/workflows\/product-[\w.-]+\.ya?ml$/
 
-type DeclarationFinding = { finding: string; refusal: string }
+export type DeclarationFinding = { finding: string; refusal: string }
 
 type Declaration = { product: string[]; findings: DeclarationFinding[] }
 

@@ -2,6 +2,7 @@ import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { SpawnStatus } from './lib/hook-runtime.ts'
 
 export type Unit = 'lines' | 'files'
 export type Register = Map<string, string | undefined>
@@ -28,17 +29,12 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function commandCode(
-  result: Pick<SpawnSyncReturns<Buffer>, 'error' | 'status' | 'signal'>,
-): number {
+function commandCode(result: SpawnStatus): number {
   if (result.error) return (result.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126
   return result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1)
 }
 
-export function requireCommand(
-  command: string,
-  result: Pick<SpawnSyncReturns<Buffer>, 'error' | 'status' | 'signal'>,
-): void {
+export function requireCommand(command: string, result: SpawnStatus): void {
   const code = commandCode(result)
   if (code) {
     const reason = result.signal ?? (result.error ? errorMessage(result.error) : `exit ${code}`)

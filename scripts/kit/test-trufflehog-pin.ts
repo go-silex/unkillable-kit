@@ -21,6 +21,7 @@ import {
 import { arch, constants, machine, platform, tmpdir, type } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { hermeticGitEnv } from './lib/hermetic-git.ts'
+import type { HookSignal } from './lib/hook-runtime.ts'
 import { killFixtureGroup } from './lib/kill-fixture-group.ts'
 import { createSuite } from './lib/self-test.ts'
 
@@ -261,7 +262,7 @@ function assertScannerScratchClean({ scratch, spillLog }: { scratch: string; spi
 
 async function interruptPatchScan(
   repo: string,
-  signal: 'SIGHUP' | 'SIGTERM' | 'SIGINT' | 'SIGQUIT' | 'SIGPIPE',
+  signal: HookSignal,
   gracefulQuit = false,
 ): Promise<void> {
   const name = gracefulQuit ? 'interrupt-graceful-SIGQUIT' : `interrupt-${signal}`

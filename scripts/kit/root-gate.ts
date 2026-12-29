@@ -24,6 +24,7 @@ import { kitAppPrefixes, productAppWorkspaces } from './root-gate-enrollment'
 import {
   type CoverageSelection,
   coverageReceiptName,
+  type Group,
   joinShards,
   selection,
   validateCoverageProducers,
@@ -42,8 +43,6 @@ const hash = (data: string | Buffer) => createHash('sha256').update(data).digest
 function fail(message: string): never {
   throw new Error(message)
 }
-type Group = 'core' | 'coverage'
-
 function recipe(args: string[]) {
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
     scripts?: Record<string, unknown>

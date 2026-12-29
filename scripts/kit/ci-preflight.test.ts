@@ -29,6 +29,7 @@ import {
   type Plan,
   type Result,
   type Value,
+  type WorkflowEvent,
 } from './lib/workflow-expressions.ts'
 import { toolingPlan } from './root-gate-tooling.ts'
 
@@ -531,7 +532,7 @@ function runPlanStep(
     planRole = role,
     toolingScope = hostedScope(role),
   }: {
-    event?: 'push' | 'pull_request' | 'workflow_dispatch'
+    event?: WorkflowEvent
     outerProof?: string
     groups?: { id: string; workspaces: string[] }[]
     parts?: { id: string; workspace: string; count: number; indices: number[] }[]
