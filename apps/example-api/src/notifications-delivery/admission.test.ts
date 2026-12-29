@@ -13,6 +13,7 @@ import { schema } from '../db/schema'
 import { deliveryWorkflowId } from '../services/notifications/delivery-identity'
 import { createMemoryEnv } from '../test/memory-env'
 import { createNotificationDeliveryRuntime } from './admission'
+import { deliveryOutcomeSchema } from './types'
 
 const deadline = 86_400_000
 
@@ -279,6 +280,10 @@ describe('notification delivery admission', () => {
       status: result,
       errorCode: code,
     })
+  })
+
+  it('refuses pending as a Workflow outcome', () => {
+    expect(deliveryOutcomeSchema.safeParse({ status: 'pending', code: null }).success).toBe(false)
   })
 
   it('does not project invalid completion output or overwrite a concurrent terminal receipt', async () => {

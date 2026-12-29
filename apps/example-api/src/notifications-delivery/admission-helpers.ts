@@ -1,10 +1,12 @@
 import type { DeliveryRef } from '@kit/notifications'
 import {
+  type DeliveryAdmissionObservation,
   type DeliveryAdmissionWriteResult,
   finishDelivery,
   loadDelivery,
   type RecordDeliveryAdmissionObservationInput,
 } from '@kit/notifications/repos'
+import type * as z from 'zod'
 import type { Env } from '../env'
 import type { KitDb } from '../lib/db-type'
 import { deliveryOutcomeSchema } from './types'
@@ -13,10 +15,10 @@ export type Observation = { status: string; output?: unknown }
 type Mark = (
   ref: DeliveryRef,
   workflowId: string,
-  kind: 'unknown' | 'expired' | 'admitted',
+  kind: DeliveryAdmissionObservation['kind'],
 ) => Promise<DeliveryAdmissionWriteResult>
 
-type Outcome = { status: 'sent' | 'failed' | 'skipped'; code: string | null }
+type Outcome = z.infer<typeof deliveryOutcomeSchema>
 
 export function createAdmissionHelpers(
   db: KitDb,

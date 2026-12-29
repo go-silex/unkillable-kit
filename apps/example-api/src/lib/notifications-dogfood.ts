@@ -6,6 +6,7 @@ import {
   type NotificationDefinition,
   parseNotificationParams,
   type RegistryEntry,
+  type RenderInput,
   type SourceRef,
 } from '@kit/notifications'
 import { MAX_TASK_TITLE_LEN } from '@kit/tasks'
@@ -83,13 +84,7 @@ function approvalSourcePath(source: SourceRef): string {
 }
 
 /** Stored-row render input: `params` is untrusted until the type's schema parses it. */
-type DispatchInput = Readonly<{
-  orgId: string
-  source: SourceRef
-  params: unknown
-  locale: NotificationLocale
-  href: string
-}>
+type DispatchInput = RenderInput<unknown, NotificationLocale>
 
 /** Type-erased per-type behaviour; callers never branch on a notification type key. */
 export type NotificationDispatch = Readonly<{

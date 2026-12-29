@@ -1,4 +1,5 @@
 import type * as z from 'zod'
+import type { deliveryStateSchema } from './delivery-ref'
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 export type SourceRef = Readonly<{ kind: string; id: string }>
@@ -55,6 +56,7 @@ export type AccessFacts = Readonly<{
 export type RuleSource =
   | Readonly<{ level: 'deployment' | 'organization' | 'user'; selector: Selector }>
   | Readonly<{ level: 'type-default' }>
+export type RuleLevel = Exclude<RuleSource['level'], 'type-default'>
 export type ExternalDecision = Readonly<{
   channel: string
   enabled: boolean
@@ -81,5 +83,5 @@ export type AddressResolution<A> =
   | Readonly<{ status: 'ready'; address: A }>
   | Readonly<{ status: 'unavailable'; code: string }>
   | Readonly<{ status: 'retryable'; code: string; retryAfterSeconds?: number }>
-export type DeliveryState = 'pending' | 'sent' | 'failed' | 'skipped'
+export type DeliveryState = z.infer<typeof deliveryStateSchema>
 export type OrganizationDestinationResolution = Readonly<{ enabled: boolean; reason: string }>

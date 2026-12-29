@@ -3,6 +3,7 @@ import type { ListPage } from '@kit/types'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { unionAll } from 'drizzle-orm/sqlite-core'
 import * as z from 'zod'
+import { deliveryRefSchema, deliveryStateSchema } from '../delivery-ref'
 import {
   kitNotifications as n,
   kitNotificationOrganizationDeliveries as o,
@@ -19,10 +20,10 @@ import {
 } from './validation'
 
 const querySchema = listQuerySchema.extend({
-  status: z.enum(['pending', 'sent', 'failed', 'skipped']).optional(),
+  status: deliveryStateSchema.optional(),
   channel: channelKeySchema.optional(),
   type: typeKeySchema.optional(),
-  targetKind: z.enum(['user', 'organization']).optional(),
+  targetKind: deliveryRefSchema.shape.kind.optional(),
 })
 const scopeSchema = z.strictObject({ orgId: identitySchema })
 

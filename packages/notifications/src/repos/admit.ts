@@ -1,7 +1,7 @@
 import { AppError } from '@kit/core'
 import type { KitD1Database, KitD1Statement } from '@kit/db'
 import * as z from 'zod'
-import { deliveryRefSchema } from '../delivery-ref'
+import { type DeliveryRef, deliveryRefSchema } from '../delivery-ref'
 import { binding, lifecycleBatch } from './admit-sql'
 import type { AdmissionBatch, AdmissionOwnerIdentity, Db, NotifyResult } from './types'
 import {
@@ -62,7 +62,7 @@ function validateOwners(
     owners.set(key, identity)
   }
   const planned = new Set<string>()
-  const owner = (kind: 'user' | 'organization', id: string) => {
+  const owner = (kind: DeliveryRef['kind'], id: string) => {
     const key = `${kind}:${id}`
     const value = owners.get(key)
     if (!value || planned.has(key)) throw AppError.validation('Invalid notifications input')
@@ -75,7 +75,7 @@ function validateOwners(
   return { owners, deadline }
 }
 
-export type AdmitStatementKind = 'notification' | 'user' | 'organization'
+export type AdmitStatementKind = 'notification' | DeliveryRef['kind']
 export type AdmitPlan = Readonly<{
   orgId: string
   statements: readonly KitD1Statement[]

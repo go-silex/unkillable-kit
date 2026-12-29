@@ -15,16 +15,18 @@ export type NotificationRuntimePorts = Readonly<{
   reportFailure(input: { operation: 'admission'; ref: DeliveryRef; code: string }): void
 }>
 
+export type NotificationRules = Readonly<{
+  deployment: readonly Rule[]
+  organization: readonly Rule[]
+  users: ReadonlyMap<string, readonly UserRule[]>
+}>
+
 export function planDeliveries(input: {
   typeKey: string
   type: RegistryEntry
   userIds: readonly string[]
   access: ReadonlyMap<string, AccessFacts>
-  rules: {
-    deployment: readonly Rule[]
-    organization: readonly Rule[]
-    users: ReadonlyMap<string, readonly UserRule[]>
-  }
+  rules: NotificationRules
   destinations: readonly ConfiguredDestination[]
   takeId: () => string
 }): Pick<AdmissionBatch, 'users' | 'organizations'> {

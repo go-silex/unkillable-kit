@@ -14,3 +14,6 @@ export const deliveryRefSchema = z.strictObject({
 })
 
 export type DeliveryRef = Readonly<z.infer<typeof deliveryRefSchema>>
+
+/** Every persisted Delivery status. Terminal outcomes exclude `pending`. */
+export const deliveryStateSchema = z.enum(['pending', 'sent', 'failed', 'skipped'])

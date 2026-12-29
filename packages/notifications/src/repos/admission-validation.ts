@@ -1,8 +1,8 @@
 import * as z from 'zod'
-import { deliveryRefSchema } from '../delivery-ref'
+import { type DeliveryRef, deliveryRefSchema } from '../delivery-ref'
 import { epochMsSchema, identitySchema, rowIdSchema, workflowIdSchema } from './validation'
 
-const prefixed = (value: { kind: 'user' | 'organization'; id: string }) =>
+const prefixed = (value: Pick<DeliveryRef, 'kind' | 'id'>) =>
   value.id.startsWith(value.kind === 'user' ? 'u_' : 'o_')
 
 export const observationInputSchema = z.strictObject({
@@ -33,7 +33,7 @@ export const keysetSchema = z
     asOf: epochMsSchema,
     lastCheckAt: z.union([z.literal(-1), epochMsSchema]),
     createdAt: epochMsSchema,
-    kind: z.enum(['user', 'organization']),
+    kind: deliveryRefSchema.shape.kind,
     id: rowIdSchema,
   })
   .refine(prefixed)

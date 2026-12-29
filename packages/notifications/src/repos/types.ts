@@ -4,11 +4,6 @@ import type { DeliveryRef } from '../delivery-ref'
 import type { DeliveryState, DestinationFacts, Json, Rule, Selector, SourceRef } from '../types'
 
 export type Db = DrizzleD1Database<Record<string, unknown>>
-export type RuleScope =
-  | Readonly<{ level: 'deployment' }>
-  | Readonly<{ level: 'organization'; orgId: string }>
-  | Readonly<{ level: 'user'; userId: string }>
-
 export type DestinationRow = Readonly<{
   id: string
   orgId: string
@@ -33,11 +28,7 @@ export type AdmissionBatch = Readonly<{
   }>[]
   organizations: readonly Readonly<{ id: string; destinationId: string; channel: string }>[]
 }>
-export type AdmissionOwnerIdentity = Readonly<{
-  ref: DeliveryRef
-  workflowId: string
-  admissionDeadlineAt: number
-}>
+export type AdmissionOwnerIdentity = Pick<DeliveryRow, 'ref' | 'workflowId' | 'admissionDeadlineAt'>
 export type NotifyResult = Readonly<{
   createdNotificationIds: readonly string[]
   createdDeliveries: readonly DeliveryRef[]
@@ -103,24 +94,24 @@ export type AuditRow = Readonly<{
   meta: Readonly<Record<string, Json>>
   createdAt: number
 }>
-export type DeliveryMetadata = Readonly<{
-  id: string
-  targetKind: 'user' | 'organization'
-  userId: string | null
-  destinationId: string | null
-  type: string
-  channel: string
-  status: DeliveryState
-  errorCode: string | null
-  attemptCount: number
-  admissionStatus: 'pending' | 'admitted' | 'unknown' | 'expired'
-  createdAt: number
-  finishedAt: number | null
-}>
+export type DeliveryMetadata = Readonly<{ id: string; targetKind: DeliveryRef['kind'] }> &
+  Pick<
+    DeliveryRow,
+    | 'userId'
+    | 'destinationId'
+    | 'type'
+    | 'channel'
+    | 'status'
+    | 'errorCode'
+    | 'attemptCount'
+    | 'admissionStatus'
+    | 'createdAt'
+    | 'finishedAt'
+  >
 export type DeliveryQuery = ListQuery &
   Readonly<{
     status?: DeliveryState
     channel?: string
     type?: string
-    targetKind?: 'user' | 'organization'
+    targetKind?: DeliveryRef['kind']
   }>

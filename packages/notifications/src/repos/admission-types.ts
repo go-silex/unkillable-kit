@@ -1,4 +1,6 @@
+import type * as z from 'zod'
 import type { DeliveryRef } from '../delivery-ref'
+import type { observationInputSchema } from './admission-validation'
 import type { DeliveryRow } from './types'
 
 export type DeliveryAdmissionReceipt = Readonly<
@@ -22,10 +24,9 @@ export type DeliveryAdmissionCandidatesQuery = Readonly<{
   limit: number
   cursor?: string
 }>
-export type DeliveryAdmissionObservation =
-  | Readonly<{ kind: 'admitted'; proof: 'created' | 'instance_present' }>
-  | Readonly<{ kind: 'unknown' }>
-  | Readonly<{ kind: 'expired' }>
+export type DeliveryAdmissionObservation = Readonly<
+  z.infer<typeof observationInputSchema>['observation']
+>
 export type RecordDeliveryAdmissionObservationInput = Readonly<{
   ref: DeliveryRef
   workflowId: string

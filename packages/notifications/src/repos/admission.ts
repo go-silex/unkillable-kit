@@ -1,7 +1,7 @@
 import type { ListPage } from '@kit/types'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { deliveryRefSchema } from '../delivery-ref'
+import { type DeliveryRef, deliveryRefSchema } from '../delivery-ref'
 import {
   kitNotificationDeliveries,
   kitNotificationOrganizationDeliveries,
@@ -21,7 +21,7 @@ import { parseRepositoryInput } from './validation'
 
 type ReceiptRow = Omit<DeliveryAdmissionReceipt, 'ref'> & { id: string }
 type CandidateRow = ReceiptRow & {
-  kind: 'user' | 'organization'
+  kind: DeliveryRef['kind']
   action: 'observe' | 'expire'
   sortCheck: number
 }
@@ -29,7 +29,7 @@ type CandidateRow = ReceiptRow & {
 function receipt(
   row: ReceiptRow,
   orgId: string,
-  kind: 'user' | 'organization',
+  kind: DeliveryRef['kind'],
 ): DeliveryAdmissionReceipt {
   return {
     ref: { orgId, kind, id: row.id },

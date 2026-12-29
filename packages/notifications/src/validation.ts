@@ -1,4 +1,4 @@
-import type { Registry, Rule, Selector } from './types'
+import type { Registry, Rule, RuleLevel, Selector } from './types'
 
 export function validKey(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length <= max && /^[a-z][a-z0-9._-]*$/.test(value)
@@ -32,7 +32,7 @@ export function matchesSelector(selector: Selector, typeKey: string, category: s
   )
 }
 
-export function validRule(rule: Rule, level: 'deployment' | 'organization' | 'user'): boolean {
+export function validRule(rule: Rule, level: RuleLevel): boolean {
   return (
     validSelector(rule.selector) &&
     validKey(rule.channel, 64) &&
@@ -47,7 +47,7 @@ export function validRule(rule: Rule, level: 'deployment' | 'organization' | 'us
 export function validateNotificationRule(
   input: Readonly<{
     registry: Registry
-    level: 'deployment' | 'organization' | 'user'
+    level: RuleLevel
     rule: Rule
   }>,
 ): Rule {

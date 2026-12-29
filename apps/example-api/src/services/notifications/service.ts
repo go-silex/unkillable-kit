@@ -4,9 +4,7 @@ import {
   type Json,
   parseNotificationParams,
   type Registry,
-  type Rule,
   type SourceRef,
-  type UserRule,
 } from '@kit/notifications'
 import type {
   AdmissionBatch,
@@ -16,7 +14,12 @@ import type {
   ResolveResult,
 } from '@kit/notifications/repos'
 import * as z from 'zod'
-import { handoffDeliveries, type NotificationRuntimePorts, planDeliveries } from './delivery-plan'
+import {
+  handoffDeliveries,
+  type NotificationRules,
+  type NotificationRuntimePorts,
+  planDeliveries,
+} from './delivery-plan'
 
 export type { NotificationRuntimePorts } from './delivery-plan'
 
@@ -42,13 +45,7 @@ export type NotificationPersistencePorts = Readonly<{
     userIds: readonly string[]
     moduleId?: string
   }): Promise<ReadonlyMap<string, AccessFacts>>
-  rules(input: { orgId: string; userIds: readonly string[] }): Promise<
-    Readonly<{
-      deployment: readonly Rule[]
-      organization: readonly Rule[]
-      users: ReadonlyMap<string, readonly UserRule[]>
-    }>
-  >
+  rules(input: { orgId: string; userIds: readonly string[] }): Promise<NotificationRules>
   destinations(input: {
     orgId: string
     type: string

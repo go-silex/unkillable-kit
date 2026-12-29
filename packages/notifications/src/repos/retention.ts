@@ -14,13 +14,7 @@ const inputSchema = z.strictObject({
 
 export async function purgeNotifications(
   db: Db,
-  input: {
-    orgId: string
-    now: number
-    notificationCutoff: number
-    deliveryCutoff: number
-    batchSize: number
-  },
+  input: z.input<typeof inputSchema>,
 ): Promise<{ notifications: number; deliveries: number; organizationDeliveries: number }> {
   const data = parseRepositoryInput(inputSchema, input)
   if (data.notificationCutoff > data.now || data.deliveryCutoff > data.now)

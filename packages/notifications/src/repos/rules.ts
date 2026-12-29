@@ -8,9 +8,16 @@ import {
   kitNotificationOrganizationRules as organization,
   kitNotificationUserRules as user,
 } from '../drizzle-schema'
-import { auditColumns, ruleAudit, scopeSchema, selectorFrom, selectorValue } from './audit'
+import {
+  auditColumns,
+  type RuleScope,
+  ruleAudit,
+  scopeSchema,
+  selectorFrom,
+  selectorValue,
+} from './audit'
 import { before, pageInput } from './page'
-import type { AuditRow, Db, RuleRow, RuleScope } from './types'
+import type { AuditRow, Db, RuleRow } from './types'
 import {
   channelKeySchema,
   epochMsSchema,

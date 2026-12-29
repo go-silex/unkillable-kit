@@ -23,6 +23,8 @@ import {
   type NotificationService,
 } from './service'
 
+export type AppNotificationService = NotificationService<typeof notificationsDogfoodRegistry>
+
 export async function moduleReady(
   db: KitDb,
   orgId: string,
@@ -142,7 +144,7 @@ export function createAppNotificationService(
   db: KitDb,
   runtime: NotificationRuntimePorts,
   persistence: NotificationPersistencePorts = createAppNotificationPersistencePorts(db),
-): NotificationService<typeof notificationsDogfoodRegistry> {
+): AppNotificationService {
   return createNotificationService({
     registry: notificationsDogfoodRegistry,
     ports: { ...persistence, ...runtime },

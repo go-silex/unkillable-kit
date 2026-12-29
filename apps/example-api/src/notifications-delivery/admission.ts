@@ -1,5 +1,6 @@
 import { type DeliveryRef, deliveryRefSchema } from '@kit/notifications'
 import {
+  type DeliveryAdmissionObservation,
   listDeliveryAdmissionCandidates,
   loadPendingAdmissionStates,
   type RecordDeliveryAdmissionObservationInput,
@@ -87,7 +88,7 @@ export function createNotificationDeliveryRuntime(
   async function mark(
     ref: DeliveryRef,
     workflowId: string,
-    kind: 'unknown' | 'expired' | 'admitted',
+    kind: DeliveryAdmissionObservation['kind'],
   ) {
     return recordDeliveryAdmissionObservation(db, {
       ref,

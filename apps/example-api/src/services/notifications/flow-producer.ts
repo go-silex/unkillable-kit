@@ -4,11 +4,9 @@ import * as flowsRepo from '@kit/flows/repos'
 import type { ApprovalNotice, ApprovalNotificationPorts } from '@kit/flows/run'
 import type { SourceRef } from '@kit/notifications'
 import type { KitDb } from '../../lib/db-type'
-import type { notificationsDogfoodRegistry } from '../../lib/notifications-dogfood'
 import { resolveModuleAccess } from '../org-roles'
-import type { NotificationResolver, NotificationService } from './service'
-
-type Notifications = NotificationService<typeof notificationsDogfoodRegistry>
+import type { AppNotificationService } from './app'
+import type { NotificationResolver } from './service'
 
 export function flowApprovalSource({
   runId,
@@ -72,7 +70,7 @@ async function eligibleUsers(db: KitDb, orgId: string): Promise<string[]> {
 
 export function createFlowApprovalNotificationPorts(
   db: KitDb,
-  notifications: Notifications,
+  notifications: AppNotificationService,
 ): Required<ApprovalNotificationPorts> {
   return {
     opened: async (notice) => {
