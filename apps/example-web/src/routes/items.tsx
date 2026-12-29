@@ -28,7 +28,12 @@ import { toast } from 'sonner'
 import { PageHeader } from '../components/app-shell'
 import { apiErrorToMessage, apiFetch } from '../lib/api'
 import { useLocale } from '../lib/locale'
-import { type CreateItemValues, createItemSchema, updateItemSchema } from '../lib/schemas'
+import {
+  type CreateItemValues,
+  createItemSchema,
+  type UpdateItemValues,
+  updateItemSchema,
+} from '../lib/schemas'
 
 type Item = { id: string; code: string; label: string; description: string; active: boolean }
 
@@ -75,7 +80,7 @@ export function ItemsPage() {
   })
 
   const updateItem = useMutation({
-    mutationFn: (input: { id: string; label: string; description: string; active: boolean }) => {
+    mutationFn: (input: UpdateItemValues & { id: string }) => {
       return apiFetch(`/api/items/${input.id}`, {
         method: 'PATCH',
         body: JSON.stringify({

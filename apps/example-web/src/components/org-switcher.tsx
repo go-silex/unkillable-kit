@@ -32,7 +32,7 @@ import { meQueryKey, writeMeCache } from '../lib/auth'
 import { useLocale } from '../lib/locale'
 import { useOrgContext } from '../lib/org-context'
 import { orgRoleLabel } from '../lib/org-role'
-import { createOrgResponseSchema, createOrgSchema } from '../lib/schemas'
+import { type CreateOrgValues, createOrgResponseSchema, createOrgSchema } from '../lib/schemas'
 
 function orgInitials(name: string) {
   return name
@@ -61,7 +61,7 @@ export function OrgSwitcher() {
   // (browser tab shortcuts / focus traps).
 
   const createOrg = useMutation({
-    mutationFn: (input: { name: string; slug?: string }) =>
+    mutationFn: (input: CreateOrgValues) =>
       apiFetch('/api/orgs', {
         method: 'POST',
         body: JSON.stringify(input),

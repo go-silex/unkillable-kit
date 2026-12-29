@@ -1,3 +1,4 @@
+import type { KitVisibility } from '@kit/types'
 import {
   ActivatableTableRow,
   Badge,
@@ -20,7 +21,7 @@ export type TaskRow = {
   id: string
   title: string
   stageId: string
-  visibility: 'internal' | 'shared'
+  visibility: KitVisibility
 }
 
 type Props = {

@@ -1,5 +1,6 @@
 import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from './api'
+import type { CreateNoteValues } from './schemas'
 
 export type Note = { id: string; title: string; body: string; createdAt: number }
 
@@ -23,7 +24,7 @@ export function useNotes() {
 export function useCreateNote(handlers?: NoteMutationHandlers) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (input: { title: string; body: string }) =>
+    mutationFn: (input: CreateNoteValues) =>
       apiFetch('/api/notes', { method: 'POST', body: JSON.stringify(input) }),
     onSuccess: async () => {
       await qc.cancelQueries({ queryKey: ['notes', 'palette'] })

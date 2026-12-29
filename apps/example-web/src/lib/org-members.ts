@@ -1,5 +1,7 @@
+import type { ModuleAccess } from '@kit/auth'
 import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from './api'
+import type { CreateOrgRoleValues, InviteMemberValues } from './schemas'
 
 export type Member = {
   id: string
@@ -15,8 +17,6 @@ export type Invitation = {
   status: string
   expiresAt: string | null
 }
-
-type ModuleAccess = 'write' | 'read' | 'disabled'
 
 export type OrgRoleGrantInput = {
   orgId: string
@@ -107,7 +107,7 @@ type LocalMutationError = {
 export function useInviteMember(orgId: string, handlers?: LocalMutationError) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (input: { email: string; role: string }) =>
+    mutationFn: (input: InviteMemberValues) =>
       apiFetch(`/api/orgs/${orgId}/invitations`, {
         method: 'POST',
         body: JSON.stringify(input),
@@ -134,7 +134,7 @@ export function useCancelInvitation(orgId: string, handlers?: LocalMutationError
 export function useCreateOrgRole(orgId: string, handlers?: LocalMutationError) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (input: { key: string; name: string }) =>
+    mutationFn: (input: CreateOrgRoleValues) =>
       apiFetch(`/api/orgs/${orgId}/roles`, {
         method: 'POST',
         body: JSON.stringify(input),

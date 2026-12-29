@@ -1,3 +1,4 @@
+import type { ListPage } from '@kit/types'
 import {
   Badge,
   Button,
@@ -14,18 +15,21 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { PageHeader } from '../../components/app-shell'
 import { apiErrorToMessage, apiFetch } from '../../lib/api'
+import type { PlatformRole } from '../../lib/auth'
 import { useLocale } from '../../lib/locale'
 import { ImpersonationPermissionsCard } from './impersonation-permissions-card'
 import { ImpersonationStart } from './impersonation-start'
 import { AdminUsersCreateCard } from './users-create-card'
 
-type AdminUser = {
+export type AdminUser = {
   id: string
   email: string
   name: string
-  platformRole: string | null
+  platformRole: PlatformRole | null
   createdAt: string
 }
+
+export type AdminUsersPageResponse = ListPage<AdminUser> & { requestId: string }
 
 const ADMIN_USERS_PAGE_SIZE = 50
 
@@ -41,11 +45,7 @@ export function AdminUsersPage() {
       const params = new URLSearchParams({ limit: String(ADMIN_USERS_PAGE_SIZE) })
       if (pageParam) params.set('cursor', pageParam)
       if (normalizedQ) params.set('q', normalizedQ)
-      return apiFetch<{
-        items: AdminUser[]
-        nextCursor: string | null
-        requestId: string
-      }>(`/api/admin/users?${params.toString()}`)
+      return apiFetch<AdminUsersPageResponse>(`/api/admin/users?${params.toString()}`)
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   })

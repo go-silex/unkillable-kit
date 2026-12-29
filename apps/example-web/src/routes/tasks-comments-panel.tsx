@@ -2,7 +2,7 @@ import { Button, Card, CardContent, CardHeader, CardTitle, Textarea } from '@kit
 import { LoadError } from '../components/load-error'
 import type { Messages } from '../messages/fr'
 
-type CommentRow = { id: string; body: string; visibility: string; createdAt: number }
+export type CommentRow = { id: string; body: string; visibility: string; createdAt: number }
 
 type Props = {
   m: Messages
