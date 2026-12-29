@@ -27,6 +27,19 @@ const signInPaths = ['/passkey/generate-authenticate-options', signInPath]
 const enrollmentPaths = ['/passkey/generate-register-options', '/passkey/verify-registration']
 
 /** Every passkey route except sign-in acts on the holder's own credentials. */
+/**
+ * Whether the calling page is the relying party's, by Better Auth's own CSRF rule: `Origin`, else
+ * `Referer`. Browsers omit `Origin` on a same-origin GET and on a GET navigation, so a request with
+ * a cookie that names no page is refused.
+ */
+function isCalledFrom(origin: string, headers?: Headers): boolean {
+  const caller = headers?.get('origin')
+  if (caller) return caller === origin
+  if (!headers?.has('cookie')) return true
+  const referer = headers.get('referer') ?? ''
+  return URL.canParse(referer) && new URL(referer).origin === origin
+}
+
 function holderPolicy(db: () => KitRepoDb, origin: string): BetterAuthPlugin {
   return {
     id: 'kit-passkey-policy',
@@ -48,8 +61,7 @@ function holderPolicy(db: () => KitRepoDb, origin: string): BetterAuthPlugin {
             ctx.path?.startsWith('/passkey/') === true && !signInPaths.includes(ctx.path),
           handler: createAuthMiddleware(async (ctx) => {
             // Other trusted origins hold the same session, but not the relying party.
-            const caller = ctx.headers?.get('origin')
-            if (caller && caller !== origin) {
+            if (!isCalledFrom(origin, ctx.headers)) {
               throw new APIError('FORBIDDEN', {
                 code: 'PASSKEY_ORIGIN_REFUSED',
                 message: 'Passkeys are managed from their own origin',

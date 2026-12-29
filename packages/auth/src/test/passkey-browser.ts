@@ -17,8 +17,13 @@ export function passkeyBrowser(
 ) {
   const jar = new Map<string, string>()
 
-  async function call(method: 'GET' | 'POST', path: string, body?: object, from = origin) {
-    const headers = new Headers({ origin: from })
+  async function call(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: object,
+    page: HeadersInit = { origin },
+  ) {
+    const headers = new Headers(page)
     if (jar.size) headers.set('cookie', [...jar].map((pair) => pair.join('=')).join('; '))
     if (body) headers.set('content-type', 'application/json')
     const reply = await send(`${api}/api/auth${path}`, {

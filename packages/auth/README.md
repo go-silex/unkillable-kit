@@ -1287,7 +1287,9 @@ access. See [ADR-0038](../../docs/kit/architecture/adr/0038-optional-passkeys.md
 `trustedOrigins`; the factory call throws otherwise. Its host is the relying party ID, so
 changing the host later makes enrolled passkeys unusable. The ceremonies refuse an assertion from
 any other origin, and enrollment, listing, renaming and removal answer `PASSKEY_ORIGIN_REFUSED` to
-its pages. An App with several web origins enables passkeys on one of them per mount.
+its pages. A browser sends no `Origin` on a same-origin GET, so the `Referer` then names the page: if
+the pages and the API share an origin, a `no-referrer` policy on those pages makes listing and the
+start of enrollment answer 403. An App with several web origins enables passkeys on one of them per mount.
 
 Passkeys belong to the User, not to one App: mounts that share a database share them. The holder
 manages the same list from each, and since a relying party has no port, mounts on one host with

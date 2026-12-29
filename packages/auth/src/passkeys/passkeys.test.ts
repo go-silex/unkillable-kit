@@ -233,9 +233,30 @@ describe('ownership', () => {
       ['POST', '/passkey/update-passkey', { id, name: 'Taken' }],
       ['POST', '/passkey/delete-passkey', { id }],
     ] as const)
-      expect(await browser.call(method, path, body, SIBLING)).toMatchObject(refused)
+      expect(await browser.call(method, path, body, { origin: SIBLING })).toMatchObject(refused)
     expect(rows(sqlite, 'passkey')).toMatchObject([{ id, name: null }])
   })
+
+  it.each(['/passkey/list-user-passkeys', '/passkey/generate-register-options'])(
+    'answers GET %s only to a page it can identify',
+    async (path) => {
+      const sqlite = store()
+      const { browser } = await holder(sqlite, mount(sqlite))
+      const refused = { status: 403, body: { code: 'PASSKEY_ORIGIN_REFUSED' } }
+      const pages: HeadersInit[] = [
+        {},
+        { referer: 'not a url' },
+        { referer: `${SIBLING}/settings` },
+        { referer: `${ORIGIN}.evil.test/` },
+        { origin: 'null', referer: `${ORIGIN}/settings` },
+        { origin: SIBLING, referer: `${ORIGIN}/settings` },
+      ]
+      for (const page of pages)
+        expect(await browser.call('GET', path, undefined, page)).toMatchObject(refused)
+      const own = { referer: `${ORIGIN}/settings` }
+      expect((await browser.call('GET', path, undefined, own)).status).toBe(200)
+    },
+  )
 
   it('refuses holder operations under Impersonation', async () => {
     const sqlite = store()
