@@ -8,10 +8,10 @@
 import { and, asc, eq, sql } from 'drizzle-orm'
 import { DrizzleQueryError } from 'drizzle-orm/errors'
 import { baUser } from '../better-auth-schema'
-import { loginAddress, loginAddressKey } from '../login-addresses/schema'
+import { type LoginAddressKind, loginAddress, loginAddressKey } from '../login-addresses/schema'
 import type { KitRepoDb } from './db-type'
 
-export type LoginAddressKind = 'primary' | 'secondary'
+export type { LoginAddressKind }
 
 /** How an address is held. `verified: false` is an unverified primary: reserved, not verified control. */
 export type LoginAddressHolding = { kind: LoginAddressKind; verified: boolean }

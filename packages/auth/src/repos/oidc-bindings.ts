@@ -9,7 +9,11 @@ import { oidcSubject } from '../oidc/oidc-subject-schema'
 import { isAccountActive } from './account-state'
 import type { KitRepoDb } from './db-type'
 
-/** The issuer and subject of an identity `@kit/auth/oidc-client` verified, never of raw input. */
+/**
+ * The issuer and subject of an identity `@kit/auth/oidc-client` verified, never of raw input.
+ * Not derived from `OidcIdentity`: the factory loads this module without the optional
+ * `openid-client` peer, which that type needs.
+ */
 export type OidcSubject = { issuer: string; subject: string }
 
 export type OidcUser = { status: 'active' | 'disabled'; userId: string } | { status: 'missing' }

@@ -17,6 +17,7 @@
 
 import { eq, type SQL, sql } from 'drizzle-orm'
 import { DrizzleQueryError } from 'drizzle-orm/errors'
+import type { ResetHandoff } from '../auth-email'
 import { baUser, baVerification } from '../better-auth-schema'
 import type { KitRepoDb } from '../repos/db-type'
 import { resetPasswordIdentifier } from '../verification-identifier'
@@ -32,6 +33,9 @@ export type RecoveryReservation = {
   tokenExpiresAt: number
 }
 
+/** Reset handoff without `deliver`: reserving does not send. */
+type RecoveryReset = Omit<Parameters<ResetHandoff>[0], 'deliver'>
+
 /**
  * Reserves `userId` for a reset to `to` with `token`, only while `to` is that User's primary and
  * the stored token is that User's and unexpired. The reservation expires `tokenLifetime`
@@ -40,7 +44,7 @@ export type RecoveryReservation = {
  */
 export async function reserveRecovery(
   db: KitRepoDb,
-  reset: { userId: string; to: string; token: string; tokenLifetime: number },
+  reset: RecoveryReset,
 ): Promise<RecoveryReservation | null> {
   const { userId, to, tokenLifetime } = reset
   const key = loginAddressKey(to)

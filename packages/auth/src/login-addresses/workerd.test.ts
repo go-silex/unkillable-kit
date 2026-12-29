@@ -18,7 +18,7 @@ import { resetPasswordIdentifier } from '../verification-identifier'
 import { promoteLoginAddress } from './promotion'
 import { releaseRecovery, reserveRecovery } from './recovery'
 import { completeLoginAddressProof, recordLoginAddressRequest } from './requests'
-import { loginAddress } from './schema'
+import { type LoginAddressKind, loginAddress } from './schema'
 
 const before = kitSchemaFiles().filter((file) => file < loginAddressesFile)
 
@@ -183,7 +183,7 @@ describe('login_addresses on workerd D1', () => {
   it('consumes a proof on workerd D1 only with the write it made', async () => {
     const { db } = await localD1(kitSchemaFiles())
     const expiresAt = Date.now() + 60_000
-    const request = (userId: string, address: string, kind: 'primary' | 'secondary') =>
+    const request = (userId: string, address: string, kind: LoginAddressKind) =>
       recordLoginAddressRequest(repo(db), {
         userId,
         address,

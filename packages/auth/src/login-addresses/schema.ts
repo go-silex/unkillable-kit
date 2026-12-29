@@ -5,6 +5,10 @@
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { baUser } from '../better-auth-schema'
 
+const loginAddressKinds = ['primary', 'secondary'] as const
+
+export type LoginAddressKind = (typeof loginAddressKinds)[number]
+
 export const loginAddress = sqliteTable('login_address', {
   /** Normalized (ADR-0031 D3), printable ASCII only. */
   address: text('address').primaryKey(),
@@ -12,7 +16,7 @@ export const loginAddress = sqliteTable('login_address', {
     .notNull()
     .references(() => baUser.id, { onDelete: 'cascade' }),
   /** A primary mirrors `user.email`; a secondary is always verified. */
-  kind: text('kind', { enum: ['primary', 'secondary'] }).notNull(),
+  kind: text('kind', { enum: loginAddressKinds }).notNull(),
   createdAt: integer('created_at').notNull(),
 })
 
@@ -27,7 +31,7 @@ export const loginAddressRequest = sqliteTable('login_address_request', {
     .references(() => baUser.id, { onDelete: 'cascade' }),
   address: text('address').notNull(),
   /** `primary`: proof of the User's own unverified primary; `secondary`: a new verified secondary. */
-  kind: text('kind', { enum: ['primary', 'secondary'] }).notNull(),
+  kind: text('kind', { enum: loginAddressKinds }).notNull(),
   /** Verification identifier digest of the proof token (ADR-0002 D8), never the token. */
   proof: text('proof').notNull().unique(),
   /** Epoch milliseconds. */

@@ -6,19 +6,17 @@ import { type AnyColumn, and, asc, eq, gt, type SQL, sql } from 'drizzle-orm'
 import { baUser } from '../better-auth-schema'
 import type { KitRepoDb } from '../repos/db-type'
 import { hashVerificationIdentifier } from '../verification-identifier'
-import { loginAddress, loginAddressKey, loginAddressRequest } from './schema'
-
-type LoginAddressRequestKind = 'primary' | 'secondary'
+import { type LoginAddressKind, loginAddress, loginAddressKey, loginAddressRequest } from './schema'
 
 export type PendingLoginAddress = {
   address: string
-  kind: LoginAddressRequestKind
+  kind: LoginAddressKind
   /** Epoch milliseconds. */
   expiresAt: number
 }
 
 export type LoginAddressProofOutcome =
-  | { ok: true; address: string; kind: LoginAddressRequestKind }
+  | { ok: true; address: string; kind: LoginAddressKind }
   | { ok: false; reason: 'invalid' | 'unavailable' }
 
 /** Verification identifier digest of a proof token (ADR-0002 D8); the token is never stored. */

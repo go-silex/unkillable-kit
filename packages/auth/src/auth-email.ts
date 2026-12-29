@@ -17,7 +17,7 @@ export type AuthEmailPort = EmailPort
 export const MAGIC_LINK_EXPIRES_IN_SEC = 300
 export const RESET_PASSWORD_TOKEN_EXPIRES_IN_SEC = 3600
 
-type AuthEmailRenderInput = {
+export type AuthEmailRenderInput = {
   kind: 'magic-link' | 'reset-password'
   to: string
   url: string
@@ -26,7 +26,7 @@ type AuthEmailRenderInput = {
   expiresInSec: number
 }
 
-type AuthEmailContent = { subject: string; text: string; html: string }
+export type AuthEmailContent = { subject: string; text: string; html: string }
 
 /** Email language is resolved per recipient; unsupported preferences use the configured fallback. */
 export type AuthEmailConfig = {
@@ -52,7 +52,7 @@ export function assertEmailConfig(emailPort?: AuthEmailPort, emailConfig?: AuthE
     throw new Error('emailConfig.render must be a function when configured')
 }
 
-type AuthEmailInput = {
+export type AuthEmailInput = {
   email: string
   url: string
   emailConfig: AuthEmailConfig

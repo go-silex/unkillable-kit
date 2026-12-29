@@ -8,7 +8,7 @@ import type { TokenHrefPolicy } from '@kit/email'
 import type { AuthEmailConfig, AuthEmailPort } from '../auth-email'
 import { googleLoginAddressPlugin } from '../google/login-addresses'
 import type { KitRepoDb } from '../repos/db-type'
-import { loginAddressProofPlugin } from './plugin'
+import { type LoginAddressProofDependencies, loginAddressProofPlugin } from './plugin'
 import type { AddressProofRenderer } from './proof-mail'
 import { createLoginAddressResolution } from './resolution'
 
@@ -20,11 +20,7 @@ export type LoginAddressesOption = {
 }
 
 /** The opt-in as it was at the factory call, with the mail it requires. */
-type LoginAddressesOptIn = {
-  renderProof: AddressProofRenderer | undefined
-  emailPort: AuthEmailPort
-  emailConfig: AuthEmailConfig
-}
+type LoginAddressesOptIn = Omit<LoginAddressProofDependencies, 'db' | 'tokenHref'>
 
 /**
  * Reads the option once, at the factory call, like every factory option: later edits to it change
