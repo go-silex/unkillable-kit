@@ -1,4 +1,4 @@
-import type { NewOtelEventRow, NewOtelMetricRow } from './rows'
+import type { NewOtelEventRow, NewOtelMetricRow } from './repos/rows'
 
 /**
  * Which normalized records an ingest stores (ADR-0030 D8). Each predicate receives one frozen

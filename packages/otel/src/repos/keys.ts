@@ -10,7 +10,6 @@ import {
   otelIngestKeyPrefix,
   verifyOtelIngestKey,
 } from '../keys'
-import type { CreatedOtelIngestKey, OtelIngestKeyRecord } from '../rows'
 import { cleanBoundedString } from '../sanitize'
 import {
   type AuthenticatedIngestKey,
@@ -20,6 +19,7 @@ import {
   type OtelOrgSettings,
 } from '../types'
 import { runBatch } from './d1-batch'
+import type { CreatedOtelIngestKey, OtelIngestKeyRecord } from './rows'
 
 const LAST_USED_THROTTLE_MS = 60_000
 

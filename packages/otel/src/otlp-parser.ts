@@ -14,7 +14,7 @@ import {
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
-import type { NewOtelEventRow } from './rows'
+import type { NewOtelEventRow } from './repos/rows'
 import {
   boundStoredText,
   decodeOtlpAttributes,

@@ -45,7 +45,7 @@ export type {
   OtelSpanRecord,
   OtelSpansPage,
   OtelTrace,
-} from './rows'
+} from './repos/rows'
 export {
   cleanBoundedString,
   decodeOtlpAttributes,

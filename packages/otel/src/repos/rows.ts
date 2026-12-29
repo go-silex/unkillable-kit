@@ -1,10 +1,10 @@
 /**
- * Stored rows derived from the Drizzle tables, and the records read from them. Kept apart from
- * `types.ts` and `trace-types.ts`, whose constants the tables import, so that no import cycle
- * forms. Column semantics are documented on the tables in `drizzle-schema.ts`.
+ * Rows the repositories store, derived from the Drizzle tables, and the records they return. Kept
+ * apart from `../types.ts` and `../trace-types.ts`, whose constants the tables import, so that no
+ * import cycle forms. Column semantics are documented on the tables in `../drizzle-schema.ts`.
  */
 import type { ListPage } from '@kit/types'
-import type { OtelEventRow, OtelIngestKeyRow, OtelMetricRow, OtelSpanRow } from './drizzle-schema'
+import type { OtelEventRow, OtelIngestKeyRow, OtelMetricRow, OtelSpanRow } from '../drizzle-schema'
 
 /** One event to store: every column set, `null` when unknown. */
 export type NewOtelEventRow = OtelEventRow

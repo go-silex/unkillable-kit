@@ -23,7 +23,7 @@ import {
   parseTemporality,
   parseUnixNanoToMs,
 } from './otlp-schemas'
-import type { NewOtelMetricRow } from './rows'
+import type { NewOtelMetricRow } from './repos/rows'
 import { boundStoredText, decodeOtlpAttributes } from './sanitize'
 import type { OtelAggregationTemporality, OtelMetricType } from './types'
 

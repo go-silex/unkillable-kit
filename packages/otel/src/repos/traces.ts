@@ -2,7 +2,6 @@ import { AppError, clampListLimit, decodeListCursor, takeListPage } from '@kit/c
 import { createDb, type KitD1Database } from '@kit/db'
 import { and, asc, desc, eq, gte, isNull, lt, lte, or, type SQL, sql } from 'drizzle-orm'
 import { otelSpans, otelTracesDrizzleSchema } from '../drizzle-schema'
-import type { NewOtelSpanRow, OtelSpansPage, OtelTrace } from '../rows'
 import {
   DEFAULT_TRACE_SPANS,
   type GetOtelTraceQuery,
@@ -15,6 +14,7 @@ import { runBatch, runChangesBatch } from './d1-batch'
 import { admittedOf, jsonChunks, jsonProjection, keyAdmitted } from './ingest'
 import { assertOrgId, type MatchedOtelIngestKey, otelIngestKeyUsageStatement } from './keys'
 import { purgeScope, purgeStatement } from './purge'
+import type { NewOtelSpanRow, OtelSpansPage, OtelTrace } from './rows'
 
 const SPANS_PROJECTION = jsonProjection(otelSpans)
 const TRACE_ID_RE = /^[0-9a-f]{32}$/

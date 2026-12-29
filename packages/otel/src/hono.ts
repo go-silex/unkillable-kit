@@ -22,8 +22,8 @@ import {
   type MatchedOtelIngestKey,
   recordOtelIngestKeyUsage,
 } from './repos/keys'
+import type { NewOtelMetricRow } from './repos/rows'
 import { insertOtelSpans } from './repos/traces'
-import type { NewOtelMetricRow } from './rows'
 import { type OtelIngestSelection, partialMessage, SelectionError, selector } from './selection'
 import type { OtlpTracesResponse } from './trace-types'
 import {

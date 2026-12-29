@@ -7,7 +7,7 @@ import {
   type SpanAnyValueInput,
   type SpanKeyValueInput,
 } from './otlp-trace-schemas'
-import type { NewOtelSpanRow } from './rows'
+import type { NewOtelSpanRow } from './repos/rows'
 import { spanIdOrNull, traceIdOrNull } from './trace-ids'
 import {
   OTEL_HTTP_METHODS,

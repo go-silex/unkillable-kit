@@ -14,10 +14,10 @@ import {
   otelEvents,
   otelMetrics,
 } from '../drizzle-schema'
-import type { OtelEventRecord, OtelEventsPage, OtelMetricRecord, OtelMetricsPage } from '../rows'
 import { traceIdOrNull } from '../trace-ids'
 import type { ListOtelEventsQuery, ListOtelMetricsQuery } from '../types'
 import { assertOrgId } from './keys'
+import type { OtelEventRecord, OtelEventsPage, OtelMetricRecord, OtelMetricsPage } from './rows'
 
 const EVENT_ID_RE = /^ev_[0-9a-f-]{36}$/
 const METRIC_ID_RE = /^mt_[0-9a-f-]{36}$/
