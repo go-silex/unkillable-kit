@@ -2,12 +2,50 @@ import { describe, expect, it } from 'vitest'
 import { metricsRequest, str } from './otel.fixture'
 import { parseOtlpMetricsRequest } from './otlp-metrics'
 import { parseProtobufMetricsRequest } from './otlp-protobuf'
-import { metricsJson, otlpProtobufBytes } from './otlp-protobuf.fixture'
+import { concat, field, fixed, metricsJson, otlpProtobufBytes } from './otlp-protobuf.fixture'
 
 const RECEIVED_AT = Date.UTC(2026, 11, 11, 12, 0, 0)
 const options = { orgId: 'org-a', receivedAt: RECEIVED_AT, captureContent: false }
 
 describe('OTLP/HTTP JSON metrics parser', () => {
+  it('drops payload and workstation point labels unless content capture is on, over both encodings', () => {
+    const captured = {
+      'workspace.host_paths': '/private',
+      'process.owner': 'local-login',
+      arguments: 'private input',
+      output: 'private result',
+    }
+    const labels = [
+      ...Object.entries(captured),
+      ['token_type', 'output'] as const,
+      ['x-api-key', 'PLACEHOLDER'] as const,
+    ]
+    const attributes = labels.map(([key, value]) => str(key, value))
+    const json = metricsRequest([
+      { name: 'tokens', sum: { dataPoints: [{ asInt: '17', attributes }] } },
+    ])
+    const utf8 = new TextEncoder()
+    const point = concat(
+      fixed(6, (view) => view.setBigInt64(0, 17n, true)),
+      ...labels.map(([key, value]) =>
+        field(7, concat(field(1, utf8.encode(key)), field(2, field(1, utf8.encode(value))))),
+      ),
+    )
+    const metric = concat(field(1, utf8.encode('tokens')), field(7, field(1, point)))
+    const wire = field(1, field(2, field(2, metric)))
+    for (const captureContent of [false, true]) {
+      const expected = { token_type: 'output', ...(captureContent && captured) }
+      for (const { metrics, rejectedCount } of [
+        parseOtlpMetricsRequest(json, { ...options, captureContent }),
+        parseProtobufMetricsRequest(wire, { ...options, captureContent }),
+      ]) {
+        expect(rejectedCount).toBe(0)
+        expect(metrics).toMatchObject([{ orgId: 'org-a', metricName: 'tokens', value: 17 }])
+        expect(JSON.parse(metrics[0]!.attributesJson)).toEqual(expected)
+      }
+    }
+  })
+
   it('stores sums with temporality and monotonicity, and gauges with exact integers', () => {
     const { metrics, rejectedCount } = parseOtlpMetricsRequest(
       metricsRequest([
