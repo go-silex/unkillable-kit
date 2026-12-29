@@ -30,16 +30,11 @@ import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
 import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
 import { joinShards, validateCoverageProducers } from './root-gate-join'
 import { stageParts } from './root-gate-parts'
+import { joinProbeBatches, together } from './root-gate-probe-receipts'
 import { productContractToolingTasks } from './root-gate-product-probes'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import {
-  joinTooling,
-  localTogether,
-  together,
-  toolingSeconds,
-  toolingShardTasks,
-  wideTasks,
-} from './root-gate-tooling'
+import { localTogether } from './root-gate-tasks'
+import { toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
 
@@ -1386,7 +1381,8 @@ function toolingShards() {
     const original = readFileSync(paths[0], 'utf8')
     const { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash } = receipts[0]
     const identity = { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash }
-    const joinDirect = () => joinTooling(directory, 'success', tasks, identity, 4)
+    const batches = toolingShardTasks(tasks, toolingSeconds, wideTasks, 4)
+    const joinDirect = () => joinProbeBatches(directory, 'success', batches, identity)
     joinDirect()
     for (const mutation of [
       { checkoutSha: '0'.repeat(40) },

@@ -353,10 +353,13 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
 
   for (const file of readdirSync(join(repo, 'scripts/kit'))) {
     if (
-      /^(?:root-gate(?:-.*)?|check-lock-provenance|check-release-age-excludes)\.ts$/.test(file) &&
-      !file.endsWith('.test.ts')
+      file === 'root-gate-tooling.ts' ||
+      file === 'root-gate-tooling-scope.ts' ||
+      !/^(?:root-gate(?:-.*)?|check-lock-provenance|check-release-age-excludes)\.ts$/.test(file) ||
+      file.endsWith('.test.ts')
     )
-      copy(`scripts/kit/${file}`)
+      continue
+    copy(`scripts/kit/${file}`)
   }
   for (const file of [
     'config/kit/bunfig.gates.toml',
@@ -366,7 +369,6 @@ export function alternateIssuer(options) { return createBetterAuth(options) }
     'scripts/kit/lib/jsonc-strict.ts',
     'scripts/kit/lib/kit-apps.ts',
     'scripts/kit/lib/root-gate-receipt.ts',
-    'scripts/kit/lib/tooling-shards.ts',
     'scripts/kit/lib/workflow-log.ts',
     'scripts/kit/lib/checkout-ls-files.ts',
     'scripts/kit/lib/checkout-integrity.ts',

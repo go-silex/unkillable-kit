@@ -123,3 +123,5 @@ export function decide(choose: () => Selection, note: (line: string) => void): D
     return 0
   }
 }
+
+if (import.meta.main) process.exitCode = decide(() => select(process.argv.slice(2)), console.error)

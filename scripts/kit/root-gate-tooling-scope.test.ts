@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { OMISSION_FILE } from './lib/kit-apps'
 import { type ToolingScope, toolingShardCount } from './lib/tooling-shards.ts'
+import { productProbeBatches } from './root-gate-product-contract'
 import {
   productCompatToolConfigFiles,
   productCompatToolingTasks,
@@ -1167,9 +1168,9 @@ const accountedOmittedEnumFiles = new Set([
   'scripts/kit/product-root-gate.test.ts',
   'scripts/kit/root-gate-env.test.ts',
   'scripts/kit/root-gate-local-selection.ts',
+  'scripts/kit/root-gate-recipe.ts', // hashes the checkout-ls-files.ts helper, not a file listing
   'scripts/kit/root-gate-tooling-selection.ts',
   'scripts/kit/root-gate.test.ts',
-  'scripts/kit/root-gate.ts',
   'scripts/kit/select-tooling.test.ts',
   'scripts/kit/test-coverage-order.ts',
   'scripts/kit/test-kit-upgrade.ts',
@@ -1178,9 +1179,11 @@ const accountedOmittedEnumFiles = new Set([
 ])
 
 // Audited files reachable from omitted validate:tooling tasks that call `readdirSync(`.
-// Every listed file scans only tmp fixtures, Kit-owned paths, or excluded `apps/*/package.json`
-// manifests (`test-coverage.ts:68`, `root-gate-enrollment.ts`, `root-gate-recipe.ts`, `kit-apps.ts`).
-// Any newly introduced `readdirSync(` helper (such as a live `apps/` walker) fails this audit.
+// Every listed file scans only tmp fixtures, Kit-owned paths, excluded `apps/*/package.json`
+// manifests (`test-coverage.ts:68`, `root-gate-enrollment.ts`, `root-gate-recipe.ts`, `kit-apps.ts`),
+// or the named tooling-artifact directory (`root-gate-probe-receipts.ts`, the join inventory
+// formerly in `root-gate-tooling.ts`). Any newly introduced `readdirSync(` helper (such as a
+// live `apps/` walker) fails this audit.
 const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/check-adr-frontmatter.ts',
   'scripts/kit/check-debt.ts',
@@ -1209,9 +1212,9 @@ const accountedOmittedReaddirFiles = new Set([
   'scripts/kit/root-gate-enrollment.ts',
   'scripts/kit/root-gate-env.test.ts',
   'scripts/kit/root-gate-parts.ts',
+  'scripts/kit/root-gate-probe-receipts.ts',
   'scripts/kit/root-gate-recipe.ts',
   'scripts/kit/root-gate-tooling-inputs.ts',
-  'scripts/kit/root-gate-tooling.ts',
   'scripts/kit/root-gate.test.ts',
   'scripts/kit/root-gate.ts',
   'scripts/kit/select-tooling.test.ts',
@@ -1333,11 +1336,35 @@ function assertOmittedTaskIndependent(
 }
 
 function testCompatStaticIndependence() {
+  const contractSource = readFileSync(
+    join(repoRoot, 'scripts/kit/root-gate-product-contract.ts'),
+    'utf8',
+  )
+  assert.doesNotMatch(
+    contractSource,
+    /['"]node:fs['"]/,
+    'root-gate-product-contract.ts must read policy strictly from committed Git blobs, never node:fs',
+  )
+  assert.doesNotMatch(
+    contractSource,
+    /tooling-shards|root-gate-tooling['"]/,
+    'product contract must not depend on Kit packing',
+  )
   const scopeSource = readFileSync(join(repoRoot, 'scripts/kit/root-gate-tooling-scope.ts'), 'utf8')
+  assert.match(
+    scopeSource,
+    /resolveProductContract\(root\)/,
+    'legacy scope must delegate to the shared selection',
+  )
+  assert.match(
+    scopeSource,
+    /selected\.scope === 'full'/,
+    'legacy scope must map an ineligible context back to the whole recipe',
+  )
   assert.doesNotMatch(
     scopeSource,
     /['"]node:fs['"]/,
-    'root-gate-tooling-scope.ts must read policy strictly from committed Git blobs, never node:fs',
+    'root-gate-tooling-scope.ts must not read the working tree for scope policy',
   )
 
   const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
@@ -1414,6 +1441,155 @@ function testCompatStaticIndependence() {
     assertOmittedTaskIndependent(pkg.scripts, task, compatCfgRe)
 }
 
+const kitCommands = ['validate:tooling', 'kit:outer-proof', 'test:e2e-ci-runner'] as const
+const kitOnlyFiles = [
+  'scripts/kit/lib/tooling-shards.ts',
+  'scripts/kit/root-gate-tooling.ts',
+  'scripts/kit/root-gate-tooling-scope.ts',
+]
+
+function runRecipe(
+  dir: string,
+  runEnv: NodeJS.ProcessEnv,
+  script: 'validate:full' | 'validate:tooling',
+  ...args: string[]
+) {
+  return spawnSync(process.execPath, [...gateFlags, 'run', script, '--', ...args], {
+    cwd: dir,
+    env: runEnv,
+    encoding: 'utf8',
+  })
+}
+
+/**
+ * Real `validate:full -- --product-contract --plan` on the scope fixture after the Kit commands
+ * and Kit-only files are gone. Probe scripts stay the repository commands; nothing is stubbed.
+ * The gate selects; this only cross-checks the published 21/23 lists.
+ */
+function testStrippedProductContract() {
+  const { dir, env, git, put, prEnv } = buildFixture()
+  try {
+    const real = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>
+    }
+    const fullTasks = recipeTasks(real.scripts['validate:full'])
+    const productScripts = { ...real.scripts }
+    for (const name of kitCommands) {
+      assert.ok(real.scripts[name], `repo must ship ${name}`)
+      if (!fullTasks.includes(name)) delete productScripts[name]
+    }
+    for (const task of productContractToolingTasks) {
+      assert.equal(productScripts[task], real.scripts[task])
+      assert.ok(productScripts[task] && !productScripts[task].includes('process.exit(0)'))
+    }
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      workspaces: string[]
+      trustedDependencies: unknown[]
+    }
+    put('package.json', `${JSON.stringify({ ...manifest, scripts: productScripts })}\n`)
+    for (const rel of kitOnlyFiles) {
+      assert.ok(existsSync(join(dir, rel)), `${rel} must be in the fixture before removal`)
+      rmSync(join(dir, rel))
+    }
+    const libDir = join(dir, 'scripts/kit/lib')
+    for (const name of readdirSync(libDir)) {
+      if (name.startsWith('outer-proof')) rmSync(join(libDir, name))
+    }
+    for (const rel of ['scripts/kit/select-tooling.ts', 'scripts/kit/outer-proof.ts'])
+      rmSync(join(dir, rel), { force: true })
+    git('add', '--all')
+    git('commit', '-qm', 'strip kit tooling')
+    const hosted = (event: string, ref?: string) => ({
+      ...env,
+      GITHUB_EVENT_NAME: event,
+      GITHUB_REF: ref,
+      GITHUB_SHA: git('rev-parse', 'HEAD'),
+    })
+    const contract = runRecipe(
+      dir,
+      hosted('workflow_dispatch', 'refs/heads/main'),
+      'validate:full',
+      '--product-contract',
+      '--plan',
+    )
+    assert.equal(contract.status, 0, contract.stderr)
+    const contractPlan = JSON.parse(contract.stdout) as {
+      toolingScope: string
+      toolingTasks: string[]
+      toolingShards: { count: number }[]
+    }
+    assert.equal(contractPlan.toolingScope, 'product-contract')
+    assert.equal(contractPlan.toolingTasks.length, 23)
+    assert.deepEqual(contractPlan.toolingTasks, [...productContractToolingTasks])
+    assert.equal(contractPlan.toolingShards.length, 2)
+
+    const stripped = git('rev-parse', 'HEAD')
+    git('checkout', '-q', '--detach', stripped)
+    put(p(fixtureApp, 'src', 'kept.ts'), 'export const kept = 1\n')
+    git('add', '--all')
+    git('commit', '-qm', 'product source')
+    const prHead = git('rev-parse', 'HEAD')
+    git('checkout', '-q', '--detach', stripped)
+    git('merge', '--no-ff', '--no-edit', prHead)
+    const compat = runRecipe(
+      dir,
+      prEnv(stripped, prHead, git('rev-parse', 'HEAD')),
+      'validate:full',
+      '--product-contract',
+      '--plan',
+    )
+    assert.equal(compat.status, 0, compat.stderr)
+    const compatPlan = JSON.parse(compat.stdout) as {
+      toolingScope: string
+      toolingTasks: string[]
+      toolingShards: { count: number }[]
+    }
+    assert.equal(compatPlan.toolingScope, 'product-compat')
+    assert.equal(compatPlan.toolingTasks.length, 21)
+    assert.deepEqual(compatPlan.toolingTasks, [...productCompatToolingTasks])
+    assert.equal(compatPlan.toolingShards.length, 2)
+    assert.deepEqual(
+      contractPlan.toolingTasks.filter((task) => !compatPlan.toolingTasks.includes(task)),
+      ['test:merge-gate', 'test:dependabot-alert-slack'],
+    )
+    const contractBatches = productProbeBatches(contractPlan.toolingTasks)
+    const compatBatches = productProbeBatches(compatPlan.toolingTasks)
+    assert.equal(contractBatches.length, 2)
+    assert.equal(compatBatches.length, 2)
+    assert.notDeepEqual(contractBatches[0], compatBatches[0])
+    assert.notDeepEqual(contractBatches[1], compatBatches[1])
+
+    delete productScripts['test:merge-gate']
+    put('package.json', `${JSON.stringify({ ...manifest, scripts: productScripts })}\n`)
+    const missing = runRecipe(
+      dir,
+      hosted('workflow_dispatch', 'refs/heads/main'),
+      'validate:full',
+      '--product-contract',
+      '--plan',
+    )
+    assert.notEqual(missing.status, 0, 'a missing mandatory probe must be refused')
+    assert.match(missing.stderr, /missing script: test:merge-gate/)
+
+    put('package.json', `${JSON.stringify({ ...manifest, scripts: real.scripts })}\n`)
+    rmSync(join(dir, marker))
+    git('add', '--all')
+    git('commit', '-qm', 'kit without tooling shards')
+    const kit = runRecipe(
+      dir,
+      hosted('workflow_dispatch', 'refs/heads/main'),
+      'validate:tooling',
+      '--plan',
+    )
+    assert.notEqual(kit.status, 0, 'a Kit without lib/tooling-shards.ts must be refused')
+    assert.match(kit.stderr, /tooling-shards\.ts/)
+    assert.doesNotMatch(kit.stdout, /"toolingScope"/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 testToolingScopeCases()
+testStrippedProductContract()
 testCompatStaticIndependence()
 console.log('root-gate-tooling-scope.test: OK')

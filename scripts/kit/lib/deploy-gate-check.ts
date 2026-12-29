@@ -392,7 +392,7 @@ function kitLightPushGraph(jobs: Record<string, unknown>): boolean {
     outputs['outer-proof'] === `\${{ steps.plan.outputs.outer-proof }}` &&
     plan?.name === 'Coverage plan' &&
     quality?.name === 'Root core' &&
-    joinDigest === '19ccc61cbc599ca2ff606c3c05e33bac3a72b47e5170e9a33c0ffa43d50860fc' &&
+    joinDigest === '487e418dd5351fd9703a91205e5dcb9a9eca6fa6957281d5df045f2d81af2620' &&
     mapping(jobs['coverage-partitions'])?.uses === './.github/workflows/coverage-app.yml' &&
     quality?.needs === 'coverage-plan' &&
     Array.isArray(needs) &&

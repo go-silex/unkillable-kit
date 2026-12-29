@@ -67,7 +67,7 @@ jobs:
           # Any other outcome, such as Bun's 1 for a selector that cannot load or that throws,
           # runs the lane.
           status=0
-          decision="$(bun scripts/kit/select-tooling.ts "${args[@]}")" || status=$?
+          decision="$(bun scripts/kit/root-gate-tooling-selection.ts "${args[@]}")" || status=$?
           [ -z "$decision" ] || printf '%s\n' "$decision"
           if [ "$status" -eq 3 ] && [ "$decision" = 'tooling lane: skip' ]; then
             echo 'run=false' >> "$GITHUB_OUTPUT"
@@ -92,20 +92,25 @@ jobs:
           printf 'groups=%s\n' "$plan" >> "$GITHUB_OUTPUT"
           parts="$(bun run validate:full -- --coverage-parts-plan)"
           printf 'parts=%s\n' "$parts" >> "$GITHUB_OUTPUT"
-          tooling_plan="$(bun run validate:tooling -- --plan)"
+          if [ "$role" = kit ]; then
+            tooling_plan="$(bun run validate:tooling -- --plan)"
+            outer_proof="$(bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/select-outer-proof.ts kit)"
+          else
+            tooling_plan="$(bun run validate:full -- --product-contract --plan)"
+            outer_proof=false
+          fi
           tooling_shards="$(printf '%s' "$tooling_plan" | TREE_ROLE="$role" bun --no-env-file --no-install --config=config/kit/bunfig.gates.toml -e '
-            import { allowedToolingScopes, toolingShardCount } from "./scripts/kit/lib/tooling-shards.ts";
             const plan = await Bun.stdin.json();
-            const scopes = allowedToolingScopes(process.env.TREE_ROLE);
-            if (typeof plan.toolingScope !== "string" || !scopes.includes(plan.toolingScope)) throw new Error("invalid tooling scope");
-            const count = toolingShardCount(process.env.TREE_ROLE, plan.toolingScope);
+            const kit = process.env.TREE_ROLE === "kit";
+            const scopes = kit ? ["full"] : ["product-contract", "product-compat"];
+            if (!scopes.includes(plan.toolingScope)) throw new Error("invalid tooling scope");
+            const count = kit ? 4 : 2;
             const expected = Array.from({ length: count }, (_, i) => ({ index: i + 1, count, id: "tooling-" + (i + 1) }));
-            if (JSON.stringify(plan.toolingShards) !== JSON.stringify(expected)) throw new Error("invalid tooling plan");
-            console.log(JSON.stringify(plan.toolingShards));
+            if (!Bun.deepEquals(plan.toolingShards, expected, true)) throw new Error("invalid tooling plan");
+            console.log(JSON.stringify(expected));
           ')"
           printf 'tooling-shards=%s\n' "$tooling_shards" >> "$GITHUB_OUTPUT"
           printf 'outer-proof-role=%s\n' "$role" >> "$GITHUB_OUTPUT"
-          outer_proof="$(bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/select-outer-proof.ts "$role")"
           case "$outer_proof:$role" in true:kit|core:kit|false:kit|false:product) ;; *) echo 'Invalid outer proof selection' >&2; exit 1 ;; esac
           printf 'outer-proof=%s\n' "$outer_proof" >> "$GITHUB_OUTPUT"
           matrix="$tooling_shards"
@@ -318,9 +323,16 @@ jobs:
         run: bun install --frozen-lockfile --minimum-release-age 0
       - name: Validate tooling
         if: needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
+        env:
+          TREE_ROLE: ${{ needs.coverage-plan.outputs.outer-proof-role }}
         run: |
           mkdir -p "$RUNNER_TEMP/tooling-receipts"
-          bun run validate:tooling -- --ci-tooling-shard '${{ matrix.shard.index }}/${{ matrix.shard.count }}' --receipt "$RUNNER_TEMP/tooling-receipts/tooling-${{ matrix.shard.index }}.json"
+          case "$TREE_ROLE" in
+            kit) recipe=(validate:tooling --) ;;
+            product) recipe=(validate:full -- --product-contract) ;;
+            *) echo 'Invalid tree role' >&2; exit 1 ;;
+          esac
+          bun run "${recipe[@]}" --ci-tooling-shard '${{ matrix.shard.index }}/${{ matrix.shard.count }}' --receipt "$RUNNER_TEMP/tooling-receipts/tooling-${{ matrix.shard.index }}.json"
       - name: Upload tooling receipt
         if: always() && needs.coverage-plan.outputs.tooling == 'true' && matrix.shard.proof == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -465,7 +477,14 @@ jobs:
         if: always() && needs.coverage-plan.outputs.tooling == 'true' && !(github.event_name == 'push' && needs.coverage-plan.outputs.outer-proof-role == 'product')
         env:
           PRODUCERS_RESULT: ${{ (needs.coverage-plan.result == 'success' && needs.tooling.result == 'success') && 'success' || 'failure' }}
-        run: bun run validate:tooling -- --ci-tooling-join "$RUNNER_TEMP/tooling-receipts" --producers-result "$PRODUCERS_RESULT"
+          TREE_ROLE: ${{ needs.coverage-plan.outputs.outer-proof-role }}
+        run: |
+          case "$TREE_ROLE" in
+            kit) recipe=(validate:tooling --) ;;
+            product) recipe=(validate:full -- --product-contract) ;;
+            *) echo 'Invalid tree role' >&2; exit 1 ;;
+          esac
+          bun run "${recipe[@]}" --ci-tooling-join "$RUNNER_TEMP/tooling-receipts" --producers-result "$PRODUCERS_RESULT"
       - name: Join outer proof receipts
         if: always() && needs.coverage-plan.outputs.outer-proof == 'true' && needs.tooling.result == 'success'
         run: bun run kit:outer-proof -- --join "$RUNNER_TEMP/outer-proof-downloads"

@@ -6,6 +6,13 @@ import { gateEnv, gateFlags } from './root-gate-recipe'
 
 export type Result = { task: string; exitCode: number }
 export type Outcome = { results: Result[]; code: number }
+// Tasks of a local run of the lane that go together, in recipe order. Measured beside
+// `validate:full`, as pre-push runs it from eight logical CPUs, on a workstation of 24 and
+// pinned to 8 and to 4 of them: with four the lane ends before `validate:full` in all three
+// cases, and six, measured on 24 and on 8, does not shorten the push
+// (go-silex/unkillable-kit#248). The Product lane uses the same limit; the Kit runner no longer
+// owns it.
+export const localTogether = 4
 type End = { result: Result; failed: boolean; record: string }
 type Slot = { task: string; output: number; printed: number; shown: boolean; end?: End }
 
