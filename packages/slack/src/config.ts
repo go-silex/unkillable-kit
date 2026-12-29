@@ -1,4 +1,6 @@
-import type { SlackKeyring, SlackOptions } from './types'
+import type { SQL } from 'drizzle-orm'
+import * as z from 'zod'
+import type { SlackKeyring, SlackOptions, SlackSessionActor } from './types'
 
 export const SLACK_API_ORIGIN = 'https://slack.com'
 export const OAUTH_AUTHORIZE_URL = 'https://slack.com/oauth/v2/authorize'
@@ -71,6 +73,23 @@ function requireKey(entry: SlackKeyring['current'] | undefined, field: string): 
   if (!usable) invalid(`${field}.key`)
 }
 
+export type SlackExclusiveUserLinks = Readonly<{
+  /**
+   * Narrows who may link. Returns a self-contained SQL condition over the same database, never a
+   * precomputed result; anything but true refuses. Trusted server code: bind every value.
+   */
+  guard?: (actor: SlackSessionActor) => SQL
+}>
+
+const linkPolicy = z.strictObject({
+  guard: z.custom((value) => typeof value === 'function').optional(),
+})
+
+/** A mistyped policy must not silently fall back to replaceable links. */
+function assertExclusiveUserLinks(value: unknown): void {
+  if (value !== undefined && !linkPolicy.safeParse(value).success) invalid('exclusiveUserLinks')
+}
+
 function assertHistoryOption(history: unknown): void {
   if (history !== undefined && typeof history !== 'boolean') invalid('history')
 }
@@ -100,4 +119,5 @@ export function assertSlackOptions(options: SlackOptions): void {
   if (!options.crypto?.subtle || typeof options.crypto.getRandomValues !== 'function')
     invalid('crypto')
   assertHistoryOption(options.history)
+  assertExclusiveUserLinks(options.exclusiveUserLinks)
 }

@@ -1,17 +1,120 @@
-import { and, eq, exists, sql } from 'drizzle-orm'
-import { OIDC_ISSUER } from './config'
+import { and, eq, exists, is, SQL, sql } from 'drizzle-orm'
+import { OIDC_ISSUER, type SlackExclusiveUserLinks } from './config'
 import {
   type SlackInstallationRow,
   type SlackOAuthTransactionRow,
   slackEmailMatches,
   slackInstallations,
+  slackOAuthTransactions,
   slackUserLinks,
 } from './drizzle-schema'
 import { permanent } from './failures'
-import { dropEmailHint } from './identity'
+import { dropEmailHint, emailHint } from './identity'
+import { databaseNow, memberAuthority } from './install-authority'
 import { verifyIdentity } from './oidc'
-import { installationAt, type SlackContext } from './store'
-import type { SlackInstallationRef, SlackOutcome, SlackSessionActor } from './types'
+import { constantRow, installationAt, type SlackContext } from './store'
+import type { SlackFailure, SlackInstallationRef, SlackOutcome, SlackSessionActor } from './types'
+
+type Proof = Readonly<{ ref: SlackInstallationRef; teamId: string; subject: string }>
+
+function currentInstallation({ ref, teamId }: Proof): SQL {
+  const i = slackInstallations
+  return sql`EXISTS (SELECT 1 FROM ${i} WHERE ${i.id} = ${ref.installationId}
+      AND ${i.orgId} = ${ref.orgId} AND ${i.generation} = ${ref.generation}
+      AND ${i.status} = 'active' AND ${i.teamId} = ${teamId})`
+}
+
+/** Default policy: the latest proof replaces this User's link. */
+async function replaceLink(
+  ctx: SlackContext,
+  actor: SlackSessionActor,
+  proof: Proof,
+): Promise<SlackFailure | null> {
+  const now = ctx.options.now()
+  // The explicit link takes precedence: this User's email hint goes first, so a failure after
+  // the link commits cannot leave an unaudited link behind.
+  await dropEmailHint(ctx, proof, actor.userId)
+  const { ref, teamId, subject } = proof
+  const written = await ctx.db.all(sql`INSERT INTO slack_user_links
+    (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at)
+    SELECT ${ref.installationId}, ${ref.orgId}, ${actor.userId}, ${teamId}, ${OIDC_ISSUER},
+      ${subject}, ${subject}, ${now}, ${now}
+    WHERE ${currentInstallation(proof)}
+    ON CONFLICT (installation_id, org_id, user_id) DO UPDATE SET
+      team_id = excluded.team_id, issuer = excluded.issuer, subject = excluded.subject,
+      slack_user_id = excluded.slack_user_id, updated_at = excluded.updated_at
+    RETURNING user_id`)
+  return written.length === 1 ? null : permanent('installation_unavailable')
+}
+
+/** The App's condition, isolated so that neither OR nor NULL can widen the write. */
+function appGuard(actor: SlackSessionActor, { guard }: SlackExclusiveUserLinks): SQL {
+  if (!guard) return sql`1`
+  const condition: unknown = guard(actor)
+  if (!is(condition, SQL)) throw new TypeError('exclusiveUserLinks.guard must return SQL')
+  return sql`((${condition}) IS TRUE)`
+}
+
+/**
+ * Exclusive policy: one INSERT decides everything the exchange may have outlived. The rest of
+ * the batch only reads or follows its outcome, so a refusal leaves links and hints untouched.
+ */
+async function writeExclusiveLink(
+  ctx: SlackContext,
+  actor: SlackSessionActor,
+  row: SlackOAuthTransactionRow,
+  proof: Proof,
+  policy: SlackExclusiveUserLinks,
+): Promise<SlackFailure | null> {
+  const { db } = ctx
+  const { ref, teamId, subject } = proof
+  const l = slackUserLinks
+  const tx = slackOAuthTransactions
+  const now = ctx.options.now()
+  const installation = currentInstallation(proof)
+  const flow = sql`EXISTS (SELECT 1 FROM ${tx} WHERE ${tx.stateHash} = ${row.stateHash}
+    AND ${tx.consumedAt} IS NOT NULL AND ${tx.expiresAt} > ${databaseNow})`
+  const authority = sql`(${memberAuthority(db, actor)} AND ${appGuard(actor, policy)})`
+  const free = sql`NOT EXISTS (SELECT 1 FROM ${l} WHERE ${l.installationId} = ${ref.installationId}
+    AND ${l.orgId} = ${ref.orgId}
+    AND (${l.userId} = ${actor.userId} OR ${l.slackUserId} = ${subject}))`
+  const values = {
+    installationId: ref.installationId,
+    orgId: ref.orgId,
+    userId: actor.userId,
+    teamId,
+    issuer: OIDC_ISSUER,
+    subject,
+    slackUserId: subject,
+    createdAt: now,
+    updatedAt: now,
+  }
+  const [written, refusals] = await db.batch([
+    db
+      .insert(l)
+      .select((qb) =>
+        qb
+          .select(constantRow(l, values))
+          .from(sql`(SELECT 1)`)
+          .where(and(installation, flow, authority, free)),
+      )
+      .returning({ userId: l.userId }),
+    db
+      .select({
+        installation: sql<number>`${installation}`,
+        flow: sql<number>`${flow}`,
+        authority: sql<number>`${authority}`,
+      })
+      .from(sql`(SELECT 1)`)
+      .where(sql`changes() = 0`),
+    db.delete(slackEmailMatches).where(and(emailHint({ ref }, actor.userId), sql`changes() = 1`)),
+  ])
+  if (written.length === 1) return null
+  const [state] = refusals
+  if (!state?.installation) return permanent('installation_unavailable')
+  if (!state.flow) return permanent('flow_invalid')
+  return permanent(state.authority ? 'link_conflict' : 'link_authority_lost')
+}
 
 /**
  * OIDC proof, then a link written only while the installation is still active at the
@@ -33,24 +136,12 @@ export async function completeUserLink(
   const installation = await installationAt(ctx.db, ref)
   if (installation?.status !== 'active') return permanent('installation_unavailable')
   if (installation.teamId !== identity.value.teamId) return permanent('identity_invalid')
-  const now = ctx.options.now()
-  const i = slackInstallations
   const { subject, teamId } = identity.value
-  // The explicit link takes precedence: this User's email hint goes first, so a failure after
-  // the link commits cannot leave an unaudited link behind.
-  await dropEmailHint(ctx, { ref }, actor.userId)
-  const written = await ctx.db.all(sql`INSERT INTO slack_user_links
-    (installation_id, org_id, user_id, team_id, issuer, subject, slack_user_id, created_at, updated_at)
-    SELECT ${ref.installationId}, ${ref.orgId}, ${actor.userId}, ${teamId}, ${OIDC_ISSUER},
-      ${subject}, ${subject}, ${now}, ${now}
-    WHERE EXISTS (SELECT 1 FROM ${i} WHERE ${i.id} = ${ref.installationId}
-      AND ${i.orgId} = ${ref.orgId} AND ${i.generation} = ${ref.generation}
-      AND ${i.status} = 'active' AND ${i.teamId} = ${teamId})
-    ON CONFLICT (installation_id, org_id, user_id) DO UPDATE SET
-      team_id = excluded.team_id, issuer = excluded.issuer, subject = excluded.subject,
-      slack_user_id = excluded.slack_user_id, updated_at = excluded.updated_at
-    RETURNING user_id`)
-  if (written.length !== 1) return permanent('installation_unavailable')
+  const proof = { ref, teamId, subject }
+  const refused = ctx.options.exclusiveUserLinks
+    ? await writeExclusiveLink(ctx, actor, row, proof, ctx.options.exclusiveUserLinks)
+    : await replaceLink(ctx, actor, proof)
+  if (refused) return refused
   await ctx.emit({
     action: 'slack.user_linked',
     orgId: ref.orgId,

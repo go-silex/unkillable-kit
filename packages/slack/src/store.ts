@@ -1,5 +1,5 @@
 import { isUniqueConstraintError } from '@kit/db'
-import { and, eq, exists, ne, sql } from 'drizzle-orm'
+import { and, eq, exists, getTableColumns, ne, type SQL, sql, type Table } from 'drizzle-orm'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import type { JWTVerifyGetKey } from 'jose'
 import {
@@ -47,6 +47,20 @@ export function toView(row: SlackInstallationRow): SlackInstallationView {
     grantedScopes: Array.isArray(scopes) ? scopes.filter((s) => typeof s === 'string') : [],
     updatedAt: row.updatedAt,
   }
+}
+
+/** Every column, in table order, bound as a constant of an `INSERT … SELECT`. */
+export function constantRow<T extends Table>(
+  table: T,
+  values: T['$inferInsert'],
+): Record<keyof T['$inferInsert'], SQL.Aliased> {
+  const bound = values as Record<string, unknown>
+  return Object.fromEntries(
+    Object.entries(getTableColumns(table)).map(([key, column]) => [
+      key,
+      sql`${bound[key] ?? null}`.as(column.name),
+    ]),
+  ) as Record<keyof T['$inferInsert'], SQL.Aliased>
 }
 
 export async function installationByOrg(

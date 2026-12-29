@@ -81,6 +81,14 @@ describe('Slack construction', () => {
     expectInvalid({ ...options, keyring: { current, previous: current } }, 'keyring.previous.id')
   })
 
+  it.each([true, null, { guard: true }, { gaurd: () => null }])(
+    'refuses the malformed exclusive User-link policy %j',
+    async (exclusiveUserLinks) => {
+      const { options } = await createHarness()
+      expectInvalid({ ...options, exclusiveUserLinks }, 'exclusiveUserLinks')
+    },
+  )
+
   it('refuses a non-boolean history flag', async () => {
     const { options } = await createHarness()
     expectInvalid({ ...options, history: 'yes' }, 'history')

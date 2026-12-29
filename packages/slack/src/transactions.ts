@@ -1,9 +1,30 @@
 import { and, eq, isNull, lte } from 'drizzle-orm'
+import * as z from 'zod'
 import { STATE_TTL_MS } from './config'
 import { type SlackOAuthTransactionRow, slackOAuthTransactions } from './drizzle-schema'
 import { randomToken, sha256Hex } from './encoding'
 import type { SlackContext } from './store'
-import type { SlackAuthorizationPurpose, SlackSessionActor } from './types'
+import type { SlackSessionActor } from './types'
+
+export const purposeSchema = z.enum(['installation', 'user_link'])
+export type SlackAuthorizationPurpose = z.infer<typeof purposeSchema>
+
+/** Exactly `code` or `error` beside `state`. */
+export const callbackSchema = z.union([
+  z.strictObject({ state: z.string().max(64), code: z.string().regex(/^[!-~]{1,512}$/) }),
+  z.strictObject({ state: z.string().max(64), error: z.string().min(1).max(128) }),
+])
+export type SlackCallback = Readonly<z.infer<typeof callbackSchema>>
+
+export type BeginAuthorizationInput = Readonly<{
+  actor: SlackSessionActor
+  purpose: SlackAuthorizationPurpose
+}>
+export type CompleteAuthorizationInput = Readonly<{
+  actor: SlackSessionActor
+  purpose: SlackAuthorizationPurpose
+  callback: SlackCallback
+}>
 
 const tx = slackOAuthTransactions
 /** 32 CSPRNG bytes as unpadded base64url. */

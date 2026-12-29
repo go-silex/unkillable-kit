@@ -4,13 +4,17 @@ import { permanent } from './failures'
 import { completeInstallation } from './install'
 import { completeUserLink } from './link'
 import { installationByOrg, type SlackContext, toView } from './store'
-import { consumeTransaction, openTransaction, releaseTransaction } from './transactions'
 import {
-  actorSchema,
   type BeginAuthorizationInput,
   type CompleteAuthorizationInput,
   callbackSchema,
+  consumeTransaction,
+  openTransaction,
   purposeSchema,
+  releaseTransaction,
+} from './transactions'
+import {
+  actorSchema,
   type SlackInstallationView,
   type SlackOutcome,
   type SlackSessionActor,

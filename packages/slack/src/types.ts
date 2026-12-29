@@ -1,5 +1,7 @@
 import type { KitD1Database } from '@kit/db'
 import * as z from 'zod'
+import type { SlackExclusiveUserLinks } from './config'
+import type { BeginAuthorizationInput, CompleteAuthorizationInput } from './transactions'
 
 const id = z.string().min(1).max(256)
 export const actorSchema = z.object({
@@ -9,16 +11,6 @@ export const actorSchema = z.object({
 })
 /** `sessionId` is read server side from Better Auth; `userId` is that session's User. */
 export type SlackSessionActor = Readonly<z.infer<typeof actorSchema>>
-
-export const purposeSchema = z.enum(['installation', 'user_link'])
-export type SlackAuthorizationPurpose = z.infer<typeof purposeSchema>
-
-/** Exactly `code` or `error` beside `state`. */
-export const callbackSchema = z.union([
-  z.strictObject({ state: z.string().max(64), code: z.string().regex(/^[!-~]{1,512}$/) }),
-  z.strictObject({ state: z.string().max(64), error: z.string().min(1).max(128) }),
-])
-export type SlackCallback = Readonly<z.infer<typeof callbackSchema>>
 
 /** The App User as received: server-side IDs only; the email is a claim of the App. */
 export const userInput = z.strictObject({
@@ -60,6 +52,8 @@ export type SlackErrorCode =
   | 'workspace_conflict'
   | 'workspace_unsupported'
   | 'identity_invalid'
+  | 'link_authority_lost'
+  | 'link_conflict'
   | 'provider_error'
 
 /** `providerCode` is filtered to `[a-z0-9_]{1,64}` or `unknown_error`; never provider text. */
@@ -76,15 +70,6 @@ export type SlackInstallationRef = Readonly<{
   orgId: string
   installationId: string
   generation: number
-}>
-export type BeginAuthorizationInput = Readonly<{
-  actor: SlackSessionActor
-  purpose: SlackAuthorizationPurpose
-}>
-export type CompleteAuthorizationInput = Readonly<{
-  actor: SlackSessionActor
-  purpose: SlackAuthorizationPurpose
-  callback: SlackCallback
 }>
 export type SlackInstallationStatusReason =
   | 'auth_indeterminate'
@@ -237,6 +222,12 @@ export type SlackOptions = Readonly<{
   audit: (event: SlackAuditEvent) => Promise<void>
   /** When true, installation requests history scopes and channel history can be read. */
   history?: boolean
+  /**
+   * When set, User links are one to one within an installation, and the session, membership,
+   * flow and `guard` are checked by the statement that writes the link. Absent, a new proof
+   * replaces the User's link and several Users may link one Slack account.
+   */
+  exclusiveUserLinks?: SlackExclusiveUserLinks
 }>
 export type Slack = Readonly<{
   beginAuthorization(input: BeginAuthorizationInput): Promise<

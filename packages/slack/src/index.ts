@@ -1,11 +1,11 @@
+export type { SlackExclusiveUserLinks } from './config'
 export { createSlack } from './slack'
+export type { SlackAuthorizationPurpose, SlackCallback } from './transactions'
 export type {
   Slack,
   SlackAddress,
   SlackAuditEvent,
-  SlackAuthorizationPurpose,
   SlackBlock,
-  SlackCallback,
   SlackChannelAudienceOutcome,
   SlackChannelAudiencePolicy,
   SlackChannelView,
