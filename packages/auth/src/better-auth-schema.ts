@@ -71,6 +71,7 @@ export {
   organizationRepresentationSessions,
 } from './impersonation-schema'
 export { oidcProviderDrizzleSchema } from './oidc/oidc-provider-schema'
+export { passkeysDrizzleSchema } from './passkeys/schema'
 export {
   apiKeys,
   auditEvents,

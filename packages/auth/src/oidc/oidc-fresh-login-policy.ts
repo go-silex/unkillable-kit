@@ -86,7 +86,11 @@ function clearSatisfiedPrompts(query: Query, prompt: string[]) {
 }
 
 function isAlternateSignIn(path?: string) {
-  return path === '/sign-in/magic-link' || path === '/sign-in/social'
+  return (
+    path === '/sign-in/magic-link' ||
+    path === '/sign-in/social' ||
+    path === '/passkey/verify-authentication'
+  )
 }
 
 export function createOidcFreshLoginPolicy(db: KitD1Database, loginPage: string) {
