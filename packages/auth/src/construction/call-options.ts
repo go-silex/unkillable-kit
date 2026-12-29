@@ -3,6 +3,7 @@ import { betterAuthDrizzleSchema, withBetterAuthRelations } from '../better-auth
 import { pinLoginAddresses } from '../login-addresses/composition'
 import type { OidcProviderConfig } from '../oidc/oidc-config'
 import { withOptionalOidcSchema } from '../oidc/oidc-provider-schema'
+import { composition } from '../passkeys/passkeys-config'
 
 /**
  * Reads each factory option once, at the call, as the factory always did. The instance is built
@@ -56,6 +57,6 @@ export function authSchema(options: CreateBetterAuthOpts) {
       : withBetterAuthRelations({ ...options.schema })
   return {
     ...withOptionalOidcSchema(tables, options.oidcProvider !== undefined),
-    ...options.passkeys?.schema,
+    ...options.passkeys?.[composition].schema,
   }
 }

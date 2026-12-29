@@ -17,3 +17,14 @@ CREATE TABLE passkey (
 
 CREATE UNIQUE INDEX uq_passkey_credential_id ON passkey (credential_id);
 CREATE INDEX idx_passkey_user_id ON passkey (user_id);
+
+-- Enrollment reads the account before it verifies the credential. The write checks it again, so a
+-- User disabled in between, or whose email is still unproved, gets no credential.
+CREATE TRIGGER kit_passkey_eligible_holder
+BEFORE INSERT ON passkey
+WHEN NOT EXISTS (
+  SELECT 1 FROM "user" WHERE id = NEW.user_id AND disabled = 0 AND email_verified = 1
+)
+BEGIN
+  SELECT RAISE(ABORT, 'passkey: holder is not active with a verified email');
+END;

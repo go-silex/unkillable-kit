@@ -1266,12 +1266,32 @@ access. See [ADR-0038](../../docs/kit/architecture/adr/0038-optional-passkeys.md
    })
    ```
 
-4. **Add the client** with `passkeyClient()` from `@better-auth/passkey/client`, then the screens.
+4. **Add the client** on the pages at `origin`, then the screens. `baseURL` is the API origin; without
+   it the client calls the pages' own origin:
+
+   ```ts
+   import { passkeyClient } from '@better-auth/passkey/client'
+   import { createAuthClient } from 'better-auth/client'
+
+   export const authClient = createAuthClient({
+     baseURL: 'https://api.example.com',
+     plugins: [passkeyClient()],
+   })
+   ```
+
+   When the API has its own origin, it must allow credentialed CORS from `origin` and stay on the same
+   registrable domain, or the browser sends no cookie
+   ([hosts, cookies and CORS](../../docs/kit/environments.md#3-hosts-cookies-cors)).
 
 `origin` is the exact origin of the pages that run the ceremonies, not of the API, and must be in
-`trustedOrigins`; the factory call throws otherwise. Its host is the relying party ID. Every other
-origin is refused, and changing the host later makes enrolled passkeys unusable. An App with
-several web origins enables passkeys on one of them per mount.
+`trustedOrigins`; the factory call throws otherwise. Its host is the relying party ID, so
+changing the host later makes enrolled passkeys unusable. The ceremonies refuse an assertion from
+any other origin, and enrollment, listing, renaming and removal answer `PASSKEY_ORIGIN_REFUSED` to
+its pages. An App with several web origins enables passkeys on one of them per mount.
+
+Passkeys belong to the User, not to one App: mounts that share a database share them. The holder
+manages the same list from each, and since a relying party has no port, mounts on one host with
+different ports accept the same passkeys. Use separate databases to separate them.
 
 The routes are relative to the Better Auth `/api/auth` mount:
 
@@ -1285,6 +1305,8 @@ The routes are relative to the Better Auth `/api/auth` mount:
 
 - Both ceremonies require user verification. The session still states no assurance level: do not
   treat it as multi-factor sign-in, and keep authorizing as for any other session.
+- The database refuses a passkey for a disabled User or an unverified email, even if that changes
+  while the enrollment is being verified.
 - A session is fresh for one day after sign-in. On `SESSION_NOT_FRESH`, ask the User to sign in again.
 - `EMAIL_NOT_VERIFIED` refuses enrollment until the User has proved their address. A first proof
   removes earlier sign-in methods but would leave a passkey behind.

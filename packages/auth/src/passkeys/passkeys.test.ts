@@ -11,6 +11,7 @@ import { passkeyBrowser } from '../test/passkey-browser'
 import { createPasskeys } from './passkeys'
 
 const ORIGIN = 'https://app.example.test'
+const API = 'https://api.example.test'
 const SIBLING = 'https://admin.app.example.test'
 const MIGRATION = '0046_passkeys.sql'
 const password = 'p'.repeat(16)
@@ -41,7 +42,7 @@ function mount(
   const auth = createBetterAuth({
     database,
     secret: 'x'.repeat(40),
-    baseURL: 'https://api.example.test',
+    baseURL: API,
     trustedOrigins: [ORIGIN, SIBLING],
     allowPublicSignup: true,
     ...(optIn ? { passkeys: createPasskeys({ rpName: 'Example', origin }) } : {}),
@@ -49,16 +50,20 @@ function mount(
   const app = authApp(auth, drizzle(database as Parameters<typeof drizzle>[0]))
   let calls = 0
   return () =>
-    passkeyBrowser(origin, async (url, init) => {
-      init.headers.set('cf-connecting-ip', `10.0.0.${calls++}`)
-      const response = await app.request(url, init)
-      const text = await response.text()
-      return {
-        status: response.status,
-        headers: response.headers,
-        body: text ? JSON.parse(text) : null,
-      }
-    })
+    passkeyBrowser(
+      origin,
+      async (url, init) => {
+        init.headers.set('cf-connecting-ip', `10.0.0.${calls++}`)
+        const response = await app.request(url, init)
+        const text = await response.text()
+        return {
+          status: response.status,
+          headers: response.headers,
+          body: text ? JSON.parse(text) : null,
+        }
+      },
+      API,
+    )
 }
 
 const rows = (sqlite: Database.Database, table: 'passkey' | 'session' | 'user') =>
@@ -128,11 +133,59 @@ describe('enrollment', () => {
   it.each([
     ['a User who was not verified', { userVerified: false }],
     ['a sibling origin', { origin: SIBLING }],
-    ['the API origin', { origin: 'https://api.example.test' }],
+    ['the API origin', { origin: API }],
   ])('refuses %s', async (_case, tampering) => {
     const sqlite = store()
     const { browser } = await holder(sqlite, mount(sqlite))
     expect((await browser.enroll(createAuthenticator(), tampering)).status).toBe(400)
+    expect(rows(sqlite, 'passkey')).toEqual([])
+  })
+})
+
+describe('enrollment under a failing or changing store', () => {
+  it('enrolls nobody the policy refuses, whichever session read fails', async () => {
+    let reads = 0
+    let failing = 0
+    const sqlite = store()
+    const { browser } = await holder(
+      sqlite,
+      mount(sqlite, {
+        before: (query) => {
+          if (/^select .* from "session"/i.test(query) && ++reads === failing)
+            throw new Error('synthetic read failure')
+        },
+      }),
+    )
+    const authenticator = createAuthenticator()
+    const { challenge } = (await browser.registerOptions()).body as { challenge: string }
+    // The policy alone refuses `createSession`; the database would accept this holder.
+    const verify = async () => {
+      reads = 0
+      const response = authenticator.register({ challenge, origin: ORIGIN })
+      const body = { response, createSession: true }
+      const reply = await browser.call('POST', '/passkey/verify-registration', body)
+      expect(reply.status).toBeGreaterThanOrEqual(400)
+      expect(rows(sqlite, 'passkey')).toEqual([])
+      expect(rows(sqlite, 'session')).toHaveLength(1)
+      return reads
+    }
+    const total = await verify()
+    expect(total).toBeGreaterThan(1)
+    for (failing = 1; failing <= total; failing++) await verify()
+  })
+
+  it.each([
+    ['disabled', 'UPDATE "user" SET disabled = 1'],
+    ['no longer verified', 'UPDATE "user" SET email_verified = 0'],
+  ])('stores nothing for a User %s just before the write', async (_case, change) => {
+    const sqlite = store()
+    const open = mount(sqlite, {
+      before: (query) => {
+        if (/^insert into "passkey"/i.test(query)) sqlite.exec(change)
+      },
+    })
+    const { browser } = await holder(sqlite, open)
+    expect((await browser.enroll(createAuthenticator())).status).toBe(500)
     expect(rows(sqlite, 'passkey')).toEqual([])
   })
 })
@@ -166,6 +219,22 @@ describe('ownership', () => {
     ])
     sqlite.prepare('DELETE FROM "user" WHERE id = ?').run(ada.id)
     expect(rows(sqlite, 'passkey')).toEqual([])
+  })
+
+  it('leaves management to the configured origin', async () => {
+    const sqlite = store()
+    const { browser } = await holder(sqlite, mount(sqlite))
+    await browser.enroll(createAuthenticator())
+    const [{ id }] = rows(sqlite, 'passkey') as [{ id: string }]
+    const refused = { status: 403, body: { code: 'PASSKEY_ORIGIN_REFUSED' } }
+    for (const [method, path, body] of [
+      ['GET', '/passkey/list-user-passkeys', undefined],
+      ['GET', '/passkey/generate-register-options', undefined],
+      ['POST', '/passkey/update-passkey', { id, name: 'Taken' }],
+      ['POST', '/passkey/delete-passkey', { id }],
+    ] as const)
+      expect(await browser.call(method, path, body, SIBLING)).toMatchObject(refused)
+    expect(rows(sqlite, 'passkey')).toMatchObject([{ id, name: null }])
   })
 
   it('refuses holder operations under Impersonation', async () => {
@@ -215,7 +284,7 @@ describe('sign-in', () => {
   it.each([
     ['a User who was not verified', { userVerified: false }],
     ['a sibling origin', { origin: SIBLING }],
-    ['the API origin', { origin: 'https://api.example.test' }],
+    ['the API origin', { origin: API }],
   ])('refuses %s', async (_case, tampering) => {
     const sqlite = store()
     const open = mount(sqlite)

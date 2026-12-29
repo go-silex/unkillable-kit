@@ -2,11 +2,16 @@ import type { BetterAuthPlugin, DBAdapter } from 'better-auth'
 import type { KitRepoDb } from '../repos/db-type'
 import type { passkeysDrizzleSchema } from './schema'
 
+/** Not a package export: only `createPasskeys` builds the option, so it carries no other plugin. */
+export const composition: unique symbol = Symbol('kit.passkeys')
+
 /** Factory-facing composition contract; it never imports the optional passkey peer. */
 export type PasskeysConfig = {
-  schema: typeof passkeysDrizzleSchema
-  /** Checks the relying party at the factory call; `db` is opened later, on first use. */
-  compose: (trustedOrigins: readonly string[], db: () => KitRepoDb) => PasskeysComposition
+  readonly [composition]: {
+    schema: typeof passkeysDrizzleSchema
+    /** Checks the relying party at the factory call; `db` is opened later, on first use. */
+    compose: (trustedOrigins: readonly string[], db: () => KitRepoDb) => PasskeysComposition
+  }
 }
 
 type PasskeysComposition = {
@@ -19,5 +24,5 @@ export function passkeysComposition(
   trustedOrigins: readonly string[],
   db: () => KitRepoDb,
 ): PasskeysComposition {
-  return passkeys?.compose(trustedOrigins, db) ?? { plugins: [], protect: () => {} }
+  return passkeys?.[composition].compose(trustedOrigins, db) ?? { plugins: [], protect: () => {} }
 }

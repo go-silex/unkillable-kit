@@ -1,4 +1,4 @@
-/** One browser on a passkey mount: a cookie jar and the two ceremonies over HTTP. */
+/** One browser on pages at `origin`, calling a passkey mount at `api`: cookies and ceremonies. */
 import * as z from 'zod'
 import type { Authenticator } from './passkey-authenticator'
 
@@ -13,14 +13,15 @@ type Reply = { status: number; headers: Headers; body: unknown }
 export function passkeyBrowser(
   origin: string,
   send: (url: string, init: { method: string; headers: Headers; body?: string }) => Promise<Reply>,
+  api = origin,
 ) {
   const jar = new Map<string, string>()
 
-  async function call(method: 'GET' | 'POST', path: string, body?: object) {
-    const headers = new Headers({ origin })
+  async function call(method: 'GET' | 'POST', path: string, body?: object, from = origin) {
+    const headers = new Headers({ origin: from })
     if (jar.size) headers.set('cookie', [...jar].map((pair) => pair.join('=')).join('; '))
     if (body) headers.set('content-type', 'application/json')
-    const reply = await send(`${origin}/api/auth${path}`, {
+    const reply = await send(`${api}/api/auth${path}`, {
       method,
       headers,
       ...(body ? { body: JSON.stringify(body) } : {}),

@@ -264,7 +264,7 @@
       "id": "passkeys",
       "file": "0046_passkeys.sql",
       "set": "passkeys",
-      "kitSha256": "db420184a3799cd5e0bc4a41bca04df54268c675e3598ed9a136c283daf93316"
+      "kitSha256": "89e78a0ee41847c284112d872f8108c4fad16689339940788a8537b344496d23"
     }
   ]
 }

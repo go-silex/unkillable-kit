@@ -19,6 +19,7 @@ import { createPasskeys } from './passkeys'
 async function provider() {
   const { client, database, secret, sqlite } = await setup(true)
   sqlite.exec(readKitSchemaSql('0046_passkeys.sql'))
+  sqlite.exec('UPDATE "user" SET email_verified = 1')
   const auth = createBetterAuth({
     database,
     secret,

@@ -9,7 +9,7 @@ import type { BetterAuthPlugin, DBAdapter } from 'better-auth'
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
 import { isDelegatedSession } from '../login-addresses/requests'
 import type { KitRepoDb } from '../repos/db-type'
-import type { PasskeysConfig } from './passkeys-config'
+import { composition, type PasskeysConfig } from './passkeys-config'
 import { passkeysDrizzleSchema } from './schema'
 
 export type PasskeysOptions = {
@@ -27,7 +27,7 @@ const signInPaths = ['/passkey/generate-authenticate-options', signInPath]
 const enrollmentPaths = ['/passkey/generate-register-options', '/passkey/verify-registration']
 
 /** Every passkey route except sign-in acts on the holder's own credentials. */
-function holderPolicy(db: () => KitRepoDb): BetterAuthPlugin {
+function holderPolicy(db: () => KitRepoDb, origin: string): BetterAuthPlugin {
   return {
     id: 'kit-passkey-policy',
     init: (ctx) => {
@@ -47,9 +47,17 @@ function holderPolicy(db: () => KitRepoDb): BetterAuthPlugin {
           matcher: (ctx) =>
             ctx.path?.startsWith('/passkey/') === true && !signInPaths.includes(ctx.path),
           handler: createAuthMiddleware(async (ctx) => {
+            // Other trusted origins hold the same session, but not the relying party.
+            const caller = ctx.headers?.get('origin')
+            if (caller && caller !== origin) {
+              throw new APIError('FORBIDDEN', {
+                code: 'PASSKEY_ORIGIN_REFUSED',
+                message: 'Passkeys are managed from their own origin',
+              })
+            }
             const current = await getSessionFromCtx(ctx)
-            // The endpoint itself refuses a missing session.
-            if (!current) return
+            // Also `null` when the read fails: the endpoint would read again, past these checks.
+            if (!current) throw new APIError('UNAUTHORIZED', { message: 'Unauthorized' })
             if (await isDelegatedSession(db(), current.session.id)) {
               throw new APIError('FORBIDDEN', {
                 code: 'HOLDER_SESSION_REQUIRED',
@@ -103,7 +111,7 @@ function protectSignIn(adapter: DBAdapter): void {
 
 /** Separate entry point keeps the passkey peer out of the default factory import. */
 export function createPasskeys({ rpName, origin }: PasskeysOptions): PasskeysConfig {
-  return {
+  const config: PasskeysConfig[typeof composition] = {
     schema: passkeysDrizzleSchema,
     compose: (trustedOrigins, db) => {
       if (!trustedOrigins.includes(origin)) {
@@ -111,7 +119,7 @@ export function createPasskeys({ rpName, origin }: PasskeysOptions): PasskeysCon
       }
       return {
         plugins: [
-          holderPolicy(db),
+          holderPolicy(db, origin),
           passkey({
             rpName,
             rpID: new URL(origin).hostname,
@@ -124,4 +132,5 @@ export function createPasskeys({ rpName, origin }: PasskeysOptions): PasskeysCon
       }
     },
   }
+  return { [composition]: config }
 }
