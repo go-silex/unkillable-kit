@@ -106,7 +106,8 @@ describe('profileErrorMessage', () => {
   })
 
   it('maps empty-body HTTP 500 and status-less failures to catalog internal copy', () => {
-    expect(profileErrorMessage(new StalePrincipalError(true), en)).toBe(en.errSavedSessionChanged)
+    const completed = new StalePrincipalError(true)
+    expect(profileErrorMessage(completed, en)).toBe(en.errCompletedSessionChanged)
     expect(profileErrorMessage(new HttpError(500), en)).toBe(en.errInternal)
     expect(profileErrorMessage(new Error('network down'), en)).toBe(en.errInternal)
     expect(profileErrorMessage(apiErr(500, 'INTERNAL_ERROR'), en)).toBe(en.errInternal)

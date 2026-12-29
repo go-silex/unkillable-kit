@@ -244,8 +244,8 @@ export const fr = {
   errValidation: 'Données invalides',
   errConflict: 'Conflit — ressource déjà existante',
   errInternal: 'Erreur interne — réessayez plus tard',
-  errSavedSessionChanged:
-    'Action enregistrée, mais la session a changé. Vérifiez avant de réessayer.',
+  errCompletedSessionChanged:
+    'La demande a abouti, mais la session a changé. Vérifiez avant de réessayer.',
   errRateLimited: 'Trop de requêtes — patientez un moment',
   errEmailInvalid: 'Adresse e-mail invalide',
   errPasswordRequired: 'Mot de passe requis',

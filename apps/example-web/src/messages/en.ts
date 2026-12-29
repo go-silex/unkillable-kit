@@ -235,7 +235,8 @@ export const en: Messages = {
   errValidation: 'Invalid data',
   errConflict: 'Conflict — resource already exists',
   errInternal: 'Internal error — try again later',
-  errSavedSessionChanged: 'Saved, but the session changed. Check before trying again.',
+  errCompletedSessionChanged:
+    'The request went through, but the session changed. Check before trying again.',
   errRateLimited: 'Too many requests — wait a moment',
   errEmailInvalid: 'Invalid email address',
   errPasswordRequired: 'Password is required',

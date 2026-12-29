@@ -62,12 +62,12 @@ export function setImpersonationFence(id: string | null): boolean {
 }
 
 export class StalePrincipalError extends Error {
-  /** The server accepted a write; its content is withheld, but a retry could repeat the write. */
-  readonly writeAccepted: boolean
+  /** A non-GET request succeeded; its content is withheld, but a retry would repeat it. */
+  readonly requestCompleted: boolean
 
-  constructor(writeAccepted = false) {
+  constructor(requestCompleted = false) {
     super('Response belongs to an earlier principal')
-    this.writeAccepted = writeAccepted
+    this.requestCompleted = requestCompleted
   }
 }
 
@@ -88,7 +88,8 @@ const CODE_TO_MSG: Record<ErrorCodeName, keyof Messages> = {
  * App-owned i18n bridge over `@kit/api-client`.
  */
 export function apiErrorToMessage(err: unknown, m: Messages): string {
-  if (err instanceof StalePrincipalError && err.writeAccepted) return m.errSavedSessionChanged
+  if (err instanceof StalePrincipalError && err.requestCompleted)
+    return m.errCompletedSessionChanged
   const messages = Object.fromEntries(
     (Object.keys(CODE_TO_MSG) as ErrorCodeName[]).map((code) => {
       const key = CODE_TO_MSG[code]
@@ -106,6 +107,9 @@ export async function apiFetch<T>(
 ): Promise<T> {
   if (lane === 'business' && blocksBusiness()) throw new StalePrincipalError()
   const generation = principalGeneration
+  // A notice during a local start or stop blocks business before the generation moves.
+  const isStale = () =>
+    generation !== principalGeneration || (lane === 'business' && blocksBusiness())
   const headers = new Headers(init?.headers)
   headers.set('X-Impersonation-Id', impersonationId)
   let result: T
@@ -116,10 +120,10 @@ export async function apiFetch<T>(
       { baseUrl: API_BASE, trace: requestTracer() },
     )
   } catch (error) {
-    if (generation !== principalGeneration) throw new StalePrincipalError()
+    if (isStale()) throw new StalePrincipalError()
     throw error
   }
-  if (generation !== principalGeneration) {
+  if (isStale()) {
     throw new StalePrincipalError(lane === 'business' && (init?.method ?? 'GET') !== 'GET')
   }
   return result

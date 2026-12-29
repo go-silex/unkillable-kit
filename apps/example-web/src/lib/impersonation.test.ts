@@ -316,16 +316,20 @@ it('replaces an identity read that predates a remote change when focus returns w
 })
 
 it.each([
-  ['an accepted write', 'POST', 201, true],
-  ['a refused write', 'POST', 403, false],
-  ['a read', 'GET', 200, false],
+  ['a successful POST', 'POST', () => Response.json({ private: true }, { status: 201 }), true],
+  ['a refused POST', 'POST', () => Response.json({ private: true }, { status: 403 }), false],
+  ['an unreadable POST', 'POST', () => new Response('private', { status: 201 }), false],
+  ['a lost POST', 'POST', () => Promise.reject(new TypeError('private')), false],
+  ['a read', 'GET', () => Response.json({ private: true }), false],
 ] as const)(
-  'withholds %s answered after a notice and says whether it was accepted',
-  async (_name, method, status, writeAccepted) => {
-    const { promise: response, resolve: finish } = deferred<Response>()
+  'withholds %s answered after a notice and reports completion only when known',
+  async (_name, method, answer, requestCompleted) => {
+    const { promise: answered, resolve: finish } = deferred<void>()
     vi.stubGlobal(
       'fetch',
-      vi.fn((url: string) => (url === '/api/me' ? Promise.resolve(Response.json(me)) : response)),
+      vi.fn((url: string) =>
+        url === '/api/me' ? Promise.resolve(Response.json(me)) : answered.then<Response>(answer),
+      ),
     )
     const client = createAppQueryClient()
     client.setQueryData(meQueryKey, me)
@@ -336,11 +340,49 @@ it.each([
     )
     // The read confirms the same principal; the response must still not come back.
     await refreshImpersonation()
-    finish(Response.json({ private: true }, { status }))
+    finish()
     const error = await request.catch((reason: unknown) => reason)
     expect(error).toBeInstanceOf(StalePrincipalError)
-    expect(error).toMatchObject({ writeAccepted })
-    expect(JSON.stringify(error)).not.toContain('private')
+    expect(error).toMatchObject({ requestCompleted })
+    expect(`${error}${JSON.stringify(error)}`).not.toContain('private')
+  },
+)
+
+it.each([
+  ['success', 201, true],
+  ['refusal', 403, false],
+] as const)(
+  'withholds a delegated task %s when a remote notice arrives before the local Return settles',
+  async (_name, status, requestCompleted) => {
+    const info = delegation('returning')
+    const { promise: stopResponse, resolve: finishStop } = deferred<Response>()
+    const { promise: taskResponse, resolve: finishTask } = deferred<Response>()
+    let posts = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/stop')) return stopResponse
+        if (url === '/api/me') return Promise.resolve(Response.json(me))
+        posts += 1
+        return taskResponse
+      }),
+    )
+    const client = createAppQueryClient()
+    client.setQueryData(meQueryKey, delegatedMe(info))
+    configureImpersonation(client, async () => {})
+    const returning = switchImpersonation('stop', { impersonationId: info.id })
+    const task = apiFetch('/api/tasks', { method: 'POST' })
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'kit.impersonation.notice', newValue: 'remote' }),
+    )
+    finishTask(Response.json({ private: true }, { status }))
+    const error = await task.catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(StalePrincipalError)
+    expect(error).toMatchObject({ requestCompleted })
+    finishStop(Response.json({ stopped: true, requestId: 'req' }))
+    await returning
+    expect(client.getQueryData(meQueryKey)).toMatchObject({ subject: 'user_x' })
+    expect(posts).toBe(1)
   },
 )
 

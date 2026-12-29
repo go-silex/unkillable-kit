@@ -9,7 +9,7 @@ import { createMe, createMeOrg } from '../test/factories'
 import { renderWithAppProviders } from '../test/render'
 import { TasksPage } from './tasks'
 
-it('says a created task was saved when a late notice withholds its response', async () => {
+it('says a task request went through when a late notice withholds its response', async () => {
   let respond!: (response: Response) => void
   const created = new Promise<Response>((resolve) => {
     respond = resolve
@@ -44,7 +44,7 @@ it('says a created task was saved when a late notice withholds its response', as
   )
   respond(Response.json({ id: 'private-task' }, { status: 201 }))
 
-  expect(await within(dialog).findByText(fr.errSavedSessionChanged)).toBeTruthy()
+  expect(await within(dialog).findByText(fr.errCompletedSessionChanged)).toBeTruthy()
   expect(document.body.textContent).not.toContain('private-task')
   expect(posts).toBe(1)
   queryClient.clear()

@@ -20,9 +20,9 @@ export function profileErrorMessage(err: unknown, m: Messages): string {
   if (status === 401 || code === 'UNAUTHORIZED') return m.errUnauthorized
   if (status === 429 || code === 'RATE_LIMITED') return m.errRateLimited
   if (status === 400 || code === 'VALIDATION_ERROR') return m.errValidation
-  // An error without a status counts as a server error, which would hide an accepted write.
-  const writeAccepted = err instanceof StalePrincipalError && err.writeAccepted
-  if (isServerError(err) && !writeAccepted) return m.errInternal
+  // An error without a status counts as a server error, which would hide a completed request.
+  const completed = err instanceof StalePrincipalError && err.requestCompleted
+  if (isServerError(err) && !completed) return m.errInternal
   return apiErrorToMessage(err, m)
 }
 
