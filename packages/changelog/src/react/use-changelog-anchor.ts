@@ -47,7 +47,7 @@ export function useChangelogAnchor(
     if (!section) return
     let deadline = deadlines.current.get(anchor)
     if (deadline === undefined) {
-      section.scrollIntoView?.()
+      section.scrollIntoView()
       deadline = typeof ResizeObserver === 'undefined' ? 0 : Date.now() + settleMs
       deadlines.current.set(anchor, deadline)
     }
@@ -58,7 +58,7 @@ export function useChangelogAnchor(
     const observer = new ResizeObserver(() => {
       const beforeDeadline = (deadlines.current.get(anchor) ?? 0) > Date.now()
       if (following && beforeDeadline && readAnchor() === anchor) {
-        target()?.scrollIntoView?.()
+        target()?.scrollIntoView()
       }
     })
     const timer = window.setTimeout(stopFollowing, deadline - Date.now())
