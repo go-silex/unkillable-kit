@@ -1,11 +1,6 @@
 /** A controlled inference binding: scripted chat completions, counted calls, no network. */
 import type { KitD1Database, KitD1Statement } from '@kit/db'
-import type {
-  InferConfig,
-  InferenceBinding,
-  InferenceRunInputs,
-  InferenceRunOptions,
-} from '@kit/infer'
+import type { InferConfig, InferenceBinding } from '@kit/infer'
 import { expect, onTestFinished, vi } from 'vitest'
 import type { InstructionAutomations } from '../definitions'
 import { InstructionsError } from '../errors'
@@ -29,7 +24,8 @@ export type Reply =
   | { readonly error: Error }
   | { readonly response: () => Response }
 
-type Call = { model: string; inputs: InferenceRunInputs; options: InferenceRunOptions }
+type Run = Parameters<InferenceBinding['run']>
+type Call = { model: Run[0]; inputs: Run[1]; options: Run[2] }
 
 export type ScriptedInference = InferenceBinding & { readonly calls: Call[] }
 

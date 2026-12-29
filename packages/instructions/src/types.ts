@@ -5,10 +5,18 @@ export type InstructionScope = {
   readonly automationKey: string
 }
 
+/** Stored origin tags. An edit stores a null version; a default copy stores a version string. */
+export const INSTRUCTION_EDIT_ORIGIN = 'edit' as const
+export const INSTRUCTION_DEFAULT_COPY_ORIGIN = 'default-copy' as const
+export const INSTRUCTION_REVISION_ORIGINS = [
+  INSTRUCTION_EDIT_ORIGIN,
+  INSTRUCTION_DEFAULT_COPY_ORIGIN,
+] as const
+
 /** How a revision came to be: an edit, or a copy of a Product default version. */
 export type InstructionRevisionOrigin =
-  | { readonly origin: 'edit'; readonly defaultVersion: null }
-  | { readonly origin: 'default-copy'; readonly defaultVersion: string }
+  | { readonly origin: typeof INSTRUCTION_EDIT_ORIGIN; readonly defaultVersion: null }
+  | { readonly origin: typeof INSTRUCTION_DEFAULT_COPY_ORIGIN; readonly defaultVersion: string }
 
 /** Revision metadata, without content. */
 export type InstructionRevisionSummary = InstructionRevisionOrigin & {
@@ -75,9 +83,17 @@ export type InstructionPin =
 /** Trials one Organization may reserve per UTC day, over all its Automations (ADR-0032 D5). */
 export const INSTRUCTION_TRIALS_PER_DAY = 5
 
+/** Why a charged trial failed. Success is an outcome, never one of these codes. */
+export const INSTRUCTION_TRIAL_FAILURES = [
+  'inference-failed',
+  'budget-refused',
+  'output-invalid',
+  'validator-error',
+  'ceiling-exceeded',
+] as const
+
 /** Why a charged trial failed. */
-export type InstructionTrialFailure =
-  'inference-failed' | 'budget-refused' | 'output-invalid' | 'validator-error' | 'ceiling-exceeded'
+export type InstructionTrialFailure = (typeof INSTRUCTION_TRIAL_FAILURES)[number]
 
 /** A stored trial: its charge and, once finished, its outcome. It never holds content. */
 export type InstructionTrial = {

@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import type { InstructionTrial } from '../types'
+import { INSTRUCTION_TRIAL_FAILURES, type InstructionTrial } from '../types'
 import { unexpectedRows } from './rows'
 
 const positive = z.number().int().positive()
@@ -34,13 +34,7 @@ const trialRowSchema = z
       ...base,
       ...finished,
       outcome: z.literal('failed'),
-      failure: z.enum([
-        'inference-failed',
-        'budget-refused',
-        'output-invalid',
-        'validator-error',
-        'ceiling-exceeded',
-      ]),
+      failure: z.enum(INSTRUCTION_TRIAL_FAILURES),
     }),
   ])
   .transform((row): InstructionTrial => {

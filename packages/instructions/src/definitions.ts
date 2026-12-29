@@ -3,33 +3,6 @@ import * as z from 'zod'
 import { isInstructionContent } from './content'
 import { InstructionsError } from './errors'
 
-/** One Automation the App declares in server code (ADR-0032 D2). */
-export type InstructionAutomationDefinition = {
-  /** 1 to 64 characters of `[a-z0-9._-]`, starting with a letter; unique in the set. */
-  readonly key: string
-  /** The ADR-0029 Profile and the server ceiling the Automation runs with. */
-  readonly inference: {
-    readonly profile: string
-    readonly attempts: number
-    readonly outputTokens: number
-    readonly totalTokens: number
-  }
-  /** The Product default: an explicit version and its content. */
-  readonly default: {
-    /** 1 to 64 characters of `[A-Za-z0-9._-]`. */
-    readonly version: string
-    readonly content: string
-  }
-}
-
-declare const automationsBrand: unique symbol
-
-/** A set validated by `defineInstructionAutomations`; operations accept no other. */
-export type InstructionAutomations = {
-  readonly [automationsBrand]: true
-  readonly automations: readonly InstructionAutomationDefinition[]
-}
-
 const AUTOMATION_KEY = /^[a-z][a-z0-9._-]{0,63}$/
 const DEFAULT_VERSION = /^[A-Za-z0-9._-]{1,64}$/
 const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
@@ -52,6 +25,18 @@ const definitionSchema = z
       .readonly(),
   })
   .readonly()
+
+/** One Automation the App declares in server code (ADR-0032 D2). */
+export type InstructionAutomationDefinition = z.infer<typeof definitionSchema>
+
+declare const automationsBrand: unique symbol
+
+/** A set validated by `defineInstructionAutomations`; operations accept no other. */
+export type InstructionAutomations = {
+  readonly [automationsBrand]: true
+  readonly automations: readonly InstructionAutomationDefinition[]
+}
+
 const setSchema = z
   .array(definitionSchema)
   .refine((items) => new Set(items.map((item) => item.key)).size === items.length)

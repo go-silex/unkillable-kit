@@ -2,7 +2,13 @@ import { decodeListCursor } from '@kit/core'
 import * as z from 'zod'
 import { isAutomationKey } from '../definitions'
 import { InstructionsError } from '../errors'
-import type { InstructionRevision, InstructionRevisionSummary, InstructionScope } from '../types'
+import {
+  INSTRUCTION_DEFAULT_COPY_ORIGIN,
+  INSTRUCTION_EDIT_ORIGIN,
+  type InstructionRevision,
+  type InstructionRevisionSummary,
+  type InstructionScope,
+} from '../types'
 
 /** An Organization, actor or revision id from server code: 1 to 256 characters, no NUL. */
 export const identitySchema = z
@@ -53,8 +59,16 @@ const summaryBase = {
 }
 const summaryRowSchema = z
   .discriminatedUnion('origin', [
-    z.object({ ...summaryBase, origin: z.literal('edit'), default_version: z.null() }),
-    z.object({ ...summaryBase, origin: z.literal('default-copy'), default_version: z.string() }),
+    z.object({
+      ...summaryBase,
+      origin: z.literal(INSTRUCTION_EDIT_ORIGIN),
+      default_version: z.null(),
+    }),
+    z.object({
+      ...summaryBase,
+      origin: z.literal(INSTRUCTION_DEFAULT_COPY_ORIGIN),
+      default_version: z.string(),
+    }),
   ])
   .transform(
     (row): InstructionRevisionSummary => ({
@@ -63,9 +77,9 @@ const summaryRowSchema = z
       parentId: row.parent_id,
       actorId: row.actor_id,
       createdAt: row.created_at,
-      ...(row.origin === 'edit'
-        ? { origin: 'edit', defaultVersion: null }
-        : { origin: 'default-copy', defaultVersion: row.default_version }),
+      ...(row.origin === INSTRUCTION_EDIT_ORIGIN
+        ? { origin: INSTRUCTION_EDIT_ORIGIN, defaultVersion: null }
+        : { origin: INSTRUCTION_DEFAULT_COPY_ORIGIN, defaultVersion: row.default_version }),
     }),
   )
 
