@@ -54,7 +54,7 @@ command from the root with `E2E_COMPOSITION_ONLY=1`; optionally set
 transactional email from their Package renderers with synthetic data. It also shows the Kit's
 synthetic Skin specimen, not a Product's Skin. `scripts/design-gallery.ts` collects them at build
 time without loading other Apps, and the same journey checks it. The journey also runs
-`bun run gallery` and opens the generated page to recover an invalid fragment. For the
+`bun run gallery --html` and opens a temporary page to recover an invalid fragment. For the
 maintenance and web shell surfaces, run the root [surface gallery](../../scripts/kit/gallery/README.md).
 
 ## Local development

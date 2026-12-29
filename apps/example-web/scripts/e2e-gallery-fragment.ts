@@ -1,35 +1,22 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { mkdtempDisposable } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Page } from 'playwright-core'
 
-const root = join(import.meta.dirname, '../../..')
-const galleryFile = join(root, '.gallery', 'index.html')
-
-function buildGallery() {
-  const env: NodeJS.ProcessEnv = {}
-  for (const key of ['PATH', 'HOME', 'TMPDIR'] as const) {
-    const value = process.env[key]
-    if (value) env[key] = value
-  }
-  const { promise, resolve, reject } = Promise.withResolvers<void>()
-  const child = spawn('bun', ['--no-env-file', 'run', 'gallery'], {
-    cwd: root,
-    env,
-    stdio: 'inherit',
-  })
-  child.once('error', reject)
-  child.once('exit', (code) => {
-    if (code === 0) resolve()
-    else reject(new Error(`bun run gallery exited ${code ?? 'signal'}`))
-  })
-  return promise
-}
-
-/** Build the local gallery, then check fragment recovery in the generated document. */
+/** Read the real gallery from a private file, never the developer's .gallery build. */
 export async function galleryFragmentJourney(page: Page) {
-  await buildGallery()
+  await using dir = await mkdtempDisposable(join(tmpdir(), 'kit-gallery-'))
+  const galleryFile = join(dir.path, 'index.html')
+  const { PATH, HOME, TMPDIR } = process.env
+  const build = Bun.spawn([process.execPath, '--no-env-file', 'run', 'gallery', '--html'], {
+    cwd: join(import.meta.dirname, '../../..'),
+    env: { PATH, HOME, TMPDIR },
+    stdout: Bun.file(galleryFile),
+    stderr: 'inherit',
+  })
+  assert.equal(await build.exited, 0, 'bun run gallery --html')
   await page.goto(`${pathToFileURL(galleryFile).href}#locale=de&viewport=999`)
   const frame = page.locator('iframe')
   await frame.waitFor()
