@@ -46,6 +46,7 @@ if (process.argv.length > 2) {
 
 type Queue = Required<QueueEntry>
 type Workflow = WorkflowRun & {
+  run_attempt: number
   pull_requests?: Array<{
     id: number
     number: number
@@ -55,6 +56,8 @@ type Workflow = WorkflowRun & {
 }
 // Complete successful reads; rejected and partial replies override single fields in their case.
 type Pull = PullRequest & {
+  draft: boolean
+  merged: boolean
   base: { sha: string }
   head: { ref: string; repo: { id: number; owner: { login: string } } }
   labels: Array<{ name: string }>
