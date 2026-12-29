@@ -352,32 +352,35 @@ describe('verified login addresses on the Kit mount', () => {
     expect((await kit.magicLink(primary)).userId).toBe(ada)
   })
 
-  it('sends a reset through either address only to the current verified primary', async () => {
+  it('sends a reset only when the current primary is named', async () => {
     const { sqlite, ada } = await twoAddressStore()
     const kit = mount(sqlite)
 
-    const throughPrimary = await kit.reset(primary)
-    const throughSecondary = await kit.reset(secondary)
-    expect([throughPrimary.status, throughSecondary.status]).toEqual([200, 200])
-    expect(deliveries([...throughPrimary.mail, ...throughSecondary.mail])).toEqual([
-      [primary, 'recovery'],
-      [primary, 'recovery'],
-    ])
+    // A secondary signs in but never recovers: it is answered like an unknown address.
+    const answer = async (email: string) => {
+      const response = await kit.post('/request-password-reset', {
+        email,
+        redirectTo: '/reset-password',
+      })
+      return [response.status, await response.text()]
+    }
+    const unknown = await answer('nobody@example.test')
+    expect(unknown[0]).toBe(200)
+    expect(await answer(secondary)).toEqual(unknown)
+    expect(kit.sent).toEqual([])
+    expect(await answer(primary)).toEqual(unknown)
+    expect(deliveries(kit.sent)).toEqual([[primary, 'recovery']])
     const changed = await kit.post('/reset-password', {
       newPassword: 'n'.repeat(16),
-      token: resetToken(throughSecondary.mail[0]!),
+      token: resetToken(kit.sent[0]!),
     })
     expect(changed.status).toBe(200)
     const signedIn = await kit.signIn(secondary, 'n'.repeat(16))
     expect(signedIn).toMatchObject({ status: 200, userId: ada })
 
     expect(await kit.promote(signedIn.cookie, secondary)).toEqual(promoted)
-    const afterPrimary = await kit.reset(primary)
-    const afterSecondary = await kit.reset(secondary)
-    expect(deliveries([...afterPrimary.mail, ...afterSecondary.mail])).toEqual([
-      [secondary, 'recovery'],
-      [secondary, 'recovery'],
-    ])
+    expect(await kit.reset(primary)).toEqual({ status: 200, mail: [] })
+    expect(deliveries((await kit.reset(secondary)).mail)).toEqual([[secondary, 'recovery']])
     expect(await kit.signIn(primary, 'n'.repeat(16))).toMatchObject({ userId: ada })
     expect((await kit.magicLink(primary)).userId).toBe(ada)
     expect((await kit.magicLink(secondary)).userId).toBe(ada)
@@ -395,28 +398,30 @@ describe('verified login addresses on the Kit mount', () => {
     // Better Auth looked Ada up while `primary` was hers; she promoted another before the handoff.
     expect(await kit.reset(primary)).toEqual({ status: 200, mail: [] })
     expect(promotions).toEqual([promoted])
-    expect(deliveries((await kit.reset(primary)).mail)).toEqual([[secondary, 'recovery']])
+    expect(deliveries((await kit.reset(secondary)).mail)).toEqual([[secondary, 'recovery']])
   })
 
-  it('cancels a reset whose recipient stops being the primary during its budget charge', async () => {
-    const { sqlite, cookie } = await twoAddressStore()
-    let armed = false
+  it('sends nothing when a primary stored in another spelling changes during the lookup', async () => {
+    const { sqlite, ada, cookie } = await twoAddressStore()
+    sqlite.prepare('UPDATE "user" SET email = ? WHERE id = ?').run('Ada@Example.test', ada)
+    let holderRead = false
     const promotions: unknown[] = []
     const kit = mount(sqlite, {
-      onRender: () => {
-        armed = promotions.length === 0
-      },
-      // After rendering, the next bucket write is the recovery charge toward the primary.
+      // The promotion commits after the holder was read and before its User is.
       beforeExecute: async (query) => {
-        if (!(armed && query.includes('rate_limit_buckets'))) return
-        armed = false
+        if (promotions.length > 0) return
+        if (!holderRead) {
+          holderRead = query.includes('from "login_address"')
+          return
+        }
+        promotions.push('started')
         promotions.push(await kit.promote(cookie, secondary))
       },
     })
 
-    expect(await kit.reset(secondary)).toEqual({ status: 200, mail: [] })
-    expect(promotions).toEqual([promoted])
-    expect(deliveries((await kit.reset(primary)).mail)).toEqual([[secondary, 'recovery']])
+    expect(await kit.reset(primary)).toEqual({ status: 200, mail: [] })
+    expect(promotions).toEqual(['started', promoted])
+    expect(deliveries((await kit.reset(secondary)).mail)).toEqual([[secondary, 'recovery']])
   })
 
   it('holds a primary change while the port has a reset, then lets it commit', async () => {
@@ -424,7 +429,7 @@ describe('verified login addresses on the Kit mount', () => {
     const transport = heldPort()
     const kit = mount(sqlite, { emailPort: transport.port })
 
-    const pending = kit.reset(secondary)
+    const pending = kit.reset(primary)
     await transport.waiting(1)
     const users = userRows(sqlite)
     const addresses = loginAddressRows(sqlite)
@@ -437,7 +442,7 @@ describe('verified login addresses on the Kit mount', () => {
     // Handed over while `primary` was still the primary; the change commits once the port returned.
     expect(reservations(sqlite)).toBe(0)
     expect(await kit.promote(cookie, secondary)).toEqual(promoted)
-    const after = kit.reset(primary)
+    const after = kit.reset(secondary)
     await transport.waiting(2)
     transport.held[1]!()
     await after
@@ -457,7 +462,7 @@ describe('verified login addresses on the Kit mount', () => {
       },
     })
 
-    expect((await kit.reset(secondary)).status).toBe(200)
+    expect((await kit.reset(primary)).status).toBe(200)
     expect(reservations(sqlite)).toBe(0)
     expect(await kit.promote(cookie, secondary)).toEqual(promoted)
   })
@@ -528,7 +533,7 @@ describe('verified login addresses on the Kit mount', () => {
       vi.setSystemTime(Date.now() + 2 * tokenLifetime)
       expect(recoveryIdle(sqlite, ada)).toBe(true)
 
-      const next = kit.reset(secondary)
+      const next = kit.reset(primary)
       await transport.waiting(2)
       transport.held[0]!()
       await interrupted
@@ -567,11 +572,11 @@ describe('verified login addresses on the Kit mount', () => {
       expect(await kit.promote(ada.cookie, secondary)).toMatchObject(promoted)
       const reset = () =>
         kit.call('POST', '/request-password-reset', {
-          body: { email: primary, redirectTo: '/reset-password' },
+          body: { email: secondary, redirectTo: '/reset-password' },
         })
       for (let n = LOGIN_ADDRESS_PROOF_LIMIT; n < BA_THROTTLE_LIMIT; n += 1) await reset()
       // The address's one budget is spent by both kinds of mail: one more reset sends nothing.
-      expect((await reset()).status).toBe(200)
+      expect((await reset()).status).toBe(429)
       expect(kit.sent.map((mail) => [mail.to, mail.purpose])).toEqual([
         ...Array(LOGIN_ADDRESS_PROOF_LIMIT).fill([secondary, 'address-proof']),
         ...Array(BA_THROTTLE_LIMIT - LOGIN_ADDRESS_PROOF_LIMIT).fill([secondary, 'recovery']),
@@ -588,32 +593,29 @@ describe('verified login addresses on the Kit mount', () => {
 
     expect(await kit.signIn(primary)).toMatchObject({ status: 200, userId: ada })
     expect((await kit.magicLink(primary)).userId).toBe(ada)
-    expect(
-      deliveries([...(await kit.reset(primary)).mail, ...(await kit.reset(secondary)).mail]),
-    ).toEqual([
-      ['Ada@Example.test', 'recovery'],
-      ['Ada@Example.test', 'recovery'],
-    ])
+    expect(deliveries((await kit.reset(primary)).mail)).toEqual([['Ada@Example.test', 'recovery']])
+    expect(await kit.reset(secondary)).toEqual({ status: 200, mail: [] })
     const open = mount(sqlite, { allowPublicSignup: true })
     expect((await open.signUp(primary)).status).toBe(400)
     expect(sqlite.prepare('SELECT count(*) FROM "user"').pluck().get()).toBe(1)
   })
 
-  it('shares one e-mail budget toward the primary across addresses', async () => {
+  it('spends only the e-mail budget of the address a reset names', async () => {
     const { sqlite } = await twoAddressStore()
     const kit = mount(sqlite)
-    const throughSecondary = 12
     // Every request falls in one fixed throttle window.
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(Date.UTC(2026, 0, 1))
     try {
-      for (let n = 0; n < throughSecondary; n += 1) await kit.reset(secondary)
-      for (let n = throughSecondary; n < BA_THROTTLE_LIMIT; n += 1) await kit.reset(primary)
-      expect(kit.sent).toHaveLength(BA_THROTTLE_LIMIT)
-      // The primary's budget is spent: naming it is throttled, and another address sends nothing.
+      for (let n = 0; n < BA_THROTTLE_LIMIT; n += 1)
+        expect(await kit.reset(secondary)).toEqual({ status: 200, mail: [] })
+      expect(await kit.reset(secondary)).toEqual({ status: 429, mail: [] })
+      for (let n = 0; n < BA_THROTTLE_LIMIT; n += 1) {
+        const { status, mail } = await kit.reset(primary)
+        expect([status, deliveries(mail)]).toEqual([200, [[primary, 'recovery']]])
+      }
       expect(await kit.reset(primary)).toEqual({ status: 429, mail: [] })
-      expect(await kit.reset(secondary)).toEqual({ status: 200, mail: [] })
-      expect(deliveries(kit.sent).every(([to]) => to === primary)).toBe(true)
+      expect(kit.sent).toHaveLength(BA_THROTTLE_LIMIT)
     } finally {
       vi.useRealTimers()
     }
@@ -718,9 +720,9 @@ describe('verified login addresses on the Kit mount', () => {
     })
 
     // Allowed primary: sent with the staging From pin and subject prefix.
-    await kit.reset('ada@elsewhere.example')
-    // Refused primary: nothing is sent, and the reset never falls back to the address named.
-    expect(await kit.reset('bob@example.test')).toMatchObject({ status: 200 })
+    await kit.reset(primary)
+    // Refused primary: nothing is sent, and the reset never falls back to an allowed secondary.
+    expect(await kit.reset('bob@elsewhere.example')).toMatchObject({ status: 200 })
     await kit.magicLink('bob@example.test')
     expect(deliveries(kit.sent)).toEqual([
       [primary, 'recovery'],
