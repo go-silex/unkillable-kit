@@ -28,7 +28,7 @@ import { useOrgContext } from '../lib/org-context'
 import { BrandMark } from './brand-mark'
 import { OrgSwitcher } from './org-switcher'
 
-type ShellMode = 'app' | 'admin'
+export type ShellMode = 'app' | 'admin'
 
 /** `/admin` and `/app` prefix every nested route, so exact match only. */
 function isNavActive(pathname: string, to: string): boolean {

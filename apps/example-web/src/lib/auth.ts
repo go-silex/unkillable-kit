@@ -1,4 +1,5 @@
 import { type MeResponse, meResponseSchema, type PlatformRole, parseMe } from '@kit/api-client/me'
+import type { ListPage } from '@kit/types'
 import { type Query, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import {
@@ -72,9 +73,7 @@ export async function fetchMe(context?: { signal: AbortSignal }): Promise<MeResp
   }
 }
 
-export type RepresentationJournalPage = {
-  items: { actorName: string; startedAt: number }[]
-  nextCursor: string | null
+export type RepresentationJournalPage = ListPage<{ actorName: string; startedAt: number }> & {
   requestId: string
 }
 

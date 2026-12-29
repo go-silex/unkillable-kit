@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { apiFetch } from '../../lib/api'
-import { meQueryKey } from '../../lib/auth'
+import { meQueryKey, type PlatformRole } from '../../lib/auth'
 import { en } from '../../messages/en'
 import { createApiDispatcher } from '../../test/api-mock'
 import { createMe } from '../../test/factories'
@@ -30,7 +30,7 @@ beforeEach(() => {
 })
 
 function renderCard(
-  platformRole: 'staff' | 'super_admin',
+  platformRole: PlatformRole,
   createUser: () => unknown = () => ({ id: 'user_new', requestId: 'test' }),
 ) {
   const me = createMe({ platformRole, email: 'admin@kit.local' })

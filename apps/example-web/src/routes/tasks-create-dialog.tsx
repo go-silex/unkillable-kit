@@ -1,3 +1,4 @@
+import type { KitVisibility } from '@kit/types'
 import {
   FieldControl,
   FormOverlay,
@@ -20,7 +21,7 @@ import type { Messages } from '../messages/fr'
 export type TaskCreateInput = {
   title: string
   description?: string
-  visibility: 'internal' | 'shared'
+  visibility: KitVisibility
   boardKey: string
 }
 
@@ -46,7 +47,7 @@ export function TaskCreateDialog({
     defaultValues: {
       title: '',
       description: '',
-      visibility: 'shared' as 'internal' | 'shared',
+      visibility: 'shared' as KitVisibility,
     },
     validators: {
       onSubmit: ({ value }) => {
@@ -157,9 +158,7 @@ export function TaskCreateDialog({
               {(control) => (
                 <Select
                   value={field.state.value}
-                  onValueChange={(v) =>
-                    field.handleChange((v as 'internal' | 'shared') ?? 'shared')
-                  }
+                  onValueChange={(v) => field.handleChange((v as KitVisibility) ?? 'shared')}
                   items={[
                     { label: m.taskVisibilityShared, value: 'shared' },
                     { label: m.taskVisibilityInternal, value: 'internal' },

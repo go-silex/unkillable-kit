@@ -1,4 +1,4 @@
-import type { ImpersonationRolePermission } from '@kit/api-client/me'
+import type { ImpersonationPermissions, ImpersonationRolePermission } from '@kit/api-client/me'
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@kit/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -14,8 +14,8 @@ function PermissionRow({ permission }: { permission: ImpersonationRolePermission
   const { m } = useLocale()
   const qc = useQueryClient()
   const [draft, setDraft] = useState<{
-    base: { read: boolean; write: boolean }
-    values: { read: boolean; write: boolean }
+    base: ImpersonationPermissions
+    values: ImpersonationPermissions
     conflicted: boolean
   } | null>(null)
   const values = draft?.values ?? permission

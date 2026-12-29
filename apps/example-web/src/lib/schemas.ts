@@ -1,4 +1,6 @@
 import { createOrgResponseSchema } from '@kit/api-client/me'
+import { PLATFORM_ROLES } from '@kit/auth'
+import { KIT_VISIBILITIES } from '@kit/types'
 import * as z from 'zod'
 
 export { createOrgResponseSchema }
@@ -38,7 +40,7 @@ export const createNoteSchema = z.object({
 export const createTaskSchema = z.object({
   title: z.string().trim().min(1).max(500),
   description: z.string().max(20_000),
-  visibility: z.enum(['internal', 'shared']),
+  visibility: z.enum(KIT_VISIBILITIES),
 })
 
 /** Org create (org-switcher) — mirrors example-api POST /api/orgs. */
@@ -81,10 +83,15 @@ export const createOrgRoleSchema = z.object({
 export const createAdminUserSchema = z.object({
   email: z.string().trim().email().max(254),
   name: z.string().trim().max(120).optional(),
-  platformRole: z.enum(['staff', 'super_admin']).nullable().optional(),
+  platformRole: z.enum(PLATFORM_ROLES).nullable().optional(),
   orgId: z.string().trim().max(64).optional(),
   orgRole: z.string().trim().min(1).max(48).optional(),
 })
 
+export type CreateNoteValues = z.infer<typeof createNoteSchema>
+export type CreateOrgValues = z.infer<typeof createOrgSchema>
 export type CreateItemValues = z.infer<typeof createItemSchema>
+export type UpdateItemValues = z.infer<typeof updateItemSchema>
+export type InviteMemberValues = z.infer<typeof inviteMemberSchema>
+export type CreateOrgRoleValues = z.infer<typeof createOrgRoleSchema>
 export type CreateAdminUserValues = z.infer<typeof createAdminUserSchema>

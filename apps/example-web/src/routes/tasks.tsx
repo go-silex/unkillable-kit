@@ -15,7 +15,7 @@ import { LoadError } from '../components/load-error'
 import { apiErrorToMessage, apiFetch } from '../lib/api'
 import { useLocale } from '../lib/locale'
 import { useOrgContext } from '../lib/org-context'
-import { TaskCommentsPanel } from './tasks-comments-panel'
+import { type CommentRow, TaskCommentsPanel } from './tasks-comments-panel'
 import { TaskCreateDialog, type TaskCreateInput } from './tasks-create-dialog'
 import { TaskList, type TaskRow } from './tasks-list'
 
@@ -78,10 +78,9 @@ function TasksOrgBody({
     queryKey: ['task-comments', orgId, selectedId, orgHeaders],
     enabled: selectedId !== null,
     queryFn: () =>
-      apiFetch<{ comments: { id: string; body: string; visibility: string; createdAt: number }[] }>(
-        `/api/tasks/${selectedId}/comments`,
-        { headers: orgHeaders },
-      ),
+      apiFetch<{ comments: CommentRow[] }>(`/api/tasks/${selectedId}/comments`, {
+        headers: orgHeaders,
+      }),
   })
 
   const stageLabel = useMemo(() => {

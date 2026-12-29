@@ -16,6 +16,7 @@ import { PageHeader } from '../components/app-shell'
 import { LoadError } from '../components/load-error'
 import { apiErrorToMessage, apiFetch } from '../lib/api'
 import { useMe } from '../lib/auth'
+import { type HealthResponse, healthQueryKey } from '../lib/health'
 import { useLocale } from '../lib/locale'
 import { useNotes } from '../lib/notes'
 
@@ -24,8 +25,8 @@ export function DashboardPage() {
   const me = useMe()
 
   const health = useQuery({
-    queryKey: ['health'],
-    queryFn: () => apiFetch<{ ok: boolean; service?: string; requestId: string }>('/health'),
+    queryKey: healthQueryKey,
+    queryFn: () => apiFetch<HealthResponse>('/health'),
   })
 
   const notes = useNotes()

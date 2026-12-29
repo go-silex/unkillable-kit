@@ -7,6 +7,7 @@ import { LoadError } from '../../components/load-error'
 import { apiFetch } from '../../lib/api'
 import { useMe } from '../../lib/auth'
 import { useLocale } from '../../lib/locale'
+import type { OrgRow } from './orgs'
 
 export function AdminHomePage() {
   const { m } = useLocale()
@@ -14,7 +15,7 @@ export function AdminHomePage() {
 
   const orgs = useQuery({
     queryKey: ['orgs'],
-    queryFn: () => apiFetch<{ orgs: { id: string; name: string; slug: string }[] }>('/api/orgs'),
+    queryFn: () => apiFetch<{ orgs: OrgRow[] }>('/api/orgs'),
   })
 
   return (

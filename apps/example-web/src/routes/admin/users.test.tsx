@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch, HttpError } from '../../lib/api'
@@ -9,35 +9,27 @@ import { deferred } from '../../test/deferred'
 import { createMe } from '../../test/factories'
 import { createTestQueryClient } from '../../test/query-client'
 import { renderWithAppProviders } from '../../test/render'
-import { AdminUsersPage } from './users'
+import { type AdminUser, AdminUsersPage, type AdminUsersPageResponse } from './users'
 
 vi.mock('../../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../../lib/api')>('../../lib/api')
   return { ...actual, apiFetch: vi.fn() }
 })
 
-type UserPage = {
-  items: {
-    id: string
-    email: string
-    name: string
-    platformRole: string | null
-    createdAt: string
-  }[]
-  nextCursor: string | null
-  requestId: string
-}
-
 type UsersCache = {
   pages: { items: { name: string }[] }[]
 }
 
-function user(id: string, name: string): UserPage['items'][number] {
+function user(
+  id: string,
+  name: string,
+  platformRole: AdminUser['platformRole'] = 'staff',
+): AdminUser {
   return {
     id,
     email: `${id}@kit.local`,
     name,
-    platformRole: 'staff',
+    platformRole,
     createdAt: '2026-01-01T00:00:00.000Z',
   }
 }
@@ -45,7 +37,7 @@ function user(id: string, name: string): UserPage['items'][number] {
 const ada = user('user_ada', 'Ada Lovelace')
 const grace = user('user_grace', 'Grace Hopper')
 const katherine = user('user_katherine', 'Katherine Johnson')
-const firstPage: UserPage = {
+const firstPage: AdminUsersPageResponse = {
   items: [ada, grace],
   nextCursor: 'c2',
   requestId: 'page-1',
@@ -67,7 +59,9 @@ function pageNames(state: { data?: UsersCache }): string[][] {
   return state.data?.pages.map((page) => page.items.map((item) => item.name)) ?? []
 }
 
-function renderUsers(onUsers: (path: string) => UserPage | Promise<UserPage>) {
+function renderUsers(
+  onUsers: (path: string) => AdminUsersPageResponse | Promise<AdminUsersPageResponse>,
+) {
   const client = createTestQueryClient()
   vi.mocked(apiFetch).mockImplementation(
     createApiDispatcher()
@@ -80,6 +74,28 @@ function renderUsers(onUsers: (path: string) => UserPage | Promise<UserPage>) {
 }
 
 describe('AdminUsersPage', () => {
+  it('labels staff, super admin and unassigned users on a final page', async () => {
+    renderUsers(() => ({
+      items: [
+        ada,
+        user('user_root', 'Root', 'super_admin'),
+        user('user_client', 'Unassigned', null),
+      ],
+      nextCursor: null,
+      requestId: 'roles',
+    }))
+
+    for (const [name, label] of [
+      [ada.name, 'staff'],
+      ['Root', 'super_admin'],
+      ['Unassigned', 'client'],
+    ] as const) {
+      const row = (await screen.findByText(name)).closest('li')!
+      expect(within(row).getByText(label)).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('button', { name: en.adminUserLoadMore })).not.toBeInTheDocument()
+  })
+
   it('keeps the initial error without rows or a retry', async () => {
     const client = renderUsers(() => {
       throw pageFailure
@@ -95,7 +111,7 @@ describe('AdminUsersPage', () => {
   })
 
   it('keeps loaded rows when the next page fails, then retries that page', async () => {
-    const nextPages: ReturnType<typeof deferred<UserPage>>[] = []
+    const nextPages: ReturnType<typeof deferred<AdminUsersPageResponse>>[] = []
     const cursors: string[] = []
     let firstPageReads = 0
     const client = renderUsers((path) => {
@@ -105,7 +121,7 @@ describe('AdminUsersPage', () => {
         return firstPage
       }
       cursors.push(cursor)
-      const gate = deferred<UserPage>()
+      const gate = deferred<AdminUsersPageResponse>()
       nextPages.push(gate)
       return gate.promise
     })

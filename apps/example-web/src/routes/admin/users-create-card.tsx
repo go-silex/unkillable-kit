@@ -1,3 +1,4 @@
+import { isPlatformRole } from '@kit/auth'
 import {
   Button,
   Card,
@@ -18,11 +19,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { apiErrorToMessage, apiFetch } from '../../lib/api'
-import { hasPlatformRole, useMe } from '../../lib/auth'
+import { hasPlatformRole, type PlatformRole, useMe } from '../../lib/auth'
 import { useLocale } from '../../lib/locale'
 import { type CreateAdminUserValues, createAdminUserSchema } from '../../lib/schemas'
+import type { OrgRow } from './orgs'
 
-type OrgRow = { id: string; name: string; slug: string }
+/** Form-only: '' is the unassigned choice, sent as null. */
+type PlatformRoleSelection = PlatformRole | ''
 
 const orgRoleItems = [
   { value: 'member', label: 'member' },
@@ -34,7 +37,7 @@ function tryParseCreateAdminUser(
   input: {
     email: string
     name: string
-    platformRole: '' | 'staff' | 'super_admin'
+    platformRole: PlatformRoleSelection
     orgId: string
     orgRole: string
     canAssignPlatformRole: boolean
@@ -66,7 +69,7 @@ export function AdminUsersCreateCard() {
   const canAssignPlatformRole = hasPlatformRole(me.data, 'super_admin')
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
-  const [platformRole, setPlatformRole] = useState<'' | 'staff' | 'super_admin'>('')
+  const [platformRole, setPlatformRole] = useState<PlatformRoleSelection>('')
   const [orgId, setOrgId] = useState('')
   const [orgRole, setOrgRole] = useState('member')
   const [sendEmail, setSendEmail] = useState(true)
@@ -157,10 +160,9 @@ export function AdminUsersCreateCard() {
               <Select
                 items={planeItems}
                 value={platformRole || null}
-                onValueChange={(value) => {
-                  if (value === 'staff' || value === 'super_admin') setPlatformRole(value)
-                  else setPlatformRole('')
-                }}
+                onValueChange={(value) =>
+                  setPlatformRole(value && isPlatformRole(value) ? value : '')
+                }
               >
                 <SelectTrigger
                   id="admin-user-plane"

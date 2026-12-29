@@ -27,10 +27,10 @@ import { useLocale } from '../lib/locale'
 import { useOrgContext } from '../lib/org-context'
 import { ImpersonationBanner } from './impersonation-banner'
 import { ShellCommandPalette } from './shell-command-palette'
-import { ShellBrand, ShellNav, ShellUserExtras } from './shell-nav'
+import { ShellBrand, type ShellMode, ShellNav, ShellUserExtras } from './shell-nav'
 import { pageTitle } from './shell-title'
 
-export type ShellMode = 'admin' | 'app'
+export type { ShellMode } from './shell-nav'
 
 export function useLogout(): () => Promise<void> {
   const { m } = useLocale()

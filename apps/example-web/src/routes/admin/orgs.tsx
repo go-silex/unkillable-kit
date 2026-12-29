@@ -7,7 +7,7 @@ import { apiFetch } from '../../lib/api'
 import { useLocale } from '../../lib/locale'
 import { orgRoleLabel } from '../../lib/org-role'
 
-type OrgRow = {
+export type OrgRow = {
   id: string
   name: string
   slug: string
