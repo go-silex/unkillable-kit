@@ -45,6 +45,11 @@
       "import": "./src/oidc/oidc-sign-in.ts",
       "default": "./src/oidc/oidc-sign-in.ts"
     },
+    "./passkeys": {
+      "types": "./src/passkeys/passkeys.ts",
+      "import": "./src/passkeys/passkeys.ts",
+      "default": "./src/passkeys/passkeys.ts"
+    },
     "./react": {
       "types": "./src/react/index.ts",
       "import": "./src/react/index.ts",
@@ -91,6 +96,7 @@
   "peerDependencies": {
     "@better-auth/core": "^1.7.30",
     "@better-auth/oauth-provider": "^1.7.30",
+    "@better-auth/passkey": "^1.7.30",
     "@kit/email": "workspace:*",
     "@kit/ui": "workspace:*",
     "@tanstack/react-form": "^1.12.0",
@@ -107,6 +113,9 @@
       "optional": true
     },
     "@better-auth/oauth-provider": {
+      "optional": true
+    },
+    "@better-auth/passkey": {
       "optional": true
     },
     "@kit/email": {
@@ -143,6 +152,7 @@
   "devDependencies": {
     "@better-auth/core": "1.7.30",
     "@better-auth/oauth-provider": "1.7.30",
+    "@better-auth/passkey": "1.7.30",
     "@kit/email": "workspace:*",
     "@kit/ui": "workspace:*",
     "@tanstack/react-form": "^1.33.6",

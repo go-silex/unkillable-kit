@@ -14,7 +14,7 @@ function linkPackage(root: string, name: string, source: string): void {
   symlinkSync(source, destination, 'dir')
 }
 
-describe('factory without the optional OIDC peer', () => {
+describe('factory without the optional provider and passkey peers', () => {
   it('typechecks and loads in an isolated consumer', () => {
     const project = mkdtempSync(join(tmpdir(), 'kit-auth-consumer-'))
     try {
@@ -62,6 +62,7 @@ if (typeof factory !== 'function') throw new Error('factory did not load')
       writeFileSync(
         join(auth, 'src/peer-probe.ts'),
         `import type {} from '@better-auth/oauth-provider'
+import type {} from '@better-auth/passkey'
 `,
       )
       writeFileSync(
@@ -79,9 +80,8 @@ if (typeof factory !== 'function') throw new Error('factory did not load')
         encoding: 'utf8',
       })
       expect(probe.status).not.toBe(0)
-      expect(probe.stdout + probe.stderr).toContain(
-        "Cannot find module '@better-auth/oauth-provider'",
-      )
+      for (const peer of ['@better-auth/oauth-provider', '@better-auth/passkey'])
+        expect(probe.stdout + probe.stderr).toContain(`Cannot find module '${peer}'`)
       execFileSync(process.execPath, [tsc, '-p', 'tsconfig.json'], {
         cwd: project,
         env,
@@ -90,11 +90,13 @@ if (typeof factory !== 'function') throw new Error('factory did not load')
 
       writeFileSync(
         join(auth, 'src/peer-probe-runtime.ts'),
-        `try {
-  Bun.resolveSync('@better-auth/oauth-provider', import.meta.dir)
-  throw new Error('optional provider unexpectedly resolves')
-} catch (error) {
-  if (!(error instanceof Error) || error.message === 'optional provider unexpectedly resolves') throw error
+        `for (const peer of ['@better-auth/oauth-provider', '@better-auth/passkey']) {
+  try {
+    Bun.resolveSync(peer, import.meta.dir)
+  } catch {
+    continue
+  }
+  throw new Error('optional peer unexpectedly resolves')
 }
 `,
       )

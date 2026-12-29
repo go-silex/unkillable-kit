@@ -46,7 +46,11 @@ import { type OidcProviderConfig, providerComposition } from './oidc/oidc-config
 import { registerLogoutD1 } from './oidc/oidc-logout-planning'
 import { oidcSignInPlugin } from './oidc/oidc-sign-in'
 import { createKitOrganizationPlugin } from './org-plugin'
-import { createSessionAccountGuard, InactiveSessionError } from './policy/better-auth-session-guard'
+import { type PasskeysConfig, passkeysComposition } from './passkeys/passkeys-config'
+import {
+  createSessionAccountGuard,
+  withoutInactiveSession,
+} from './policy/better-auth-session-guard'
 import { disablePasswordRoutes, isDisabledPasswordRoute } from './policy/password-routes'
 import { keepRelativeRedirectsOnOrigin, redirectTargetPolicy } from './policy/redirect-targets'
 import { createSessionGeneration } from './policy/session-generation'
@@ -110,6 +114,11 @@ export type CreateBetterAuthOpts = {
    * Requires `emailPort`, `emailConfig` and the `login_addresses` schema set.
    */
   loginAddresses?: LoginAddressesOption
+  /**
+   * Opt-in passkeys for existing Users (ADR-0038), created by the separate @kit/auth/passkeys
+   * entry. Requires the `passkeys` schema set.
+   */
+  passkeys?: PasskeysConfig
 } & AuthEmailOptions
 
 export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
@@ -143,6 +152,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
   const schema = authSchema(opts)
   // drizzle-orm/d1 names the workers `D1Database` type; the public contract is `@kit/db` `KitD1Database`.
   const store = lazily(() => drizzle(opts.database as never, { schema }))
+  const passkeys = passkeysComposition(opts.passkeys, trustedOrigins, store)
   const googleAdmission = createGoogleAdmission(opts.google?.admit)
   const googleOptions = googleConfiguration(
     opts.google,
@@ -186,6 +196,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         const persisted = { ...adapter }
         const guarded = generation.protect(adapter)
         googleAdmission?.protect(guarded, db, schema)
+        passkeys.protect(guarded)
         return registerLogoutD1(guarded, opts.database, persisted)
       }) as ReturnType<typeof drizzleAdapter>,
       hooks: { before: createSessionAccountGuard(db, schema, generation) },
@@ -224,6 +235,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         ...provider.plugins,
         ...(google ? [googleRedirectOnlyPlugin()] : []),
         ...(addresses?.plugins ?? []),
+        ...passkeys.plugins,
         ...(opts.oidcSignIn === true || opts.oidcSignIn === 'tracked'
           ? [oidcSignInPlugin(db, opts.oidcSignIn === 'tracked')]
           : []),
@@ -271,24 +283,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
       }
       return provider.protectResponse?.(request, handle) ?? handle(request)
     }
-    instance.api.getSession = new Proxy(instance.api.getSession, {
-      async apply(target, thisArg, args) {
-        try {
-          return await Reflect.apply(target, thisArg, args)
-        } catch (error) {
-          const options = args[0] as
-            | { asResponse?: boolean; returnHeaders?: boolean; returnStatus?: boolean }
-            | undefined
-          const rawSession = !(
-            options?.asResponse ||
-            options?.returnHeaders ||
-            options?.returnStatus
-          )
-          if (error instanceof InactiveSessionError && rawSession) return null
-          throw error
-        }
-      },
-    })
+    instance.api.getSession = withoutInactiveSession(instance.api.getSession)
     return instance
   })
   // Keyed by the returned handle: reading the issuer must not build the instance.

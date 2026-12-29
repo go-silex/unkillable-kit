@@ -17,6 +17,24 @@ type GenerationPreparation = {
   preparePasswordChange(change: PasswordChange): Promise<void>
 }
 
+/** `getSession` answering `null` for an inactive session, unless the caller asked for a response. */
+export function withoutInactiveSession<T extends (...args: never[]) => unknown>(getSession: T): T {
+  return new Proxy(getSession, {
+    async apply(target, thisArg, args) {
+      try {
+        return await Reflect.apply(target, thisArg, args)
+      } catch (error) {
+        const options = args[0] as
+          | { asResponse?: boolean; returnHeaders?: boolean; returnStatus?: boolean }
+          | undefined
+        const rawSession = !(options?.asResponse || options?.returnHeaders || options?.returnStatus)
+        if (error instanceof InactiveSessionError && rawSession) return null
+        throw error
+      }
+    },
+  })
+}
+
 /** Preserve native inactive-account errors and prepare proof for credential writes. */
 export function createSessionAccountGuard(
   db: KitRepoDb,

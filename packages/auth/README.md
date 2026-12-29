@@ -9,6 +9,7 @@ Authentication primitives and integration surfaces; it does not own product-spec
 - `@kit/auth/factory`: Worker authentication factory and email integration.
 - `@kit/auth/oidc-provider`: optional OpenID provider composition and administration helpers.
 - `@kit/auth/oidc-client`: optional confidential OpenID client that returns a verified identity.
+- `@kit/auth/passkeys`: optional passkeys for existing Users.
 - `@kit/auth/react`: React authentication forms and helpers.
 - `@kit/auth/hono`: Kit request authorization and Hono guards.
 - `@kit/auth/snapshot`: hosted principal admission, a read-only session probe, and
@@ -547,15 +548,15 @@ authorization attempt started. Positive `max_age` limits the age of that sign-in
 If both constraints apply, both must pass. Age is measured from the password
 session's `createdAt` (not the instant credentials were verified or the cookie
 was refreshed), at the final successful proof read before code persistence.
-That read is not atomic with code persistence. Magic link, social sign-in and
-sign-up do not qualify. Existing sessions are not backfilled. Requests without
+That read is not atomic with code persistence. Magic link, social sign-in,
+passkeys and sign-up do not qualify. Existing sessions are not backfilled. Requests without
 a freshness constraint do not require password evidence.
 Keep clocks synchronized across all hosts serving the issuer. Clock skew can
 make a continuation look expired or make password evidence look future-dated;
 the provider denies in either case.
 
 Offer password sign-in and use the Better Auth provider client plugin to pass the
-signed `oauth_query` unchanged. Magic-link send and social sign-in return
+signed `oauth_query` unchanged. Magic-link send, social and passkey sign-in return
 HTTP 400 `OIDC_PASSWORD_REQUIRED` for a verified constrained request; they do
 not start those flows. Accepting consent for a constrained request does not
 write new consent before its session passes the eligibility check. A later
@@ -1241,6 +1242,62 @@ With `loginAddresses: { enabled: true }`:
 
 Promotion does not remove a sign-in method. Anyone who controls a verified mailbox can still
 use its magic links. There is no address removal or transfer operation.
+
+## Passkeys (opt-in)
+
+An existing User can enroll passkeys and sign in with them to an ordinary Kit session.
+`@better-auth/passkey` owns WebAuthn; the App owns the screens, the recovery policy and business
+access. See [ADR-0038](../../docs/kit/architecture/adr/0038-optional-passkeys.md).
+
+1. **Sync and apply.** Add the set with `--modules core,audit,passkeys` plus every set the manifest
+   records ([schema sync](../../docs/kit/kit-schema-sync.md)), then apply migrations. The migration
+   creates one empty table and changes no existing row.
+2. **Install the peer** at the Better Auth version of this package:
+   `@better-auth/passkey@1.7.30`. Another version is refused on the first use of the handle.
+3. **Enable the option** on every mount that serves the ceremonies:
+
+   ```ts
+   import { createBetterAuth } from '@kit/auth/factory'
+   import { createPasskeys } from '@kit/auth/passkeys'
+
+   createBetterAuth({
+     // …existing options
+     passkeys: createPasskeys({ rpName: 'Example', origin: 'https://app.example.com' }),
+   })
+   ```
+
+4. **Add the client** with `passkeyClient()` from `@better-auth/passkey/client`, then the screens.
+
+`origin` is the exact origin of the pages that run the ceremonies, not of the API, and must be in
+`trustedOrigins`; the factory call throws otherwise. Its host is the relying party ID. Every other
+origin is refused, and changing the host later makes enrolled passkeys unusable. An App with
+several web origins enables passkeys on one of them per mount.
+
+The routes are relative to the Better Auth `/api/auth` mount:
+
+| Operation | Route                                                                                    | Requires                                     |
+| --------- | ---------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Enroll    | `GET /passkey/generate-register-options`, then `POST /passkey/verify-registration`       | The holder's fresh session, a verified email |
+| Sign in   | `GET /passkey/generate-authenticate-options`, then `POST /passkey/verify-authentication` | A passkey of an active User                  |
+| List      | `GET /passkey/list-user-passkeys`                                                        | The holder's session                         |
+| Rename    | `POST /passkey/update-passkey`                                                           | The holder's session                         |
+| Remove    | `POST /passkey/delete-passkey`                                                           | The holder's session                         |
+
+- Both ceremonies require user verification. The session still states no assurance level: do not
+  treat it as multi-factor sign-in, and keep authorizing as for any other session.
+- A session is fresh for one day after sign-in. On `SESSION_NOT_FRESH`, ask the User to sign in again.
+- `EMAIL_NOT_VERIFIED` refuses enrollment until the User has proved their address. A first proof
+  removes earlier sign-in methods but would leave a passkey behind.
+- `ENROLLMENT_SESSION_REFUSED` answers `createSession: true`: enrollment never opens a session.
+- `HOLDER_SESSION_REQUIRED` refuses a session under Impersonation or Organization representation.
+- A removed passkey no longer signs in, including a sign-in still being verified. Sessions already
+  open, other passkeys and other sign-in methods stay.
+- **Recovery.** A password reset ends sessions but keeps passkeys, and so does disabling a User. If
+  the App's recovery must exclude earlier credentials, delete the User's rows of
+  `passkeysDrizzleSchema.passkey` from `@kit/auth/schema`, under the App's own authorization.
+
+To turn passkeys off, remove the option; the routes go and the rows stay. An App that never enables
+the option installs and syncs nothing.
 
 ## Development
 

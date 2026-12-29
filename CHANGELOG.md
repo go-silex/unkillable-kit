@@ -36,6 +36,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   (`0045_oidc_sessions.sql`) first and install the `jose` peer; others are unchanged
   ([revalidate sessions](packages/auth/README.md#revalidate-sessions-and-receive-logout),
   go-silex/unkillable-kit#1044).
+- Existing Users can enroll passkeys and sign in with them. Opt-in with
+  `createBetterAuth({ passkeys: createPasskeys({ rpName, origin }) })` from `@kit/auth/passkeys`:
+  Apps that use it sync and apply the `passkeys` schema set (`0046_passkeys.sql`) first and install
+  the `@better-auth/passkey` peer; others are unchanged. The App supplies the screens and the
+  recovery policy ([passkeys](packages/auth/README.md#passkeys-opt-in),
+  go-silex/unkillable-kit#1106).
 
 ### Tasks and items
 

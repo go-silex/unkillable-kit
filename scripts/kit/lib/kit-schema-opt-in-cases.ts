@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { getManifest, type SchemaFixtures, sqlNames } from './kit-schema-self-test'
 import type { SelfTestSuite } from './self-test'
 
-/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`, `otel_metric_losses`, `oidc_subjects`, `oidc_sessions`. */
+/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`, `otel_metric_losses`, `oidc_subjects`, `oidc_sessions`, `passkeys`. */
 export function testOptInSets(
   suite: SelfTestSuite,
   fx: SchemaFixtures,
@@ -170,6 +170,27 @@ export function testOptInSets(
       db.exec(readFileSync(join(sessions, 'migrations', added[0]!), 'utf8'))
       assert.deepEqual(db.query('SELECT count(*) AS n FROM oidc_session').get(), { n: 0 })
       inventory(sessions, defaultSeed, 'core,audit,oidc_subjects,oidc_sessions')
+    } finally {
+      db.close()
+    }
+  })
+
+  const passkeys = copy(defaultApp, 'case2-passkeys')
+  suite.test('2w passkeys opt-in appends only the credential table', () => {
+    const db = new Database(':memory:')
+    try {
+      seed(passkeys)
+      assert.equal(getManifest(passkeys).modules.passkeys, undefined)
+      const applied = sqlNames(join(passkeys, 'migrations'))
+      for (const file of applied) db.exec(readFileSync(join(passkeys, 'migrations', file), 'utf8'))
+      seed(passkeys, '--modules', 'core,audit,passkeys')
+      const added = sqlNames(join(passkeys, 'migrations')).filter((file) => !applied.includes(file))
+      assert.equal(added.length, 1)
+      const { modules } = getManifest(passkeys)
+      assert.equal(modules.passkeys?.productFile, join('migrations', added[0]!))
+      db.exec(readFileSync(join(passkeys, 'migrations', added[0]!), 'utf8'))
+      assert.deepEqual(db.query('SELECT count(*) AS n FROM passkey').get(), { n: 0 })
+      inventory(passkeys, defaultSeed, 'core,audit,passkeys')
     } finally {
       db.close()
     }

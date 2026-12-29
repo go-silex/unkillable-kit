@@ -31,6 +31,7 @@ export function readCallOptions(input: CreateBetterAuthOpts): CreateBetterAuthOp
     oidcProvider: pinProvider(input.oidcProvider),
     oidcSignIn: input.oidcSignIn,
     loginAddresses: pinLoginAddresses(input.loginAddresses),
+    passkeys: input.passkeys,
     emailPort: input.emailPort,
     emailConfig: input.emailConfig,
   } satisfies Record<keyof CreateBetterAuthOpts, unknown>
@@ -53,5 +54,8 @@ export function authSchema(options: CreateBetterAuthOpts) {
     !options.schema || options.schema === betterAuthDrizzleSchema
       ? betterAuthDrizzleSchema
       : withBetterAuthRelations({ ...options.schema })
-  return withOptionalOidcSchema(tables, options.oidcProvider !== undefined)
+  return {
+    ...withOptionalOidcSchema(tables, options.oidcProvider !== undefined),
+    ...options.passkeys?.schema,
+  }
 }

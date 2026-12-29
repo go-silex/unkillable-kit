@@ -259,6 +259,12 @@
       "file": "0045_oidc_sessions.sql",
       "set": "oidc_sessions",
       "kitSha256": "6e08cb2f2ba7838cf7410ba3576fd231e0707c11a0ac4552bd9b5314fd7a171a"
+    },
+    {
+      "id": "passkeys",
+      "file": "0046_passkeys.sql",
+      "set": "passkeys",
+      "kitSha256": "db420184a3799cd5e0bc4a41bca04df54268c675e3598ed9a136c283daf93316"
     }
   ]
 }
