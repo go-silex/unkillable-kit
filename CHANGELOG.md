@@ -28,6 +28,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   Subjects issued by Google are refused; use native Google sign-in for them
   ([sign in an existing User](packages/auth/README.md#sign-in-an-existing-user),
   go-silex/unkillable-kit#1043).
+- With the opt-in OpenID provider, discovery, signing-key reads and client-authenticated code
+  exchanges no longer spend the sign-in budget of the people behind an address. Exchanges are
+  limited per authenticated client, public reads and refused exchanges per address; interactive,
+  session and e-mail limits are unchanged. **Product action:** an App that enables the provider and
+  mounts Better Auth without `createBetterAuthHandler` must pass `auth` to
+  `throttleBetterAuthRequest`; until then it keeps the previous charge. Others need no change
+  ([OpenID server requests](docs/kit/auth-abuse-response.md#openid-server-requests),
+  go-silex/unkillable-kit#1129).
 - An App can bound how long it relies on a session opened from an OpenID sign-in, revalidate it with
   the issuer without showing a page, and receive back-channel logout notices. A notice closes one
   browser's session or all earlier sessions of the subject; it never suspends the User or touches API

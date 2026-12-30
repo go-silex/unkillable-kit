@@ -288,6 +288,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
   })
   // Keyed by the returned handle: reading the issuer must not build the instance.
   recordSessionCookie(auth, sessionCookie, opts.secret)
+  recordOidcProvider(auth, opts.oidcProvider)
   if (opts.disablePasswordAuth) disablePasswordRoutes(auth)
   return auth
 }

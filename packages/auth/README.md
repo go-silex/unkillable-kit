@@ -114,6 +114,12 @@ can repay its IP charge, never its e-mail or session charge. Settlement cannot r
 already full at admission. If the refund store fails, preserve the response; the Kit retains
 the charge and logs `ba_address_refund_failed`.
 
+With the [OpenID provider](#openid-provider-opt-in), pass the same `auth` handle in the throttle
+input. Discovery, signing-key reads and client-authenticated code exchanges then spend
+[their own budgets](../../docs/kit/auth-abuse-response.md#openid-server-requests) instead of the
+address and session budgets of the people signing in. The shared wrapper passes it. Without `auth`,
+the stricter address charge applies.
+
 Google redirect starts and callbacks have separate address budgets; the session budget remains
 in force. The [auth abuse runbook](../../docs/kit/auth-abuse-response.md) describes the exact
 request classification, limits and D1 operations.
@@ -673,7 +679,9 @@ the outcome is `failed`. An abandoned attempt's cookie expires after an hour.
   [a bound User](#sign-in-an-existing-user). The client creates no User, session, membership or
   grant.
 - Return only what the browser needs from the policy. Provider tokens are never returned to it.
-- Limit request rates on the start and callback routes; both make requests to the issuer.
+- Limit request rates on the start and callback routes; both make requests to the issuer. The Kit
+  provider [counts exchanges per client](../../docs/kit/auth-abuse-response.md#openid-server-requests),
+  so an unlimited callback route lets one visitor spend the App's whole allowance.
 - Check `identity.claims.auth_time` where sign-in freshness matters. The client does not request
   `max_age`, and does not refresh tokens or call UserInfo. An App session otherwise continues
   whatever happens at the issuer: [revalidate it](#revalidate-sessions-and-receive-logout) to follow.

@@ -25,6 +25,8 @@ then `auth.handler` and settlement of the final response. The Kit lists apply as
   JSON `provider: "google"` and no `idToken` property. Classification reads at most 64 KiB.
 - **Google callback bucket:** exact `GET /api/auth/callback/google`, charged before Better Auth
   handles OAuth state. A full callback bucket returns 429 independently of the address bucket.
+- **OpenID buckets:** only with the opt-in provider and a mount that passes `auth`. See
+  [OpenID server requests](#openid-server-requests).
 - **Address bucket:** every other non-exempt request, including oversized or invalid JSON,
   other providers, `idToken` requests, `link-social`, callback POSTs and path variants.
   Organization routes return `404` before any throttle charge.
@@ -38,6 +40,31 @@ then `auth.handler` and settlement of the final response. The Kit lists apply as
 - **Session bucket:** non-exempt requests that carry a session, including Google start and
   callback, except session-ending `POST`s (kit list: `sign-out`, `revoke-session`,
   `revoke-sessions`, `revoke-other-sessions`). Each session has its own budget.
+
+#### OpenID server requests
+
+A sign-in or silent check through the [Kit client](../../packages/auth/README.md#openid-client-opt-in)
+makes one browser request to the provider and four from the App's server: discovery twice, signing
+keys once and one code exchange. Only the browser's requests spend the person's budgets.
+
+| Request to the provider                                                              | Made by    | Budget                                                  |
+| ------------------------------------------------------------------------------------ | ---------- | ------------------------------------------------------- |
+| `GET /oauth2/authorize`, silent or not                                               | Browser    | Address, and session when signed in                     |
+| `POST /sign-in/email`, other sign-in and recovery requests                           | Browser    | Unchanged: address or Google, e-mail, session           |
+| `GET /.well-known/openid-configuration`, `GET /jwks`                                 | App server | `ba-auth-oidc-public:{ip}` only                         |
+| `POST /oauth2/token` with a valid client secret, even if the exchange then fails     | App server | `ba-auth-oidc-client:{clientId}` only                   |
+| `POST /oauth2/token` with no, wrong or unknown credentials, or a disabled client     | Anyone     | `ba-auth-oidc-refused:{ip}`, and session when signed in |
+| Any other provider path (`userinfo`, `introspect`, `revoke`, end session) or variant | Either     | Address, and session when signed in                     |
+
+The client in the key is the one the provider's own check authenticated from the
+`Authorization: Basic` header, the method `registerOidcClient` assigns. A `client_id` in the body or a
+forwarding header never selects a budget. The check runs before any charge, for at most one client
+lookup and no body read, so failures at a shared address cannot refuse a genuine client. If clients
+cannot be read, the request fails with 500.
+
+A visit made of a password sign-in to one App, a return to a second App and a silent check of the
+first spent 15 address charges before this split. It now spends 3, plus 9 public reads and 3
+exchanges charged to their clients.
 
 The source charge uses two D1 operations. The redirect branch creates no session and makes
 no Google API call: it inserts one D1 verification row and issues a signed state cookie.
@@ -77,6 +104,9 @@ Across a window boundary, a client may briefly send up to **~2×** the configure
 | Better Auth, address                     | `ba-auth:{ip}` (IPv4 or normalized IPv6 /64); `ba-auth:no-platform-ip` without a valid address | 20 / 15 min                            |
 | Better Auth, Google redirect start       | `ba-auth-start:{ip}` · same address rules and fallback as `ba-auth:`                           | 40 / 15 min                            |
 | Better Auth, Google callback             | `ba-auth-callback:{ip}` · same address rules and fallback as `ba-auth:`                        | 40 / 15 min                            |
+| Better Auth, OpenID public documents     | `ba-auth-oidc-public:{ip}` · same address rules and fallback as `ba-auth:`                     | 6000 / 15 min                          |
+| Better Auth, OpenID client exchange      | `ba-auth-oidc-client:{clientId}`                                                               | 600 / 15 min, per authenticated client |
+| Better Auth, refused OpenID exchange     | `ba-auth-oidc-refused:{ip}` · same address rules and fallback as `ba-auth:`                    | 20 / 15 min                            |
 | Better Auth, trusted internal actor      | `ba-auth-actor:{actorId}`                                                                      | 20 / 15 min, per server-verified actor |
 | Better Auth, e-mail sign-in / mail sends | `ba-auth-email:{sha256(lower-cased e-mail)}`                                                   | 20 / 15 min, shared by the 4 paths     |
 | Better Auth, login address proof         | `ba-auth-address-proof:{userId}`                                                               | 5 / 15 min, per holder                 |
@@ -127,6 +157,11 @@ On rollout, existing raw IPv6 keys are not migrated: the new /64 key starts a fr
   and session limits still bound account-targeted guessing and mail sends, and
   token endpoints require a token issued by Better Auth. Stronger client
   identity or edge controls can reduce this risk.
+- **Shared OpenID budgets.** Authorization requests, silent ones included, still
+  spend the address budget: 20 per window for one network. All Apps and callers
+  at one address share the public-document budget. An App that does not limit its
+  own start and callback routes lets a visitor spend its client budget with
+  invalid codes; other clients are unaffected.
 - **Known-e-mail lockout.** Twenty requests naming a known e-mail lock out
   sign-in, magic link, password reset and verification mail for the window.
   The shared budget stops guessing and mail bombing across addresses

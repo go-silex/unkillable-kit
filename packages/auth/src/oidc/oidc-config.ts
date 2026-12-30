@@ -1,9 +1,17 @@
 import type { KitD1Database } from '@kit/db'
-import type { BetterAuthPlugin } from 'better-auth'
+import type { AuthContext, BetterAuthPlugin } from 'better-auth'
 
 /** Factory-facing composition contract; it never imports the optional provider peer. */
 export type OidcProviderConfig = {
   waitUntil: (promise: Promise<unknown>) => void
+  /**
+   * The registered client whose secret this `Authorization` header proves, by the provider's own
+   * check, or `null`. Rejects when the client store cannot be read.
+   */
+  authenticateClient?: (
+    context: AuthContext,
+    authorization: string | null,
+  ) => Promise<string | null>
   compose: (
     isActive: (userId: string) => Promise<boolean>,
     database: KitD1Database,
