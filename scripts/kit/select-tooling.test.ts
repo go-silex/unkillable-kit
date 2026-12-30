@@ -6,7 +6,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -18,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { OMISSION_FILE } from './lib/kit-apps'
 import { run as runFixture } from './lib/self-test'
+import { kitReason } from './root-gate-tooling-inputs'
 
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const root = mkdtempSync(join(tmpdir(), 'tooling-selector-'))
@@ -668,15 +668,7 @@ try {
     'skip',
     'no matching changed paths; checked 1 path(s)',
   )
-  const originalBranch = git('symbolic-ref', '--short', 'HEAD')
-  git('checkout', '-qb', 'real-selector-references')
-  const kitScripts = join(source, 'scripts/kit')
-  for (const entry of readdirSync(kitScripts, { withFileTypes: true })) {
-    if (entry.isFile() && /^test-.*\.(sh|ts|mjs|cjs)$|\.test\.(ts|mjs|cjs)$/.test(entry.name)) {
-      cpSync(join(kitScripts, entry.name), join(root, 'scripts/kit', entry.name))
-    }
-  }
-  let liveSuites = commit('copy live checkout self-tests')
+  // Check the actual self-tests, not a second copy of the selector's file inventory.
   for (const path of [
     'event.json',
     'CHANGELOG.md',
@@ -685,16 +677,9 @@ try {
     'docs/kit/templates/product-ci.example.yml',
     'README.md',
   ]) {
-    put(path, 'unrelated')
-    const unrelated = commit(`only an unrelated change to ${path}`)
-    assert.equal(
-      select('--base', liveSuites, '--head', unrelated),
-      SKIP,
-      `real suites: ${path} skips`,
-    )
-    liveSuites = unrelated
+    assert.equal(kitReason([path]), undefined, `real suites: ${path} skips`)
   }
-  git('checkout', '-q', originalBranch)
+  const originalBranch = git('symbolic-ref', '--short', 'HEAD')
   git('checkout', '-qb', 'selector-reference-fixtures')
   put('scripts/kit/product-root-gate.test.ts', "const root = tempDir(); join(root, 'event.json')\n")
   put(
@@ -859,11 +844,16 @@ try {
     'tooling/a',
     'biome.json',
   ]) {
-    const previous = head
-    put(path, path === 'package.json' ? '{}' : 'changed')
-    head = commit(path)
-    assert.equal(select('--base', previous, '--head', head), 0, path)
+    assert.equal(kitReason([path]), `tooling input: "${path}"`, path)
   }
+  put('bun.lock', 'changed')
+  const toolingHead = commit('lock change')
+  assertDecision(
+    selectResult('--base', head, '--head', toolingHead),
+    'run',
+    'tooling input: "bun.lock"',
+  )
+  head = toolingHead
   // The predecessor selects tooling before the independently checked staging base fails.
   git('update-ref', 'refs/remotes/origin/staging', unrelated)
   const laterBaseFailure = pushResult(update(head, 'refs/heads/topic', base))
