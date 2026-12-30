@@ -35,9 +35,10 @@ export function validRead(input: HuddleRead): boolean {
     fileId(input.canvasId) &&
     fileId(input.transcriptId) &&
     input.canvasId !== input.transcriptId &&
-    Array.isArray(input.approvedChannelIds) &&
-    input.approvedChannelIds.length <= 1000 &&
-    input.approvedChannelIds.every(channelId)
+    (input.approvedChannelIds === 'all_accessible' ||
+      (Array.isArray(input.approvedChannelIds) &&
+        input.approvedChannelIds.length <= 1000 &&
+        input.approvedChannelIds.every(channelId)))
   )
 }
 
@@ -166,7 +167,8 @@ export function conversationKind(
     conversation.is_im !== true &&
     conversation.is_mpim !== true &&
     isChannel &&
-    input.approvedChannelIds.includes(context.channel)
+    (input.approvedChannelIds === 'all_accessible' ||
+      input.approvedChannelIds.includes(context.channel))
   )
     return 'channel'
   return null

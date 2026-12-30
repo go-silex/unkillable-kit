@@ -171,6 +171,69 @@ describe('personal huddle authorization', () => {
     expect(init?.body).toBeUndefined()
   })
 
+  it('reads an unlisted channel only under the explicit policy and current Slack access', async () => {
+    const thread = '1700000000.123456'
+    let readable = true
+    const { slack, fetch } = await setup((url) => {
+      if (url.pathname.endsWith('oauth.v2.access')) return Response.json(granted())
+      if (url.pathname.endsWith('conversations.info'))
+        return Response.json(
+          readable
+            ? { ok: true, channel: { id: 'C9', is_channel: true, context_team_id: 'T123' } }
+            : { ok: false, error: 'channel_not_found' },
+        )
+      const file =
+        url.searchParams.get('file') === 'F123'
+          ? {
+              id: 'F123',
+              is_huddle_canvas: true,
+              huddle_transcript_file_id: 'F456',
+              huddle_date_start: 1700000000,
+              huddle_date_end: 1700000300,
+              huddle_participant_ids: ['U123'],
+              shares: { private: { C9: [{ thread_ts: thread }] } },
+            }
+          : {
+              id: 'F456',
+              filetype: 'huddle_transcript',
+              huddle_transcription: {
+                channel_id: 'C9',
+                date_start: 1700000100,
+                ...(url.searchParams.has('include_transcription') && {
+                  lines: [{ user_id: 'U123', contents: 'synthetic line' }],
+                }),
+              },
+            }
+      return Response.json({ ok: true, file })
+    })
+    const grant = await slack.connect(subject, 'code')
+    if (grant.status !== 'ok') throw new Error('connect failed')
+    const files = { canvasId: 'F123', transcriptId: 'F456' }
+    const every = { ...files, approvedChannelIds: 'all_accessible' } as const
+    const inspected = await slack.inspect(grant.value, every)
+    if (inspected.status !== 'ok' || !inspected.value) throw new Error('missing proof')
+    expect(inspected.value).toEqual({ ...approval, channelId: 'C9', conversation: 'channel' })
+    const textRequests = () =>
+      fetch.mock.calls.filter(([url]) => String(url).includes('include_transcription'))
+    const listed = { ...files, approvedChannelIds: [] }
+    expect(await slack.read(grant.value, listed, inspected.value)).toEqual({
+      status: 'ok',
+      value: null,
+    })
+    expect(textRequests()).toHaveLength(0)
+    expect(await slack.read(grant.value, every, inspected.value)).toMatchObject({
+      status: 'ok',
+      value: { channelId: 'C9', lines: [{ userId: 'U123', text: 'synthetic line' }] },
+    })
+    expect(textRequests()).toHaveLength(1)
+    readable = false
+    expect(await slack.read(grant.value, every, inspected.value)).toMatchObject({
+      status: 'permanent',
+      code: 'destination_invalid',
+    })
+    expect(textRequests()).toHaveLength(1)
+  })
+
   it('verifies the bound personal identity and refuses revoked or uncertain credentials', async () => {
     let answer: Record<string, unknown> = { ok: true, team_id: 'T123', user_id: 'U123' }
     const { slack, fetch } = await setup((url) =>
