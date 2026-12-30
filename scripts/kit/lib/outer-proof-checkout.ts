@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseKitRoster, ZONES_FILE } from './kit-apps.ts'
+import { stageProductProjection } from './kit-only.ts'
 import { declareOmission } from './omission-fixture.ts'
 
 export const PRODUCT_APP = 'apps/example-product-alerts'
@@ -256,6 +257,8 @@ export function createOmittedProduct(source: string, tree: string, env: NodeJS.P
   gitEnv.GIT_COMMITTER_DATE = date
   git(source, 'clone', '--shared', '--no-checkout', source, tree)
   git(tree, 'switch', '--detach', head)
+  // Inherited clean Kit only. Later Product edits must not land in the source checkout.
+  stageProductProjection(tree, head, gitEnv)
   git(tree, 'remote', 'set-url', 'origin', `https://github.com/${env.GITHUB_REPOSITORY}.git`)
   const { apps, omittable } = parseKitRoster(readFileSync(join(tree, ZONES_FILE), 'utf8'))
   // ADR-0028 D1 requires the Product proof to run with no Kit Apps carried.

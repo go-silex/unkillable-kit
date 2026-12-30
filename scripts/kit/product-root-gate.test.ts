@@ -19,6 +19,7 @@ import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { linkModules } from './lib/fixture-modules'
 import { OMISSION_FILE, ZONES_FILE } from './lib/kit-apps'
+import { kitOnly } from './lib/kit-only'
 import { packCoverage } from './root-gate-coverage'
 import { weightsFromBlobs } from './root-gate-coverage-measure'
 import { productPushToolingTasks } from './root-gate-product-probes'
@@ -916,10 +917,9 @@ test('value', () => expect(value).toBe(1))
       'scripts/kit/lib/physical-path.ts',
     ])
       copy(path)
-    for (const name of ['root-gate-tooling.ts', 'root-gate-tooling-scope.ts'])
-      rmSync(join(localRoot, 'scripts/kit', name))
-    for (const name of ['select-tooling.ts', 'outer-proof.ts', 'lib/tooling-shards.ts'])
-      assert.equal(existsSync(join(localRoot, 'scripts/kit', name)), false, name)
+    const policy = kitOnly(readFileSync(join(repo, ZONES_FILE), 'utf8'))
+    assert.ok(policy)
+    for (const path of policy.files) rmSync(join(localRoot, path), { force: true })
     const rootManifest = JSON.parse(readFileSync(join(localRoot, 'package.json'), 'utf8'))
     for (const task of productPushToolingTasks) rootManifest.scripts[task] = `echo ran ${task}`
     json('package.json', rootManifest)

@@ -26,11 +26,11 @@ import {
 } from './lib/create-product-destinations'
 import { adoptIdentity, releaseIdentity, stageIdentity } from './lib/create-product-identity'
 import { CommandFailure, gateFlags, productCommands, readUtf8 } from './lib/create-product-process'
+import { stageProductProjection } from './lib/kit-only'
 
 const skipDisclosure = 'gh default repository: not configured (--skip-gh-default)'
 const stopped =
   'create-product: stopped; existing remotes, files and commits were preserved. Fix the cause and continue manually or use a new dedicated clone.'
-
 function configureStack(name: string, web: boolean) {
   const file = '.dev/stack.yml'
   let text = readUtf8(file)
@@ -310,7 +310,7 @@ async function main(args: string[]) {
     // From here on failure is intentionally fix-forward: never reset or clean the clone.
     rewiring = true
     await rewire(parentUrl, newUrl)
-
+    stageProductProjection(process.cwd(), parentSha)
     await installHooks()
     mkdirSync('config/product', { recursive: true })
     writeFileSync(

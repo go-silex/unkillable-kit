@@ -140,13 +140,13 @@ A slow or failing App therefore delays or fails only its own merge; no other App
 Parts and merges live neither in the existing `coverage` matrix nor in the final `ci` job: `needs` waits for every leg of a matrix, so either placement would put the slowest unrelated leg on each declared App's path.
 The callee is a Kit workflow listed in `protected_files`, as [ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md) D3 requires.
 
-The separate Kit-only `.github/workflows/coverage-app-proof.yml` calls the same reusable
+The separate Kit partition-proof workflow calls the same reusable
 workflow with the fixed lightweight Kit App `apps/mcp-example` in two parts on pushes to
 `main`, dispatch and PRs targeting the reusable workflow or partition runner. Its explicit
 trailing `--proof` part and merge mode accepts only that App and count and binds a distinct
 runner hash. Proof receipts cannot pass the normal Root join; unsupported or tampered proof
 results cannot authorize. This satellite exercises the path, not admission, a Product proof
-or a replacement for D4 and the adoption proofs.
+or a replacement for D4 and the adoption proofs. The workflow is a `kit_only` file: the Kit keeps the proof, and a Product does not carry the file.
 
 ### D8 — Producer result
 
@@ -160,7 +160,7 @@ Parts, merges and the join therefore bind the same runner code.
 
 ### D10 — Ownership and retirement
 
-The `ci.yml`, `coverage-app.yml` and Kit-only `coverage-app-proof.yml` workflows, the runner and the coverage script stay Kit-owned under [ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md) D3.
+The `ci.yml` and `coverage-app.yml` workflows, the runner and the coverage script stay Kit-owned and inherited under [ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md) D3. The Kit partition-proof workflow stays Kit-owned and is absent from Products (`kit_only`).
 A Product declares only in its `config/product/` namespace ([ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md)) and edits no App configuration or Kit zone; a declared App must already meet the D4 summary precondition.
 The App stays the coverage unit ([ADR-0001](./0001-primary-axis-packages-compose-apps.md)); Packages cannot be declared.
 

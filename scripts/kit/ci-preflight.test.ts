@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path'
 import { countCiJobs } from './ci-job-budget.ts'
 import { gateFlags } from './lib/hook-runtime.ts'
 import { readKitRoster } from './lib/kit-apps'
-import { copyLoader } from './lib/omission-fixture'
+import { copyLoader, fixtureZones } from './lib/omission-fixture'
 import {
   context,
   coverageReceiptName,
@@ -33,6 +33,9 @@ import { hasProductMarker } from './resolve-tree-identity'
 
 const root = resolve(import.meta.dirname, '../..')
 const kit = !hasProductMarker(root)
+const outerProofShards: readonly string[] | undefined = kit
+  ? (await import(join(import.meta.dirname, 'lib/outer-proof-receipts.ts'))).outerProofShards
+  : undefined
 const workflow = Bun.YAML.parse(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8')) as {
   jobs: Record<string, Job>
 }
@@ -259,7 +262,6 @@ function protectedDriftPreflight() {
     mkdirSync(join(fixture, 'config/product'), { recursive: true })
     for (const path of [
       'config/kit/bunfig.gates.toml',
-      'config/kit/zero-edit-zones.json',
       'scripts/kit/inheritance-preflight.ts',
       'scripts/kit/check-zero-edit-zones.ts',
       'scripts/kit/lib/physical-path.ts',
@@ -267,6 +269,7 @@ function protectedDriftPreflight() {
     ]) {
       writeFileSync(join(fixture, path), readFileSync(join(root, path)))
     }
+    writeFileSync(join(fixture, 'config/kit/zero-edit-zones.json'), fixtureZones(root))
     copyLoader(root, fixture)
     for (const app of readKitRoster(fixture).apps) {
       const workspace = join(fixture, 'apps', app)
@@ -516,7 +519,8 @@ function replayRun(
     evaluate(expression, scope, true),
   )
   const result = spawnSync('bash', ['-euc', `bun() { printf '%s\\0' "$@"; }\n${script}`], {
-    env: { ...invocationEnv(), RUNNER_TEMP: runnerTemp, ...env },
+    // Replayed jobs must not inherit the caller's push ref or write to its step summary.
+    env: { PATH: process.env.PATH, RUNNER_TEMP: runnerTemp, ...env },
     encoding: 'utf8',
   })
   if (result.error) throw result.error
@@ -533,7 +537,6 @@ const toolingShards = (role: string) => {
     id: `tooling-${offset + 1}`,
   }))
 }
-const proofShards = ['core', 'parts', 'tooling-1', 'tooling-2', 'tooling-3', 'tooling-4']
 
 function runPlanStep(
   selection: string,
@@ -754,7 +757,7 @@ function kitJobBudget() {
 }
 
 function checkJobCounts() {
-  // Synthetic boundary: four groups and a two-part App fill the 20-job Kit budget exactly.
+  // Synthetic boundary: six groups and a two-part App fill the 20-job Kit budget exactly.
   const groups = (count: number) =>
     Array.from({ length: count }, (_, index) => ({
       id: `coverage-${index + 1}`,
@@ -764,7 +767,7 @@ function checkJobCounts() {
     { id: 'apps__example-api', workspace: 'apps/example-api', count: 2, indices: [1, 2] },
   ]
   if (kit) {
-    const full = runPlanStep('true', 'kit', { groups: groups(4), parts }).result
+    const full = runPlanStep('true', 'kit', { groups: groups(6), parts }).result
     assert.equal(full.status, 0, full.stderr)
     const dispatch = runPlanStep('true', 'kit', {
       event: 'workflow_dispatch',
@@ -774,15 +777,15 @@ function checkJobCounts() {
     assert.equal(dispatch.result.status, 0, dispatch.result.stderr)
     assert.equal(dispatch.outputs['outer-proof'], 'true')
     assert.equal(full.stdout.trim(), 'CI job budget: 20 jobs')
-    const overLimit = runPlanStep('true', 'kit', { groups: groups(5), parts }).result
+    const overLimit = runPlanStep('true', 'kit', { groups: groups(7), parts }).result
     assert.equal(overLimit.status, 1, overLimit.stderr)
     assert.match(overLimit.stderr, /21 jobs.*limit of 20/)
     for (const kind of [
       'coverage-plan=1',
       'quality=1',
-      'coverage=5',
+      'coverage=7',
       'coverage-partitions=3',
-      'tooling=10',
+      'tooling=8',
       'ci=1',
     ]) {
       assert.ok(overLimit.stderr.includes(kind), overLimit.stderr)
@@ -838,7 +841,7 @@ function checkJobCounts() {
   }
   const push = runPlanStep('false', 'kit', { groups: groups(3), parts }).result
   assert.equal(push.status, 0, push.stderr)
-  assert.equal(push.stdout.trim(), 'CI job budget: 19 jobs')
+  assert.equal(push.stdout.trim(), 'CI job budget: 17 jobs')
 }
 
 function outerProofProducer(event: 'push' | 'pull_request', results: Record<string, Result>) {
@@ -923,11 +926,12 @@ function proofSelectionGuard() {
     [...new Set(expectedPlan)].sort(),
     'tooling guard differs from planner',
   )
-  assert.deepEqual(
-    proofAllowlist[1].split('|').sort(),
-    proofShards.map((shard) => `true:kit:${shard}`).sort(),
-    'proof guard differs from inventory',
-  )
+  if (outerProofShards)
+    assert.deepEqual(
+      proofAllowlist[1].split('|').sort(),
+      outerProofShards.map((shard) => `true:kit:${shard}`).sort(),
+      'proof guard differs from inventory',
+    )
   for (const [selection, role, id, index, count, proof, expected] of [
     ['true', 'kit', 'proof-core', '', '', 'core', 0],
     ['true', 'kit', 'proof-unexpected', '', '', 'unexpected', 1],
@@ -942,7 +946,9 @@ function proofSelectionGuard() {
     ['true', 'product', 'tooling-2', '2', '2', '', 0],
     ['true', 'product', 'tooling-1', '1', '4', '', 1],
     ['true', 'product', 'tooling-4', '4', '4', '', 1],
-    ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 0],
+    ['true', 'kit', 'proof-tooling-2', '', '', 'tooling-2', 0],
+    ['true', 'kit', 'proof-tooling-3', '', '', 'tooling-3', 1],
+    ['true', 'kit', 'proof-tooling-4', '', '', 'tooling-4', 1],
     ['true', 'kit', 'proof-tooling-3-4', '', '', 'tooling-3-4', 1],
     ['true', 'kit', 'tooling-1', '1', '2', '', 1],
     ['true', 'kit', 'tooling-1', '1', '3', '', 1],
@@ -1054,7 +1060,7 @@ function outerProofDiffs() {
   }
 }
 
-function outerProofParticipation() {
+function outerProofParticipation(outerProofShards: readonly string[]) {
   for (const [selection, outerProof] of [
     ['true', 'true'],
     ['false', 'true'],
@@ -1064,7 +1070,7 @@ function outerProofParticipation() {
     assert.deepEqual(plannedToolingMatrix(selection, 'kit', outerProof), [
       ...(selection === 'true' ? toolingShards('kit') : []),
       ...(outerProof === 'true'
-        ? proofShards.map((proof) => ({ id: `proof-${proof}`, proof }))
+        ? outerProofShards.map((proof) => ({ id: `proof-${proof}`, proof }))
         : []),
     ])
     assert.notEqual(runPlanStep(selection, 'kit', { planRole: 'product' }).result.status, 0)
@@ -1773,7 +1779,7 @@ coverageReceiptStaging()
 coverageParticipation()
 gitSentinelPreflight()
 kitJobBudget()
-if (kit) outerProofParticipation()
+if (outerProofShards) outerProofParticipation(outerProofShards)
 appIsolation()
 rawArtifactPattern()
 slowJobWarnings()

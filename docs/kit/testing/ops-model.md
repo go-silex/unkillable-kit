@@ -42,7 +42,7 @@ Product shards run the [live probes](#live-product-probes), plus `test:merge-gat
 Product pushes to `main` and `staging` skip Tooling. The join recomputes the expected tasks
 and checks each receipt against the recipe, checkout, run, attempt and runner.
 
-Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5).
+Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5). The proof's files and `kit:outer-proof` are `kit_only` entries and are absent from a Product.
 Documentation-only Kit changes skip both; `doc:check` still runs in Root core. Other pull requests
 outside the proof's paths run only its Core shard, inside Root core (25 to 39 s). The outer proof
 checks discovery and joins synthetic Core, partition and Tooling receipts. The normal Kit join
@@ -161,9 +161,9 @@ with exact per-workspace receipt inventory and bindings. It accepts a skipped pa
 only when the recomputed selection is empty, including on full events; ordinary coverage keeps
 its PR-only empty-skip rule. Failed or cancelled producers do not pass.
 
-Kit-only `coverage-app-proof.yml` runs the reusable workflow with two parts of
+The Kit-only partition-proof workflow, a `kit_only` file absent from Products, runs the reusable workflow with two parts of
 `apps/mcp-example` on main pushes, dispatch and targeted PRs. Its isolated receipts cannot
-authorize the Root join or replace repository adoption proof.
+authorize the Root join or replace repository adoption proof. The Kit keeps the proof.
 
 Receipt binding detects stale, foreign or incomplete execution, not malicious trusted workflow changes. The pinned artifact downloader fails on digest mismatch; digest validation does not replace the receipt join.
 

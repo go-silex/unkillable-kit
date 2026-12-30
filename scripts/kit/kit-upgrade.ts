@@ -7,13 +7,15 @@ import { setImmediate } from 'node:timers/promises'
 import { KitAppsError } from './lib/kit-apps.ts'
 import {
   checkIgnoredCollisions,
-  checkOmissionRenames,
-  type Omissions,
-  planUpgradeOmissions,
-  reportOmissionChanges,
   resolveOmittedLockConflict,
   updateRetiredOmissions,
 } from './lib/kit-upgrade-omissions.ts'
+import {
+  applyKitOnly,
+  planUpgradeProjection,
+  reportUpgradeProjection,
+  type UpgradeProjection,
+} from './lib/kit-upgrade-projection.ts'
 import { resolveLocally, resolveTip } from './lib/kit-upgrade-target.ts'
 
 const bunFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
@@ -305,7 +307,8 @@ async function checkNotices(tip: string, name: string) {
   }
 }
 
-async function openMerge(root: string, tip: string, bun: string, omissions: Omissions | undefined) {
+async function openMerge(root: string, tip: string, bun: string, projection: UpgradeProjection) {
+  const { omissions } = projection
   const result = await git(
     '-c',
     'rerere.enabled=false',
@@ -313,7 +316,7 @@ async function openMerge(root: string, tip: string, bun: string, omissions: Omis
     '--no-ff',
     '--no-commit',
     '--no-overwrite-ignore',
-    ...(omissions ? ['-X', 'no-renames'] : []),
+    ...(projection.noRenames ? ['-X', 'no-renames'] : []),
     tip,
   )
   const path = await run(
@@ -348,6 +351,7 @@ async function openMerge(root: string, tip: string, bun: string, omissions: Omis
     )
     await updateRetiredOmissions(root, omissions, gitCommands)
   }
+  await applyKitOnly(root, projection, gitCommands)
   let conflicts = await readGit('diff', '--name-only', '--diff-filter=U', '-z')
   required(conflicts)
   if (omissions && conflicts.out === 'bun.lock\0') {
@@ -357,20 +361,16 @@ async function openMerge(root: string, tip: string, bun: string, omissions: Omis
     conflicts = await readGit('diff', '--name-only', '--diff-filter=U', '-z')
     required(conflicts)
   }
-  if (conflicts.out || (result.code !== 0 && !omissions)) {
+  if (conflicts.out || (result.code !== 0 && !projection.noRenames)) {
     stop(
       'stop: resolve the merge conflict, refresh the inheritance marker to the merged tip, then continue manually as documented in Pulling kit upgrades',
     )
   }
 }
 
-async function commitMerge(
-  root: string,
-  tip: string,
-  bun: string,
-  omissions: Omissions | undefined,
-) {
-  await openMerge(root, tip, bun, omissions)
+async function commitMerge(root: string, tip: string, bun: string, projection: UpgradeProjection) {
+  const { omissions } = projection
+  await openMerge(root, tip, bun, projection)
   if ((await quietGit('cat-file', '-e', 'HEAD:LICENSE')).code === 0) {
     required(await git('restore', '--source=HEAD', '--staged', '--worktree', '--', 'LICENSE'))
   } else {
@@ -443,15 +443,14 @@ async function main(args: string[]) {
     console.log(`already up to date with ${name}`)
     return 0
   }
-  const omissions = await planUpgradeOmissions(root, tip, env, gitCommands)
-  if (omissions) await checkOmissionRenames(omissions, tip, gitCommands)
+  const projection = await planUpgradeProjection(root, tip, env, gitCommands)
   if (check) {
     await reportPending(tip, name)
-    if (omissions) await reportOmissionChanges(omissions, tip, gitCommands)
+    await reportUpgradeProjection(projection, tip, gitCommands)
     return 0
   }
-  await checkIgnoredCollisions(root, tip, !!omissions, gitCommands)
-  await commitMerge(root, tip, bun, omissions)
+  await checkIgnoredCollisions(root, tip, projection.noRenames, gitCommands)
+  await commitMerge(root, tip, bun, projection)
   await refreshDependabot(tip)
   if ((await run(bun, ['run', 'zero-edit'])).code !== 0) {
     stop(

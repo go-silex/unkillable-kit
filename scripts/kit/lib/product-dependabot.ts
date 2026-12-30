@@ -8,6 +8,7 @@ import {
   loadKitApps,
   readKitRoster,
 } from './kit-apps.ts'
+import { parentProjection } from './kit-only.ts'
 
 type Zones = { protected_files?: string[]; protected_prefixes?: string[] }
 
@@ -61,25 +62,24 @@ export function validateInheritedKitManifests(
   const { apps, omitted, inheritedCommit } = kitApps
   if (inheritedCommit && inheritedCommit !== base.toLowerCase())
     throw new Error('omitted Kit App manifests must use the inherited commit')
+  function canonicalChange(path: string, status: string) {
+    if (status === 'D') return omitted.some((app) => isUnderKitApp(path, app))
+    if (status !== 'M' || path !== 'package.json') return false
+    const projected = parentProjection(base, (...args) => git(root, args))
+    return projected && git(root, ['show', 'HEAD:package.json']) === projected.manifest
+  }
+  const changes = ['--no-renames', '--name-status', '-z', '--', manifestPathspec]
   for (const [args, allowOmissions] of [
     [['diff', base, 'HEAD'], true],
     [['diff', 'HEAD'], false],
     [['diff', '--cached'], false],
   ] as const) {
-    const fields = git(root, [
-      ...args,
-      '--no-renames',
-      '--name-status',
-      '-z',
-      '--',
-      manifestPathspec,
-    ]).split('\0')
+    const fields = git(root, [...args, ...changes]).split('\0')
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const status = fields[i]
       const path = fields[i + 1]
       if (!isKitManifest(path, zones, apps)) continue
-      if (allowOmissions && status === 'D' && omitted.some((app) => isUnderKitApp(path, app)))
-        continue
+      if (allowOmissions && canonicalChange(path, status)) continue
       throw new Error('protected Kit manifests must match the inherited baseline')
     }
   }

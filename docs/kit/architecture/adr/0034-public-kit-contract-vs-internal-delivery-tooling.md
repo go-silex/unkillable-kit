@@ -3,7 +3,7 @@ title: 'ADR-0034 — Public Kit contract vs internal delivery tooling'
 status: accepted
 normative: true
 date: 2026-12-20
-amended: 2026-12-21
+amended: 2026-12-30
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -23,6 +23,8 @@ related:
   - 'go-silex/unkillable-kit#897'
   - 'go-silex/unkillable-kit#912'
   - 'go-silex/unkillable-kit#913'
+  - 'go-silex/unkillable-kit#942'
+  - config/kit/zero-edit-zones.json
 summary: 'Separate the public Kit quality contract from internal delivery tooling and define a contributor fast path'
 ---
 
@@ -31,10 +33,10 @@ summary: 'Separate the public Kit quality contract from internal delivery toolin
 > **Status: accepted (normative).** Accepted on `2026-12-20` under `go-silex/unkillable-kit#710`,
 > with all five tracked migration follow-ups opened (`go-silex/unkillable-kit#881` through
 > `go-silex/unkillable-kit#885`). **No code, workflow, hook or ownership zone moves in this
-> change.** Existing accepted ADRs (`ADR-0009`, `ADR-0024`, `ADR-0025`, `ADR-0027`) remain
+> change.** That sentence records the acceptance day, not the later amendments. Existing accepted ADRs (`ADR-0009`, `ADR-0024`, `ADR-0025`, `ADR-0027`) remain
 > binding until each tracked migration step passes its four-axis proof. **D1 amended on
 > `2026-12-21`** (`go-silex/unkillable-kit#881`): server rulesets around the merge gate, which
-> stays the only lander; the amendment authorizes no live operation.
+> stays the only lander; the amendment authorizes no live operation. **D4's Product omission is `kit_only` in `config/kit/zero-edit-zones.json`** (`go-silex/unkillable-kit#942`): every Product omits those maintenance files and root commands; the Kit and supported mirrors keep them and their proofs. This record does not claim a fleet rollout or a live Product proof.
 
 ## Context
 
@@ -455,8 +457,10 @@ monorepo gate on non-narrowed pushes to a fast, high-signal contributor loop:
 
 ### D4 — Split Product-checkout probes from Kit-internal Tooling self-tests
 
-Product repositories do not edit `scripts/kit/`. On hosted Product PRs, `scripts/kit/select-tooling.ts`
-and `.github/workflows/ci.yml` currently dispatch **0 Tooling shards** when the lane is skipped
+The Product omission set is `kit_only` in `config/kit/zero-edit-zones.json` (go-silex/unkillable-kit#942). That property is the only list. The paragraphs below record why the split was required and which surfaces the proposal measured. They are not a second list, and they do not authorize deleting those files from the Kit.
+
+Product repositories do not edit `scripts/kit/`. Before go-silex/unkillable-kit#942, on hosted Product PRs `scripts/kit/select-tooling.ts`
+and `.github/workflows/ci.yml` dispatched **0 Tooling shards** when the lane was skipped
 (ordinary Product app edits or metadata-only App manifest edits), the **21-task
 `productCompatToolingTasks` recipe** (`scripts/kit/root-gate-product-probes.ts`, 2 shards) when
 selected on an eligible Product PR, or all **58 tasks** (4 shards) when selected in `full` mode. When
@@ -506,6 +510,7 @@ Therefore D4 separates the two concerns instead of dropping Product-checkout pro
   21 live probes, the two Row 5 suites and the five Row 6/7 suites. The Row 6/7 suites stay there
   because a Product without its own validation script has no other run of them; retiring them
   belongs to Step 5. The Kit hook still runs the whole `validate:tooling`.
+- **Amendment (`2026-12-30`, `go-silex/unkillable-kit#942`):** creation and every upgrade omit the maintenance files and root commands named by `kit_only`. That supersedes the statement above that those script files stay on Products. The Kit and supported mirrors keep every named file, command and Kit proof. Optional App omission stays [ADR-0027](./0027-product-omits-kit-apps.md). The counts and paths in this decision describe the proposal before that omission; retired commands and old bar-ssot files are not entries. This amendment records the rule. It does not record a fleet rollout or a live Product proof.
 
 ### D5 — Opt-in templates for release preparation and deployment promotion
 
@@ -522,13 +527,13 @@ No step may weaken an active guarantee before its replacement is proven on live 
 below requires explicit proof across **four axes** before anything moves: **(1) head protection**,
 **(2) permissions**, **(3) fail-closed behaviour**, and **(4) Product workflows**.
 
-| Order | Step                                                                                                                                        | Tracking issue                | Dependency                                      |
-| :---: | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------------------------------------- |
-| **1** | Base and update rulesets around the merge gate, which stays the only lander (D1 as amended `2026-12-21`)                                    | `go-silex/unkillable-kit#881` | Rulesets; separate authorization per activation |
-| **2** | Contributor fast path on local pre-push (`lefthook.yml`, `pre-push-validate.ts`)                                                            | `go-silex/unkillable-kit#882` | **Step 1 live** (`go-silex/unkillable-kit#881`) |
-| **3** | Doc & hygiene split (D3)                                                                                                                    | `go-silex/unkillable-kit#883` | Independent                                     |
-| **4** | Relocate required Product-checkout probes, drop Kit-only Tooling/`e2e.yml` from Products, and consolidate Kit self-tests to `bun test` (D4) | `go-silex/unkillable-kit#884` | Independent (best after Step 1)                 |
-| **5** | Move `release-prepare` & active `deploy-*` / `staging-pin` to opt-in templates and retire `deploy-main.yml` (D5)                            | `go-silex/unkillable-kit#885` | Independent                                     |
+| Order | Step                                                                                                             | Tracking issue                | Dependency                                      |
+| :---: | ---------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------------------------------------- |
+| **1** | Base and update rulesets around the merge gate, which stays the only lander (D1 as amended `2026-12-21`)         | `go-silex/unkillable-kit#881` | Rulesets; separate authorization per activation |
+| **2** | Contributor fast path on local pre-push (`lefthook.yml`, `pre-push-validate.ts`)                                 | `go-silex/unkillable-kit#882` | **Step 1 live** (`go-silex/unkillable-kit#881`) |
+| **3** | Doc & hygiene split (D3)                                                                                         | `go-silex/unkillable-kit#883` | Independent                                     |
+| **4** | Relocate required Product-checkout probes and omit `kit_only` from Products (D4)                                 | `go-silex/unkillable-kit#884` | Independent (best after Step 1)                 |
+| **5** | Move `release-prepare` & active `deploy-*` / `staging-pin` to opt-in templates and retire `deploy-main.yml` (D5) | `go-silex/unkillable-kit#885` | Independent                                     |
 
 ### Required four-axis proofs per step
 
@@ -591,41 +596,11 @@ below requires explicit proof across **four axes** before anything moves: **(1) 
   - _Fail-closed:_ malformed `config/product/*_exemptions.txt` and broken links fail closed.
   - _Product workflows:_ Product clones pass `doc:check` without `doc-hygiene-baseline.json`,
     cross-repo `#N` rules, Kit ADR index or `release-prepare` changelog grammar.
-- **Step 4 (Relocate Product-checkout probes, drop Kit-only Tooling/`e2e.yml` & consolidate Kit self-tests — D4):**
-  - _Head protection:_ Kit PRs still prove the Root Core/Coverage contract, `coverage-app-proof.yml`
-    for `apps/mcp-example`, and all Kit self-tests before merge; **live Product checkouts still
-    execute every required `ADR-0027` / `ADR-0025` D4 Better Auth probe and live Product-checkout
-    guard from `productCompatToolingTasks` in their new home** (documented and proven on a real
-    Product checkout, not only synthetic Kit fixtures).
+- **Step 4 (Omit `kit_only` from Products — D4):**
+  - _Head protection:_ Kit PRs still prove the Root Core/Coverage contract, the Kit partition proof, and the Kit's own self-tests before merge. Live Product checkouts must still execute every required ADR-0027 / ADR-0025 D4 Better Auth probe and live Product-checkout guard that `validate:full` does not already cover. This record does not claim that proof or a fleet rollout.
   - _Permissions:_ `ci.yml` retains read-only scopes and no-Node join invariants.
-  - _Fail-closed:_ `validate:full` (`better-auth:check`, `zero-edit`, `lock-provenance`,
-    `test:coverage`) and relocated Product-checkout probes fail closed on real dependency-resolution
-    drift; shared helpers `scripts/kit/ci-job-budget.ts` and
-    `scripts/kit/lib/{self-test,self-test-launch-audit}.ts` stay available to Products (or all
-    retained Core, Row 4a and opt-in Row 6/7 callers are decoupled first); retained callers
-    (`.github/workflows/ci.yml`, `scripts/kit/ci-preflight.test.ts`, `scripts/kit/root-gate.ts`,
-    `scripts/kit/root-gate-tasks.ts`, `scripts/kit/pre-push-validate.ts`,
-    `scripts/kit/root-gate-better-auth.test.ts`, and opt-in `scripts/kit/lib/deploy-gate-check.ts`)
-    are decoupled from both Row 4b script files (`coverage-app-proof.yml`, orchestrators,
-    `outer-proof`, `check:bar-ssot`) and removed Product `package.json` commands (specifically
-    direct `validate:tooling` lane execution in `pre-push-validate.ts:222,237,282-285`, and
-    `validate:tooling`/`kit:outer-proof` calls in `ci.yml`, `ci-preflight.test.ts:610`, and
-    `root-gate.ts`) before those files or commands leave Products; and both `ci-preflight` and
-    `ci-join-no-node` remain fail-closed.
-  - _Product workflows:_ Product upgrade drops `ci.yml` Product Tooling shards (removing the 35
-    Kit-only and Row 6/7 non-`product-compat` suites from mandatory Product Tooling, with the
-    2 Row 5 suites proven to still run on the Product PRs that run them today while D1 holds their
-    removal, without blocking opt-in Row 6/7
-    availability under Step 5), `coverage-app-proof.yml`, `e2e.yml`, the 17 Row 4b Tooling
-    orchestrators/proof files (keeping shared `scripts/kit/ci-job-budget.ts` and
-    `scripts/kit/lib/{self-test,self-test-launch-audit}.ts` available unless all callers are
-    decoupled first), Row 8 E2E/quickstart runners (`scripts/kit/e2e-ci.ts`,
-    `scripts/kit/smoke-quickstart.ts`, `scripts/kit/lib/{quickstart-contract,test-e2e-workflow}.ts`,
-    `scripts/kit/test-{e2e-ci,quickstart}.ts`), and the Row 8 `package.json` commands
-    (`smoke:quickstart`, `test:e2e:ci`, `test:e2e-ci-runner`, and `test:e2e:design-system`) cleanly
-    without breaking `zero-edit`, `test:ci-preflight`, `product-validate`, opt-in Row 6/7 suites,
-    or live Better Auth proof; Kit Tooling wall-clock verified under budget before retiring shard
-    weight tables.
+  - _Fail-closed:_ `validate:full` (`better-auth:check`, `zero-edit`, `lock-provenance`, `test:coverage`) and retained Product-checkout probes fail closed on real dependency-resolution drift. A Product caller must not require a `kit_only` path or command. Helpers the property does not name stay. `ci-preflight` stays fail-closed. The Kit's no-Node join proof stays in the Kit; a Product does not run that command.
+  - _Product workflows:_ creation and upgrade omit `kit_only` and no other maintenance surface. Shared helpers, delivery workflows, opted-in capabilities and Product tests that the property does not name stay. The omission must not break `zero-edit`, retained Product probes or opt-in Row 6/7 suites. This record does not claim a fleet rollout or a live Product proof.
 - **Step 5 (Opt-in templates for `release-prepare` & active `deploy-*` / `staging-pin`, retire `deploy-main.yml` — D5):**
   - _Head protection:_ opted-in repositories retain exact-SHA promotion (`deploy-gate`), staging
     pinning (`staging-pin`), live commit verification (`deploy-verify` including

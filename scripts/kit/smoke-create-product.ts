@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path'
 import { finished } from 'node:stream/promises'
 import { supplyIdentity } from './lib/create-product-identity-fixture'
 import { CommandFailure, gateFlags, productCommands, readUtf8 } from './lib/create-product-process'
+import { assertProjectedProduct } from './lib/create-product-projection'
 import { hermeticGitEnv } from './lib/hermetic-git'
 import { checkProductMigrations } from './lib/product-migrations'
 import { tempDir } from './lib/self-test'
@@ -188,28 +189,20 @@ async function smoke(realOrigin?: string) {
           .includes('  component: sample'),
         `${label} inheritance commit did not set the Product release component`,
       )
-      function checkApps() {
-        assert.ok(
-          statSync(join(tree, 'apps/sample-api/package.json'), { throwIfNoEntry: false })?.isFile(),
-          `${label} missing API`,
-        )
-        assert.ok(
-          !existsSync(join(tree, 'apps/sample-api/src/test/d1-budgets')),
-          `${label} copied Kit-only D1 route budgets`,
-        )
-        for (const kind of ['web', 'mcp']) {
-          const app = join(tree, `apps/sample-${kind}`)
-          if (flags.some((flag) => flag.startsWith(`--${kind}`)))
-            assert.ok(
-              statSync(join(app, 'package.json'), { throwIfNoEntry: false })?.isFile(),
-              `${label} missing ${kind === 'mcp' ? 'MCP' : kind}`,
-            )
-          else assert.ok(!existsSync(app), `${label} unexpected ${kind === 'mcp' ? 'MCP' : kind}`)
-        }
-        const shell = existsSync(join(tree, 'apps/sample-web/src/identity/identity.ts'))
-        assert.equal(shell, flags.includes('--web-shell'), `${label} web starter`)
+      await assertProjectedProduct(tree, label, flags, base, git)
+      for (const file of [
+        '.github/workflows/ci.yml',
+        '.github/workflows/deploy-verify.yml',
+        '.github/workflows/release-prepare.yml',
+        '.github/workflows/staging-pin.yml',
+        'scripts/kit/ci-job-budget.ts',
+        'scripts/kit/root-gate-better-auth.ts',
+        'scripts/kit/lib/self-test.ts',
+        'scripts/kit/lib/self-test-launch-audit.ts',
+      ]) {
+        assert.equal(await git(tree, 'ls-tree', '--name-only', 'HEAD', '--', file), file, file)
+        assert.ok(existsSync(join(tree, file)), `${label} dropped ${file}`)
       }
-      checkApps()
       // The generator already ran the identity check; prove the choice reached the Product and its App.
       const name = flags.includes('--design') ? 'Northstar' : 'sample'
       assert.match(

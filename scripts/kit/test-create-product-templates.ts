@@ -14,6 +14,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { materializeProductTemplates } from './create-product-templates'
 import { readUtf8 } from './lib/create-product-process'
+import { proveProjectionSafety } from './lib/create-product-projection'
 import { createGateLaunch } from './lib/gate-launch'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
 import { run } from './lib/self-test'
@@ -253,6 +254,9 @@ printf '%s %s\n' "\${PWD##*/}" "$*" >> "$TRACE"
       }
       const result = coverage()
       assert.equal(result.code, 0, result.stdout)
+    })
+    suite.test('masked or historical parent is not projected', () => {
+      proveProjectionSafety(tmp, fixtureEnv)
     })
     suite.test('Root coverage fails when only the generated MCP CLI launch breaks', () => {
       const entry = join(app, 'src/index.ts')

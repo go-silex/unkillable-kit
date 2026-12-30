@@ -14,6 +14,6 @@ passed on the first attempt (go-silex/unkillable-kit#641). A green quickstart wi
 skipped does not count.
 
 [Product journeys](ops-model.md#product-browser-journeys) are opt-in. They exercise Product
-Apps and do not count towards the Kit streak.
+Apps and do not count towards the Kit streak. The Kit workflow that runs the Chromium streak is a `kit_only` file and is absent from a Product.
 
 ---

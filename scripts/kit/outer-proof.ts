@@ -31,13 +31,15 @@ Object.assign(env, {
   CI: 'true',
   GITHUB_ACTIONS: 'true',
   GITHUB_EVENT_NAME: 'push',
+  // A hosted main push selects product-contract. The join stays --outer-proof-join, not the light push.
+  GITHUB_REF: 'refs/heads/main',
   GITHUB_REPOSITORY: 'example-org/example-product',
   GITHUB_RUN_ID: process.env.GITHUB_RUN_ID ?? '1',
   GITHUB_RUN_ATTEMPT: process.env.GITHUB_RUN_ATTEMPT ?? '1',
 })
 
-const full = 'validate:full'
-const tooling = 'validate:tooling'
+const full = [...gateFlags, 'run', 'validate:full', '--']
+const contract = '--product-contract'
 const status = (ok: boolean) => (ok ? 'success' : 'failure')
 const seconds = (start: number) => ((performance.now() - start) / 1000).toFixed(2)
 
@@ -68,26 +70,29 @@ async function phase(name: string, work: () => boolean | Promise<boolean>) {
   }
 }
 
-async function plan<T>(tree: string, recipe: string, flag: string, childEnv = env): Promise<T> {
-  const { ok, out } = await run(tree, [...gateFlags, 'run', recipe, '--', flag], true, childEnv)
-  if (!ok) throw new Error(`${recipe} ${flag} failed`)
+async function plan<T>(tree: string, args: string[], childEnv = env): Promise<T> {
+  const { ok, out } = await run(tree, [...full, ...args], true, childEnv)
+  if (!ok) throw new Error(`validate:full ${args.join(' ')} failed`)
   return JSON.parse(out) as T
 }
 
-async function gate(tree: string, recipe: string, ...args: string[]) {
-  return (await run(tree, [...gateFlags, 'run', recipe, '--', ...args])).ok
+async function gate(tree: string, ...args: string[]) {
+  return (await run(tree, [...full, ...args])).ok
 }
 
 const receiptName = (workspace: string) => `root-coverage-${workspace.replace('/', '__')}.json`
 type Partition = { id: string; workspace: string; count: number; indices: number[] }
-type ToolingPlan = { toolingShards: { index: number; count: number }[] }
+type ToolingPlan = {
+  toolingScope: string
+  toolingShards: { index: number; count: number }[]
+}
 
 async function coverageDiscovery(tree: string) {
   const kitEnv = { ...env, GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY }
   const listings = [
-    plan<{ workspaces: string[] }[]>(source, full, '--coverage-plan', kitEnv),
-    plan<{ workspaces: string[] }[]>(tree, full, '--coverage-plan'),
-    plan<Partition[]>(tree, full, '--coverage-parts-plan'),
+    plan<{ workspaces: string[] }[]>(source, ['--coverage-plan'], kitEnv),
+    plan<{ workspaces: string[] }[]>(tree, ['--coverage-plan']),
+    plan<Partition[]>(tree, ['--coverage-parts-plan']),
   ] as const
   // All read-only listings end before a refusal can remove the Product checkout.
   await Promise.allSettled(listings)
@@ -120,7 +125,6 @@ async function mergePartition(tree: string, raw: string, receipt: string, part: 
     )
     const passed = await gate(
       tree,
-      full,
       '--ci-coverage-part',
       workspace,
       `${index}/${count}`,
@@ -130,13 +134,12 @@ async function mergePartition(tree: string, raw: string, receipt: string, part: 
     if (!passed) ok = false
   }
   return (
-    ok &&
-    (await gate(tree, full, '--ci-coverage-merge', workspace, '--raw', raw, '--receipt', receipt))
+    ok && (await gate(tree, '--ci-coverage-merge', workspace, '--raw', raw, '--receipt', receipt))
   )
 }
 
 async function partitions(tree: string, receipts: string, temp: string) {
-  const parts = await plan<Partition[]>(tree, full, '--coverage-parts-plan')
+  const parts = await plan<Partition[]>(tree, ['--coverage-parts-plan'])
   let ok = true
   for (const part of parts) {
     const raw = join(temp, `raw-${part.id}`)
@@ -147,26 +150,22 @@ async function partitions(tree: string, receipts: string, temp: string) {
 }
 
 async function productTooling(tree: string, receipts: string, only?: number) {
-  const { toolingShards } = await plan<ToolingPlan>(tree, tooling, '--plan')
-  const selected =
-    only === undefined ? toolingShards : toolingShards.filter(({ index }) => index === only)
+  const { toolingScope, toolingShards } = await plan<ToolingPlan>(tree, [contract, '--plan'])
+  const batches = outerProofShards.filter((shard) => shard.startsWith('tooling-'))
+  if (toolingScope !== 'product-contract' || toolingShards.length !== batches.length)
+    throw new Error('synthetic Product push did not yield both product-contract batches')
+  const selected = toolingShards.filter(({ index }) => only === undefined || index === only)
   if (!selected.length) throw new Error('invalid Product Tooling shard selection')
-  const runShard = async ({ index, count }: ToolingPlan['toolingShards'][number]) => {
+  let ok = true
+  for (const { index, count } of selected) {
     const dir = join(receipts, `tooling-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${index}`)
     mkdirSync(dir)
-    return phase(`Product Tooling shard ${index}`, () =>
-      gate(
-        tree,
-        tooling,
-        '--ci-tooling-shard',
-        `${index}/${count}`,
-        '--receipt',
-        join(dir, `tooling-${index}.json`),
-      ),
+    const receipt = join(dir, `tooling-${index}.json`)
+    const passed = await phase(`Product Tooling shard ${index}`, () =>
+      gate(tree, contract, '--ci-tooling-shard', `${index}/${count}`, '--receipt', receipt),
     )
+    if (!passed) ok = false
   }
-  let ok = true
-  for (const shard of selected) if (!(await runShard(shard))) ok = false
   return ok
 }
 
@@ -199,7 +198,7 @@ function producers(tree: string, output: string, temp: string) {
         'Core',
         async () =>
           (await phase('Product alerts Worker dry build', () => buildAlertsWorker(tree, temp))) &&
-          (await gate(tree, full, '--ci-group', 'core', '--receipt', join(root, 'root-core.json'))),
+          (await gate(tree, '--ci-group', 'core', '--receipt', join(root, 'root-core.json'))),
       ),
     parts: () => phase('Coverage partitions', () => partitions(tree, root, temp)),
     tooling: (index?: number) => phase('Product Tooling', () => productTooling(tree, tools, index)),
@@ -211,7 +210,7 @@ async function joins(tree: string, output: string, results: Results) {
   return phase('joins', async () => {
     const toolingJoin = await gate(
       tree,
-      tooling,
+      contract,
       '--ci-tooling-join',
       join(output, toolingOutput),
       '--producers-result',
@@ -219,7 +218,6 @@ async function joins(tree: string, output: string, results: Results) {
     )
     const rootJoin = await gate(
       tree,
-      full,
       '--outer-proof-join',
       join(output, rootOutput),
       '--producers-result',

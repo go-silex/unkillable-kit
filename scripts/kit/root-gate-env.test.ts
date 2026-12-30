@@ -589,6 +589,8 @@ const scannerFiles = [
   'check-debt.ts',
   'lib/debt-comments.ts',
   'check-zero-edit-zones.ts',
+  'lib/kit-only.ts',
+  'lib/kit-only-check.ts',
   'check-bun-version.ts',
   'check-actions-pin.ts',
   'lib/workflow-sources.ts',

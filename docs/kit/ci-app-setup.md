@@ -42,7 +42,7 @@ The `update` restriction is essential: PR and green-check requirements alone sti
 
 ### Product upgrades
 
-A [Kit upgrade](./product-consumer-contract.md#pulling-kit-upgrades) does not install GitHub rules. Keep `landing.mode` unchanged, preserve inherited workflows and `config/kit/zero-edit-zones.json`, and record the upgraded Kit revision and a passing `bun run zero-edit` on the Product clone.
+A [Kit upgrade](./product-consumer-contract.md#pulling-kit-upgrades) does not install GitHub rules. Keep `landing.mode` unchanged. Do not hand-edit inherited workflows or `config/kit/zero-edit-zones.json`. The upgrader omits workflows named by `kit_only`; this procedure must not restore them. Record the upgraded Kit revision and a passing `bun run zero-edit` on the Product clone.
 
 Check the **Product** repository as an administrator under **Settings → Rules → Rulesets**. Confirm that the plan supports branch rulesets for the repository's visibility and inspect inherited rules on `main`. An empty list is not proof of unavailability; stop if access or support is unclear.
 

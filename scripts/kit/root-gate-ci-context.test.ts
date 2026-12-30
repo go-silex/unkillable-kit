@@ -117,7 +117,7 @@ else {
     )
     for (const name of readdirSync(import.meta.dirname)) {
       if (
-        /^(?:root-gate(?:-.+)?|select-tooling|resolve-tree-identity|check-lock-provenance|check-release-age-excludes)\.ts$/.test(
+        /^(?:root-gate(?:-.+)?|resolve-tree-identity|check-lock-provenance|check-release-age-excludes)\.ts$/.test(
           name,
         ) &&
         !name.endsWith('.test.ts')
@@ -284,18 +284,20 @@ fixture((repo, env, change) => {
   const tooling = spawnSync(
     'bun',
     [
-      join(repo, 'scripts/kit', 'select-tooling.ts'),
-      '--base',
-      delivered.pull_request.base.sha,
-      '--head',
-      env.GITHUB_SHA ?? '',
+      ...gateFlags,
+      '-e',
+      `import { select } from './scripts/kit/root-gate-tooling-selection.ts'
+       console.log(JSON.stringify(select(['--base', process.env.BASE_SHA, '--head', process.env.GITHUB_SHA])))`,
     ],
-    { cwd: repo, env, encoding: 'utf8' },
+    { cwd: repo, env: { ...env, BASE_SHA: delivered.pull_request.base.sha }, encoding: 'utf8' },
   )
   assert.equal(tooling.status, 0, tooling.stderr)
-  assert.equal(
-    tooling.stderr,
-    `tooling lane: run (pull-request base advanced past event base ${delivered.pull_request.base.sha})\n`,
+  assert.deepEqual(
+    JSON.parse(tooling.stdout),
+    {
+      run: true,
+      reason: `pull-request base advanced past event base ${delivered.pull_request.base.sha}`,
+    },
     'base advancement selects tooling without fallback',
   )
 

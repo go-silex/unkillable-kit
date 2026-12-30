@@ -21,7 +21,7 @@ import { hermeticGitEnv } from './lib/hermetic-git'
 import { loadKitApps } from './lib/kit-apps'
 import { readCatalog } from './lib/kit-schema-input'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
-import { declareOmission, LOADER_FILES } from './lib/omission-fixture.ts'
+import { declareOmission, fixtureZones, LOADER_FILES } from './lib/omission-fixture.ts'
 import { run, type SelfTestSuite, write } from './lib/self-test'
 
 const root = resolve(import.meta.dir, '../..')
@@ -48,7 +48,7 @@ function git(dir: string, ...args: string[]) {
 }
 
 function seedAppScopes(dir: string) {
-  copy(dir, zones)
+  write(dir, zones, fixtureZones(root))
   for (const app of [
     'example-alerts',
     'example-api',

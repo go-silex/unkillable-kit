@@ -33,7 +33,7 @@ This index locates the authoritative home for each rule and the operational guid
   - [Coverage tooling](./testing/coverage.md)
   - [PR expectations](./testing/pr-expectations.md)
   - [Phased tooling](./testing/phased-tooling.md)
-- [Product consumer contract](./product-consumer-contract.md) — zero-edit upstream, fetch-only remotes and product/kit ownership.
+- [Product consumer contract](./product-consumer-contract.md) — zero-edit upstream, fetch-only remotes, product/kit ownership, optional App omission and mandatory `kit_only` maintenance tools.
 - [`@kit/ui` surface](./ui-kit.md) — owned UI package boundary and component contract.
 - [Observability](./observability.md) — logging, redaction, traces, and [production alerts](./observability.md#production-alerts) (Worker delivery and manual GitHub qualification).
 - [Request tracing](./request-tracing.md) — opt-in browser, Worker, database and outbound spans linked to exceptions: propagation rules, cost controls, activation.

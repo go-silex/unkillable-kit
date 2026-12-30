@@ -15,6 +15,7 @@ import {
 import { dirname, join, relative, resolve } from 'node:path'
 import { createGateLaunch } from './lib/gate-launch'
 import { readKitRoster } from './lib/kit-apps'
+import { registerKitOnlyUpgradeTests } from './lib/kit-upgrade-omission-cases'
 import { refuseCrossingRenames } from './lib/kit-upgrade-omissions'
 import { registerRefTests } from './lib/kit-upgrade-ref-tests'
 import {
@@ -27,7 +28,7 @@ import {
   writeUpgradeTestBun,
 } from './lib/kit-upgrade-test-fixture'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
-import { copyLoader } from './lib/omission-fixture'
+import { copyLoader, fixtureZones } from './lib/omission-fixture'
 import { run } from './lib/self-test'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -124,7 +125,12 @@ await lifecycleFixtures(
         write(seed, 'LICENSE', 'upstream-license\n')
       }
       copyFixture(upgradeScript)
-      for (const lib of ['kit-upgrade-omissions', 'kit-upgrade-target', 'omitted-lock-rows'])
+      for (const lib of [
+        'kit-upgrade-omissions',
+        'kit-upgrade-projection',
+        'kit-upgrade-target',
+        'omitted-lock-rows',
+      ])
         copyFixture(`scripts/kit/lib/${lib}.ts`)
       copyLoader(root, seed)
       // The hoist fixture's apps/c is its one Kit App, for the lock-ranges loader.
@@ -198,7 +204,7 @@ process.exitCode = result.status ?? 1
     }
 
     function writeZones(apps: string[], omittable = apps) {
-      const zones = JSON.parse(readFileSync(join(root, zonesFile), 'utf8'))
+      const zones = JSON.parse(fixtureZones(root))
       zones.protected_prefixes = [
         ...zones.protected_prefixes.filter((path: string) => !path.startsWith('apps/')),
         ...apps.map((app) => `apps/${app}/`),
@@ -1379,6 +1385,23 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       upgrade,
       wrappedGit,
     })
+    registerKitOnlyUpgradeTests(suite, {
+      zonesFile,
+      advance,
+      copyFixture,
+      declareOmissions,
+      fixture,
+      head,
+      mergeHead,
+      parents,
+      paths: () => ({ seed, product }),
+      pg,
+      sg,
+      status,
+      upgrade,
+      write,
+      writeZones,
+    })
     suite.test('kit mode refused', () => {
       fixture('kit')
       pg('remote', 'set-url', 'origin', 'kit')
@@ -1442,10 +1465,10 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         'scripts/kit/lib/checkout-integrity.ts',
         'scripts/kit/lib/physical-path.ts',
         'scripts/kit/lib/product-dependabot.ts',
-        'config/kit/zero-edit-zones.json',
       ]) {
         copyFixture(path)
       }
+      write(seed, zonesFile, fixtureZones(root))
       for (const app of readKitRoster(seed).apps)
         write(seed, `apps/${app}/package.json`, `${JSON.stringify({ name: `@kit/${app}` })}\n`)
       write(seed, 'package.json', `{"scripts":{"zero-edit":"bun ${flags.join(' ')} ${checker}"}}\n`)

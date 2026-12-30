@@ -3,7 +3,7 @@
 ## Critical path inventory (CP-*)
 
 Validation and selected self-tests enforce these paths.
-Root `package.json` owns lane membership; tooling self-tests run in `validate:tooling`.
+Root `package.json` owns lane membership. Tooling self-tests run in `validate:tooling` in the Kit. That command, and the other root commands named by `kit_only`, are absent from a Product. Run the check command named on the row when the Product manifest still has it.
 CLI fixtures cover tooling shards and receipts; workflow fixtures cover selection and producer
 verdicts, not hosted delivery or runner savings.
 
@@ -19,9 +19,8 @@ offline; `test:release-age-excludes` covers malformed entries. Neither proves re
 integrity, or `file:` presence (a clean frozen install does). Tracked symlinks must resolve inside
 the tree.
 
-**CP-COVERAGE-PARTITION weighting:** `scripts/kit/root-gate.test.ts` and
-`scripts/kit/select-tooling.test.ts` cover the weighted planner, its fallbacks and refusals on
-small fixtures. These fixtures do not replace the real-App equality or hosted adoption proofs.
+**CP-COVERAGE-PARTITION weighting:** the Kit fixtures named by `kit_only` cover the weighted planner, its fallbacks and refusals on
+small fixtures. Those files are absent from a Product. They do not replace the real-App equality or hosted adoption proofs.
 
 - **CP-AUTH-SESSION:** `@kit/auth` and Example API verify session signatures and
   the session guard, with HttpOnly, production Secure and SameSite cookie coverage.

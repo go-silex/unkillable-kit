@@ -2,6 +2,7 @@
 
 Run in the [fresh dedicated clone](./start-product.md) after an operator creates the empty
 Product repository. The generator only changes that clone; first push and deployment are manual.
+The generator omits maintenance files and root commands named by `kit_only`. Do not delete them by hand. Optional App omission is a later declaration, not a generator flag ([consumer contract](../product-consumer-contract.md#kit-only-maintenance-tools)).
 
 ```bash
 bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/create-product.ts <name> \

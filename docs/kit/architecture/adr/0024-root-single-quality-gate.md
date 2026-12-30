@@ -12,7 +12,7 @@ related:
   - docs/kit/product-consumer-contract.md
   - docs/kit/testing/ops-model.md
   - docs/kit/templates/product-validate.example.sh
-  - scripts/kit/select-tooling.ts
+  - config/kit/zero-edit-zones.json
   - scripts/kit/root-gate-tooling-selection.ts
 summary: 'Root is the single quality gate; Product CI builds deployment artifacts'
 ---
@@ -32,6 +32,7 @@ lane, eligible verified Product pull requests whose diff leaves lock, Dependabot
 config, App manifests, omissions, exceptions, symlinks, and Kit files unchanged run the
 `product-compat` Tooling list across two shards (zero Tooling shards when the lane is skipped);
 Kit mode and all other selected Tooling triggers retain the full recipe.
+The selector file and `validate:tooling` are `kit_only` entries (go-silex/unkillable-kit#942). The Kit keeps that proof. A Product does not carry the file or the command, and a Product push still runs its own lane without them.
 
 ## Context
 

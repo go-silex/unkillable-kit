@@ -12,6 +12,7 @@ import {
   write,
   writeInheritance,
 } from './lib/dogfood-fixture'
+import { kitOnlyCases } from './lib/dogfood-kit-only-cases'
 import {
   baseLineage,
   exceptionExpiry,
@@ -22,6 +23,7 @@ import {
 } from './lib/dogfood-policy-cases'
 import { publicationContinuity } from './lib/dogfood-publication-cases'
 import { command, ExitStatus, lifecycleMain, pathText } from './lib/extract-process'
+import { stageProductProjection } from './lib/kit-only'
 import { resolveLogicalPath } from './lib/physical-path'
 import { tempDir } from './lib/self-test'
 
@@ -52,6 +54,7 @@ async function chain(f: Fixture, source: string, work: string, label: string) {
   await f.git(product, 'remote', 'add', 'origin', `https://github.com/${productIdentity}.git`)
   await f.git(product, 'remote', 'add', 'upstream', `file://${mirror}`)
   await f.git(product, 'remote', 'set-url', '--push', 'upstream', 'no_push')
+  stageProductProjection(product, mirrorTip, f.env)
   writeInheritance(product, mirrorTip)
   await f.git(product, 'add', inheritance)
   await f.git(product, 'commit', '-q', '-m', 'chore: pin inheritance to mirror tip')
@@ -151,6 +154,7 @@ async function selfSim(f: Fixture, tmp: string) {
   await nonAsciiCases(f, join(tmp, 'nonascii-paths'))
   await omissionCases(f, join(tmp, 'omissions'))
   await exceptionExpiry(f, join(tmp, 'exception-expiry'))
+  await kitOnlyCases(f, join(tmp, 'kit-only'))
   await publicationContinuity(f, join(tmp, 'publication'))
   await chain(f, source, join(tmp, 'primary'), 'primary')
 

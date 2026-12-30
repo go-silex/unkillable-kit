@@ -2,6 +2,8 @@
 
 **Audience:** engineer spinning a greenfield product that takes this monorepo as git `upstream`.
 
+A new Product does not receive the maintenance files and root commands named by `kit_only`. Do not delete Kit files by hand to imitate that. See the [consumer contract](../product-consumer-contract.md#kit-only-maintenance-tools). Optional App omission stays a separate declaration.
+
 ## Architecture default — compose, do not clone
 
 Kit SQL identity is **module id + hash**, not `example-api` `NNNN_` filenames. Normative: [ADR-0008](../architecture/adr/0008-kit-schema-identity-product-compose.md) · how-to: [`docs/kit/kit-schema-sync.md`](../kit-schema-sync.md).
