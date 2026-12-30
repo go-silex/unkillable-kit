@@ -2899,6 +2899,13 @@ function partitionVitest() {
         return blob[Number(task.name)]
       })
     }
+    // Reuse the native fallback's unweighted pair for the replay checks below.
+    const raw = join(fixture, 'native')
+    const part = (i: number, root = raw) =>
+      join(root, `coverage-raw-12345-1-apps__example-api-${i}-of-2`)
+    const receipt = join(fixture, 'root-coverage-apps__example-api.json')
+    const merge = (root = raw) =>
+      invoke('--ci-coverage-merge', 'apps/example-api', '--raw', root, '--receipt', receipt)
     function assertNativeEquality() {
       const report = join(fixture, 'reference.json')
       const native = command(app, env, 'bunx', [
@@ -2947,12 +2954,12 @@ function partitionVitest() {
       ] as const) {
         writeFileSync(weightsPath, JSON.stringify({ 'apps/example-api': weights }))
         const assignment = assertAssignment(mode)
-        const rawRoot = join(fixture, label.replace(' ', '-'))
+        const rawRoot = join(fixture, mode)
         mkdirSync(rawRoot)
         const replayDir = join(fixture, `${label.replace(' ', '-')}-blobs`)
         mkdirSync(replayDir)
         for (const i of [1, 2]) {
-          const dir = join(rawRoot, `coverage-raw-12345-1-apps__example-api-${i}-of-2`)
+          const dir = part(i, rawRoot)
           const trace = join(fixture, `weighted-order-${label}-${i}`)
           const weightedRun = command(fixture, { ...env, ORDER_TRACE: trace }, process.execPath, [
             'run',
@@ -2965,23 +2972,20 @@ function partitionVitest() {
             dir,
           ])
           requireSuccess(weightedRun)
+          const partial = JSON.parse(readFileSync(summaryPath, 'utf8'))
+          assert.ok(partial.total.lines.pct < 90, 'a real partial report is below the full floor')
           const files = blobTestFiles(join(dir, `blob-${i}-2.json`)).sort()
           assert.deepEqual(files, [...assignment.parts[i - 1]].sort(), `${label} part ${i}`)
           if (label === 'weighted') assertShuffledSort(assignment.parts[i - 1], trace, i)
           copyFileSync(join(dir, `blob-${i}-2.json`), join(replayDir, `blob-${i}.json`))
         }
-        const dirs = [1, 2].map((i) =>
-          join(rawRoot, `coverage-raw-12345-1-apps__example-api-${i}-of-2`),
-        )
+        const dirs = [part(1, rawRoot), part(2, rawRoot)]
         const refreshed = weightsCli('refresh', 'apps/example-api', ...dirs)
         const measured = refreshed['apps/example-api'] as Record<string, number>
         assert.deepEqual(Object.keys(measured), measuredFiles)
         assert.ok(Object.values(measured).every((duration) => duration > 0))
         assertArtifactLinks(dirs, label)
-        const receipt = join(fixture, 'root-coverage-apps__example-api.json')
-        requireSuccess(
-          invoke('--ci-coverage-merge', 'apps/example-api', '--raw', rawRoot, '--receipt', receipt),
-        )
+        requireSuccess(merge(rawRoot))
         assert.deepEqual(JSON.parse(readFileSync(summaryPath, 'utf8')), summary, label)
         const replayReport = join(fixture, `${label.replace(' ', '-')}.json`)
         requireSuccess(
@@ -3020,15 +3024,8 @@ function partitionVitest() {
         group.workspaces.includes('apps/example-api'),
       ),
     )
-    const raw = join(fixture, 'raw')
-    mkdirSync(raw)
     assert.notEqual(
-      invoke(
-        '--ci-coverage-shard',
-        'apps/example-api',
-        '--receipt',
-        join(fixture, 'root-coverage-apps__example-api.json'),
-      ).status,
+      invoke('--ci-coverage-shard', 'apps/example-api', '--receipt', receipt).status,
       0,
     )
     assert.notEqual(
@@ -3041,24 +3038,11 @@ function partitionVitest() {
         .status,
       0,
     )
-    const part = (i: number) => join(raw, `coverage-raw-12345-1-apps__example-api-${i}-of-2`)
-    for (const i of [1, 2]) {
-      requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-      if (i === 1) {
-        const summary = JSON.parse(
-          readFileSync(join(fixture, 'coverage/example-api/coverage-summary.json'), 'utf8'),
-        )
-        assert.ok(summary.total.lines.pct < 90, 'a real partial report is below the full floor')
-      }
-    }
     assert.notEqual(
       invoke('--ci-coverage-part', 'apps/example-api', '1/2', '--raw', part(1)).status,
       0,
       'existing raw staging cannot be reused',
     )
-    const receipt = join(fixture, 'root-coverage-apps__example-api.json')
-    const merge = () =>
-      invoke('--ci-coverage-merge', 'apps/example-api', '--raw', raw, '--receipt', receipt)
     requireSuccess(merge())
     assert.equal(JSON.parse(readFileSync(receipt, 'utf8')).partition.count, 2)
     rmSync(receipt)
@@ -3224,21 +3208,35 @@ fi
     assert.equal(existsSync(receipt), false)
     rmSync(part(2), { recursive: true })
     renameSync(passingSecond, part(2))
+    // Changes to sources, discovery or reporters need new blobs. Keep the passing pair for replay.
+    function mergeFreshParts(name: string) {
+      const dir = join(fixture, name)
+      mkdirSync(dir)
+      for (const i of [1, 2]) {
+        const target = part(i, dir)
+        requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', target))
+      }
+      return merge(dir)
+    }
     function assertCoverageFloors() {
-      const passing = (i: number) => join(fixture, `passing-part-${i}`)
-      for (const i of [1, 2]) renameSync(part(i), passing(i))
       writeFileSync(join(app, 'src/uncovered.ts'), 'export function uncovered() { return 42 }\n')
-      for (const i of [1, 2])
-        requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-      assert.notEqual(merge().status, 0, 'full merged coverage must enforce original floors')
+      const result = mergeFreshParts('below-floor')
+      assert.notEqual(result.status, 0, 'full merged coverage must enforce original floors')
+      assert.match(result.stdout, /ERROR:\s*Coverage for/)
       assert.equal(existsSync(receipt), false)
       rmSync(join(app, 'src/uncovered.ts'))
-      for (const i of [1, 2]) {
-        rmSync(part(i), { recursive: true })
-        renameSync(passing(i), part(i))
-      }
     }
     assertCoverageFloors()
+    function assertMissingSummaryRefused() {
+      // Parts must still succeed with only a text report; the merge requires the JSON summary.
+      writeFileSync(configPath, config.replace("reporter: ['json-summary']", "reporter: ['text']"))
+      const result = mergeFreshParts('text-only')
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /missing coverage-summary\.json for apps\/example-api/)
+      assert.equal(existsSync(receipt), false)
+      writeFileSync(configPath, config)
+    }
+    assertMissingSummaryRefused()
     const testPath = join(app, 'src/one.test.ts')
     const goodTest = readFileSync(testPath, 'utf8')
     function assertReplayFloors(summaryPath: string, label: string) {
@@ -3310,11 +3308,7 @@ fi
         "allowExternal: true, include: ['src/*.ts', '../../foreign.ts']",
       ),
     )
-    for (const i of [1, 2]) {
-      rmSync(part(i), { recursive: true })
-      requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-    }
-    const foreign = merge()
+    const foreign = mergeFreshParts('foreign-source-parts')
     assert.notEqual(foreign.status, 0)
     assert.match(foreign.stderr, /foreign coverage path/)
     assert.equal(existsSync(receipt), false)
@@ -3330,11 +3324,7 @@ fi
           "test: { globals: true, include: ['src/*.test.ts', '../../foreign-tests/*.test.ts'], coverage:",
         ),
       )
-      for (const i of [1, 2]) {
-        rmSync(part(i), { recursive: true })
-        requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-      }
-      const result = merge()
+      const result = mergeFreshParts('foreign-test-parts')
       assert.notEqual(result.status, 0)
       assert.match(result.stderr, /foreign test path/)
       assert.equal(existsSync(receipt), false)
@@ -3346,18 +3336,6 @@ fi
       }
     }
     assertForeignTestRefused()
-    function assertMissingSummaryRefused() {
-      writeFileSync(configPath, config.replace("reporter: ['json-summary']", "reporter: ['text']"))
-      for (const i of [1, 2]) {
-        rmSync(part(i), { recursive: true })
-        requireSuccess(invoke('--ci-coverage-part', 'apps/example-api', `${i}/2`, '--raw', part(i)))
-      }
-      const result = merge()
-      assert.notEqual(result.status, 0)
-      assert.match(result.stderr, /missing coverage-summary\.json for apps\/example-api/)
-      assert.equal(existsSync(receipt), false)
-    }
-    assertMissingSummaryRefused()
   })
 }
 
