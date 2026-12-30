@@ -907,41 +907,11 @@ try {
     'scripts/kit/test-release.sh',
     'printf "notes" >"$repo/CHANGELOG.md"\ngit -C "$repo" show HEAD:CHANGELOG.md\n',
   )
-  let beforeChange = commit('fixture root-level name')
-  put('CHANGELOG.md', 'release notes')
-  head = commit('changelog only')
-  assert.equal(
-    select('--base', beforeChange, '--head', head),
-    SKIP,
-    'fixture root-level name skips',
-  )
   // This file is a self-test too: its live references must name paths absent from the Kit.
   put('scripts/kit/test-live-root.sh', 'grep -q notes "$ROOT/LIVE-NOTES.md"\n')
-  put('LIVE-NOTES.md', 'notes')
-  beforeChange = commit('live root-level reference')
-  put('LIVE-NOTES.md', 'notes, amended')
-  head = commit('root-level file read live')
-  assert.equal(select('--base', beforeChange, '--head', head), 0, 'live root-level file runs')
   put('scripts/kit/test-live-ts-root.ts', "readFileSync(join(kitRoot, 'TYPED-NOTES.md'))\n")
-  put('TYPED-NOTES.md', 'notes')
-  beforeChange = commit('typed root-level reference')
-  put('TYPED-NOTES.md', 'notes, amended')
-  head = commit('typed root-level file read live')
-  assert.equal(select('--base', beforeChange, '--head', head), 0, 'typed live root-level file runs')
   put('scripts/kit/test-live-path.ts', "readFileSync(join(kitRoot, 'docs/live/notes.md'))\n")
-  beforeChange = commit('literal path with a directory')
-  put('docs/live/notes.md', 'changed')
-  head = commit('literal path change')
-  assert.equal(select('--base', beforeChange, '--head', head), 0, 'literal path change runs')
   put('scripts/kit/test-live-dir.ts', "readdirSync(resolve(kitRoot, 'apps/demo/migrations'))\n")
-  beforeChange = commit('directory reference')
-  put('apps/demo/src/index.ts', 'changed')
-  head = commit('sibling of the referenced directory')
-  assert.equal(select('--base', beforeChange, '--head', head), SKIP, 'directory sibling skips')
-  beforeChange = head
-  put('apps/demo/migrations/0001_init.sql', 'changed')
-  head = commit('file under the referenced directory')
-  assert.equal(select('--base', beforeChange, '--head', head), 0, 'file under directory runs')
   // Split the identifier so that this file's own source is not a checkout reference: the
   // real-suite scan above reads it too.
   const checkoutVar = 'kitRoot'
@@ -950,14 +920,36 @@ try {
     'scripts/kit/test-live-template.ts',
     `readdirSync(join(${checkoutVar}, \`docs/live/templates\`))\n`,
   )
-  beforeChange = commit('template literal reference')
-  put('docs/live/templates/notes.md', 'changed')
-  head = commit('file under the template literal directory')
-  assert.equal(select('--base', beforeChange, '--head', head), 0, 'template literal path runs')
-  beforeChange = head
-  put('docs/live/unrelated.md', 'changed')
-  head = commit('beside the template literal directory')
-  assert.equal(select('--base', beforeChange, '--head', head), SKIP, 'template sibling skips')
+  // Import the fixture's policy: it reads the self-tests beside it, not this checkout's.
+  const fixtureReason: typeof kitReason = (await import(selectorPath)).kitReason
+  for (const path of [
+    'LIVE-NOTES.md',
+    'docs/live/notes.md',
+    'apps/demo/migrations/0001_init.sql',
+    'docs/live/templates/notes.md',
+  ]) {
+    assert.equal(fixtureReason([path]), `tooling self-test reference: "${path}"`, path)
+  }
+  for (const path of ['apps/demo/src/index.ts', 'docs/live/unrelated.md']) {
+    assert.equal(fixtureReason([path]), undefined, `directory sibling: ${path}`)
+  }
+  // Exercise both decisions on real diffs. A selector error also exits zero, but has no match.
+  put('TYPED-NOTES.md', 'notes')
+  const references = commit('live and fixture references')
+  put('CHANGELOG.md', 'release notes')
+  const fixtureOnly = commit('fixture root-level name')
+  assertDecision(
+    selectResult('--base', references, '--head', fixtureOnly),
+    'skip',
+    'no matching changed paths; checked 1 path(s)',
+  )
+  put('TYPED-NOTES.md', 'notes, amended')
+  head = commit('typed root-level file read live')
+  assertDecision(
+    selectResult('--base', fixtureOnly, '--head', head),
+    'run',
+    'tooling self-test reference: "TYPED-NOTES.md"',
+  )
   env.GITHUB_REPOSITORY = 'product'
   put('config/product/inheritance.json', JSON.stringify({ upstreamCommit: base }))
   const productBase = head

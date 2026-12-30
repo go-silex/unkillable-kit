@@ -175,7 +175,8 @@ async function setup(fixtureRoot: string) {
       COVERAGE_LIST_KIT: '1',
     }),
   )
-  for (const path of listed.split('\n')) workspace(path, { 'test:coverage': coverage })
+  const kitWorkspaces = listed.split('\n')
+  for (const path of kitWorkspaces) workspace(path, { 'test:coverage': coverage })
   workspace(kitApp, { typecheck, 'test:coverage': coverage })
   source(kitApp, 'export const value: number = 1\n')
   linkModules(join(repo, 'node_modules'), join(fixtureRoot, 'node_modules'))
@@ -184,6 +185,7 @@ async function setup(fixtureRoot: string) {
 
   return {
     root: fixtureRoot,
+    kitWorkspaces,
     manifest,
     workspace,
     source,
@@ -857,13 +859,22 @@ export default { test: {
 async function runLocalSuite() {
   const localRoot = realpathSync(mkdtempSync(join(tmpdir(), 'product-local-gate-')))
   try {
-    const { workspace, source, put, json, copy, commit, command, bun, gate, git, env } =
-      await setup(localRoot)
+    const {
+      kitWorkspaces,
+      workspace,
+      source,
+      put,
+      json,
+      copy,
+      commit,
+      command,
+      bun,
+      gate,
+      git,
+      env,
+    } = await setup(localRoot)
     delete env.GITHUB_ACTIONS
     await git('remote', 'add', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
-    env.COVERAGE_LIST_KIT = '1'
-    const kitWorkspaces = checked(await bun('run', 'scripts/kit/test-coverage.ts')).split('\n')
-    delete env.COVERAGE_LIST_KIT
     /** A workspace whose one-line source passes its own suite under a 100% line floor. */
     function passingSuite(path: string, name: string) {
       source(path, 'export const value: number = 1\n')
@@ -892,6 +903,11 @@ test('value', () => expect(value).toBe(1))
     assert.match(kitResult, /local pre-push coverage: full bar \(Kit mode\)/)
     assert.match(kitResult, /coverage: example-api \(apps\/example-api\)/)
     assert.match(kitResult, /coverage: core \(packages\/core\)/)
+    // Every Kit suite leaves its own native report, not only the runner's tick.
+    for (const path of kitWorkspaces) {
+      const report = join(localRoot, 'coverage', path.replace('/', '-'), 'coverage-summary.json')
+      assert.equal(JSON.parse(readFileSync(report, 'utf8')).total.lines.pct, 100)
+    }
     await git('remote', 'set-url', 'origin', 'https://github.com/example/product.git')
     json('config/product/inheritance.json', { upstreamCommit: kit })
     json('config/product/zero-edit-exceptions.json', { version: 1, exceptions: [] })
