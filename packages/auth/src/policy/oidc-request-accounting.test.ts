@@ -242,31 +242,26 @@ describe.each([
     })
   })
 
-  it('spent every request of the visit on the address before the split', async () => {
+  it('spent every request of a visit on the address before the split, stopping the second person', async () => {
     const apps = await twoApps(ip)
-    expect(await visit(apps, apps.undivided, 'user@example.test')).toEqual(VERIFIED)
+    const [one, two] = await people(apps.auth, 2)
+    expect(await visit(apps, apps.undivided, one)).toEqual(VERIFIED)
     expect(await spent(apps)).toEqual({
       [`ba-auth:${address}`]: 15,
       'ba-auth-email': 1,
       'ba-auth-session': 2,
     })
+    // The second sign-in takes the last charges; the return to the other App cannot start.
+    expect(await visit(apps, apps.undivided, two)).toEqual(['verified', 'not started'])
+    expect((await spent(apps))[`ba-auth:${address}`]).toBeGreaterThan(BA_THROTTLE_LIMIT)
   })
 
-  it('lets four people visit where the undivided charge stops the second', async () => {
-    const before = await twoApps(ip)
-    const [one, two] = await people(before.auth, 2)
-    expect(await visit(before, before.undivided, one)).toEqual(VERIFIED)
-    // The second sign-in takes the last charges; the return to the other App cannot start.
-    expect(await visit(before, before.undivided, two)).toEqual(['verified', 'not started'])
-    expect((await spent(before))[`ba-auth:${address}`]).toBeGreaterThan(BA_THROTTLE_LIMIT)
-
-    for (const name of ['mount', 'custom'] as const) {
-      const after = await twoApps(ip)
-      for (const email of await people(after.auth, 4)) {
-        expect(await visit(after, after[name], email), name).toEqual(VERIFIED)
-      }
-      expect((await spent(after))[`ba-auth:${address}`], name).toBe(12)
+  it.each(['mount', 'custom'] as const)('lets four people visit through %s', async (name) => {
+    const apps = await twoApps(ip)
+    for (const email of await people(apps.auth, 4)) {
+      expect(await visit(apps, apps[name], email)).toEqual(VERIFIED)
     }
+    expect((await spent(apps))[`ba-auth:${address}`]).toBe(12)
   })
 
   it('keeps one client working while another is exhausted, then recovers it', async () => {
