@@ -178,6 +178,12 @@ function commit(message: string) {
   return gitWork('rev-parse', 'HEAD')
 }
 
+function pushed(message: string, branch = 'main') {
+  const sha = commit(message)
+  gitWork('push', '-q', 'origin', branch)
+  return sha
+}
+
 function pinOrigin(sha: string, source = 'main') {
   gitWork(
     'push',
@@ -209,12 +215,12 @@ function remoteRef(branch: string) {
   return result.code === 0 ? chomp(result.stdout) : 'none'
 }
 
-function gate(source = 'main', split = false, extra: NodeJS.ProcessEnv = {}) {
+function gate(source = 'main', split = false, extra: NodeJS.ProcessEnv = {}, flags: string[] = []) {
   const output = join(tmp, 'gh-output')
   writeFileSync(output, '')
   const result = invoke(
     BUN,
-    ['--no-install', '--no-env-file', `--config=${GATE_CONFIG}`, SCRIPT],
+    ['--no-install', '--no-env-file', `--config=${GATE_CONFIG}`, ...flags, SCRIPT],
     work,
     {
       ...env,
@@ -245,8 +251,7 @@ function gate(source = 'main', split = false, extra: NodeJS.ProcessEnv = {}) {
 }
 
 function checkBlocked(label: string, ci: string, scan: string, baseline: string) {
-  const sha = commit(label)
-  gitWork('push', '-q', 'origin', 'main')
+  const sha = pushed(label)
   runs('main', sha, ci, scan)
   gate('main')
   expect(
@@ -296,8 +301,7 @@ process.stdout.write(existsSync(file) ? readFileSync(file) : '{"total_count":0,"
   git('init', '-q', '--bare', origin)
   gitIdentity(work)
   gitWork('remote', 'add', 'origin', origin)
-  const A = commit('a')
-  gitWork('push', '-q', 'origin', 'main')
+  const A = pushed('a')
   runs('main', A, 'success', 'success')
 
   // 1 — no deploy branch: bootstrap is an operator step, never an implicit trust.
@@ -345,8 +349,7 @@ process.exit(git.exitCode ?? 1)
   gitWork('push', '-q', 'origin', `${A}:refs/heads/deploy/main`)
 
   // 2 — green: promoted to exactly that SHA.
-  const B = commit('b')
-  gitWork('push', '-q', 'origin', 'main')
+  const B = pushed('b')
   runs('main', B, 'success', 'success')
   gate('main')
   expect('green push runs promote that SHA', rc === 0 && remoteRef('deploy/main') === B)
@@ -359,8 +362,7 @@ process.exit(git.exitCode ?? 1)
   checkBlocked('missing secret scan run', 'success', 'absent', B)
 
   // 8 — each workflow path is decided by its highest run ID, regardless of API result order.
-  const C = commit('c')
-  gitWork('push', '-q', 'origin', 'main')
+  const C = pushed('c')
 
   // An older green CI run must not outvote a newer red CI run in either API order.
   runs('main', C, 'success', 'success')
@@ -395,8 +397,7 @@ process.exit(git.exitCode ?? 1)
   gitWork('push', '-q', 'origin', `+${B}:refs/heads/deploy/main`)
 
   // 9 — newest not green yet, an older one is: promote the older, never the untested newer.
-  const D = commit('d')
-  gitWork('push', '-q', 'origin', 'main')
+  const D = pushed('d')
   runs('main', D, 'in_progress', 'success')
   runs('main', C, 'success', 'success')
   gate('main')
@@ -419,8 +420,7 @@ process.exit(git.exitCode ?? 1)
   const S = commit('side')
   gitWork('switch', '-q', 'main')
   gitWork('push', '-q', 'origin', `+${S}:refs/heads/deploy/main`)
-  const E = commit('e')
-  gitWork('push', '-q', 'origin', 'main')
+  const E = pushed('e')
   runs('main', E, 'success', 'success')
   gate('main')
   expect(
@@ -435,8 +435,7 @@ function promoteProductBaselineCases(D: string) {
   // 12.. — product mode is the declaration at the resolved deployed SHA, not the worktree.
   const MISS = commitProduct('inheritance only', '-')
   pinOrigin(MISS)
-  const CAND = commit('candidate-missing-config')
-  gitWork('push', '-q', 'origin', 'main')
+  const CAND = pushed('candidate-missing-config')
   runs('main', CAND, 'success', 'success')
   gate('main')
   expect(
@@ -446,8 +445,7 @@ function promoteProductBaselineCases(D: string) {
   gitWork('reset', '-q', '--hard', MISS)
   const BASE = commitProduct('valid product ci', DEFAULT_DECLARATION)
   pinOrigin(BASE)
-  const RED = commit('red-product')
-  gitWork('push', '-q', 'origin', 'main')
+  const RED = pushed('red-product')
   runs('main', RED, 'success', 'success', 'failure')
   gate('main')
   expect(
@@ -457,8 +455,7 @@ function promoteProductBaselineCases(D: string) {
   gitWork('reset', '-q', '--hard', BASE)
   const BAD = commitProduct('bad path', '{"workflows":[".github/workflows/ci.yml"]}')
   pinOrigin(BAD)
-  const AHEAD = commit('ahead-of-bad-config')
-  gitWork('push', '-q', 'origin', 'main')
+  const AHEAD = pushed('ahead-of-bad-config')
   runs('main', AHEAD, 'success', 'success', 'success')
   gate('main')
   expect(
@@ -467,8 +464,7 @@ function promoteProductBaselineCases(D: string) {
   )
   gitWork('reset', '-q', '--hard', BASE)
   pinOrigin(BASE)
-  const NAME = commit('wrong-name')
-  gitWork('push', '-q', 'origin', 'main')
+  const NAME = pushed('wrong-name')
   runs('main', NAME, 'success', 'success', 'absent')
   addRun('main', NAME, '.github/workflows/product-ci.yml', 'success', 'Product E2E')
   gate('main')
@@ -513,8 +509,7 @@ function promoteProductBaselineCases(D: string) {
     join(work, 'config/product/deploy-gate.json'),
     '{"workflows":[".github/workflows/product-e2e.yml"]}',
   )
-  const CLEAN = commit('clean-kit')
-  gitWork('push', '-q', 'origin', 'main')
+  const CLEAN = pushed('clean-kit')
   runs('main', CLEAN, 'success', 'success')
   gate('main')
   expect(
@@ -527,8 +522,7 @@ function promoteProductBaselineCases(D: string) {
 function promoteProductLifecycleCases(D: string) {
   let BASE = commitProduct('deployed product ci', DEFAULT_DECLARATION)
   pinOrigin(BASE)
-  const OLD = commit('older-green')
-  gitWork('push', '-q', 'origin', 'main')
+  const OLD = pushed('older-green')
   runs('main', OLD, 'success', 'success', 'success')
   lines(
     join(work, 'config/product/deploy-gate.json'),
@@ -600,8 +594,7 @@ function promoteProductLifecycleCases(D: string) {
   restoreKit(D)
   BASE = commitProduct('baseline for bad tip', DEFAULT_DECLARATION)
   pinOrigin(BASE)
-  const OLDER = commit('older-than-bad-tip')
-  gitWork('push', '-q', 'origin', 'main')
+  const OLDER = pushed('older-than-bad-tip')
   runs('main', OLDER, 'success', 'success', 'success')
   lines(join(work, 'config/product/deploy-gate.json'), '{')
   gitWork('add', 'config/product/deploy-gate.json')
@@ -619,8 +612,7 @@ function promoteProductLifecycleCases(D: string) {
   )
   gitWork('reset', '-q', '--hard', BASE)
   pinOrigin(BASE)
-  const OLDER2 = commit('older-than-bad-name')
-  gitWork('push', '-q', 'origin', 'main')
+  const OLDER2 = pushed('older-than-bad-name')
   runs('main', OLDER2, 'success', 'success', 'success')
   lines(
     join(work, 'config/product/deploy-gate.json'),
@@ -742,8 +734,7 @@ function promoteWorkflowCommandCases() {
 
 function promoteBranchAndHotfixCases(F: string) {
   // 16 — an incomplete API answer (more runs than returned) fails closed.
-  const G = commit('g')
-  gitWork('push', '-q', 'origin', 'main')
+  const G = pushed('g')
   runs('main', G, 'success', 'success')
   writeRuns('main', G, readRuns('main', G).workflow_runs, 250)
   gate('main')
@@ -752,8 +743,7 @@ function promoteBranchAndHotfixCases(F: string) {
   // 17 — staging promotes to deploy/staging from staging's own push runs.
   gitWork('push', '-q', 'origin', `${F}:refs/heads/staging`, `${F}:refs/heads/deploy/staging`)
   gitWork('switch', '-q', '-c', 'staging', F)
-  const H = commit('h')
-  gitWork('push', '-q', 'origin', 'staging')
+  const H = pushed('h', 'staging')
   runs('main', H, 'success', 'success')
   gate('staging')
   expect('staging ignores main-branch runs', remoteRef('deploy/staging') === F && !promoted)
@@ -767,11 +757,9 @@ function promoteBranchAndHotfixCases(F: string) {
   // 19 — a red secret scan anywhere in the range blocks, even when a later push is all green.
   gitWork('switch', '-q', 'main')
   runs('main', G, 'success', 'success')
-  const P1 = commit('p1-with-key')
-  gitWork('push', '-q', 'origin', 'main')
+  const P1 = pushed('p1-with-key')
   runs('main', P1, 'success', 'failure')
-  const P2 = commit('p2')
-  gitWork('push', '-q', 'origin', 'main')
+  const P2 = pushed('p2')
   runs('main', P2, 'success', 'success')
   gate('main')
   // The key-free commit before it (G) may still ship; P1 and anything after it may not.
@@ -840,20 +828,22 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
   )
   const serves = (tag: string | null): Health => ({ body: { versionTag: tag } })
   const config = (targets: object) => JSON.stringify({ timeoutMinutes: 1, targets })
-  function activity(after: string, secondsAgo: number) {
-    const timestamp = new Date(Date.now() - secondsAgo * 1000).toISOString()
-    return JSON.stringify([{ after, timestamp: timestamp.replace(/\.\d+Z$/, 'Z') }])
-  }
-  // Promoted an hour ago unless told otherwise: one round decides.
-  function held(answers: Record<string, Health[]>, extra: NodeJS.ProcessEnv = {}, source = 'main') {
+  const activity = (after: string) => JSON.stringify([{ after, timestamp: '2000-01-01T00:00:00Z' }])
+  // Promoted long ago unless the clock says otherwise: one round decides.
+  function held(
+    answers: Record<string, Health[]>,
+    extra: NodeJS.ProcessEnv = {},
+    ...flags: string[]
+  ) {
     writeFileSync(answersFile, JSON.stringify(answers))
     writeFileSync(curlLog, '')
-    gate(source, false, {
+    const vars = {
       PROMOTE_TEST_HEALTH: answersFile,
       PROMOTE_TEST_CURL_LOG: curlLog,
-      PROMOTE_TEST_ACTIVITY: activity(remoteRef(`deploy/${source}`), 3600),
+      PROMOTE_TEST_ACTIVITY: activity(remoteRef('deploy/main')),
       ...extra,
-    })
+    }
+    gate('main', false, vars, flags)
     return readFileSync(curlLog, 'utf8').split('\n').filter(Boolean)
   }
   // A deployed with `json`, then B green and ahead of it.
@@ -899,9 +889,16 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
   expect('every target on the deployed SHA promotes', rc === 0 && promoted === B)
 
   // Held on the first round, then served: the newest green commit of that moment goes out.
+  // The gate runs 50 s after the promotion, on a clock only its sleep advances: 10 s remain.
+  const clock = join(tmp, 'frozen clock.ts')
+  lines(
+    clock,
+    "let now = Date.parse('2000-01-01T00:00:50Z')",
+    'Date.now = () => now',
+    "Bun.sleep = async (ms) => { now += Number(ms); console.log('slept ' + ms) }",
+  )
   ;({ A, B } = deployed(config({ main: [API] })))
-  const C = commit('green-c-later')
-  gitWork('push', '-q', 'origin', 'main')
+  const C = pushed('green-c-later')
   runs('main', C, 'in_progress', 'success')
   const pending = readFileSync(fixturePath('main', C), 'utf8')
   runs('main', C, 'success', 'success')
@@ -912,13 +909,17 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
     { [API]: [serves(D), serves(A)] },
     {
       PROMOTE_TEST_SEQUENCE: '1',
-      PROMOTE_TEST_ACTIVITY: activity(A, 50),
       PROMOTE_TEST_HOOK: `cp '${green}' '${fixturePath('main', C)}'`,
     },
+    `--preload=${clock}`,
   )
   expect(
     'a late activation releases the hold, to the commit that turned green meanwhile',
     rc === 0 && promoted === C && asked.length === 2,
+  )
+  expect(
+    'the hold waits once, for what is left of the promotion deadline',
+    String(out.match(/^slept .*/gm)) === 'slept 10000',
   )
 
   ;({ A, B } = deployed(config({ main: [API] })))
@@ -932,8 +933,7 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
     rc === 0 && !promoted && remoteRef('deploy/main') === A,
   )
   ;({ A, B } = deployed(config({ main: [API] })))
-  const M = commit('moved-by-hand')
-  gitWork('push', '-q', 'origin', 'main')
+  const M = pushed('moved-by-hand')
   runs('main', M, 'success', 'success')
   held(
     { [API]: [serves(A)] },
@@ -960,8 +960,7 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
     gitWork('add', '-A', '--', 'config')
     const X = commit(`unreadable-${label}`)
     pinOrigin(X)
-    const Y = commit('green-after-unreadable')
-    gitWork('push', '-q', 'origin', 'main')
+    const Y = pushed('green-after-unreadable')
     runs('main', Y, 'success', 'success')
     // Every target serves X, so only the config can hold.
     held({ [API]: [serves(X)], [WEB]: [serves(X)] })
@@ -991,8 +990,7 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
     'recovery promotes one green commit and names the unserved one',
     rc === 0 && promoted === B && out.includes(`::${`deploy/main moves past ${A} to ${B}`}`),
   )
-  const N = commit('after-recovery')
-  gitWork('push', '-q', 'origin', 'main')
+  const N = pushed('after-recovery')
   runs('main', N, 'success', 'success')
   held({}, { ...dispatch, PAST_UNSERVED_SHA: A })
   expect('the same recovery input does not work twice', stays(B) && out.includes('REFUSED'))
