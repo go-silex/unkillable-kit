@@ -215,12 +215,12 @@ function remoteRef(branch: string) {
   return result.code === 0 ? chomp(result.stdout) : 'none'
 }
 
-function gate(source = 'main', split = false, extra: NodeJS.ProcessEnv = {}) {
+function gate(source = 'main', split = false, extra: NodeJS.ProcessEnv = {}, flags: string[] = []) {
   const output = join(tmp, 'gh-output')
   writeFileSync(output, '')
   const result = invoke(
     BUN,
-    ['--no-install', '--no-env-file', `--config=${GATE_CONFIG}`, SCRIPT],
+    ['--no-install', '--no-env-file', `--config=${GATE_CONFIG}`, ...flags, SCRIPT],
     work,
     {
       ...env,
@@ -830,15 +830,20 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
   const config = (targets: object) => JSON.stringify({ timeoutMinutes: 1, targets })
   const activity = (after: string) => JSON.stringify([{ after, timestamp: '2000-01-01T00:00:00Z' }])
   // Promoted long ago unless the clock says otherwise: one round decides.
-  function held(answers: Record<string, Health[]>, extra: NodeJS.ProcessEnv = {}, source = 'main') {
+  function held(
+    answers: Record<string, Health[]>,
+    extra: NodeJS.ProcessEnv = {},
+    ...flags: string[]
+  ) {
     writeFileSync(answersFile, JSON.stringify(answers))
     writeFileSync(curlLog, '')
-    gate(source, false, {
+    const vars = {
       PROMOTE_TEST_HEALTH: answersFile,
       PROMOTE_TEST_CURL_LOG: curlLog,
-      PROMOTE_TEST_ACTIVITY: activity(remoteRef(`deploy/${source}`)),
+      PROMOTE_TEST_ACTIVITY: activity(remoteRef('deploy/main')),
       ...extra,
-    })
+    }
+    gate('main', false, vars, flags)
     return readFileSync(curlLog, 'utf8').split('\n').filter(Boolean)
   }
   // A deployed with `json`, then B green and ahead of it.
@@ -885,7 +890,7 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
 
   // Held on the first round, then served: the newest green commit of that moment goes out.
   // The gate runs 50 s after the promotion, on a clock only its sleep advances: 10 s remain.
-  const clock = join(tmp, 'clock.ts')
+  const clock = join(tmp, 'frozen clock.ts')
   lines(
     clock,
     "let now = Date.parse('2000-01-01T00:00:50Z')",
@@ -903,10 +908,10 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
   asked = held(
     { [API]: [serves(D), serves(A)] },
     {
-      BUN_OPTIONS: `--preload=${clock}`,
       PROMOTE_TEST_SEQUENCE: '1',
       PROMOTE_TEST_HOOK: `cp '${green}' '${fixturePath('main', C)}'`,
     },
+    `--preload=${clock}`,
   )
   expect(
     'a late activation releases the hold, to the commit that turned green meanwhile',
