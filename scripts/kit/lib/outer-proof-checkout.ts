@@ -1,7 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { productProbeBatches } from '../root-gate-product-contract.ts'
+import {
+  productContractToolingTasks,
+  productPushToolingTasks,
+} from '../root-gate-product-probes.ts'
+import { localTogether, runTogether } from '../root-gate-tasks.ts'
 import { parseKitRoster, ZONES_FILE } from './kit-apps.ts'
+import { stageProductProjection } from './kit-only.ts'
 import { declareOmission } from './omission-fixture.ts'
 
 export const PRODUCT_APP = 'apps/example-product-alerts'
@@ -230,6 +237,14 @@ test('the Product Worker fails an incomplete evaluation without signaling comple
   writeFileSync(lockPath, lock)
 }
 
+/** Runs one Tooling shard's half of the pre-push suites that the contract batches leave out. */
+export async function passesOptionalSuites(tree: string, shard: number, env: NodeJS.ProcessEnv) {
+  const contract = new Set(productContractToolingTasks)
+  const optional = productPushToolingTasks.filter((task) => !contract.has(task))
+  const batch = productProbeBatches(optional)[shard - 1]
+  return (await runTogether(tree, batch, localTogether, env)).code === 0
+}
+
 export function createOmittedProduct(source: string, tree: string, env: NodeJS.ProcessEnv) {
   const gitEnv = { ...env }
   const git = (cwd: string, ...args: string[]) =>
@@ -256,6 +271,8 @@ export function createOmittedProduct(source: string, tree: string, env: NodeJS.P
   gitEnv.GIT_COMMITTER_DATE = date
   git(source, 'clone', '--shared', '--no-checkout', source, tree)
   git(tree, 'switch', '--detach', head)
+  // Inherited clean Kit only. Later Product edits must not land in the source checkout.
+  stageProductProjection(tree, head, gitEnv)
   git(tree, 'remote', 'set-url', 'origin', `https://github.com/${env.GITHUB_REPOSITORY}.git`)
   const { apps, omittable } = parseKitRoster(readFileSync(join(tree, ZONES_FILE), 'utf8'))
   // ADR-0028 D1 requires the Product proof to run with no Kit Apps carried.

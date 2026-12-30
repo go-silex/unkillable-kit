@@ -212,7 +212,7 @@ appropriate review and authorization; an exemption is not automatic admission.
 `scripts/kit/deps-guard/`) judges an immutable captured PR snapshot. Human mode exits `0` PASS, `2`
 WITHHOLD or `1` error. Machine `--pr-evaluate` emits a bounded JSON verdict with the captured
 identity and exits `0` for either ALLOW or WITHHOLD, `1` on error. Self-test:
-`bun run test:deps-guard` (recorded fixtures, no network, part of `validate:tooling`, not `validate:full`). Manual examples:
+`bun run test:deps-guard` (recorded fixtures, no network). In the Kit that suite is part of `validate:tooling`, a `kit_only` command absent from a Product. It is not part of `validate:full`. Manual examples:
 
 ```bash
 bun run deps-guard -- --repo OWNER/REPO --pr <N> --repository-id <ID> --pull-request-id <ID> --head <SHA> --base <SHA> --base-ref <REF>

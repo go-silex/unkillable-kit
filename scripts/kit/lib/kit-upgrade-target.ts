@@ -1,6 +1,27 @@
 import { KitAppsError } from './kit-apps.ts'
 import type { Git } from './kit-upgrade-omissions.ts'
 
+export function parseUpgradeArgs(args: string[]) {
+  // A verified App mode is an operator attestation for one immutable Kit tip, never a default.
+  if (args[0] === '--app-mode-verified-for') {
+    const tip = args[1]
+    if (args.length === 2 && /^[0-9a-f]{40}$/.test(tip))
+      return { check: false, ref: tip, verifiedFor: tip }
+    return
+  }
+  let check = false
+  let ref: string | undefined
+  for (let i = 0; i < args.length; i++) {
+    const value = args[i + 1]
+    if (args[i] === '--check' && !check) check = true
+    else if (args[i] === '--ref' && ref === undefined && value && !value.startsWith('-')) {
+      ref = value
+      i++
+    } else return
+  }
+  return { check, ref }
+}
+
 export async function resolveTip(git: Git) {
   // rev-parse alone also tries refs/heads/<name>; require the exact tracking ref.
   const ref = await git.quiet('show-ref', '--verify', '--hash', 'refs/remotes/upstream/main')
@@ -42,7 +63,7 @@ async function resolveTarget(ref: string | undefined, git: Git) {
   return target.out
 }
 
-// A refused ref must leave no write: any fetch, lazy ones included, would come first.
+// A check or a refused ref must leave no write: any fetch, lazy ones included, would come first.
 export async function resolveLocally(
   check: boolean,
   ref: string | undefined,
@@ -52,7 +73,7 @@ export async function resolveLocally(
   const { GIT_NO_LAZY_FETCH, GIT_ALLOW_PROTOCOL } = env
   env.GIT_NO_LAZY_FETCH = '1'
   // Git before 2.45 ignores that variable; an empty protocol allowlist refuses any transport.
-  if (ref !== undefined) env.GIT_ALLOW_PROTOCOL = ''
+  env.GIT_ALLOW_PROTOCOL = ''
   const tip = await resolveTarget(ref, git)
   if (!check) {
     // The merge of an accepted ref may still need objects a partial clone lacks.

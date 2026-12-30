@@ -15,7 +15,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
-import { OMISSION_FILE } from './lib/kit-apps'
+import { OMISSION_FILE, ZONES_FILE } from './lib/kit-apps'
+import { kitOnly, productManifest } from './lib/kit-only'
 import { type ToolingScope, toolingShardCount } from './lib/tooling-shards.ts'
 import { productProbeBatches } from './root-gate-product-contract'
 import {
@@ -1166,9 +1167,13 @@ const accountedOmittedEnumFiles = new Set([
   'scripts/kit/dogfood-zero-edit.ts',
   'scripts/kit/lib/checkout-ls-files.ts',
   'scripts/kit/lib/create-product-identity.ts',
+  'scripts/kit/lib/create-product-projection.ts', // generated Product fixture only
   'scripts/kit/lib/deploy-gate-check.ts',
   'scripts/kit/lib/gate-launch.ts',
   'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/kit-only.ts', // exact parent-owned files in a clean clone
+  'scripts/kit/lib/kit-only-check.ts', // exact paths from the pinned Kit policy
+  'scripts/kit/lib/kit-upgrade-omission-cases.ts', // disposable Git conflict fixture
   'scripts/kit/lib/kit-upgrade-omissions.ts',
   'scripts/kit/lib/lefthook-snapshot.ts',
   'scripts/kit/lib/omission-fixture.ts',
@@ -1266,6 +1271,7 @@ const accountedOmittedRootCwdFiles = new Set([
   'scripts/kit/lib/create-product-identity.ts',
   'scripts/kit/lib/deploy-verify-config-test.ts',
   'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/kit-only.ts', // the destination of creation, never a Product App source
   'scripts/kit/lib/lefthook-snapshot.ts',
   'scripts/kit/lib/materialize-tree.ts',
   'scripts/kit/lib/product-dependabot.ts',
@@ -1450,13 +1456,6 @@ function testCompatStaticIndependence() {
     assertOmittedTaskIndependent(pkg.scripts, task, compatCfgRe)
 }
 
-const kitCommands = ['validate:tooling', 'kit:outer-proof', 'test:e2e-ci-runner'] as const
-const kitOnlyFiles = [
-  'scripts/kit/lib/tooling-shards.ts',
-  'scripts/kit/root-gate-tooling.ts',
-  'scripts/kit/root-gate-tooling-scope.ts',
-]
-
 function runRecipe(
   dir: string,
   runEnv: NodeJS.ProcessEnv,
@@ -1478,15 +1477,11 @@ function runRecipe(
 function testStrippedProductContract() {
   const { dir, env, git, put, prEnv } = buildFixture()
   try {
-    const real = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
-      scripts: Record<string, string>
-    }
-    const fullTasks = recipeTasks(real.scripts['validate:full'])
-    const productScripts = { ...real.scripts }
-    for (const name of kitCommands) {
-      assert.ok(real.scripts[name], `repo must ship ${name}`)
-      if (!fullTasks.includes(name)) delete productScripts[name]
-    }
+    const policy = kitOnly(readFileSync(join(repoRoot, ZONES_FILE), 'utf8'))
+    assert.ok(policy)
+    const source = readFileSync(join(repoRoot, 'package.json'), 'utf8')
+    const real = JSON.parse(source)
+    const productScripts = JSON.parse(productManifest(source, policy)).scripts
     for (const task of productContractToolingTasks) {
       assert.equal(productScripts[task], real.scripts[task])
       assert.ok(productScripts[task] && !productScripts[task].includes('process.exit(0)'))
@@ -1496,16 +1491,8 @@ function testStrippedProductContract() {
       trustedDependencies: unknown[]
     }
     put('package.json', `${JSON.stringify({ ...manifest, scripts: productScripts })}\n`)
-    for (const rel of kitOnlyFiles) {
-      assert.ok(existsSync(join(dir, rel)), `${rel} must be in the fixture before removal`)
-      rmSync(join(dir, rel))
-    }
-    const libDir = join(dir, 'scripts/kit/lib')
-    for (const name of readdirSync(libDir)) {
-      if (name.startsWith('outer-proof')) rmSync(join(libDir, name))
-    }
-    for (const rel of ['scripts/kit/select-tooling.ts', 'scripts/kit/outer-proof.ts'])
-      rmSync(join(dir, rel), { force: true })
+    // The scope fixture only carries the gate and its imports, not a whole Kit checkout.
+    for (const rel of policy.files) rmSync(join(dir, rel), { force: true })
     git('add', '--all')
     git('commit', '-qm', 'strip kit tooling')
     const hosted = (event: string, ref?: string) => ({

@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type * as KitAppPolicy from './lib/kit-apps'
 import type { KitRoster } from './lib/kit-apps'
+import type * as KitOnlyPolicy from './lib/kit-only-check.ts'
 import {
   assertChildPath,
   assertEntryPath,
@@ -464,7 +465,23 @@ function matchesPrefix(key: string, { dir, prefix }: { dir: string; prefix: stri
   return key === dir || key.startsWith(prefix)
 }
 
+// Like the App loader, Product policy code must load only after the Dependabot preflight.
+function checkKitOnly(mode: 'kit' | 'product', baseRef?: string) {
+  return checked(() => {
+    const policy: typeof KitOnlyPolicy = require(join(checkerDir, 'lib/kit-only-check.ts'))
+    return policy.assertKitOnly({
+      root,
+      git: gitTool,
+      mode,
+      zonesPath,
+      canonicalZones: canonicalZonesFile,
+      baseRef,
+    })
+  })
+}
+
 if (mode === 'kit') {
+  checkKitOnly('kit')
   const expired = [...exceptionByPath.values()].filter((e) => e.expired)
   if (expired.length) {
     console.error(
@@ -685,31 +702,23 @@ if (dependabotChanged || dependabotPreflight) {
   // below is the module Bun loads, never a sibling another extension would select.
   const imported = (specifier: string, from: string) => () =>
     Bun.resolveSync(specifier, dirname(from))
+  const helper = (name: string, from = loader) =>
+    [`scripts/kit/lib/${name}`, join(checkerDir, 'lib', name), imported(`./${name}`, from)] as const
   for (const [path, actual, resolveImport] of [
     [canonicalZonesFile, zonesPath],
     [canonicalZonesFile, join(root, canonicalZonesFile)],
     ['scripts/kit/lib/product-dependabot.ts', renderer],
     ['scripts/kit/lib/kit-apps.ts', loader, imported('./kit-apps.ts', renderer)],
-    [
-      'scripts/kit/lib/checkout-ls-files.ts',
-      join(checkerDir, 'lib/checkout-ls-files.ts'),
-      imported('./checkout-ls-files.ts', loader),
-    ],
-    [
-      'scripts/kit/lib/checkout-integrity.ts',
-      join(checkerDir, 'lib/checkout-integrity.ts'),
-      imported('./checkout-integrity.ts', join(checkerDir, 'lib/checkout-ls-files.ts')),
-    ],
+    helper('checkout-ls-files.ts'),
+    helper('checkout-integrity.ts', join(checkerDir, 'lib/checkout-ls-files.ts')),
+    helper('kit-only-check.ts'),
+    helper('kit-only.ts', join(checkerDir, 'lib/kit-only-check.ts')),
     [
       'scripts/kit/resolve-tree-identity.ts',
       join(checkerDir, 'resolve-tree-identity.ts'),
       imported('../resolve-tree-identity.ts', loader),
     ],
-    [
-      'scripts/kit/lib/jsonc-strict.ts',
-      join(checkerDir, 'lib/jsonc-strict.ts'),
-      imported('./jsonc-strict.ts', loader),
-    ],
+    helper('jsonc-strict.ts'),
   ] as const) {
     try {
       if (!lstatSync(actual).isFile()) throw new Error('not a regular file')
@@ -862,6 +871,8 @@ if (dependabotChanged && !dependabotPreflight) {
   }
 }
 
+const kitOnlyGate = checkKitOnly('product', baseRef)
+for (const path of kitOnlyGate.omitFromDiff) changed.delete(path)
 const protectedFiles = new Set(zones.protected_files.map(pathKey))
 const protectedPrefixes = zones.protected_prefixes.flatMap((path) => {
   const prefix = pathKey(path)
@@ -963,6 +974,11 @@ if (violations.length) {
   console.error(`  5. Last resort: ${zones.exceptions_file} (from ${zones.exceptions_example})`)
 }
 
+if (kitOnlyGate.failures.length) {
+  failed = true
+  console.error('check-zero-edit-zones: Kit-only omission violated:')
+  for (const failure of kitOnlyGate.failures) console.error(`  ${failure}`)
+}
 if (failed) {
   console.error('check-zero-edit-zones: FAILED')
   process.exit(1)

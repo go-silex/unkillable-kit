@@ -474,8 +474,7 @@ Known limits of the policy:
 
 **Proof:** `bun run test:production-alerts` exercises the no-install CLI. Package tests cover
 the evaluator and scheduled heartbeat against controlled provider responses, and the incident
-policy against synthetic windows. `bun run kit:outer-proof`
-exercises a separate synthetic Product App with all Kit Apps absent. None of these proofs
+policy against synthetic windows. In the Kit, `kit:outer-proof` exercises a separate synthetic Product App with all Kit Apps absent. That command is named by `kit_only` and is absent from a Product. None of these proofs
 qualifies a live account, dataset, Cron schedule, Slack destination or external channel.
 
 ### Incident diagnosis (opt-in)

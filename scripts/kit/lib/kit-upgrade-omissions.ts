@@ -34,7 +34,7 @@ const lockFile = 'bun.lock'
 const text = (bytes: string) => Buffer.from(bytes, 'latin1').toString('utf8')
 const displayPath = (bytes: string) => JSON.stringify(text(bytes))
 
-async function mergeBases(tip: string, git: Git): Promise<string[]> {
+export async function mergeBases(tip: string, git: Git): Promise<string[]> {
   const result = await git.read('merge-base', '--all', 'HEAD', tip)
   if (result.code !== 0)
     throw new KitAppsError('cannot find the merge base to check incoming paths')
@@ -153,40 +153,22 @@ function collidesWithIgnored(
   return false
 }
 
-export function refuseCrossingRenames(omitted: string[], output: string) {
+export function refuseCrossingRenames(omitted: string[], output: string, files?: Set<string>) {
   const prefixes = omitted.map((name) => Buffer.from(`apps/${name}`).toString('latin1'))
   const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
   const fields = output.split('\0')
   for (let i = 0; i + 2 < fields.length; i += 3) {
     const from = fields[i + 1]
     const to = fields[i + 2]
+    if (files && files.has(from) !== files.has(to))
+      throw new KitAppsError(
+        `rename crosses Kit-only paths: ${displayPath(from)} → ${displayPath(to)}`,
+      )
     if (prefixes.some((prefix) => under(from, prefix) !== under(to, prefix))) {
       throw new KitAppsError(
         `rename crosses an omitted Kit App prefix (incoming Kit): ${displayPath(from)} → ${displayPath(to)}; merge manually without discarding the renamed file`,
       )
     }
-  }
-}
-
-export async function checkOmissionRenames(plan: Omissions, tip: string, git: Git): Promise<void> {
-  for (const base of plan.bases) {
-    // A scaffold copy and an intentional Product rename are indistinguishable in a Kit-based
-    // diff. The merge disables rename handling on both sides, so Kit edits cannot follow copies.
-    const diff = await git.read(
-      'diff',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--find-renames',
-      '-l0',
-      '--diff-filter=R',
-      '--name-status',
-      '-z',
-      base,
-      tip,
-    )
-    if (diff.code !== 0)
-      throw new KitAppsError('cannot check renames across omitted Kit App prefixes')
-    refuseCrossingRenames(plan.omitted, diff.out)
   }
 }
 

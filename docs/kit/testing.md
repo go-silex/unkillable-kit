@@ -47,8 +47,8 @@ Green and Dependabot Auto-merge execute trusted Kit scripts with the same pinned
 without installing Node for their shell steps. Coverage producers and Tooling shards still
 select Node for their native suites and fixtures. JavaScript actions use the runner's own runtime.
 
-Run `bun run test:ci-join-no-node` to replay the final job's shell steps on an isolated `PATH`
-without Node. It covers Kit and Product receipts with Tooling selected and skipped, and verifies
+In the Kit, `test:ci-join-no-node` replays the final job's shell steps on an isolated `PATH`
+without Node. That command is named by `kit_only` and is absent from a Product. The Kit proof covers Kit and Product receipts with Tooling selected and skipped, and verifies
 that a missing Product receipt fails the join and that a later attempt missing Core or Tooling
 receipts asks for a full rerun.
 
@@ -76,7 +76,7 @@ task once the blocks before it are closed, and its receipt is written when the r
 ended. A shard that cannot capture a task's output, or whose log is refused, fails without a
 receipt.
 
-A local `validate:tooling` run takes four tasks at a time, in recipe order, with the same blocks
+In the Kit, a local `validate:tooling` run takes four tasks at a time, in recipe order, with the same blocks
 and records; once it has seen a failure it starts no further task and waits for the running
 ones. CI Core and local `validate:full` batch independent checkout readers two at a time,
 without the shared Bun transpiler cache. Remaining tasks run in recipe order after the batch;
@@ -86,7 +86,7 @@ receipts keep recipe order. Pre-push runs the upstream guard, the secret scan, t
 script. The script selects the tooling lane first because the selection reads the checkout
 and a lane writes there.
 It then runs `validate:full` and, unless the selection skips it, the tooling lane. The Kit runs
-`validate:tooling` there. A Product runs `productPushToolingTasks`
+`validate:tooling` there. That command is named by `kit_only` and is absent from a Product. A Product runs `productPushToolingTasks`
 (`scripts/kit/root-gate-product-probes.ts`) through `validate:full -- --product-tooling`: the live
 probes, the two merge-gate suites and the [opt-in capability
 suites](testing/ops-model.md#opt-in-capability-suites), without the Kit's own self-tests. An

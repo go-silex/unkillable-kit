@@ -304,7 +304,7 @@ The default is 20 minutes from promotion to alert, including build queue time. T
 
 ## Proof (CP-DEPLOY-VERIFY)
 
-- `bun run test:deploy-verify` (`scripts/kit/test-deploy-verify.ts`, in `validate:tooling`): the
+- `bun run test:deploy-verify` (`scripts/kit/test-deploy-verify.ts`): the
   config contract, health answers, the polling loop on a fake clock (served, served only on a full
   round, not served by the deadline, a decisive sample at or after it, recovery, superseded,
   pinned SHA), the earlier-alert lookup budget, the alert text and the CLI with stubbed `gh` and

@@ -14,7 +14,8 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { OMISSION_FILE, readKitRoster, ZONES_FILE } from './lib/kit-apps'
-import { copyLoader } from './lib/omission-fixture'
+import { kitOnly, productManifest } from './lib/kit-only.ts'
+import { copyLoader, fixtureZones } from './lib/omission-fixture'
 import { outerProofShards, stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
 import type { Step as WorkflowStep } from './lib/workflow-expressions'
 import { productProbeBatches } from './root-gate-product-contract.ts'
@@ -155,6 +156,13 @@ function fixture(): CheckoutIdentity {
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(join(source, path), target)
   }
+  const policy = kitOnly(readFileSync(join(source, ZONES_FILE), 'utf8'))
+  assert.ok(policy, 'Kit zones must declare kit_only')
+  for (const path of policy.files) {
+    const target = join(checkout, path)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(join(source, path), target)
+  }
   copyLoader(source, checkout)
   // This fixture is a Kit tree. A Product clone's bun.lock also holds its own Apps and the sources,
   // registries and release-age excludes that only its Product files admit: take the lock of the
@@ -238,7 +246,7 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
       'outer-proof=true',
       `tooling-matrix=${JSON.stringify([
         ...(tooling.toolingShards as unknown[]),
-        ...['core', 'parts', 'tooling-1', 'tooling-2', 'tooling-3', 'tooling-4'].map((proof) => ({
+        ...outerProofShards.map((proof) => ({
           id: `proof-${proof}`,
           proof,
         })),
@@ -925,7 +933,8 @@ function verifyOmissions() {
   git('init', '-q', '-b', 'main')
   git('remote', 'add', 'origin', 'https://github.com/go-silex/unkillable-kit.git')
   const zones = join(checkout, ZONES_FILE)
-  const kitZones = JSON.parse(readFileSync(zones, 'utf8'))
+  // Reduced parents have no runner and no kit_only files. Do not publish the real policy there.
+  const kitZones = JSON.parse(fixtureZones(source))
   const setAllowlist = (apps: string[]) =>
     write(zones, JSON.stringify({ ...kitZones, omittable_apps: apps }))
   setAllowlist(omittable.filter((app) => app !== 'example-api'))
@@ -1036,30 +1045,15 @@ function verifyOmissions() {
 }
 
 const productShardCount = 2
-const omittedProductPaths = [
-  'scripts/kit/select-tooling.ts',
-  'scripts/kit/select-outer-proof.ts',
-  'scripts/kit/outer-proof.ts',
-  'scripts/kit/root-gate-tooling.ts',
-  'scripts/kit/root-gate-tooling-scope.ts',
-  'scripts/kit/lib/tooling-shards.ts',
-  'scripts/kit/lib/outer-proof-receipts.ts',
-  'scripts/kit/lib/outer-proof-checkout.ts',
-  'scripts/kit/lib/outer-proof-finalize.ts',
-]
-const omittedProductCommands = ['validate:tooling', 'kit:outer-proof', 'test:e2e-ci-runner']
 
 function stripProductAxis() {
-  for (const path of omittedProductPaths) rmSync(join(checkout, path), { force: true })
-  const manifestPath = join(checkout, 'package.json')
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
-    scripts?: Record<string, string>
-  }
-  for (const name of omittedProductCommands) {
-    assert.ok(manifest.scripts?.[name], `${name} must exist before the Product strip`)
-    delete manifest.scripts[name]
-  }
-  writeFileSync(manifestPath, JSON.stringify(manifest))
+  const policy = kitOnly(readFileSync(join(source, ZONES_FILE), 'utf8'))
+  assert.ok(policy, 'Kit zones must declare kit_only')
+  for (const path of policy.files) rmSync(join(checkout, path), { force: true })
+  writeFileSync(
+    join(checkout, 'package.json'),
+    productManifest(readFileSync(join(source, 'package.json'), 'utf8'), policy),
+  )
 }
 
 function productContractPlan(vars: Record<string, string>): Plan {

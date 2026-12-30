@@ -141,8 +141,8 @@ function assertOutcome(calls: Call[], tree: string, artifacts: string, failAt: s
   const suite = calls.find((call) => call.task === 'test:e2e:design-system')
   assert.equal(suite !== undefined, ranSuite)
   if (suite) {
-    // The root manifest has no such script: the journey must target the App workspace.
-    assert.deepEqual(suite.args.slice(0, -1), ['run', '--filter', '@kit/example-web'])
+    // The journey is a Kit-only root command; the App manifest has no such script.
+    assert.deepEqual(suite.args, ['run', 'test:e2e:design-system'])
     assert.equal(suite.cwd, tree)
     assert.equal(readFileSync(join(artifacts, 'trace.zip'), 'utf8'), 'fixture trace')
   }

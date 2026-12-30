@@ -3,7 +3,7 @@ title: 'ADR-0009 — Kit/Product ownership zones: namespaces, root files, workfl
 status: accepted
 normative: true
 date: 2026-08-21
-amended: 2026-11-30
+amended: 2026-12-30
 axial: false
 supersedes_notes: >
   2026-11-21: absorbs ADR-0011 (fold of `tools/` into `scripts/kit` + `config/kit`)
@@ -15,6 +15,9 @@ supersedes_notes: >
   `packages/db/kit-schema/`, outside the three namespace trees.
   2026-11-30: ADR-0027 tranche 1 — D2 permits declared Kit App omissions and
   D7 records the policy and declaration paths.
+  2026-12-30: go-silex/unkillable-kit#942 — D2 and D7 record `kit_only` as the
+  mandatory Product omission of maintenance files and root commands. It is not
+  an App omission and not a second list.
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
   - docs/kit/architecture/adr/0008-kit-schema-identity-product-compose.md
@@ -90,6 +93,7 @@ Entries today: `docs/agents/issue-tracker.md` (omp-build `/feature`, `dev-review
   A Product may omit a Kit App that `omittable_apps` names by declaring it in `config/product/omitted-kit-apps.json` (ADR-0027).
   Zero-edit then accepts only the deletion of inherited paths under that prefix, and the loader enforces ADR-0027 D3 for leftovers on disk; an undeclared deletion stays forbidden.
   Omitting removes an App from one Product; retiring removes it from the Kit list for every Product.
+  `kit_only` in the same zones file names maintenance files and root commands that every Product omits, whichever Apps it carries. The Kit and supported mirrors keep them. There is no Product declaration and no exception. The inherited tip supplies the list; a Product edit of the property fails like any other zones edit. Absence of those paths is required. It is not an omitted App, and it is not evidence that a protected file was unclassified.
 - `apps/<product>-*`: product.
 - `tooling/`: kit-owned prefix; its taxonomy is left to a later decision.
 - `tools/`: not a polarity root. It stays absent or empty; there is no `tools/kit`, no `tools/product` and no permanent wrapper. `extract-dry-run` fails closed on any entry.
@@ -100,6 +104,7 @@ Entries today: `docs/agents/issue-tracker.md` (omp-build `/feature`, `dev-review
 
 The reserved basename prefix `product-` marks product-owned workflows. The gate matches the prefix, so `product-*.yml` and `product-*.yaml` both classify; GitHub loads either extension.
 Every other tracked file under `.github/workflows` must be listed in `protected_files`. An unlisted, non-`product-` workflow fails the inventory gate as unclassified. No existing workflow is renamed.
+Workflows named in `kit_only.files` stay listed in `protected_files` and classified in the Kit. A Product does not carry them. Restoring one is not a Product workflow.
 
 #### Root files
 
@@ -191,7 +196,8 @@ The gate proves structural classification, not that no kit content was misplaced
 
 Zones, policy and kit-origin allowlist: `config/kit/zero-edit-zones.json`. Exceptions: `config/product/zero-edit-exceptions.json`, template `config/kit/zero-edit-exceptions.example.json`.
 Marker: `config/product/inheritance.json`. Checker: `scripts/kit/check-zero-edit-zones.ts`. Contract: [`product-consumer-contract.md`](../../product-consumer-contract.md).
-Omission: `omittable_apps` in the zones file; declaration `config/product/omitted-kit-apps.json`.
+App omission: `omittable_apps` in the zones file; declaration `config/product/omitted-kit-apps.json`.
+Maintenance omission: `kit_only` in the zones file. That property is the only list of those files and root commands. No declaration.
 
 ### D8 — Mirror fidelity (explicit non-claim)
 

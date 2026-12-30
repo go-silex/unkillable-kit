@@ -12,7 +12,7 @@ related:
   - docs/kit/product-consumer-contract.md
   - docs/kit/testing/ops-model.md
   - docs/kit/templates/product-validate.example.sh
-  - scripts/kit/select-tooling.ts
+  - config/kit/zero-edit-zones.json
   - scripts/kit/root-gate-tooling-selection.ts
 summary: 'Root is the single quality gate; Product CI builds deployment artifacts'
 ---
@@ -32,6 +32,7 @@ lane, eligible verified Product pull requests whose diff leaves lock, Dependabot
 config, App manifests, omissions, exceptions, symlinks, and Kit files unchanged run the
 `product-compat` Tooling list across two shards (zero Tooling shards when the lane is skipped);
 Kit mode and all other selected Tooling triggers retain the full recipe.
+The selector file and `validate:tooling` are `kit_only` entries (go-silex/unkillable-kit#942). The Kit keeps that proof. A Product does not carry the file or the command, and a Product push still runs its own lane without them.
 
 ## Context
 
@@ -165,15 +166,18 @@ first two (go-silex/unkillable-kit#938):
   invalid/duplicate/out-of-scope carried exceptions, Kit path edits, empty diffs, or
   missing/unprovable context. `workflow_dispatch` runs it; pushes to `main` and `staging` plan it
   without running it.
-- **`full` (four shards, Kit and Product):** the whole `validate:tooling` recipe. Kit mode
-  always runs it. In Product mode it remains the recipe of an explicit local `validate:tooling` and
-  of the synthetic all-omitted outer proof; the Product pre-push hook runs `product-contract` plus
-  the five opt-in capability suites instead (go-silex/unkillable-kit#939). An event that `ci.yml` does not declare also resolves to it, and the
-  hosted Product plan and shard guard refuse it.
+- **`full` (four shards):** the whole `validate:tooling` recipe, which Kit mode always runs. A
+  Product does not carry that `kit_only` command (go-silex/unkillable-kit#942); its pre-push hook
+  runs `product-contract` plus the five opt-in capability suites (go-silex/unkillable-kit#939). In
+  Product mode an event that `ci.yml` does not declare still resolves to `full`, and the hosted
+  Product plan and shard guard refuse it.
 
-The 29 Kit-only suites and the five opt-in capability suites therefore run in Kit CI and in the
-outer proof, not in hosted Product CI. A Product that uses a capability runs its suites from its
-own validation script ([testing operations](../../testing/ops-model.md#opt-in-capability-suites)).
+The 29 Kit-only suites therefore run in Kit CI only. The five opt-in capability suites run in Kit CI
+and in the outer proof, not in hosted Product CI. The outer proof's two Tooling shards run the
+`product-contract` batches, then split the five opt-in suites between them and run each once in the
+all-omitted checkout; a failing suite fails its shard. A Product that uses a capability runs its
+suites from its own validation script
+([testing operations](../../testing/ops-model.md#opt-in-capability-suites)).
 
 Plan, shard, and join independently invoke `resolveToolingScope`, which computes scope policy
 purely from exact committed Git blobs at the verified merge checkout and the event payload (no
@@ -204,7 +208,7 @@ Any other Kit pull request that changes more than `docs/kit/` and the root `READ
 proof's Core shard, as a step of Root core: a Product can inherit a file whose only users are Apps it
 omits, and Core rejects it there (go-silex/unkillable-kit#974). The step adds no job and 25 to 39 s
 to Root core. When Tooling is not selected, Root core can then become the longest job, by about 20 s.
-The whole proof adds six jobs and 426 to 560 s of runner time.
+The whole proof adds four jobs: Core, coverage partitions and two Tooling shards.
 This replaces the trigger and coverage rules of [ADR-0027 D10](./0027-product-omits-kit-apps.md#d10--kit-self-proof)
 for the outer proof (go-silex/unkillable-kit#634).
 The outer proof validates coverage discovery and planning, runs Core, Product coverage partitions and Tooling,

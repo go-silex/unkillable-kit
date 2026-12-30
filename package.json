@@ -20,6 +20,7 @@
     "test:coverage": "bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/test-coverage.ts",
     "test:coverage-order": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-coverage-order.ts",
     "test:e2e-ci-runner": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-e2e-ci.ts && bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run --preload ./scripts/kit/lib/hermetic-git-preload.ts scripts/kit/test-quickstart.ts",
+    "test:e2e:design-system": "bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install run scripts/kit/e2e-ci.ts --journeys-only",
     "db:migrate": "bun run --filter @kit/example-api db:migrate",
     "db:seed": "bun run --filter @kit/example-api db:seed",
     "db:seed:reset": "bun run --filter @kit/example-api db:seed:reset",

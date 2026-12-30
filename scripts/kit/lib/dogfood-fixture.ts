@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, join, resolve } from 'node:path'
 import { command, ExitStatus, pathText } from './extract-process'
 import { parseKitRoster } from './kit-apps'
-import { copyLoader } from './omission-fixture'
+import { copyLoader, fixtureZones } from './omission-fixture'
 import { chomp } from './self-test'
 
 export const root = resolve(import.meta.dir, '../../..')
@@ -26,6 +26,7 @@ export function write(tree: string, file: string, content: string | Buffer) {
 }
 
 export function copy(tree: string, file: string) {
+  if (file === zonesFile) return write(tree, file, fixtureZones(root))
   const dest = join(tree, file)
   mkdirSync(dirname(dest), { recursive: true })
   copyFileSync(join(root, file), dest)

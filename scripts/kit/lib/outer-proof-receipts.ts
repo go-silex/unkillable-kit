@@ -7,7 +7,10 @@ export const toolingOutput = 'tooling-receipts'
 export const outerProofShards: readonly string[] = [
   'core',
   'parts',
-  ...Array.from({ length: toolingShardCount('product') }, (_, index) => `tooling-${index + 1}`),
+  ...Array.from(
+    { length: toolingShardCount('product', 'product-contract') },
+    (_, index) => `tooling-${index + 1}`,
+  ),
 ]
 
 function stageFiles(source: string, target: string) {

@@ -7,14 +7,16 @@ import { setImmediate } from 'node:timers/promises'
 import { KitAppsError } from './lib/kit-apps.ts'
 import {
   checkIgnoredCollisions,
-  checkOmissionRenames,
-  type Omissions,
-  planUpgradeOmissions,
-  reportOmissionChanges,
   resolveOmittedLockConflict,
   updateRetiredOmissions,
 } from './lib/kit-upgrade-omissions.ts'
-import { resolveLocally, resolveTip } from './lib/kit-upgrade-target.ts'
+import {
+  applyKitOnly,
+  planUpgradeProjection,
+  reportUpgradeProjection,
+  type UpgradeProjection,
+} from './lib/kit-upgrade-projection.ts'
+import { parseUpgradeArgs, resolveLocally, resolveTip } from './lib/kit-upgrade-target.ts'
 
 const bunFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
@@ -233,20 +235,6 @@ function required(result: { code: number }) {
   if (result.code !== 0) stop(resume, result.code)
 }
 
-function parseArgs(args: string[]) {
-  let check = false
-  let ref: string | undefined
-  for (let i = 0; i < args.length; i++) {
-    const value = args[i + 1]
-    if (args[i] === '--check' && !check) check = true
-    else if (args[i] === '--ref' && ref === undefined && value && !value.startsWith('-')) {
-      ref = value
-      i++
-    } else stop('usage: bun run kit-upgrade [--check] [--ref <tag|commit>]', 2)
-  }
-  return { check, ref }
-}
-
 async function initialize(args: string[]) {
   const root = await run('git', ['rev-parse', '--show-toplevel'], 'pipe', 'inherit', 'path')
   if (root.out) {
@@ -256,7 +244,12 @@ async function initialize(args: string[]) {
   }
   delete env.LOCK_RANGES_ROOT
   delete env.LOCK_PROVENANCE_ROOT
-  const { check, ref } = parseArgs(args)
+  const options = parseUpgradeArgs(args)
+  if (!options)
+    stop(
+      'usage: bun run kit-upgrade [--check] [--ref <tag|commit>] | --app-mode-verified-for <full-commit>',
+      2,
+    )
   const bun = env.KIT_UPGRADE_BUN || 'bun'
   if (
     env.KIT_UPGRADE_BUN &&
@@ -272,7 +265,7 @@ async function initialize(args: string[]) {
   const identity = await run('bun', [...bunFlags, 'scripts/kit/resolve-tree-identity.ts'], 'pipe')
   if (!identity.out.startsWith('mode=product ')) stop('stop: kit-upgrade requires a product clone')
   if (!cwd || root.code !== 0) stop(resume)
-  return { root: cwd, check, ref, bun }
+  return { root: cwd, ...options, bun }
 }
 
 async function ensureClean(root: string) {
@@ -289,7 +282,7 @@ async function ensureClean(root: string) {
   }
 }
 
-async function checkNotices(tip: string, name: string) {
+async function checkNotices(tip: string, name: string, verifiedFor?: string) {
   if (/(?:^|\n)\+[^\n]*"packageManager"/.test(await preflightDiff(tip, name, 'package.json'))) {
     console.error(
       "packageManager moves: Workers Builds reads the pin; for Pages only, set BUN_VERSION just before the bump reaches each project's deploy/<branch> source branch (row 'Kit bumps packageManager')",
@@ -298,14 +291,15 @@ async function checkNotices(tip: string, name: string) {
   const current = await tokenPins('HEAD', 'HEAD')
   const incoming = await tokenPins(tip, `the cached ${name}`)
   const added = [...incoming].filter((pin) => !current.has(pin))
-  if (added.length) {
+  if (added.length && verifiedFor !== tip) {
     stop(
-      `stop: this range sets a new actions/create-github-app-token pin (${added.join(', ')}); establish the effective CI_APP_ID mode first (row 'Kit bumps actions/create-github-app-token')`,
+      `stop: this range sets a new actions/create-github-app-token pin (${added.join(', ')}); establish the effective CI_APP_ID mode first (row 'Kit bumps actions/create-github-app-token') for ${tip}`,
     )
   }
 }
 
-async function openMerge(root: string, tip: string, bun: string, omissions: Omissions | undefined) {
+async function openMerge(root: string, tip: string, bun: string, projection: UpgradeProjection) {
+  const { omissions } = projection
   const result = await git(
     '-c',
     'rerere.enabled=false',
@@ -313,7 +307,7 @@ async function openMerge(root: string, tip: string, bun: string, omissions: Omis
     '--no-ff',
     '--no-commit',
     '--no-overwrite-ignore',
-    ...(omissions ? ['-X', 'no-renames'] : []),
+    ...(projection.noRenames ? ['-X', 'no-renames'] : []),
     tip,
   )
   const path = await run(
@@ -348,6 +342,7 @@ async function openMerge(root: string, tip: string, bun: string, omissions: Omis
     )
     await updateRetiredOmissions(root, omissions, gitCommands)
   }
+  await applyKitOnly(root, projection, gitCommands)
   let conflicts = await readGit('diff', '--name-only', '--diff-filter=U', '-z')
   required(conflicts)
   if (omissions && conflicts.out === 'bun.lock\0') {
@@ -357,20 +352,16 @@ async function openMerge(root: string, tip: string, bun: string, omissions: Omis
     conflicts = await readGit('diff', '--name-only', '--diff-filter=U', '-z')
     required(conflicts)
   }
-  if (conflicts.out || (result.code !== 0 && !omissions)) {
+  if (conflicts.out || (result.code !== 0 && !projection.noRenames)) {
     stop(
       'stop: resolve the merge conflict, refresh the inheritance marker to the merged tip, then continue manually as documented in Pulling kit upgrades',
     )
   }
 }
 
-async function commitMerge(
-  root: string,
-  tip: string,
-  bun: string,
-  omissions: Omissions | undefined,
-) {
-  await openMerge(root, tip, bun, omissions)
+async function commitMerge(root: string, tip: string, bun: string, projection: UpgradeProjection) {
+  const { omissions } = projection
+  await openMerge(root, tip, bun, projection)
   if ((await quietGit('cat-file', '-e', 'HEAD:LICENSE')).code === 0) {
     required(await git('restore', '--source=HEAD', '--staged', '--worktree', '--', 'LICENSE'))
   } else {
@@ -429,7 +420,7 @@ async function refreshDependabot(tip: string) {
 }
 
 async function main(args: string[]) {
-  const { root, check, ref, bun } = await initialize(args)
+  const { root, check, ref, verifiedFor, bun } = await initialize(args)
   const name = ref ?? 'upstream/main'
   let tip: string | undefined
   if (check || ref !== undefined) tip = await resolveLocally(check, ref, env, gitCommands)
@@ -438,20 +429,19 @@ async function main(args: string[]) {
     required(await git('fetch', 'upstream'))
     tip = await resolveTip(gitCommands)
   }
-  await checkNotices(tip, name)
+  await checkNotices(tip, name, verifiedFor)
   if ((await git('merge-base', '--is-ancestor', tip, 'HEAD')).code === 0) {
     console.log(`already up to date with ${name}`)
     return 0
   }
-  const omissions = await planUpgradeOmissions(root, tip, env, gitCommands)
-  if (omissions) await checkOmissionRenames(omissions, tip, gitCommands)
+  const projection = await planUpgradeProjection(root, tip, env, gitCommands)
   if (check) {
     await reportPending(tip, name)
-    if (omissions) await reportOmissionChanges(omissions, tip, gitCommands)
+    await reportUpgradeProjection(projection, tip, gitCommands)
     return 0
   }
-  await checkIgnoredCollisions(root, tip, !!omissions, gitCommands)
-  await commitMerge(root, tip, bun, omissions)
+  await checkIgnoredCollisions(root, tip, projection.noRenames, gitCommands)
+  await commitMerge(root, tip, bun, projection)
   await refreshDependabot(tip)
   if ((await run(bun, ['run', 'zero-edit'])).code !== 0) {
     stop(

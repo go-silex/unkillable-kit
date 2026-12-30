@@ -3,7 +3,7 @@ title: 'ADR-0027 — Products omit unused Kit Apps by declaration'
 status: accepted
 normative: true
 date: 2026-11-30
-amended: 2026-12-13
+amended: 2026-12-30
 axial: false
 related:
   - AGENTS.md
@@ -23,6 +23,7 @@ supersedes_notes: >
   2026-12-04: Aligned ignored-file collision checks, the lockfile conflict exception and hosted outer-proof execution with the upgrade and CI scripts.
   2026-12-11: Made partition declarations optional when omitting example-api.
   2026-12-13: The current omittable list adds starter-web-shell.
+  2026-12-30: go-silex/unkillable-kit#942 — this ADR stays optional App omission. Mandatory maintenance omission is `kit_only`, not a declaration here.
 summary: 'Products omit unused Kit Apps by declaration; Kit SQL leaves example-api'
 ---
 
@@ -43,7 +44,7 @@ A Product may omit a Kit App it does not use: its tree then holds no file of tha
 Omission is not a skip. The promoted SHA contains no code of the omitted App, so the full proof of that SHA's tree stays complete; a skip would leave present code unproven.
 The Kit keeps every App and every proof: omission exists in Product mode only ([ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md) D5).
 Packages are never omitted and stay covered in every Product, under that Product's own install.
-A Product without a declaration sees no change.
+A Product without a declaration carries every Kit App. That declaration does not add or remove the maintenance files and root commands named by `kit_only`.
 
 Omitting is not retiring. Retiring removes an App from the Kit's list for every Product ([ADR-0009](./0009-kit-namespace-polarity-inheritance-marker.md) D2); omitting removes it from one Product.
 
@@ -187,6 +188,7 @@ The other steps are unchanged and omission-aware: `LICENSE` restore, marker, fro
 `--check` reports pending upstream changes under omitted prefixes as pruned on merge.
 A manual upgrade that keeps a pruned file fails the final zero-edit and the loader as declared omitted but present.
 A Kit App that the tip adds is carried until the Product declares it.
+The same upgrade also omits the maintenance files and root commands named by `kit_only` in the incoming tip's zones file. That set does not depend on a declaration, and carrying or omitting Apps does not change it. The Kit and supported mirrors keep every named file, command and Kit proof. The first time the inherited pin has no `kit_only` property, adoption runs the trusted incoming checkout's `scripts/kit/kit-upgrade.ts` as the [consumer contract](../../product-consumer-contract.md#kit-only-maintenance-tools) describes. A hand deletion plus a marker move is not that adoption. Later upgrades use the inherited script. A merge that keeps a `kit_only` path fails the final zero-edit.
 
 ### D9 — Kit SQL source
 
@@ -227,7 +229,7 @@ A fixture with a Wrangler configuration left under an omitted prefix proves that
 The Kit-only outer proof checks Core, coverage discovery, plans and receipt joining, and Product Tooling in the all-omitted checkout. It does not rerun Package Vitest suites already covered by the Kit's coverage jobs at the same SHA. A real Product still covers every retained workspace, including Packages.
 Under [ADR-0024](./0024-root-single-quality-gate.md) D5 (go-silex/unkillable-kit#634), hosted outer proof runs on Kit pushes to `main`, dispatch, and PR changes to `scripts/kit/`, `.github/workflows/`, `config/kit/zero-edit-zones.json`, `package.json` or `bun.lock`. Proof shards reconstruct the checkout and install frozen dependencies when needed; the join installs none.
 The outer proof is not part of the recipe it runs, so the Tooling lane never runs itself.
-It runs the whole `validate:tooling` recipe in the all-omitted checkout, including the Kit-only and opt-in capability suites that hosted Product CI no longer runs (ADR-0024 D5, go-silex/unkillable-kit#938). A real Product never runs this proof.
+In the all-omitted checkout it runs the two `product-contract` batches of hosted Product CI, then each of the five opt-in capability suites once, which hosted Product CI does not run (ADR-0024 D5, go-silex/unkillable-kit#938). The Kit-only suites run in Kit CI, not in that checkout. A real Product never runs this proof. The proof's files and root command, and `validate:tooling`, are `kit_only` entries. A Product does not carry them. The Kit keeps the proof.
 A `kit-upgrade` self-test proves that an upstream change to an omitted App, one modified and one added file, is pruned without manual resolution.
 It also proves that an unopened merge, an ignored-file collision, a rename across an omitted prefix and a conflict elsewhere stop, that the ignored file stays unchanged, and that a retired App's entry leaves the declaration.
 The outer proof catches dependencies that the all-omitted checkout exercises; a gate that branches on which Apps are carried also needs a targeted mixed-omission test.
@@ -241,7 +243,7 @@ The outer proof catches dependencies that the all-omitted checkout exercises; a 
 - The Kit keeps every App and every proof under ADR-0001. Omitting `example-api` does not require a Product partition declaration.
 - The catalog's opt-in `demo` set holds `0011_demo_items.sql` with the other Kit SQL source bytes. The table's runtime owner stays `example-api`; `packages/db` holds bytes, not ownership.
 
-A Product adopts omission in its own pull request: declare and delete in one commit, then run the full bar.
+A Product adopts App omission in its own pull request: declare and delete in one commit, then run the full bar. That pull request does not adopt `kit_only`, and it does not delete maintenance tools by hand.
 
 ## Consequences
 
@@ -252,7 +254,7 @@ A Product adopts omission in its own pull request: declare and delete in one com
 - **Upgrades:** `kit-upgrade` resolves modify/delete conflicts inside omitted prefixes without manual intervention, and a Kit App that the Kit adds arrives carried.
 - **Local checkouts:** ignored dependencies and build output may stay under an omitted App's directory; any other leftover there fails the loader until the developer deletes it.
 - **Restore:** carrying an App again is one commit that restores it from the inherited commit and drops its entry; it selects the full bar.
-- **Unchanged:** the Kit, and every Product without a declaration.
+- **Unchanged for Apps:** the Kit keeps every App, and a Product without a declaration carries every Kit App. `kit_only` absence does not depend on that declaration.
 
 ## Alternatives rejected
 

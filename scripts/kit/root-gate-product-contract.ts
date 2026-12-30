@@ -59,7 +59,7 @@ function selected(
   return { scope, tasks: [...tasks], count: productProbeBatchCount, reason }
 }
 
-/** Events of `ci.yml` other than a pull request. The outer proof runs a push without a ref. */
+/** Non-PR events of `ci.yml`. The outer proof models a push to main. */
 function hostedBranchEvent(): boolean {
   const { GITHUB_EVENT_NAME: event, GITHUB_REF: ref } = process.env
   return (

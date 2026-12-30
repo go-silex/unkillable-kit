@@ -13,7 +13,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { OMISSION_FILE, parseKitRoster } from './lib/kit-apps'
 import { lifecycleFixtures } from './lib/lifecycle-self-test'
-import { LOADER_FILES } from './lib/omission-fixture'
+import { fixtureZones, LOADER_FILES } from './lib/omission-fixture'
 import {
   indexedKitRegistryDependencyNames,
   kitRegistryDependencyNames,
@@ -141,13 +141,12 @@ await lifecycleFixtures(
       shim,
       generator,
       renderer,
-      zones,
       gateConfig,
       config,
       'scripts/kit/lib/physical-path.ts',
       ...LOADER_FILES,
     ])
-    const policy = JSON.parse(readFileSync(join(repo, zones), 'utf8'))
+    const policy = JSON.parse(fixtureZones(root))
     policy.protected_files.push('apps/exact-listed/package.json')
     policy.omittable_apps = ['starter-web']
     write(zones, `${JSON.stringify(policy, null, 2)}\n`)

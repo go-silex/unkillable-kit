@@ -1,10 +1,19 @@
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { OMISSION_FILE } from './kit-apps.ts'
+import { OMISSION_FILE, ZONES_FILE } from './kit-apps.ts'
 
-/** The Kit App loader and its imports: a fixture that runs a loader consumer copies these. */
+/** Minimal parent fixtures have no Kit tooling or scripts to project. */
+export function fixtureZones(source: string): string {
+  const zones = JSON.parse(readFileSync(join(source, ZONES_FILE), 'utf8'))
+  delete zones.kit_only
+  return `${JSON.stringify(zones, null, 2)}\n`
+}
+
+/** Shared inputs for fixtures that load App and file omission policy. */
 export const LOADER_FILES = [
   'scripts/kit/lib/kit-apps.ts',
+  'scripts/kit/lib/kit-only.ts',
+  'scripts/kit/lib/kit-only-check.ts',
   'scripts/kit/lib/checkout-ls-files.ts',
   'scripts/kit/lib/checkout-integrity.ts',
   'scripts/kit/lib/jsonc-strict.ts',

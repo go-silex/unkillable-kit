@@ -123,10 +123,10 @@ as user-facing messages.
 
 Run from the repository root:
 
-- **Overlay smoke (API + web already up):** `bun run --filter @kit/example-web test:e2e:design-system`. That run also builds the surface gallery and opens the generated page to recover an invalid fragment.
-- **Full Kit suite:** `bun --no-env-file --config=config/kit/bunfig.gates.toml run scripts/kit/e2e-ci.ts` uses Chromium, Vite preview and a freshly migrated and seeded local D1. Failed browser journeys retain traces and screenshots.
-- **Quickstart smoke:** `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/smoke-quickstart.ts` runs the README quickstart with ports 8787 and 5173 free. It migrates and seeds the checkout's local D1.
-- **Kit only:** `Kit browser E2E` runs Chromium and quickstart on `main` pushes and manual dispatch, outside `validate:full`. See [the observation criteria](phased-tooling.md#phased-tooling).
+- **Overlay smoke (API + web already up):** `bun run test:e2e:design-system`. That run also builds the surface gallery and opens the generated page to recover an invalid fragment. The command and its `apps/example-web/scripts/e2e-*.ts` journeys are `kit_only` and absent from a Product.
+- **Full Kit suite:** the Kit runs its browser suite with Chromium, Vite preview and a freshly migrated and seeded local D1. Failed browser journeys retain traces and screenshots. The runner is a `kit_only` file and is absent from a Product.
+- **Quickstart smoke:** the Kit runs the README quickstart with ports 8787 and 5173 free. It migrates and seeds the checkout's local D1. The runner is a `kit_only` file and is absent from a Product.
+- **Kit only:** Kit browser E2E runs Chromium and quickstart on `main` pushes and manual dispatch, outside `validate:full`. The workflow is a `kit_only` file and is absent from a Product. See [the observation criteria](phased-tooling.md#phased-tooling). Product journeys stay the opt-in [product workflow](../templates/product-e2e.example.yml).
 
 ### When product lands
 
