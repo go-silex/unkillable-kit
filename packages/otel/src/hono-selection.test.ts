@@ -19,13 +19,15 @@ const W = METRIC_LOSS_BUCKET_MS
 const KEEP_METRIC = 'synthetic.requests'
 const DROP_METRIC = 'synthetic.noise'
 const EVENTS_SQL = 'SELECT event_name FROM otel_events WHERE org_id = ? ORDER BY rowid'
+const STORED_SQL = `SELECT event_name, user_email, session_id, skill_name, attributes_json
+    FROM otel_events WHERE org_id = ? ORDER BY rowid`
 const METRICS_SQL =
   'SELECT metric_name, loss_tracked FROM otel_metrics WHERE org_id = ? ORDER BY rowid'
 const LOSSES_SQL = `SELECT org_id, service_name, environment, metric_name, bucket_start, first_at,
     last_at, rejected_points FROM otel_metric_losses ORDER BY org_id, metric_name, bucket_start`
 
 type Kv = { key: string; value: { stringValue: string } }
-type Log = { name: string; at: number; error?: string }
+type Log = { name: string; at: number; error?: string; attrs?: Kv[] }
 type Point = { metric: string; at: number; env?: string }
 type Format = 'json' | 'protobuf'
 type Partial = { rejected: number; message: string } | null
@@ -35,7 +37,11 @@ const nanos = (ms: number) => BigInt(ms) * 1_000_000n
 const RESOURCE = [str('service.name', 'synthetic-api')]
 
 function logAttributes(log: Log): Kv[] {
-  return [str('event.name', log.name), ...(log.error ? [str('error.type', log.error)] : [])]
+  return [
+    str('event.name', log.name),
+    ...(log.error ? [str('error.type', log.error)] : []),
+    ...(log.attrs ?? []),
+  ]
 }
 
 function pointAttributes(point: Point): Kv[] {
@@ -154,6 +160,14 @@ async function createTestEnv(options: EnvOptions = { select: SELECT }) {
       ),
     events: async (org = ORG_A) =>
       (await rows<{ event_name: string }>(EVENTS_SQL, org)).map((row) => row.event_name),
+    stored: (org = ORG_A) =>
+      rows<{
+        event_name: string
+        user_email: string | null
+        session_id: string | null
+        skill_name: string | null
+        attributes_json: string
+      }>(STORED_SQL, org),
     metrics: (org = ORG_A) => rows<{ metric_name: string; loss_tracked: number }>(METRICS_SQL, org),
     losses: () => rows<Record<string, unknown>>(LOSSES_SQL),
     lastUsedAt: async () =>
@@ -424,7 +438,9 @@ describe.each(FORMATS)('OTLP ingest selection over %s', (format) => {
     const never = () => {
       throw new Error('selection must not run for spans')
     }
-    const env = await createTestEnv({ select: { logs: never, metrics: never } })
+    const env = await createTestEnv({
+      select: { logs: never, metrics: never, omitLogAttributes: never },
+    })
     const body = format === 'json' ? JSON.stringify(tracesJson) : tracesProtobufBytes()
     expect((await env.post('/v1/traces', format, body)).status).toBe(200)
     expect((await listOtelSpans(env.d1, { orgId: ORG_A })).items).toHaveLength(2)
@@ -442,6 +458,185 @@ describe.each(FORMATS)('OTLP ingest selection over %s', (format) => {
       )
       expect(await env.events()).toEqual(['step.ok', 'step.failed', 'step.ok'])
       expect(await env.metrics()).toEqual([{ metric_name: DROP_METRIC, loss_tracked: 1 }])
+    }
+  })
+
+  it('omits exact names per Organization and keeps columns and neighboring keys', async () => {
+    const logs: Log[] = [
+      {
+        name: 'step.noted',
+        at: T0,
+        attrs: [
+          str('user.email', 'ada@example.test'),
+          str('session.id', 'sess-1'),
+          str('skill.name', 'lookup'),
+          str('note', 'visible'),
+          str('note.detail', 'neighbor'),
+          str('notes', 'prefix'),
+          str('prompt', 'hidden-content'),
+        ],
+      },
+    ]
+    const seen: {
+      orgId: string
+      frozen: boolean
+      bodyText: string | null
+      userEmail: string | null
+      attrs: Record<string, unknown>
+    }[] = []
+    const env = await createTestEnv({
+      select: {
+        omitLogAttributes: (record) => {
+          seen.push({
+            orgId: record.orgId,
+            frozen: Object.isFrozen(record),
+            bodyText: record.bodyText,
+            userEmail: record.userEmail,
+            attrs: JSON.parse(record.attributesJson) as Record<string, unknown>,
+          })
+          // Absent names, a column name and a prefix are not exact attribute keys.
+          return record.orgId === ORG_A
+            ? ['user.email', 'user_email', 'note', 'skill', 'missing']
+            : []
+        },
+      },
+    })
+    for (const org of [ORG_A, ORG_B]) {
+      expect(await partial(await env.postLogs(format, logs, org), format, 'logs')).toEqual(
+        expected(format, null),
+      )
+    }
+    expect(seen.map((row) => [row.orgId, row.frozen, row.bodyText, row.userEmail])).toEqual([
+      [ORG_A, true, null, 'ada@example.test'],
+      [ORG_B, true, null, 'ada@example.test'],
+    ])
+    for (const row of seen) {
+      expect(row.attrs).not.toHaveProperty('prompt')
+      expect(row.attrs).toMatchObject({ 'user.email': 'ada@example.test', note: 'visible' })
+    }
+    const columns = {
+      event_name: 'step.noted',
+      user_email: 'ada@example.test',
+      session_id: 'sess-1',
+      skill_name: 'lookup',
+    }
+    const neighbors = {
+      'session.id': 'sess-1',
+      'skill.name': 'lookup',
+      'note.detail': 'neighbor',
+      notes: 'prefix',
+      'service.name': 'synthetic-api',
+      'event.name': 'step.noted',
+    }
+    const [omitted, kept] = [await env.stored(), await env.stored(ORG_B)]
+    expect(omitted[0]).toMatchObject(columns)
+    expect(kept[0]).toMatchObject(columns)
+    const omittedAttrs = JSON.parse(omitted[0]?.attributes_json ?? '{}') as Record<string, unknown>
+    const keptAttrs = JSON.parse(kept[0]?.attributes_json ?? '{}') as Record<string, unknown>
+    expect(omittedAttrs).toMatchObject(neighbors)
+    expect(omittedAttrs).not.toHaveProperty('user.email')
+    expect(omittedAttrs).not.toHaveProperty('note')
+    expect(keptAttrs).toMatchObject({
+      ...neighbors,
+      'user.email': 'ada@example.test',
+      note: 'visible',
+    })
+    expect(keptAttrs).not.toHaveProperty('prompt')
+  })
+
+  it('omits attributes only of kept logs, without changing cap, order or rejections', async () => {
+    const seen: {
+      name: string
+      orgId: string
+      frozen: boolean
+      errorType: string | null
+      bodyText: string | null
+      attrs: Record<string, unknown>
+    }[] = []
+    const env = await createTestEnv({
+      select: {
+        ...SELECT,
+        omitLogAttributes: (record) => {
+          seen.push({
+            name: record.eventName,
+            orgId: record.orgId,
+            frozen: Object.isFrozen(record),
+            errorType: record.errorType,
+            bodyText: record.bodyText,
+            attrs: JSON.parse(record.attributesJson) as Record<string, unknown>,
+          })
+          return ['note']
+        },
+      },
+    })
+    const attrs = [str('note', 'visible'), str('note.detail', 'neighbor'), str('prompt', 'hidden')]
+    const logs: Log[] = [
+      { name: 'a.failed', at: T0, error: 'e', attrs },
+      { name: 'b.ok', at: T0 + 1, attrs },
+      { name: 'c.failed', at: T0 + 2, error: 'e', attrs },
+      // Past the cap of 3: exclusion does not free the slot, and omission never sees it.
+      { name: 'd.failed', at: T0 + 3, error: 'e', attrs },
+      { name: 'e.failed', at: T0 + 4, error: 'e', attrs },
+    ]
+    expect(await partial(await env.postLogs(format, logs), format, 'logs')).toEqual(
+      expected(format, {
+        rejected: 3,
+        message: 'Batch limit (3) exceeded; 1 log records excluded by the ingestion selection',
+      }),
+    )
+    expect(seen.map((row) => row.name)).toEqual(['a.failed', 'c.failed'])
+    for (const row of seen) {
+      expect(row.orgId).toBe(ORG_A)
+      expect(row.frozen).toBe(true)
+      expect(row.errorType).toBe('e')
+      expect(row.bodyText).toBeNull()
+      expect(row.attrs.note).toBe('visible')
+      expect(row.attrs).not.toHaveProperty('prompt')
+    }
+    const stored = await env.stored()
+    expect(stored.map((row) => row.event_name)).toEqual(['a.failed', 'c.failed'])
+    for (const row of stored) {
+      const parsed = JSON.parse(row.attributes_json) as Record<string, unknown>
+      expect(parsed).not.toHaveProperty('note')
+      expect(parsed['note.detail']).toBe('neighbor')
+      expect(parsed['error.type']).toBe('e')
+    }
+  })
+
+  it('writes nothing when omission fails mid-batch', async () => {
+    const logs: Log[] = ['a.noted', 'b.noted', 'c.noted'].map((name, index) => ({
+      name,
+      at: T0 + index,
+      attrs: [str('note', 'visible'), str('deployment.environment.name', 'staging')],
+    }))
+    // A later invalid answer must still leave the batch unwritten.
+    const onMiddle = (answer: () => unknown) =>
+      ((record) => (record.eventName === 'b.noted' ? answer() : ['note'])) as NonNullable<
+        OtelIngestSelection['omitLogAttributes']
+      >
+    const failures = [
+      onMiddle(() => {
+        throw new Error('policy unavailable')
+      }),
+      onMiddle(() => ['deployment.environment.name']),
+      onMiddle(() => JSON.parse('"note.detail"')),
+      onMiddle(() => JSON.parse('[""]')),
+      onMiddle(() => JSON.parse('[1]')),
+      onMiddle(() => (async () => ['note'])()),
+    ]
+    for (const omitLogAttributes of failures) {
+      const env = await createTestEnv({ select: { omitLogAttributes } })
+      const before = await env.lastUsedAt()
+      const res = await env.postLogs(format, logs)
+      expect(res.status).toBe(500)
+      if (format === 'json') {
+        expect(await res.json()).toEqual({ code: 13, message: 'Failed to select OTLP logs' })
+      }
+      expect(await env.events(ORG_A)).toEqual([])
+      expect(await env.events(ORG_B)).toEqual([])
+      expect(await env.losses()).toEqual([])
+      // JSON records key usage on authentication; protobuf only with a write.
+      if (format === 'protobuf') expect(await env.lastUsedAt()).toBe(before)
     }
   })
 })

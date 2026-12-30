@@ -103,6 +103,7 @@ createOtelIngestApp({
   select: {
     // Same severity, different signal: keep failures only for one Organization.
     logs: (record) => record.orgId !== quietOrgId || record.errorType !== null,
+    omitLogAttributes: (record) => (record.eventName === 'step.ok' ? ['step.detail'] : []),
     metrics: (point) => point.metricName !== 'synthetic.noise',
   },
 })
@@ -111,6 +112,11 @@ createOtelIngestApp({
 - Each predicate is synchronous and receives one frozen row as it would be stored: privacy-filtered,
   with `orgId` from the authenticated key. It never sees the raw payload, the request or the key,
   and cannot rewrite the row. Return `true` to keep it, `false` to exclude it.
+- `omitLogAttributes` runs only on kept logs, even without a `logs` predicate. Return an array
+  of exact top-level attribute names, not paths. An empty array changes nothing; absent keys
+  are ignored. The Kit removes only those members of `attributes_json`, not indexed columns.
+  This neither recovers attributes lost to the cap nor counts as a rejection. Omitted values
+  cannot be recovered by disabling the rule.
 - The batch cap applies first and an excluded record keeps its slot. Kept rows are written in
   order, in the same atomic batch and admission recheck as before; a request whose records were
   all excluded reads admission in its write transaction and answers 401 when it was lost. Spans
@@ -121,10 +127,11 @@ createOtelIngestApp({
   the same receiver.
 - With the `otel_metric_losses` set, excluded points are marked as lost like rejected ones, so
   windows that miss them are not read as complete. Excluded log records leave no trace.
-- Failure: a predicate that throws or returns a non-boolean answers HTTP 500
-  (`Failed to select OTLP <signal>`) and stores nothing; exporters do not retry it.
-- Opt out: remove `select` (or the signal's predicate). Nothing else changes; no schema or data
-  depends on it.
+- Failure: a rule that throws, a non-boolean predicate result or an invalid omission list
+  answers HTTP 500 (`Failed to select OTLP <signal>`) and stores nothing; exporters do not
+  retry it. Names must be nonempty strings. `deployment.environment.name`, `kit.fingerprint`,
+  `kit.runtime`, `trace_id`, `span_id` and `_truncated` are reserved.
+- Opt out: remove `select` or the individual rule. No migration is needed.
 
 ## Early event expiry (opt-in)
 
