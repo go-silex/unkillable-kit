@@ -37,10 +37,13 @@ export function registerRefTests(suite: SelfTestSuite, harness: Harness) {
       ['--ref', '--check'],
       ['--ref', '--upload-pack=touch pwned'],
       ['--ref', 'v1', '--ref', 'v2'],
+      ['--app-mode-verified-for', 'main'],
+      ['--app-mode-verified-for', 'a'.repeat(40), '--ref', 'v1'],
+      ['--check', '--app-mode-verified-for', 'a'.repeat(40)],
     ])
       assert.equal(
         refused(upgrade(args), undefined, 2),
-        'usage: bun run kit-upgrade [--check] [--ref <tag|commit>]\n',
+        'usage: bun run kit-upgrade [--check] [--ref <tag|commit>] | --app-mode-verified-for <full-commit>\n',
       )
     assert.deepEqual(snapshot(), state)
   })
@@ -116,24 +119,33 @@ export function registerRefTests(suite: SelfTestSuite, harness: Harness) {
     }
     assert.deepEqual(snapshot(), state)
   })
-  suite.test('--ref in a partial clone fetches objects only for an accepted commit', () => {
+  suite.test('in a partial clone only an accepted --ref upgrade fetches objects', () => {
     const release = releaseFixture('ref-partial')
-    const { product, remote } = paths()
+    const { seed, product, remote } = paths()
     passed(git(remote, ['config', 'uploadpack.allowFilter', 'true']))
     push(`${sg('rev-parse', `${release}^`)}:refs/heads/base`)
+    // The cached tip gets a manifest blob that plain --check reads and the clone lacks.
+    write(seed, 'package.json', `${readFileSync(join(seed, 'package.json'), 'utf8')}\n`)
+    sg('commit', '-qam', 'manifest')
+    push()
     rmSync(product, { recursive: true })
     sg('clone', '-q', '--filter=blob:none', '--branch', 'base', `file://${remote}`, product)
     initProduct()
     sg('commit', '-qm', 'newest', '--allow-empty')
     push()
     const unfetched = sg('rev-parse', 'HEAD')
-    const missing = () =>
-      git(product, ['cat-file', '-e', `${release}:change`], { env: { GIT_NO_LAZY_FETCH: '1' } })
-    assert.notEqual(missing().code, 0)
+    const cached = (object: string) =>
+      git(product, ['cat-file', '-e', object], { env: { GIT_NO_LAZY_FETCH: '1' } }).code === 0
+    assert.equal(cached(`${release}:change`), false)
+    assert.equal(cached(`${upstream}:package.json`), false)
     const state = snapshot()
     // Git before 2.45 ignores GIT_NO_LAZY_FETCH.
     const olderGit = wrappedGit('delete process.env.GIT_NO_LAZY_FETCH')
     for (const env of [{}, olderGit]) {
+      refused(upgrade(['--check'], env), /cannot compare package\.json/, 1)
+      assert.deepEqual(snapshot(), state)
+      passed(upgrade(['--check', '--ref', releaseTag], env))
+      assert.deepEqual(snapshot(), state)
       for (const args of [['--check'], []]) {
         const result = upgrade([...args, '--ref', unfetched], env)
         refused(result, /does not resolve to a local commit/, 1)
@@ -141,7 +153,7 @@ export function registerRefTests(suite: SelfTestSuite, harness: Harness) {
       }
     }
     passed(upgrade(['--ref', releaseTag]))
-    assert.equal(missing().code, 0)
+    assert.equal(cached(`${release}:change`), true)
     assert.equal(pg('rev-parse', 'HEAD^2'), release)
     assert.equal(snapshot().status, '')
   })

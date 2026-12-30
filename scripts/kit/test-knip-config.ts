@@ -192,7 +192,10 @@ try {
     ])
     assert.deepEqual(present.log, [])
     const { 'apps/example-web': web, ...remaining } = present.workspaces
-    assert.deepEqual(web, { ignoreIssues: { 'src/lib/flows.ts': ['exports', 'types'] } })
+    assert.deepEqual(web, {
+      ignoreIssues: { 'src/lib/flows.ts': ['exports', 'types'] },
+      ignoreDependencies: ['playwright-core'],
+    })
     assert.deepEqual(absent.workspaces, remaining)
     assert.ok(Object.hasOwn(remaining, '.'))
     assert.ok(Object.hasOwn(remaining, 'packages/ui'))

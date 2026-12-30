@@ -45,8 +45,9 @@ and checks each receipt against the recipe, checkout, run, attempt and runner.
 Kit CI selects the all-omitted Product outer proof independently of Tooling (ADR-0024 D5). The proof's files and `kit:outer-proof` are `kit_only` entries and are absent from a Product.
 Documentation-only Kit changes skip both; `doc:check` still runs in Root core. Other pull requests
 outside the proof's paths run only its Core shard, inside Root core (25 to 39 s). The outer proof
-checks discovery and joins synthetic Core, partition and Tooling receipts. The normal Kit join
-still requires the Package coverage receipts.
+checks discovery and joins synthetic Core, partition and Tooling receipts. Its two Tooling shards
+also run each [opt-in capability suite](#opt-in-capability-suites) once, without a receipt: a
+failing suite fails its shard. The normal Kit join still requires the Package coverage receipts.
 
 ### Live Product probes
 
@@ -97,8 +98,7 @@ templates. A Product that uses one runs its suites from its own validation scrip
 
 A failing command fails `product-validate` under `set -e`. The Kit runs the same commands in its own
 CI and, in an all-omitted Product checkout, in the outer proof. A Product push that selects the
-tooling lane also runs all five locally, whether or not the Product has a validation script, and so
-does a local `validate:tooling`.
+tooling lane also runs all five locally, whether or not the Product has a validation script.
 
 ### CI runtime budget
 

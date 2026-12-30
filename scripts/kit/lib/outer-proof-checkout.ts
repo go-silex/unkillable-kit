@@ -1,6 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { productProbeBatches } from '../root-gate-product-contract.ts'
+import {
+  productContractToolingTasks,
+  productPushToolingTasks,
+} from '../root-gate-product-probes.ts'
+import { localTogether, runTogether } from '../root-gate-tasks.ts'
 import { parseKitRoster, ZONES_FILE } from './kit-apps.ts'
 import { stageProductProjection } from './kit-only.ts'
 import { declareOmission } from './omission-fixture.ts'
@@ -229,6 +235,14 @@ test('the Product Worker fails an incomplete evaluation without signaling comple
       (open) => `${open}    "${name}": ["${name}@workspace:${PRODUCT_APP}"],\n`,
     )
   writeFileSync(lockPath, lock)
+}
+
+/** Runs one Tooling shard's half of the pre-push suites that the contract batches leave out. */
+export async function passesOptionalSuites(tree: string, shard: number, env: NodeJS.ProcessEnv) {
+  const contract = new Set(productContractToolingTasks)
+  const optional = productPushToolingTasks.filter((task) => !contract.has(task))
+  const batch = productProbeBatches(optional)[shard - 1]
+  return (await runTogether(tree, batch, localTogether, env)).code === 0
 }
 
 export function createOmittedProduct(source: string, tree: string, env: NodeJS.ProcessEnv) {

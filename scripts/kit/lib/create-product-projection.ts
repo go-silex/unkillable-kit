@@ -89,6 +89,21 @@ export async function assertProjectedProduct(
     assert.equal(await git(tree, 'ls-files', '--', file), '', `${label} index kept ${file}`)
     assert.equal(existsSync(join(tree, file)), false, `${label} worktree kept ${file}`)
   }
+  // Named here, not read from kit_only: the retained App must not carry the Kit browser journeys.
+  const web = join(tree, 'apps/example-web')
+  const webScripts = JSON.parse(readUtf8(join(web, 'package.json'))).scripts
+  assert.ok(webScripts.test, `${label} example-web lost its tests`)
+  assert.equal(webScripts['test:e2e:design-system'], undefined, `${label} example-web kept e2e`)
+  assert.equal(
+    JSON.parse(readUtf8(join(tree, 'package.json'))).scripts['test:e2e:design-system'],
+    undefined,
+    `${label} root kept e2e`,
+  )
+  assert.equal(
+    await git(tree, 'ls-files', '--', 'apps/example-web/scripts/e2e-*.ts'),
+    '',
+    `${label} example-web kept browser scripts`,
+  )
   assert.ok(existsSync(join(tree, 'bun.lock')), `${label} missing lock`)
   assert.ok(existsSync(join(tree, 'node_modules')), `${label} install did not run`)
 }

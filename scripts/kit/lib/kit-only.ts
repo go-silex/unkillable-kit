@@ -34,7 +34,7 @@ export function kitOnly(zonesSource: string): KitOnly | undefined {
     files: entries(
       policy.files,
       'files',
-      /^(?:scripts\/kit\/(?:[\w-]+\/)*[\w-][\w.-]*\.ts|\.github\/workflows\/(?!product-)[\w-]+\.ya?ml)$/,
+      /^(?:scripts\/kit\/(?:[\w-]+\/)*[\w-][\w.-]*\.ts|\.github\/workflows\/(?!product-)[\w-]+\.ya?ml|apps\/example-web\/scripts\/e2e-[\w-]+\.ts)$/,
     ),
     scripts: entries(policy.scripts, 'scripts', /^[\w-]+(?::[\w-]+)*$/),
   }

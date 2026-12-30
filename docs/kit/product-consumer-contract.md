@@ -137,7 +137,7 @@ bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
 
 The two revisions must be the same full commit. The checkout must be a trusted Kit checkout of that commit, not the Product and not another pin. `--ref` is that commit, so the script reads the cached tip and does not fetch a different one. Do not pass `--no-verify`. The script still refuses an open merge and never pushes.
 
-After that marker records the tip, later upgrades are [`bun run kit-upgrade`](#pulling-kit-upgrades). If the incoming script stops with the merge open, resume from that same script. Do not restore a `kit_only` path, and do not finish the adoption from the inherited copy of the script.
+If the incoming script stops on a new App token pin **before opening the merge**, follow the [App verification procedure](#pulling-kit-upgrades) below. If a merge is already open, resolve it manually using the incoming script's remaining steps; do not restart the script or restore a `kit_only` path. Once the marker records the tip, later upgrades use `bun run kit-upgrade`.
 
 ## Product local database commands
 
@@ -635,7 +635,7 @@ write, Git refs and `FETCH_HEAD` included. If your `upstream` remote does not fe
 `git fetch upstream tag <tag>`. A commit the Product already contains is reported as up to date;
 `--ref` never downgrades. When you resume by hand, use the same commit instead of `upstream/main`.
 
-For a token pin, conflict, lock-ranges resume, or independent-lineage join, follow the applicable
+For a conflict, lock-ranges resume, or independent-lineage join, follow the applicable
 lines in the script that opened the merge, including the preview and `LICENSE` restore. On a first
 `kit_only` adoption that script is the incoming checkout's copy. Add
 `--allow-unrelated-histories` for a join. Do not restore a `kit_only` path.
@@ -651,6 +651,14 @@ For a new `actions/create-github-app-token` pin, establish `CI_APP_ID` mode
 absence permits the separately authorized manual-merge path; a nonempty value requires the
 installed App's Client ID, valid authorization and a successful mint in a separately authorized
 exercise. A missing key or unknown state stops. Review, local gates and CI still apply.
+
+Only after this verification and authorization, rerun the same upgrader with
+`--app-mode-verified-for <full-commit>` as its only argument. Use the exact Kit commit from
+the stop message, not a tag or branch. On first adoption, keep using the trusted incoming
+script above, replacing `--ref <that-full-sha>` with this argument. This is your attestation
+for that commit, not a remote check or merge authorization. The upgrader uses the cached
+commit, runs the normal collision checks, merges and applies omissions. It does not record
+approval for any later tip.
 
 Resolve renames across omitted prefixes by hand, preserving Product edits. Remove only tracked
 or conflicted entries under omitted prefixes. Drop retired Apps from `config/product/omitted-kit-apps.json`

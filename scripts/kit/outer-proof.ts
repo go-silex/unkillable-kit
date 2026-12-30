@@ -5,6 +5,7 @@ import { basename, join, resolve } from 'node:path'
 import {
   createOmittedProduct,
   PRODUCT_APP,
+  passesOptionalSuites,
   verifyAlertsUpload,
 } from './lib/outer-proof-checkout.ts'
 import { cleanupOuterProof } from './lib/outer-proof-finalize.ts'
@@ -164,7 +165,10 @@ async function productTooling(tree: string, receipts: string, only?: number) {
     const passed = await phase(`Product Tooling shard ${index}`, () =>
       gate(tree, contract, '--ci-tooling-shard', `${index}/${count}`, '--receipt', receipt),
     )
-    if (!passed) ok = false
+    const optional = await phase(`Product optional suites shard ${index}`, () =>
+      passesOptionalSuites(tree, index, env),
+    )
+    if (!(passed && optional)) ok = false
   }
   return ok
 }

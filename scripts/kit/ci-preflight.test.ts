@@ -30,6 +30,7 @@ import {
   type WorkflowEvent,
 } from './lib/workflow-expressions.ts'
 import { hasProductMarker } from './resolve-tree-identity'
+import { productContractToolingTasks, productPushToolingTasks } from './root-gate-product-probes'
 
 const root = resolve(import.meta.dirname, '../..')
 const kit = !hasProductMarker(root)
@@ -1156,6 +1157,117 @@ exit 1
     }
   }
   assertProofDiagnostics()
+  assertProofOptionalSuites(outerProofShards)
+}
+
+/**
+ * Runs the hosted Tooling shards of the real outer proof against a stand-in Product whose scripts
+ * record their launch. Only the construction of the omitted checkout is replaced.
+ */
+function assertProofOptionalSuites(shards: readonly string[]) {
+  const optional = productPushToolingTasks.filter(
+    (task) => !productContractToolingTasks.includes(task),
+  )
+  const fixture = mkdtempSync(join(tmpdir(), 'ci-proof-suites-'))
+  try {
+    const product = join(fixture, 'product')
+    mkdirSync(join(product, 'config/kit'), { recursive: true })
+    mkdirSync(join(product, 'scripts/kit'), { recursive: true })
+    writeFileSync(join(product, 'config/kit/bunfig.gates.toml'), '')
+    writeFileSync(join(product, 'scripts/kit/ci-install.ts'), '')
+    writeFileSync(
+      join(product, 'gate.ts'),
+      `if (process.argv.includes('--plan')) {
+  const toolingShards = [1, 2].map((index) => ({ index, count: 2 }))
+  console.log(JSON.stringify({ toolingScope: 'product-contract', toolingShards }))
+}
+`,
+    )
+    writeFileSync(
+      join(product, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          'validate:full': 'bun --no-env-file gate.ts',
+          ...Object.fromEntries(
+            optional.map((task) => [
+              task,
+              `echo ${task} >> "$PROOF_RAN" && [ "$PROOF_FAIL" != ${task} ]`,
+            ]),
+          ),
+        },
+      }),
+    )
+    const preload = join(fixture, 'preload.ts')
+    writeFileSync(
+      preload,
+      `import { readFileSync } from 'node:fs'
+const standIn = ${JSON.stringify(`
+import { cpSync } from 'node:fs'
+export function createOmittedProduct(_source, tree) {
+  cpSync(${JSON.stringify(product)}, tree, { recursive: true })
+  return 'fixture'
+}
+`)}
+Bun.plugin({
+  name: 'stand-in-product',
+  setup(build) {
+    build.onLoad({ filter: /outer-proof-checkout\\.ts$/ }, ({ path }) => ({
+      loader: 'ts',
+      contents:
+        readFileSync(path, 'utf8').replace(
+          'export function createOmittedProduct(',
+          'function clonedProduct(',
+        ) + standIn,
+    }))
+  },
+})
+`,
+    )
+    const ran = join(fixture, 'ran')
+    const prove = (failing: string) => {
+      writeFileSync(ran, '')
+      const results = shards
+        .filter((shard) => shard.startsWith('tooling-'))
+        .map((shard) =>
+          spawnSync(
+            process.execPath,
+            [
+              '--no-env-file',
+              '--preload',
+              preload,
+              join(root, 'scripts/kit/outer-proof.ts'),
+              '--shard',
+              shard,
+              join(fixture, `out-${failing ? 'failed' : 'passed'}-${shard}`),
+            ],
+            {
+              cwd: root,
+              env: {
+                ...invocationEnv(),
+                GITHUB_ACTIONS: 'true',
+                GITHUB_REPOSITORY: 'go-silex/unkillable-kit',
+                TMPDIR: fixture,
+                PROOF_RAN: ran,
+                PROOF_FAIL: failing,
+              },
+              encoding: 'utf8',
+            },
+          ),
+        )
+      return {
+        statuses: results.map(({ status }) => status).sort(),
+        output: results.map(({ stdout, stderr }) => stdout + stderr).join('\n'),
+        ran: readFileSync(ran, 'utf8').split('\n').filter(Boolean).sort(),
+      }
+    }
+    const passed = prove('')
+    assert.deepEqual(passed.statuses, [0, 0], passed.output)
+    assert.deepEqual(passed.ran, [...optional].sort(), 'each optional suite runs once')
+    const failed = prove('test:deploy-verify')
+    assert.deepEqual(failed.statuses, [0, 1], failed.output)
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
 }
 
 function rawArtifactPattern() {

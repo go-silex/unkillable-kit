@@ -93,6 +93,10 @@ const config: KnipConfig = {
         ignoreIssues: {
           'src/lib/flows.ts': ['exports', 'types'],
         },
+        // Only the Kit-only browser journeys import it; a Product keeps the App without them.
+        ...(!existsSync('apps/example-web/scripts/e2e-design-system.ts') && {
+          ignoreDependencies: ['playwright-core'],
+        }),
       },
     }),
     ...(carried.includes('example-api') && {

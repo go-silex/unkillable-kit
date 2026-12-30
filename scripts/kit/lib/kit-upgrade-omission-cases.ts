@@ -162,6 +162,25 @@ export function registerKitOnlyUpgradeTests(suite: SelfTestSuite, h: KitOnlyHarn
     )
   }
 
+  suite.test('verified App mode continues adoption only at the reviewed Kit commit', () => {
+    open('kit-only-app-pin')
+    ownProduct()
+    const pin = (v: string) =>
+      h.write(h.paths().seed, retainedWorkflow, `uses: actions/create-github-app-token@${v}\n`)
+    publish(() => pin('v4'))
+    const reviewed = h.sg('rev-parse', 'HEAD')
+    stayed(retainedWorkflow, 'name: ci-1\n', /new actions\/create-github-app-token pin/)
+    pin('v5')
+    h.advance()
+    h.pg('fetch', 'upstream')
+    passed(h.upgrade(['--app-mode-verified-for', reviewed], { REAL_ZERO_EDIT: '1' }))
+    assert.equal(h.pg('rev-parse', 'HEAD^2'), reviewed)
+    assert.equal(h.pg('ls-tree', 'HEAD', '--', omittedFile, omittedWorkflow), '')
+    const { scripts } = JSON.parse(h.pg('show', 'HEAD:package.json'))
+    assert.equal(scripts['validate:tooling'], undefined)
+    stayed(retainedWorkflow, 'uses: actions/create-github-app-token@v4\n', /token@v5/)
+  })
+
   function stayed(path: string, bytes: string, notice: RegExp) {
     const before = h.head()
     refused(h.upgrade(), notice)
