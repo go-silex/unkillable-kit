@@ -976,6 +976,9 @@ test('final complete verdict blocks current red checks, in-progress rerun and fa
       f.checks[HEAD][0].conclusion = 'failure'
     },
     (f: Fake) => {
+      f.checks[HEAD].push(job('Chromium journeys', 'completed', 'failure'))
+    },
+    (f: Fake) => {
       f.checks[HEAD][0].status = 'in_progress'
       f.checks[HEAD][0].conclusion = null
     },
@@ -985,6 +988,7 @@ test('final complete verdict blocks current red checks, in-progress rerun and fa
   ]) {
     const fake = new Fake()
     const selected = await evaluateFake(fake)
+    assert.equal(selected.toMerge.length, 1)
     change(fake)
     const landed = await landFake(fake, selected.toMerge)
     assert.equal(fake.merges.length, 0)
@@ -3210,7 +3214,7 @@ test('each required alias succeeds while optional neutral and skipped checks rem
     }
   }
   const fake = new Fake()
-  fake.checks[HEAD].push({ name: 'optional', status: 'completed', conclusion: 'skipped' })
+  fake.checks[HEAD].push(job('Chromium journeys', 'completed', 'skipped'))
   assert.equal((await evaluateFake(fake)).toMerge.length, 1)
 })
 
@@ -3219,7 +3223,7 @@ test('a surviving completion with unrelated PR data sees the last current check 
     replayEvaluate(fake.github, {
       workflow_run: { head_sha: OTHER, conclusion: 'success', pull_requests: [{ number: 8 }] },
     })
-  for (const name of ['CI', 'Secret scan', 'PR Title']) {
+  for (const name of ['CI', 'Secret scan', 'PR Title', 'Chromium journeys']) {
     const fake = pair()
     fake.comments[8] = []
     let check = fake.checks[HEAD].find((item) => item.name === name)
@@ -4625,7 +4629,7 @@ candidateTest(
           : ['workflow_run'],
       )
       assert.deepEqual(triggers.workflow_run, {
-        workflows: file === WORKFLOW ? ['CI', 'Product CI'] : ['CI'],
+        workflows: file === WORKFLOW ? ['CI', 'Kit browser E2E', 'Product CI'] : ['CI'],
         types: ['completed'],
       })
       if (file === WORKFLOW) {

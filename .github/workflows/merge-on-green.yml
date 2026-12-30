@@ -5,8 +5,9 @@ name: Merge on Green
 
 on:
   workflow_run:
-    # Only the main Kit and Product quality workflows wake the gate on completion.
-    workflows: ["CI", "Product CI"]
+    # Only quality workflows whose checks can be the last to finish on a PR head wake the gate.
+    # The Kit browser workflow is absent from a Product (go-silex/unkillable-kit#641).
+    workflows: ["CI", "Kit browser E2E", "Product CI"]
     types: [completed]
   status:
   push:

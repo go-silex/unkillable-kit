@@ -1,9 +1,20 @@
 name: Kit browser E2E
 
-# Observe Kit pushes before enabling any PR gate (go-silex/unkillable-kit#641).
+# Gate Ready PRs to main that touch the browser surface; observe every main push.
+# `paths` is the only selection of those PRs (go-silex/unkillable-kit#641).
 on:
   push:
     branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - apps/example-api/**
+      - apps/example-web/**
+      - packages/**
+      - bun.lock
+      - .github/workflows/e2e.yml
+      - scripts/kit/e2e-ci.ts
   workflow_dispatch: {}
 
 permissions:
@@ -11,6 +22,8 @@ permissions:
 
 jobs:
   identity:
+    # Draft PRs get no runner: every other job needs this one.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: Classify checkout
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -38,7 +51,7 @@ jobs:
   quickstart:
     name: Clean quickstart
     needs: identity
-    if: needs.identity.outputs.mode == 'kit'
+    if: needs.identity.outputs.mode == 'kit' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:

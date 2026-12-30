@@ -215,8 +215,9 @@ Where repository rulesets are available, the operator can add the [base and upda
 
 A wakeup is an eligibility hint, never admission or evidence that a check passed. Every evaluation scans eligible open PRs, even when the payload names an old head, has no PR association or prioritizes another PR. The scan can merge another independently authorized, currently green PR.
 
-- Successful `CI` or `Product CI` completions, including reruns, wake the gate. Other
-  conclusions skip it before runner allocation. PR runs remain eligible with an empty PR list.
+- Successful `CI`, `Product CI` or Kit-only `Kit browser E2E` completions, including reruns,
+  wake the gate. Other conclusions skip it before runner allocation. PR runs remain eligible
+  with an empty PR list.
 - A created receipt or withdrawal comment can wake evaluation. Its prefix is only a filter;
   the comment, issuer and PR association are read from the API. A comment that fails this
   validation logs one fixed reason: `wrong-pr`, `not-a-receipt` or `untrusted-issuer`.
@@ -231,9 +232,9 @@ A wakeup is an eligibility hint, never admission or evidence that a check passed
 
 Pre-runner filters still skip ordinary comments and off-default dispatch. A same-repository
 completion that is neither a PR run nor a dispatch still skips when it has an explicit empty
-PR list. Draft-to-ready relies on CI completion.
+PR list. Draft-to-ready relies on one of those workflow completions.
 
-If another check finishes after both `CI` and `Product CI` while the receipt already exists,
+If a check from any other workflow finishes last while the receipt already exists,
 its completion does not wake the gate. The PR waits for another wakeup, such as a push to
 `main` or `staging`, a receipt comment or a status event, or an authorized default-ref
 dispatch. A wakeup before that check completes can hold the PR without a later rescan.
