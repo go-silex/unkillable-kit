@@ -3,8 +3,9 @@ title: 'ADR-0030 — Multi-tenant OTLP/HTTP ingestion and D1 query package (@kit
 status: accepted
 normative: true
 date: 2026-12-11
-amended: 2026-12-27
+amended: 2026-12-30
 supersedes_notes: >
+  2026-12-30: D8 permits omission of named attributes from kept logs.
   2026-12-27: D4 adds the opt-in early expiry of log events
   (go-silex/unkillable-kit#1022).
   2026-12-21: Editorial condensation; listings duplicated by current sources
@@ -198,6 +199,15 @@ the same receiver. An excluded metric point is a lost point for D7, with the sam
 32-marker bound and the same every-scope fold; a point without a service or an environment is not
 marked. Without the set, the D7 untracked-receipt rule applies. Excluded log records leave no
 trace beyond the response count.
+
+`select.omitLogAttributes` may reduce the detail of a kept log without losing the event.
+This synchronous rule receives the same frozen row after the log predicate, or every admitted
+log when there is no predicate. It returns an array of nonempty strings naming exact top-level
+members of `attributes_json`. Only the Kit removes them. Absent names have no effect. Names
+used for alert queries, trace links or the truncation marker are reserved
+([list](../../../../packages/otel/README.md#record-selection-opt-in)). A reserved name, invalid
+result or exception fails the batch like a predicate failure. Omission changes neither the
+other columns nor the response counts, and never reclaims room for previously dropped values.
 
 ## Alternatives rejected
 

@@ -7,7 +7,7 @@ export interface AttributeFragment {
   bytes: number
 }
 
-const TRUNCATED_KEY = '_truncated'
+export const TRUNCATED_KEY = '_truncated'
 const TRUNCATED_MEMBER = `"${TRUNCATED_KEY}":true`
 
 function utf8ByteLength(text: string): number {

@@ -62,7 +62,7 @@ export interface ResourceContext {
 /** Each row repeats its resource attributes, so they get a small fixed share of the row cap. */
 const RESOURCE_ATTRIBUTES_BUDGET_BYTES = 2048
 /** Attributes application alerts select and count log records by; kept first on truncation. */
-const LOG_QUERY_KEYS = ['deployment.environment.name', 'kit.fingerprint', 'kit.runtime']
+export const LOG_QUERY_KEYS = ['deployment.environment.name', 'kit.fingerprint', 'kit.runtime']
 const EVENT_NAME_RE = /^[A-Za-z0-9._:/-]+$/
 const TRACING_DEFAULT_EVENT_NAME_RE = /^event [^\r\n]+\.rs:[0-9]+$/
 const MAX_BODY_TEXT_CHARS = 4096

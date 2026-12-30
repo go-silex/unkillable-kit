@@ -24,7 +24,13 @@ import {
 } from './repos/keys'
 import type { NewOtelMetricRow } from './repos/rows'
 import { insertOtelSpans } from './repos/traces'
-import { type OtelIngestSelection, partialMessage, SelectionError, selector } from './selection'
+import {
+  type OtelIngestSelection,
+  partialMessage,
+  SelectionError,
+  selectLogs,
+  selector,
+} from './selection'
 import type { OtlpTracesResponse } from './trace-types'
 import {
   type AuthenticatedIngestKey,
@@ -217,12 +223,11 @@ async function storeSignal(
   // Spans record key usage inside their admitted write batch.
   if ('spans' in parsed) return storeTraces(db, key, parsed, options.receivedAt)
   // Logs are selected after the batch cap, before any write: a failing selection writes nothing.
-  const records = 'events' in parsed && select?.logs ? selector(select.logs) : undefined
-  if (records && 'events' in parsed) parsed.events = parsed.events.filter(records.keep)
+  const excluded = 'events' in parsed && select ? selectLogs(parsed.events, select) : 0
   // A malformed or oversized protobuf request must not write even key usage.
   if (payload.protobuf) await recordOtelIngestKeyUsage(db, key, options.receivedAt)
   return 'events' in parsed
-    ? storeLogs(db, key, parsed, records?.excluded ?? 0, options.maxBatchRecords)
+    ? storeLogs(db, key, parsed, excluded, options.maxBatchRecords)
     : storeMetrics(db, key, parsed, options.receivedAt, lossesApplied, points?.excluded ?? 0)
 }
 

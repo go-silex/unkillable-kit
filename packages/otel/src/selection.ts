@@ -1,3 +1,5 @@
+import { TRUNCATED_KEY } from './attributes-json'
+import { LOG_QUERY_KEYS } from './otlp-parser'
 import type { NewOtelEventRow, NewOtelMetricRow } from './repos/rows'
 
 /**
@@ -9,10 +11,57 @@ import type { NewOtelEventRow, NewOtelMetricRow } from './repos/rows'
 export interface OtelIngestSelection {
   logs?: (record: Readonly<NewOtelEventRow>) => boolean
   metrics?: (point: Readonly<NewOtelMetricRow>) => boolean
+  /** Exact top-level keys to omit from a kept log's attributes JSON; [] keeps it intact. */
+  omitLogAttributes?: (record: Readonly<NewOtelEventRow>) => readonly string[]
 }
 
-/** A selection predicate threw or did not answer a boolean; the request stores nothing. */
+/** A selection rule threw or gave an invalid answer; the request stores nothing. */
 export class SelectionError extends Error {}
+
+const RESERVED = new Set([...LOG_QUERY_KEYS, 'trace_id', 'span_id', TRUNCATED_KEY])
+
+function omitAttributes(row: NewOtelEventRow, keys: readonly string[]): NewOtelEventRow {
+  if (!Array.isArray(keys)) throw new SelectionError('Expected log attribute names')
+  if (keys.length === 0) return row
+  const attributes = JSON.parse(row.attributesJson) as Record<string, unknown>
+  let changed = false
+  for (const key of keys) {
+    if (typeof key !== 'string' || !key || RESERVED.has(key)) {
+      throw new SelectionError('Invalid or reserved log attribute name')
+    }
+    if (!Object.hasOwn(attributes, key)) continue
+    Reflect.deleteProperty(attributes, key)
+    changed = true
+  }
+  return changed ? { ...row, attributesJson: JSON.stringify(attributes) } : row
+}
+
+/** Compact the capped batch in order. Only the Kit can produce a replacement row. */
+export function selectLogs(
+  events: NewOtelEventRow[],
+  { logs, omitLogAttributes }: OtelIngestSelection,
+): number {
+  if (!logs && !omitLogAttributes) return 0
+  let kept = 0
+  try {
+    for (const event of events) {
+      const row = Object.freeze(event)
+      if (logs && !shouldKeep(row, logs)) continue
+      events[kept++] = omitLogAttributes ? omitAttributes(row, omitLogAttributes(row)) : row
+    }
+  } catch (cause) {
+    throw new SelectionError('OTLP selection failed', { cause })
+  }
+  const excluded = events.length - kept
+  events.length = kept
+  return excluded
+}
+
+function shouldKeep<T>(row: Readonly<T>, predicate: (row: Readonly<T>) => boolean) {
+  const kept = predicate(row)
+  if (typeof kept !== 'boolean') throw new SelectionError('OTLP selection must return a boolean')
+  return kept
+}
 
 /** A selection predicate that freezes what it reads, refuses a non-boolean and counts exclusions. */
 export interface Selector<T> {
@@ -24,17 +73,13 @@ export function selector<T extends object>(predicate: (row: Readonly<T>) => bool
   const state: Selector<T> = {
     excluded: 0,
     keep(row) {
-      let kept: unknown
       try {
-        kept = predicate(Object.freeze(row))
+        const kept = shouldKeep(Object.freeze(row), predicate)
+        if (!kept) state.excluded += 1
+        return kept
       } catch (cause) {
         throw new SelectionError('OTLP selection failed', { cause })
       }
-      if (typeof kept !== 'boolean') {
-        throw new SelectionError('OTLP selection must return a boolean')
-      }
-      if (!kept) state.excluded += 1
-      return kept
     },
   }
   return state
