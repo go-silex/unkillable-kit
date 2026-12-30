@@ -3,7 +3,7 @@ import { and, eq, gt, sql } from 'drizzle-orm'
 import { BA_BASE_PATH } from '../better-auth-base-path'
 import type { BetterAuthLike } from '../better-auth-port'
 import { emailBudgetKey } from '../policy/email-budget'
-import { openIdBudget, type SourceBudget } from '../policy/oidc-request-budget'
+import { openIdBudget, type RequestSource, type SourceBudget } from '../policy/oidc-request-budget'
 import { issuedSessionCookieName } from '../request/effective-session-cookie'
 import { parseCookie } from '../session'
 import { rateLimitBuckets } from '../tenancy-schema'
@@ -116,7 +116,10 @@ export async function throttleBetterAuthRequest(
   const pathname = new URL(input.request.url).pathname
   if (isBaThrottleExempt(method, pathname)) return
   const isPost = method === 'POST'
-  const { key, limit, serverRequest } = await sourceBudget(input, pathname)
+  const source = { pathname, address: input.ip ?? BA_NO_PLATFORM_IP }
+  const { key, limit, serverRequest } =
+    (await openIdBudget(db, input.auth, input.request, source, BA_THROTTLE_WINDOW_MS)) ??
+    (await sourceBudget(input.request, source))
   const chargedAt = isPost && pathname === `${BA_BASE_PATH}/sign-in/email` ? Date.now() : undefined
   await assertRateLimit(db, key, limit, BA_THROTTLE_WINDOW_MS, chargedAt)
   if (serverRequest) return
@@ -129,18 +132,16 @@ export async function throttleBetterAuthRequest(
   }
 }
 
-async function sourceBudget(input: BaThrottleInput, pathname: string): Promise<SourceBudget> {
-  const { method } = input.request
-  const address = input.ip ?? BA_NO_PLATFORM_IP
-  const openId = await openIdBudget(input.auth, input.request, pathname, address)
-  if (openId) return openId
+async function sourceBudget(request: Request, source: RequestSource): Promise<SourceBudget> {
+  const { method } = request
+  const { pathname, address } = source
   if (method === 'GET' && pathname === `${BA_BASE_PATH}/callback/google`) {
     return { key: `ba-auth-callback:${address}`, limit: BA_GOOGLE_OAUTH_LIMIT }
   }
   if (
     method === 'POST' &&
     pathname === `${BA_BASE_PATH}/sign-in/social` &&
-    (await isGoogleRedirectStart(input.request))
+    (await isGoogleRedirectStart(request))
   ) {
     return { key: `ba-auth-start:${address}`, limit: BA_GOOGLE_OAUTH_LIMIT }
   }

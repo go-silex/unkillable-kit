@@ -30,6 +30,7 @@ import {
   BA_OIDC_CLIENT_LIMIT,
   BA_OIDC_PUBLIC_LIMIT,
   BA_OIDC_REFUSED_LIMIT,
+  BA_OIDC_UNVERIFIED_LIMIT,
 } from './oidc-request-budget'
 
 const ISSUER = `${ORIGIN}/api/auth`
@@ -44,7 +45,7 @@ type Person = { email: string; cookie?: string }
 type TwoApps = {
   auth: KitBetterAuth
   db: KitRepoDb
-  sqlite: { exec(sql: string): unknown }
+  sqlite: { exec(sql: string): unknown; prepare(sql: string): unknown }
   first: RegisteredApp
   second: RegisteredApp
   mount: Mount
@@ -245,7 +246,9 @@ describe.each([
     const before = await twoApps(ip)
     const [one, two] = await people(before.auth, 2)
     expect(await visit(before, before.undivided, one)).toEqual(VERIFIED)
-    expect(await visit(before, before.undivided, two)).not.toEqual(VERIFIED)
+    // The second sign-in takes the last charges; the return to the other App cannot start.
+    expect(await visit(before, before.undivided, two)).toEqual(['verified', 'not started'])
+    expect((await spent(before))[`ba-auth:${address}`]).toBeGreaterThan(BA_THROTTLE_LIMIT)
 
     const after = await twoApps(ip)
     for (const email of await people(after.auth, 4)) {
@@ -298,12 +301,54 @@ describe.each([
     expect((await apps.mount(wrong())).status).toBe(401)
   })
 
+  it('stops authenticating clients once refusals reach the ceiling, until the window ends', async () => {
+    const apps = await twoApps(ip)
+    const valid = () => exchange(basic(apps.first.id, apps.first.key))
+    const lookups = () => {
+      const reads = vi.spyOn(apps.sqlite, 'prepare')
+      return () => reads.mock.calls.filter(([sql]) => /from "?oauth_client"?/i.test(sql)).length
+    }
+    const count = lookups()
+    await apps.fill(`ba-auth-oidc-refused:${address}`, BA_OIDC_UNVERIFIED_LIMIT - 1)
+    expect((await apps.mount(valid())).status).toBe(400)
+    expect(count()).toBeGreaterThan(0)
+    expect((await apps.mount(exchange(basic(apps.first.id, crypto.randomUUID())))).status).toBe(429)
+    const reached = count()
+    expect((await apps.mount(exchange(basic(apps.first.id, crypto.randomUUID())))).status).toBe(429)
+    expect((await apps.mount(valid())).status).toBe(429)
+    expect(count()).toBe(reached)
+    vi.setSystemTime(START + BA_THROTTLE_WINDOW_MS)
+    expect((await apps.mount(valid())).status).toBe(400)
+  })
+
+  it('keeps standalone sign-in and recovery limited, and recovers them at the window', async () => {
+    const apps = await twoApps(ip)
+    await apps.fill(`ba-auth:${address}`, BA_THROTTLE_LIMIT)
+    const post = async (path: string, body: object) => {
+      const sent = new Request(`${ISSUER}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN },
+        body: JSON.stringify({ email: 'user@example.test', ...body }),
+      })
+      return (await apps.mount(sent)).status
+    }
+    const signIn = () => post('/sign-in/email', { password: PASSWORD })
+    const recover = () => post('/request-password-reset', {})
+    expect([await signIn(), await recover()]).toEqual([429, 429])
+    vi.setSystemTime(START + BA_THROTTLE_WINDOW_MS)
+    expect([await signIn(), await recover()]).toEqual([200, 200])
+  })
+
   it('serves public documents after the sign-in budget is full, up to their own limit', async () => {
     const apps = await twoApps(ip)
     await apps.fill(`ba-auth:${address}`, BA_THROTTLE_LIMIT)
-    await apps.fill(`ba-auth-oidc-public:${address}`, BA_OIDC_PUBLIC_LIMIT - 2)
-    const get = async (path: string) => (await apps.mount(new Request(`${ISSUER}${path}`))).status
-    expect(await get('/.well-known/openid-configuration')).toBe(200)
+    await apps.fill(`ba-auth-oidc-public:${address}`, BA_OIDC_PUBLIC_LIMIT - 5)
+    const get = async (path: string, method = 'GET') =>
+      (await apps.mount(new Request(`${ISSUER}${path}`, { method }))).status
+    for (const path of ['openid-configuration', 'oauth-authorization-server']) {
+      expect(await get(`/.well-known/${path}`), path).toBe(200)
+      expect(await get(`/.well-known/${path}`, 'HEAD'), path).toBe(200)
+    }
     expect(await get('/jwks')).toBe(200)
     expect(await get('/jwks')).toBe(429)
     // Everything else, path variants included, still spends the full sign-in budget.

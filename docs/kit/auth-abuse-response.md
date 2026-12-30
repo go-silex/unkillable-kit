@@ -41,31 +41,6 @@ then `auth.handler` and settlement of the final response. The Kit lists apply as
   callback, except session-ending `POST`s (kit list: `sign-out`, `revoke-session`,
   `revoke-sessions`, `revoke-other-sessions`). Each session has its own budget.
 
-#### OpenID server requests
-
-A sign-in or silent check through the [Kit client](../../packages/auth/README.md#openid-client-opt-in)
-makes one browser request to the provider and four from the App's server: discovery twice, signing
-keys once and one code exchange. Only the browser's requests spend the person's budgets.
-
-| Request to the provider                                                              | Made by    | Budget                                                  |
-| ------------------------------------------------------------------------------------ | ---------- | ------------------------------------------------------- |
-| `GET /oauth2/authorize`, silent or not                                               | Browser    | Address, and session when signed in                     |
-| `POST /sign-in/email`, other sign-in and recovery requests                           | Browser    | Unchanged: address or Google, e-mail, session           |
-| `GET /.well-known/openid-configuration`, `GET /jwks`                                 | App server | `ba-auth-oidc-public:{ip}` only                         |
-| `POST /oauth2/token` with a valid client secret, even if the exchange then fails     | App server | `ba-auth-oidc-client:{clientId}` only                   |
-| `POST /oauth2/token` with no, wrong or unknown credentials, or a disabled client     | Anyone     | `ba-auth-oidc-refused:{ip}`, and session when signed in |
-| Any other provider path (`userinfo`, `introspect`, `revoke`, end session) or variant | Either     | Address, and session when signed in                     |
-
-The client in the key is the one the provider's own check authenticated from the
-`Authorization: Basic` header, the method `registerOidcClient` assigns. A `client_id` in the body or a
-forwarding header never selects a budget. The check runs before any charge, for at most one client
-lookup and no body read, so failures at a shared address cannot refuse a genuine client. If clients
-cannot be read, the request fails with 500.
-
-A visit made of a password sign-in to one App, a return to a second App and a silent check of the
-first spent 15 address charges before this split. It now spends 3, plus 9 public reads and 3
-exchanges charged to their clients.
-
 The source charge uses two D1 operations. The redirect branch creates no session and makes
 no Google API call: it inserts one D1 verification row and issues a signed state cookie.
 The throttle may read a session for its separate session bucket. The callback verifies state
@@ -91,6 +66,33 @@ using the same exemptions and e-mail policy. A shared recipient budget can deny 
 internal requests, regardless of actor. Missing or blank actor identity is rejected.
 
 In `apps/example-api/src/auth-throttle.test.ts`, the endpoint inventory detects e-mail and session-ending paths missing from the lists. Its HTTP cases and `packages/auth/src/repos/ba-throttle.test.ts` check the charges. A Product with other plugins runs the inventory against its own instance.
+
+#### OpenID server requests
+
+A sign-in or silent check through the [Kit client](../../packages/auth/README.md#openid-client-opt-in)
+makes one browser request to the provider and four from the App's server: discovery twice, signing
+keys once and one code exchange. Only the browser's requests spend the person's budgets.
+
+| Request to the provider                                                              | Made by    | Budget                                                  |
+| ------------------------------------------------------------------------------------ | ---------- | ------------------------------------------------------- |
+| `GET /oauth2/authorize`, silent or not                                               | Browser    | Address, and session when signed in                     |
+| `POST /sign-in/email`, other sign-in and recovery requests                           | Browser    | Unchanged: address or Google, e-mail, session           |
+| `/.well-known/openid-configuration` or `oauth-authorization-server`, `GET /jwks`     | App server | `ba-auth-oidc-public:{ip}` only                         |
+| `POST /oauth2/token` with a valid client secret, even if the exchange then fails     | App server | `ba-auth-oidc-client:{clientId}` only                   |
+| `POST /oauth2/token` with no, wrong or unknown credentials, or a disabled client     | Anyone     | `ba-auth-oidc-refused:{ip}`, and session when signed in |
+| Any other provider path (`userinfo`, `introspect`, `revoke`, end session) or variant | Either     | Address, and session when signed in                     |
+
+The client in the key is the one the provider's own check authenticated from the
+`Authorization: Basic` header, the method `registerOidcClient` assigns. A `client_id` in the body or a
+forwarding header never selects a budget. The check runs before the charge, for one counter read, at
+most one client lookup and no body read, so failures at a shared address do not refuse a genuine
+client. Refusals keep counting past their limit: at 6000 in one window (`BA_OIDC_UNVERIFIED_LIMIT`),
+the address gets a 429 without any client check until the window ends. Authenticated exchanges never
+count there. If clients or counters cannot be read, the request fails with 500.
+
+A visit made of a password sign-in to one App, a return to a second App and a silent check of the
+first spent 15 address charges before this split. It now spends 3, plus 9 public reads and 3
+exchanges charged to their clients.
 
 ### Fixed window + ~2× burst
 
@@ -162,7 +164,8 @@ On rollout, existing raw IPv6 keys are not migrated: the new /64 key starts a fr
   spend the address budget: 20 per window for one network. All Apps and callers
   at one address share the public-document budget. An App that does not limit its
   own start and callback routes lets a visitor spend its client budget with
-  invalid codes; other clients are unaffected.
+  invalid codes; other clients are unaffected. Six thousand refused exchanges
+  from one address stop every exchange there until the window ends.
 - **Known-e-mail lockout.** Twenty requests naming a known e-mail lock out
   sign-in, magic link, password reset and verification mail for the window.
   The shared budget stops guessing and mail bombing across addresses
