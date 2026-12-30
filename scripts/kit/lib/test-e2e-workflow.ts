@@ -71,42 +71,6 @@ type Job = {
   steps: Pick<Step, 'id' | 'name' | 'run' | 'with'>[]
 }
 
-type Triggers = {
-  push: unknown
-  pull_request: { types: string[]; branches: string[]; paths: string[] }
-  workflow_dispatch: unknown
-}
-
-/** Ready PRs to `main` are filtered by path; push and dispatch stay unfiltered. */
-function assertTriggers({ pull_request: { paths, ...ready }, ...unfiltered }: Triggers): void {
-  assert.deepEqual(unfiltered, { push: { branches: ['main'] }, workflow_dispatch: {} })
-  assert.deepEqual(ready, {
-    types: ['opened', 'synchronize', 'reopened', 'ready_for_review'],
-    branches: ['main'],
-  })
-
-  // Plain names and `dir/**` only, where Bun.Glob agrees with GitHub's filter patterns.
-  const globs = paths.map((pattern) => new Bun.Glob(pattern))
-  const selects = (...changed: string[]) =>
-    changed.some((file) => globs.some((glob) => glob.match(file)))
-  const web = 'apps/example-web/src/main.tsx'
-  const outside = ['docs/kit/testing.md', 'scripts/kit/smoke-quickstart.ts']
-  for (const file of [
-    web,
-    'apps/example-api/src/index.ts',
-    'packages/core/src/civil-date.ts',
-    'bun.lock',
-    WORKFLOW,
-    RUNNER,
-  ]) {
-    assert.ok(selects(file), file)
-  }
-  for (const file of [...outside, '.github/workflows/ci.yml', 'apps/acme-web/src/main.tsx']) {
-    assert.ok(!selects(file), file)
-  }
-  assert.ok(selects(...outside, web), 'mixed change')
-}
-
 export function testE2eWorkflow(): void {
   const {
     jobs,
@@ -115,9 +79,23 @@ export function testE2eWorkflow(): void {
   } = Bun.YAML.parse(readFileSync(join(ROOT, WORKFLOW), 'utf8')) as {
     jobs: Record<string, Job>
     name: string
-    on: Triggers
+    on: { pull_request: { paths: string[] } }
   }
-  assertTriggers(on)
+  const { pull_request: pr, ...unfiltered } = on
+  assert.deepEqual(unfiltered, { push: { branches: ['main'] }, workflow_dispatch: {} })
+  const { paths, ...ready } = pr
+  assert.deepEqual(ready, {
+    types: ['opened', 'synchronize', 'reopened', 'ready_for_review'],
+    branches: ['main'],
+  })
+  assert.deepEqual(paths.sort(), [
+    WORKFLOW,
+    'apps/example-api/**',
+    'apps/example-web/**',
+    'bun.lock',
+    'packages/**',
+    RUNNER,
+  ])
 
   // A renamed producer would otherwise stop waking `merge-on-green` without any failure.
   const merge = Bun.YAML.parse(
