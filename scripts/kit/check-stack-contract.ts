@@ -64,7 +64,6 @@ const PINNED_COMMANDS = [
   'typecheck',
   'zero_edit',
   'quality_gates_check',
-  'worktree_setup',
 ] as const
 const AGENT_OVERRIDES = ['default', 'always', 'never']
 const DEFAULT_MAX_AGENTS = 3
@@ -162,20 +161,8 @@ function checkAgentOverrides(doc: unknown): void {
   }
 }
 
-function checkWorktreeSetupPin(doc: unknown): void {
-  // Two keys name one script: dev-core reads commands.worktree_setup,
-  // omp-build reads worktree.setup. Both must be present and agree, or one
-  // runner silently bootstraps nothing (feature-init appends setup: "" when
-  // the block is absent). An empty/absent command must not disable the pin.
-  const setupCommand = commandMap(doc).worktree_setup
-  if (!setupCommand || setupCommand.trim() === '') {
-    report('commands.worktree_setup must be a non-empty string')
-    return
-  }
-  const setup = asRecord(asRecord(doc)?.worktree)?.setup
-  if (setup !== `bash ${setupCommand}`) {
-    report(`worktree.setup must equal "bash ${setupCommand}"`)
-  }
+function worktreeSetup(doc: unknown) {
+  return asRecord(asRecord(doc)?.worktree)?.setup
 }
 
 function shape(doc: unknown): void {
@@ -184,7 +171,9 @@ function shape(doc: unknown): void {
   for (const hit of bunVersionKeyPaths(doc)) {
     report(`bun version key is forbidden: ${hit.path}`)
   }
-  checkWorktreeSetupPin(doc)
+  const setup = worktreeSetup(doc)
+  if (typeof setup !== 'string' || !setup.trim())
+    report('worktree.setup must be a non-empty string')
 }
 
 function rosterOf(doc: unknown): { maxAgents: number; never: Set<string> } {
@@ -202,15 +191,6 @@ function rosterOf(doc: unknown): { maxAgents: number; never: Set<string> } {
     if (Number.isInteger(parsed)) maxAgents = parsed
   }
   return { maxAgents, never }
-}
-
-function commandMap(doc: unknown): Record<string, string> {
-  const commands = asRecord(asRecord(doc)?.commands) ?? {}
-  const out: Record<string, string> = {}
-  for (const [key, value] of Object.entries(commands)) {
-    if (typeof value === 'string') out[key] = value
-  }
-  return out
 }
 
 /** Recognize the canonical null scalar, including anchors or tags decorating it. */
@@ -239,11 +219,12 @@ function compareProduct(head: unknown, upstream: unknown, headDocument: StackYam
       `review.roster max_agents ${headRoster.maxAgents} is below upstream ${upstreamRoster.maxAgents}`,
     )
   }
-  const headCommands = commandMap(head)
-  const upstreamCommands = commandMap(upstream)
+  if (worktreeSetup(head) !== worktreeSetup(upstream)) report('worktree.setup changed')
+  const headCommands = asRecord(asRecord(head)?.commands)
+  const upstreamCommands = asRecord(asRecord(upstream)?.commands)
   for (const key of PINNED_COMMANDS) {
-    if (!Object.hasOwn(upstreamCommands, key)) continue
-    if (!Object.hasOwn(headCommands, key)) {
+    if (typeof upstreamCommands?.[key] !== 'string') continue
+    if (typeof headCommands?.[key] !== 'string') {
       report(`commands.${key} removed`)
       continue
     }

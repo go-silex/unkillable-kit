@@ -154,6 +154,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Tooling
 
+- **Product action:** On upgrade, take the Kit's `worktree.setup` command in `.dev/stack.yml`,
+  drop `commands.worktree_setup` and keep your `worktree.copy` additions. Older checkouts can
+  still call the Bash script ([stack map](docs/kit/product-consumer-contract.md#stack-map-devstackyml),
+  go-silex/unkillable-kit#308).
 - **Product action:** With health targets in `config/product/deploy-verify.json`, the Deploy gate now
   promotes a commit only once every target serves the one already on `deploy/<branch>`. It waits up to
   `timeoutMinutes`, then fails and holds. Check that no build watch path skips a listed Worker, sync

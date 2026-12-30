@@ -3,8 +3,7 @@
 This directory has **no SQL**. It is **not** exported from `@kit/auth`.
 
 SQL identity is catalog **module `id` + `kitSha256`**
-(`config/kit/kit-schema-modules.json`). Products sync via
-`scripts/kit/kit-schema-sync.sh`.
+(`config/kit/kit-schema-modules.json`). Products follow the [schema sync instructions](../../../docs/kit/kit-schema-sync.md).
 
 The Kit SQL source is `packages/db/kit-schema/*` (ADR-0027 D9).
 `apps/example-api/migrations/*` is the **dogfood wrangler journal**, with byte-identical copies.

@@ -31,8 +31,7 @@ const inheritance = 'config/product/inheritance.json'
 const kitOk = 'check-stack-contract: OK (kit)'
 const productOk = 'check-stack-contract: OK (product)'
 const landingMode = 'landing.mode must be merge-on-green or native'
-const worktreeSetup = 'worktree.setup must equal "bash scripts/kit/worktree-setup.sh"'
-const worktreeCommand = '  worktree_setup: scripts/kit/worktree-setup.sh'
+const setup = '  setup: bun setup.ts'
 const frontendBlock = 'frontend:\n  path: apps/acme-web\n'
 
 const upstream = `schema_version: "1.0"
@@ -51,7 +50,6 @@ commands:
   test: bun run test
   typecheck: bun run typecheck
   zero_edit: bun run zero-edit
-  worktree_setup: scripts/kit/worktree-setup.sh
   dev: bun run dev
 review:
   roster:
@@ -64,42 +62,7 @@ release:
 worktree:
   copy: []
   seed: []
-  setup: bash scripts/kit/worktree-setup.sh
-
-`
-
-const filled = `schema_version: "1.0"
-name: acme
-runtime: bun
-backend:
-  path: apps/acme-api
-frontend:
-  path: apps/acme-web
-landing:
-  mode: merge-on-green
-commands:
-  validate: bun run validate
-  validate_full: bun run validate:full
-  lint: bun run lint
-  test: bun run test
-  typecheck: bun run typecheck
-  zero_edit: bun run zero-edit
-  worktree_setup: scripts/kit/worktree-setup.sh
-  dev: bun run product-dev
-review:
-  roster:
-    max_agents: 4
-    agents:
-      R-security-auditor: never
-release:
-  model: trunk
-  component: acme
-worktree:
-  copy:
-    - apps/acme-api/.dev.vars
-  seed: []
-  setup: bash scripts/kit/worktree-setup.sh
-notes: product-only
+${setup}
 
 `
 
@@ -176,10 +139,16 @@ const replace =
     for (const [from, to] of pairs) result = result.replace(from, () => to)
     return result
   }
-const replaceAll =
-  (from: string, to: string): Transform =>
-  (text) =>
-    text.replaceAll(from, () => to)
+const filled = replace(
+  ['name: cf-chemin-a', 'name: acme'],
+  ['apps/example-api', 'apps/acme-api'],
+  ['apps/example-web', 'apps/acme-web'],
+  ['dev: bun run dev', 'dev: bun run product-dev'],
+  ['max_agents: 3', 'max_agents: 4'],
+  ['component: unkillable-kit', 'component: acme'],
+  ['copy: []', 'copy:\n    - apps/acme-api/.dev.vars'],
+  [setup, `${setup}\nnotes: product-only`],
+)(upstream)
 const surround =
   (head: string, tail: string): Transform =>
   (text) =>
@@ -446,44 +415,25 @@ async function fixtures() {
     'upstreamCommit descends from',
   )
 
-  // worktree.setup must equal "bash <commands.worktree_setup>" (both modes).
-  const emptySetup = copy(kit, 'kit-setup-empty')
-  rewrite(emptySetup, stack, replaceAll('setup: bash scripts/kit/worktree-setup.sh', 'setup: ""'))
-  assertCase('kit rejects empty worktree.setup', 1, emptySetup, worktreeSetup)
+  const required = 'worktree.setup must be a non-empty string'
+  for (const [label, change] of [
+    ['missing worktree', (text: string) => text.split('worktree:\n')[0]],
+    ['missing setup', replace([setup, ''])],
+    ['blank setup', replace([setup, '  setup: "  "'])],
+    ['non-string setup', replace([setup, '  setup: false'])],
+  ] as const) {
+    const tree = copy(kit, `kit-${label}`)
+    rewrite(tree, stack, change)
+    assertCase(`kit rejects ${label}`, 1, tree, required)
+  }
+  prodMutant('setup-changed', 'worktree.setup changed', replace([setup, '  setup: bun other.ts']))
   prodMutant(
-    'worktree-setup-mismatch',
-    worktreeSetup,
-    replaceAll('setup: bash scripts/kit/worktree-setup.sh', 'setup: bash scripts/other.sh'),
-  )
-
-  // An absent or empty command must not disable the pin.
-  const missingCommand = copy(kit, 'kit-setup-no-cmd')
-  rewrite(missingCommand, stack, replaceAll(`${worktreeCommand}\n`, ''))
-  assertCase(
-    'kit rejects missing worktree_setup command',
-    1,
-    missingCommand,
-    'commands.worktree_setup must be a non-empty string',
-  )
-  const emptyCommand = copy(kit, 'kit-setup-empty-cmd')
-  rewrite(emptyCommand, stack, replaceAll(worktreeCommand, '  worktree_setup: ""'))
-  assertCase(
-    'kit rejects empty worktree_setup command',
-    1,
-    emptyCommand,
-    'commands.worktree_setup must be a non-empty string',
-  )
-  const missingBlock = copy(kit, 'kit-setup-no-block')
-  rewrite(missingBlock, stack, (text) => {
-    const start = text.indexOf('worktree:\n')
-    assert.ok(start >= 0, 'missing fixture delimiter: worktree:')
-    return `${text.slice(0, start).trimEnd()}\n`
-  })
-  assertCase('kit rejects missing worktree block', 1, missingBlock, worktreeSetup)
-  prodMutant(
-    'worktree-setup-cmd-removed',
-    'commands.worktree_setup removed',
-    replaceAll(`${worktreeCommand}\n`, ''),
+    'legacy-command-cannot-replace-setup',
+    required,
+    replace(
+      [setup, ''],
+      ['commands:', 'commands:\n  worktree_setup: scripts/kit/worktree-setup.sh'],
+    ),
   )
 
   gate.assertLaunch(suite, tmp, 'STACK_CONTRACT_ROOT', kitMode, landingMode)
