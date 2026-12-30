@@ -3208,7 +3208,7 @@ fi
     assert.equal(existsSync(receipt), false)
     rmSync(part(2), { recursive: true })
     renameSync(passingSecond, part(2))
-    // Source and discovery changes need new blobs. Leave the passing pair intact for replay.
+    // Changes to sources, discovery or reporters need new blobs. Keep the passing pair for replay.
     function mergeFreshParts(name: string) {
       const dir = join(fixture, name)
       mkdirSync(dir)
@@ -3228,10 +3228,9 @@ fi
     }
     assertCoverageFloors()
     function assertMissingSummaryRefused() {
-      // Only the merge reporter changes. Start with no summary, as in a fresh merge job.
-      rmSync(join(fixture, 'coverage/example-api/coverage-summary.json'))
+      // Parts must still succeed with only a text report; the merge requires the JSON summary.
       writeFileSync(configPath, config.replace("reporter: ['json-summary']", "reporter: ['text']"))
-      const result = merge()
+      const result = mergeFreshParts('text-only')
       assert.notEqual(result.status, 0)
       assert.match(result.stderr, /missing coverage-summary\.json for apps\/example-api/)
       assert.equal(existsSync(receipt), false)

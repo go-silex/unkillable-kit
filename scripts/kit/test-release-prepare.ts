@@ -805,10 +805,10 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     })
   }
   test('the grammar also checks tagged sections', () => {
-    const text = `${pendingChangelog('- Valid unreleased change')}\n\n> Forbidden in a tagged section`
-    assert.throws(() => releaseSection(text, 'kit'), {
-      message: 'CHANGELOG.md line 15: HTML, blockquotes and tables are not allowed',
-    })
+    const f = fixture('invalid-tagged-section')
+    append(f.state('old'), '\n\n> Forbidden in a tagged section')
+    f.entries('- Valid unreleased change')
+    f.grammarRejected(15, 'HTML, blockquotes and tables')
   })
   test('the complete multiline Product action appears in the PR summary', () => {
     const f = fixture('multiline-action')
