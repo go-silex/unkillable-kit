@@ -30,7 +30,7 @@ function checkCloudflareBuilds(): void {
   const { fixture, manifest, pin, packageJson, sha, git, run, runProduct, calls } =
     cloudflareFixture(ROOT, TMP)
   const install = 'install-monorepo.ts'
-  const version = 'require-bun-version.sh'
+  const version = 'require-bun-version.ts'
   const deploy = 'api-deploy.ts'
   const web = 'web-build.ts'
   const workers = { WORKERS_CI_BRANCH: 'deploy/main' }
@@ -72,7 +72,7 @@ function checkCloudflareBuilds(): void {
   }
   bunRefused(install, bunRoot)
   test('the standalone Bun guard runs before install', () => {
-    success(run(version))
+    success(run('require-bun-version.sh'))
     calls(bunCwd)
   })
   bunRefused(version, bunCwd)
@@ -485,11 +485,13 @@ bun install --frozen-lockfile
   shaRefused('no git checkout', 'is not a git checkout', { GIT_CEILING_DIRECTORIES: TMP })
   renameSync(join(TMP, 'fixture.git'), join(fixture, '.git'))
   test('the standalone SHA guard prints only the SHA on stdout', () => {
-    const result = run('require-deploy-sha.sh')
-    assert.equal(result.code, 0, result.stderr)
-    assert.equal(result.stdout, `${sha}\n`)
-    assert.equal(result.stderr, `cf-builds: version tag ${sha}\n`)
-    calls()
+    for (const entry of ['require-deploy-sha.ts', 'require-deploy-sha.sh'] as const) {
+      const result = run(entry)
+      assert.equal(result.code, 0, result.stderr)
+      assert.equal(result.stdout, `${sha}\n`)
+      assert.equal(result.stderr, `cf-builds: version tag ${sha}\n`)
+      calls()
+    }
   })
 }
 

@@ -159,17 +159,20 @@ await check(
 )
 
 await check(
-  'setup shim preserves cwd and existing .env, and only linked worktrees clear hooksPath',
+  'setup and its shim preserve cwd and existing .env, and only linked worktrees clear hooksPath',
   (cwd) => {
     writeFileSync(join(cwd, '.env.example'), 'EXAMPLE=1\n')
     writeFileSync(join(cwd, '.env'), 'REAL=2\n')
-    assert.deepEqual(run(cwd, 'setup-shim', { LINKED_DIR: '/other/.git/worktrees/linked' }), {
-      status: 0,
-      stdout: installOutput,
-      stderr: installError,
-    })
+    for (const entry of ['setup', 'setup-shim'] as const) {
+      assert.deepEqual(run(cwd, entry, { LINKED_DIR: '/other/.git/worktrees/linked' }), {
+        status: 0,
+        stdout: installOutput,
+        stderr: installError,
+      })
+    }
     assert.equal(contents(cwd, '.env'), 'REAL=2\n')
-    assert.equal(contents(cwd, 'git.calls'), `${gitProbes}config --unset-all core.hooksPath\n`)
+    const calls = `${gitProbes}config --unset-all core.hooksPath\n`
+    assert.equal(contents(cwd, 'git.calls'), calls.repeat(2))
   },
 )
 
