@@ -104,6 +104,10 @@ export function productOwnedPath(
   )
 }
 
+export function documentaryPath(path: string): boolean {
+  return path === 'README.md' || path === 'docs/kit' || path.startsWith('docs/kit/')
+}
+
 const marker = 'config/product/inheritance.json'
 
 /**

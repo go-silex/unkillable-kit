@@ -13,6 +13,9 @@ export type Outcome = { results: Result[]; code: number }
 // (go-silex/unkillable-kit#248). The Product lane uses the same limit; the Kit runner no longer
 // owns it.
 export const localTogether = 4
+// Tasks of one hosted shard that run together. Measured on two- and four-CPU runners: two shortens
+// every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
+export const together = 2
 type End = { result: Result; failed: boolean; record: string }
 type Slot = { task: string; output: number; printed: number; shown: boolean; end?: End }
 

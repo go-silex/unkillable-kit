@@ -15,7 +15,7 @@ export const gateFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.tom
 /** The launch every lane recipe (`validate:full`, `validate:tooling`) starts with. */
 export const rootGateLaunch = `bun ${gateFlags.join(' ')} run scripts/kit/root-gate.ts`
 
-export const scannerEnvOverrides = [
+const scannerEnvOverrides = [
   // Debt settings must not downgrade suppressions or disable or defer expiry checks.
   'DEBT_UNTAGGED_MODE',
   'DEBT_EXPIRY_MODE',
@@ -41,11 +41,11 @@ export const scannerEnvOverrides = [
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
 ] as const
 
-export function isRootEnvName(name: string): boolean {
+function isRootEnvName(name: string): boolean {
   return name === 'ROOT' || name.endsWith('_ROOT')
 }
 
-export function isQualityGateEnvName(name: string): boolean {
+function isQualityGateEnvName(name: string): boolean {
   return name.startsWith('QG_')
 }
 

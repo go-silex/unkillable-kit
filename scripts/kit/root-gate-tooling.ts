@@ -1,5 +1,5 @@
 import { toolingShardCount } from './lib/tooling-shards.ts'
-import { together } from './root-gate-probe-receipts'
+import { together } from './root-gate-tasks'
 
 // Median `root-gate:task` duration in eight passing Kit CI runs on 2026-12-22, rounded to
 // whole seconds (minimum 1): 51017358175, 51075601447, 51107597740, 51127248220,

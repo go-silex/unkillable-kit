@@ -17,15 +17,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { type Node, parseSync, Visitor } from 'oxc-parser'
 import { readKitRoster } from './lib/kit-apps'
-import {
-  gateEnv,
-  gateFlags,
-  isQualityGateEnvName,
-  isRootEnvName,
-  recipeTasks,
-  rootGateLaunch,
-  scannerEnvOverrides,
-} from './root-gate-recipe'
+import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
 
 const kitRoot = join(import.meta.dirname, '../..')
 const kitScripts = join(kitRoot, 'scripts/kit')
@@ -71,6 +63,19 @@ const qualityOverrides = [
   'QG_FOLDER_EXEMPTIONS',
   'QG_FOLDER_PRODUCT_EXEMPTIONS',
   'QG_FUTURE_OVERRIDE',
+]
+const settingOverrides = [
+  'DEBT_UNTAGGED_MODE',
+  'DEBT_EXPIRY_MODE',
+  'DEBT_EXPIRY_MONTHS',
+  'EXTRACT_ORPHAN_FAIL',
+  'EXTRACT_MODE',
+  'EXTRACT_HARNESS_SENTINEL',
+  'ZERO_EDIT_ZONES_FILE',
+  'ZERO_EDIT_MODE',
+  'ZERO_EDIT_HARNESS_SENTINEL',
+  'RIPGREP_CONFIG_PATH',
+  'STAGED_NUL',
 ]
 const gitOverrides = [
   'GIT_GRAFT_FILE',
@@ -467,19 +472,16 @@ function reviewScannerEnv(
   allowed: Record<string, AllowedReason>,
   reads: Iterable<readonly [path: string, name: string]>,
 ) {
-  const stripped = new Set<string>(scannerEnvOverrides)
+  // In CI mode, so the local-only removal of GITHUB_REPOSITORY does not count as a strip rule.
+  const stripped = (name: string) =>
+    !Object.hasOwn(gateEnv({ GITHUB_ACTIONS: 'true', [name]: 'inherited' }), name)
   const missing = new Set<string>()
   const unused = new Set(Object.keys(allowed))
   for (const [path, name] of reads) {
     const entry = `${path}:${name}`
     if (portedScannerSources.includes(path) && name === '<computed>') missing.add(entry)
     else if (Object.hasOwn(allowed, entry)) unused.delete(entry)
-    else if (
-      portedScannerSources.includes(path) ||
-      !(isRootEnvName(name) || isQualityGateEnvName(name) || stripped.has(name))
-    ) {
-      missing.add(entry)
-    }
+    else if (portedScannerSources.includes(path) || !stripped(name)) missing.add(entry)
   }
   assert.deepEqual([...missing].sort(), [], 'Review new scanner environment reads')
   assert.deepEqual([...unused].sort(), [], 'Remove obsolete scanner environment exceptions')
@@ -1016,9 +1018,10 @@ async function scannerOverridesDoNotReachTasks() {
 function overridesFor(empty: string): NodeJS.ProcessEnv {
   return {
     ...Object.fromEntries(
-      [...scannerRoots, ...scannerEnvOverrides, ...qualityOverrides, ...gitOverrides].map(
-        (name) => [name, empty],
-      ),
+      [...scannerRoots, ...settingOverrides, ...qualityOverrides, ...gitOverrides].map((name) => [
+        name,
+        empty,
+      ]),
     ),
     // The scanner now passes --no-config, so its behavior cannot prove child env scrubbing.
     RIPGREP_CONFIG_PATH: empty,

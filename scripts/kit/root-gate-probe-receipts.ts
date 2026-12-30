@@ -8,11 +8,7 @@ import {
   validateIdentity,
   validateResults,
 } from './lib/root-gate-receipt'
-import type { Outcome } from './root-gate-tasks'
-
-// Tasks of one shard that run together. Measured on two- and four-CPU runners: two shortens
-// every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
-export const together = 2
+import { type Outcome, together } from './root-gate-tasks'
 
 const fail = (message: string): never => {
   throw new Error(message)

@@ -4,7 +4,7 @@ import { parsePackageManifest } from './lib/jsonc-strict.ts'
 
 const KIT_WEIGHTS = 'config/kit/coverage-file-weights.json'
 const PRODUCT_WEIGHTS = 'config/product/coverage-file-weights.json'
-export const DEFAULT_WEIGHT = 1000
+const DEFAULT_WEIGHT = 1000
 export type Weights = Record<string, number>
 
 type IsProduct = (workspace: string) => boolean
