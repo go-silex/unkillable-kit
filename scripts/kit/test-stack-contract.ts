@@ -116,9 +116,9 @@ function writePin(tree: string, tip: string) {
   writeFileSync(join(tree, inheritance), `${JSON.stringify({ version: 1, upstreamCommit: tip })}\n`)
 }
 
-function initProduct(name: string) {
+function initProduct(name: string, inheritedStack = upstream) {
   const tree = initRepo(name)
-  writeStack(tree, upstream)
+  writeStack(tree, inheritedStack)
   commit(tree, 'chore: kit tip')
   writePin(tree, git(tree, 'rev-parse', 'HEAD'))
   commit(tree, 'chore: pin inheritance')
@@ -416,6 +416,16 @@ async function fixtures() {
   )
 
   const required = 'worktree.setup must be a non-empty string'
+  for (const [label, body] of Object.entries({ empty: '', comment: '# stack\n', null: 'null\n' })) {
+    const tree = copy(kit, `kit-${label}`)
+    writeStack(tree, body)
+    assertCase(`kit rejects ${label} stack`, 1, tree, required)
+    prodMutant(`product rejects ${label} stack`, required, () => body)
+
+    const inherited = initProduct(`inherited-${label}`, body)
+    writeStack(inherited, filled)
+    assertCase(`product rejects ${label} base`, 1, inherited, 'worktree.setup changed')
+  }
   for (const [label, change] of [
     ['missing worktree', (text: string) => text.split('worktree:\n')[0]],
     ['missing setup', replace([setup, ''])],

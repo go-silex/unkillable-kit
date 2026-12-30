@@ -306,8 +306,7 @@ function main(): void {
   }
   const headText = readFileSync(stackPath, 'utf8')
   const headParsed = readYaml(headText, STACK)
-  // Empty-document toJS() is null and used to return from readYaml as null, skipping shape.
-  if (headParsed === null || headParsed.value === null) {
+  if (headParsed === null) {
     finish('kit')
     return
   }
@@ -355,7 +354,7 @@ function main(): void {
     return
   }
   const upstreamParsed = readYaml(upstreamText, `${sha}:${STACK}`)
-  if (upstreamParsed === null || upstreamParsed.value === null) {
+  if (upstreamParsed === null) {
     finish('product')
     return
   }
