@@ -17,7 +17,7 @@ export const BA_OIDC_REFUSED_LIMIT = 20
  * public limit, so a caller sharing an address needs as many requests to stop the exchanges of
  * genuine clients as to stop the discovery they already depend on.
  */
-export const BA_OIDC_UNVERIFIED_LIMIT = BA_OIDC_PUBLIC_LIMIT
+export const BA_OIDC_UNVERIFIED_LIMIT = 6000
 
 /** Public provider documents, with the methods it serves. They name no User or client. */
 const PUBLIC_DOCUMENTS: Readonly<Record<string, readonly string[]>> = {
