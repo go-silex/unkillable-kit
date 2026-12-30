@@ -59,6 +59,7 @@ const root = mkdtempSync(join(tmpdir(), 'ci-join-no-node-'))
 const checkout = join(root, 'checkout')
 const bin = join(root, 'bin')
 const home = join(root, 'home')
+const pushEvent = join(root, 'push-event.json')
 const env = {
   PATH: bin,
   HOME: home,
@@ -164,21 +165,25 @@ function fixture(): CheckoutIdentity {
     copyFileSync(join(source, path), target)
   }
   copyLoader(source, checkout)
+  const head = checked(command(['git', 'rev-parse', 'HEAD'], source), 'checkout SHA')
+  let lockBase = head
   // This fixture is a Kit tree. A Product clone's bun.lock also holds its own Apps and the sources,
   // registries and release-age excludes that only its Product files admit: take the lock of the
   // Kit commit the clone inherits, which matches the Kit inputs copied above.
   if (existsSync(join(source, marker))) {
     const { upstreamCommit } = JSON.parse(readFileSync(join(source, marker), 'utf8'))
-    const sha = String(upstreamCommit ?? '').trim()
+    lockBase = String(upstreamCommit ?? '').trim()
     // Like the inheritance preflight, never fetch: a partial clone missing this blob fails here.
     // Git before 2.45 ignores GIT_NO_LAZY_FETCH; an empty protocol allowlist refuses any transport.
-    const lock = command(['git', 'cat-file', 'blob', `${sha}:bun.lock`], source, {
+    const lock = command(['git', 'cat-file', 'blob', `${lockBase}:bun.lock`], source, {
       GIT_NO_LAZY_FETCH: '1',
       GIT_ALLOW_PROTOCOL: '',
     })
-    checked(lock, `inherited Kit bun.lock at ${sha}; fetch that Kit commit with its blobs`)
+    checked(lock, `inherited Kit bun.lock at ${lockBase}; fetch that Kit commit with its blobs`)
     write(join(checkout, 'bun.lock'), lock.stdout)
   }
+  // A push with an unchanged Kit lock tests the real preflight without a full registry audit.
+  write(pushEvent, JSON.stringify({ before: lockBase }))
   for (const app of readKitRoster(checkout).apps) {
     write(
       join(checkout, 'apps', app, 'package.json'),
@@ -201,8 +206,7 @@ function fixture(): CheckoutIdentity {
     command(['git', 'rev-parse', '--absolute-git-dir'], source),
     'Git directory',
   )
-  const sha = checked(command(['git', 'rev-parse', 'HEAD'], source), 'checkout SHA')
-  return { GIT_DIR: gitDir, GIT_WORK_TREE: checkout, GITHUB_SHA: sha }
+  return { GIT_DIR: gitDir, GIT_WORK_TREE: checkout, GITHUB_SHA: head }
 }
 
 function verifyCoveragePlan(git: CheckoutIdentity) {
@@ -217,6 +221,7 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
     const result = checked(
       command(['bash', '-e', '-o', 'pipefail', '-c', step.run], checkout, {
         ...git,
+        GITHUB_EVENT_PATH: pushEvent,
         GITHUB_OUTPUT: output,
         GITHUB_REPOSITORY: 'go-silex/unkillable-kit',
         BASE_SHA: git.GITHUB_SHA,
@@ -258,6 +263,28 @@ function verifyCoveragePlan(git: CheckoutIdentity) {
   console.log('Kit: coverage-plan shell steps passed without Node')
 }
 
+function receiptWriter(directory: string, vars: Record<string, string>) {
+  return (path: string, group: string, lane: Plan, tasks: string[], extra = {}) => {
+    write(
+      join(directory, path),
+      JSON.stringify({
+        version: 1,
+        group,
+        repository: vars.GITHUB_REPOSITORY ?? env.GITHUB_REPOSITORY,
+        checkoutSha: vars.GITHUB_SHA,
+        runId: env.GITHUB_RUN_ID,
+        runAttempt: env.GITHUB_RUN_ATTEMPT,
+        recipeHash: lane.recipeHash,
+        runnerHash: lane.runnerHash,
+        tasks,
+        results: tasks.map((task) => ({ task, exitCode: 0 })),
+        complete: true,
+        ...extra,
+      }),
+    )
+  }
+}
+
 function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
   const runnerTemp = join(root, mode)
   // Exercise the shell with evaluated job outputs; ci-preflight.test.ts covers Actions expressions.
@@ -275,25 +302,7 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     return JSON.parse(checked(command(args, checkout, vars), `${mode}: ${args.join(' ')}`)) as T
   }
   const step = (name: string, extra?: Record<string, string>) => runStep(vars, name, extra)
-  function receipt(path: string, group: string, lane: Plan, tasks: string[], extra = {}) {
-    write(
-      join(runnerTemp, path),
-      JSON.stringify({
-        version: 1,
-        group,
-        repository: vars.GITHUB_REPOSITORY,
-        checkoutSha: git.GITHUB_SHA,
-        runId: env.GITHUB_RUN_ID,
-        runAttempt: env.GITHUB_RUN_ATTEMPT,
-        recipeHash: lane.recipeHash,
-        runnerHash: lane.runnerHash,
-        tasks,
-        results: tasks.map((task) => ({ task, exitCode: 0 })),
-        complete: true,
-        ...extra,
-      }),
-    )
-  }
+  const receipt = receiptWriter(runnerTemp, vars)
 
   const full = plan<Plan>('validate:full', '--plan')
   const groups = plan<Group[]>('validate:full', '--coverage-plan')
@@ -571,15 +580,15 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
 const omittable = readKitRoster(source).omittable
 const omission = (apps: string[]) => JSON.stringify({ version: 1, apps })
 const declaration = join(checkout, OMISSION_FILE)
-const joinArgs = (receipts: string) => [
+const joinArgs = (receipts: string, coverage = 'success', parts = 'success') => [
   '--ci-join',
   receipts,
   '--producers-result',
   'success',
   '--coverage-result',
-  'success',
+  coverage,
   '--parts-result',
-  'success',
+  parts,
 ]
 const runRoot = (vars: Record<string, string>, ...args: string[]) =>
   command(['bun', 'run', 'validate:full', '--', ...args], checkout, vars)
@@ -779,32 +788,19 @@ function verifyOmissionBar(
     groups.flatMap(({ workspaces }) => workspaces).sort(),
     expected.filter((workspace) => workspace !== partitioned).sort(),
   )
-  function receipt(shard?: string) {
-    const tasks = shard ? full.coverage : full.core
-    write(
-      join(receipts, shard ? `root-coverage-${shard.replace('/', '__')}.json` : 'root-core.json'),
-      JSON.stringify({
-        version: 1,
-        group: shard ? 'coverage' : 'core',
-        repository: env.GITHUB_REPOSITORY,
-        checkoutSha: vars.GITHUB_SHA,
-        runId: env.GITHUB_RUN_ID,
-        runAttempt: env.GITHUB_RUN_ATTEMPT,
-        recipeHash: full.recipeHash,
-        runnerHash: full.runnerHash,
-        tasks,
-        results: tasks.map((task) => ({ task, exitCode: 0 })),
-        complete: true,
-        ...(shard && { shard }),
-        ...(partitioned &&
-          shard === partitioned && {
-            partition: { count: 2, blobs: ['a'.repeat(64), 'b'.repeat(64)] },
-          }),
+  const receipt = receiptWriter(receipts, vars)
+  function coverage(shard: string) {
+    receipt(`root-coverage-${shard.replace('/', '__')}.json`, 'coverage', full, full.coverage, {
+      shard,
+      ...(shard === partitioned && {
+        partition: { count: 2, blobs: ['a'.repeat(64), 'b'.repeat(64)] },
       }),
-    )
+    })
   }
-  receipt()
-  if (!partitioned && vars.GITHUB_EVENT_NAME !== 'pull_request') {
+  receipt('root-core.json', 'core', full, full.core)
+  // The join needs every roster; producer statuses need only the all-omitted push and PR.
+  const allOmitted = omitted.length === omittable.length
+  if (allOmitted && vars.GITHUB_EVENT_NAME !== 'pull_request') {
     const result = runStep(vars, 'Join Root receipts', {
       ...lightPush(runnerTemp),
       RUNNER_TEMP: runnerTemp,
@@ -816,9 +812,8 @@ function verifyOmissionBar(
       /light Product push Core proof/,
     )
   }
-  for (const workspace of expected) receipt(workspace)
-  const args = joinArgs(receipts)
-  if (!partitioned) args[args.length - 1] = 'skipped'
+  for (const workspace of expected) coverage(workspace)
+  const args = joinArgs(receipts, 'success', partitioned ? 'success' : 'skipped')
   assert.match(
     checked(runRoot(vars, ...args), 'carried receipts only'),
     /full Root passed by current-run join/,
@@ -831,7 +826,7 @@ function verifyOmissionBar(
     const kept = [readFileSync(merged, 'utf8'), readFileSync(core, 'utf8')]
     rmSync(merged)
     rmSync(core)
-    const failed = runRoot(vars, ...args.slice(0, -1), 'failure')
+    const failed = runRoot(vars, ...joinArgs(receipts, 'success', 'failure'))
     assert.equal(failed.status, 1, failed.stdout + failed.stderr)
     assert.match(
       failed.stderr,
@@ -840,16 +835,24 @@ function verifyOmissionBar(
     write(merged, kept[0])
     write(core, kept[1])
   }
-  if (!partitioned) {
-    const skippedCoverage = [...args]
-    skippedCoverage[skippedCoverage.indexOf('--coverage-result') + 1] = 'skipped'
-    assert.notEqual(runRoot(vars, ...skippedCoverage).status, 0)
-    for (const result of ['failure', 'cancelled'])
-      assert.notEqual(runRoot(vars, ...args.slice(0, -1), result).status, 0)
+  if (allOmitted) {
+    assertRefused(
+      vars,
+      joinArgs(receipts, 'skipped', 'skipped'),
+      /coverage producer did not succeed: skipped/,
+      'Packages still need coverage',
+    )
+    for (const status of ['failure', 'cancelled'])
+      assertRefused(
+        vars,
+        joinArgs(receipts, 'success', status),
+        new RegExp(`coverage partitions producer did not succeed: ${status}`),
+        'an empty partition plan does not excuse a failed producer',
+      )
   }
   if (omitted.length !== 1 || omitted[0] !== 'starter-web') return
 
-  receipt('apps/starter-web')
+  coverage('apps/starter-web')
   const extra = runRoot(vars, ...args)
   assert.equal(extra.status, 1, extra.stdout + extra.stderr)
   assert.match(
@@ -1080,7 +1083,7 @@ function productContractPlan(vars: Record<string, string>): Plan {
 }
 
 function assertRefused(vars: Record<string, string>, args: string[], rule: RegExp, label: string) {
-  const result = command(['bun', 'run', 'validate:full', '--', ...args], checkout, vars)
+  const result = runRoot(vars, ...args)
   const text = `${result.stdout}${result.stderr}`
   assert.equal(result.status, 1, `${label}\n${text}`)
   assert.match(result.stderr, rule, label)
