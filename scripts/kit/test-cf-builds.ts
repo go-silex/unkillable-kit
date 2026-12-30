@@ -75,7 +75,7 @@ function checkCloudflareBuilds(): void {
     success(run('require-bun-version.sh'))
     calls(bunCwd)
   })
-  bunRefused(version, bunCwd)
+  bunRefused('require-bun-version.sh', bunCwd)
   mkdirSync(deps)
   bunRefused(deploy, bunRoot, workers)
   bunRefused(web, bunRoot, pages)
