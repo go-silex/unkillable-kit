@@ -4,7 +4,7 @@ import type { BetterAuthPlugin } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
 import type { KitBetterAuth } from '../better-auth-factory'
-import { authenticateClient } from './oidc-client-authentication'
+import { authenticateClient, hasSigningKey } from './oidc-client-authentication'
 import type { OidcProviderConfig } from './oidc-config'
 import { createOidcFreshLoginPolicy } from './oidc-fresh-login-policy'
 import { createOidcLogoutPlugin } from './oidc-logout'
@@ -45,7 +45,7 @@ export function createOidcProvider(options: OidcProviderOptions): OidcProviderCo
   const { loginPage, consentPage = loginPage } = options
   return {
     waitUntil: options.waitUntil,
-    authenticateClient,
+    requestChecks: { authenticateClient, hasSigningKey },
     compose: (isActive, database) => {
       const freshness = createOidcFreshLoginPolicy(database, loginPage)
       const userInfoScopes = defineRequestState<string[] | undefined>(() => undefined)

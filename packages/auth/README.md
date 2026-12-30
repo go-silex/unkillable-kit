@@ -114,11 +114,10 @@ can repay its IP charge, never its e-mail or session charge. Settlement cannot r
 already full at admission. If the refund store fails, preserve the response; the Kit retains
 the charge and logs `ba_address_refund_failed`.
 
-With the [OpenID provider](#openid-provider-opt-in), pass the same `auth` handle in the throttle
-input. Discovery, signing-key reads and client-authenticated code exchanges then spend
+Pass the same `auth` handle in the throttle input; the shared wrapper does. With the
+[OpenID provider](#openid-provider-opt-in), discovery, signing-key reads and client-authenticated code exchanges then spend
 [their own budgets](../../docs/kit/auth-abuse-response.md#openid-server-requests) instead of the
-address and session budgets of the people signing in. The shared wrapper passes it. Without `auth`,
-the stricter address charge applies.
+address and session budgets of the people signing in.
 
 Google redirect starts and callbacks have separate address budgets; the session budget remains
 in force. The [auth abuse runbook](../../docs/kit/auth-abuse-response.md) describes the exact

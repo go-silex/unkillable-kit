@@ -1,9 +1,13 @@
 /** @vitest-environment node */
+import type { GenericEndpointContext } from '@better-auth/core'
 import { AppError } from '@kit/core'
+import type { AuthContext } from 'better-auth'
+import { createJwk } from 'better-auth/plugins'
 import { drizzle } from 'drizzle-orm/d1'
 import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
 import type { KitBetterAuth } from '../better-auth-factory'
+import type { BetterAuthLike } from '../better-auth-port'
 import { createOidcClient, type OidcClient, type OidcSignInResult } from '../oidc/oidc-client'
 import {
   continuation,
@@ -28,6 +32,7 @@ import { counts } from '../testing/ba-throttle.test-support'
 import { type BetterAuthHandlerEnv, createBetterAuthHandler } from './better-auth-handler'
 import {
   BA_OIDC_CLIENT_LIMIT,
+  BA_OIDC_FIRST_KEY_LIMIT,
   BA_OIDC_PUBLIC_LIMIT,
   BA_OIDC_REFUSED_LIMIT,
   BA_OIDC_UNVERIFIED_LIMIT,
@@ -49,7 +54,9 @@ type TwoApps = {
   first: RegisteredApp
   second: RegisteredApp
   mount: Mount
-  /** A mount that does not pass `auth` to the throttle, as every mount did before OIDC budgets. */
+  /** A Product's own route: the Kit throttle, then the handler, without the shared wrapper. */
+  custom: Mount
+  /** The charge before OIDC budgets: the throttle gets a handle it does not know as a provider. */
   undivided: Mount
   fill(key: string, count: number): Promise<unknown>
 }
@@ -79,8 +86,22 @@ async function twoApps(ip: string | null): Promise<TwoApps> {
   app.onError(refusal)
   const addressed = (raw: Request) => {
     const sent = new Request(raw)
-    if (ip) sent.headers.set('cf-connecting-ip', ip)
+    if (ip && !sent.headers.has('cf-connecting-ip')) sent.headers.set('cf-connecting-ip', ip)
     return sent
+  }
+  const route = (throttled: BetterAuthLike) => async (raw: Request) => {
+    const sent = addressed(raw)
+    const sessionId = async () =>
+      (await auth.api.getSession({ headers: sent.headers }))?.session.id ?? null
+    try {
+      const input = { request: sent, ip, sessionId, auth: throttled }
+      const settle = await throttleBetterAuthRequest(db, input)
+      const response = await auth.handler(sent)
+      await settle?.(response, auth)
+      return response
+    } catch (error) {
+      return refusal(error)
+    }
   }
   return {
     auth,
@@ -89,19 +110,8 @@ async function twoApps(ip: string | null): Promise<TwoApps> {
     first: { redirect: REDIRECT, id: client.client_id, key: client.client_secret },
     second: { redirect: OTHER_REDIRECT, id: other.client_id, key: other.client_secret! },
     mount: async (raw) => app.fetch(addressed(raw)),
-    undivided: async (raw) => {
-      const sent = addressed(raw)
-      const sessionId = async () =>
-        (await auth.api.getSession({ headers: sent.headers }))?.session.id ?? null
-      try {
-        const settle = await throttleBetterAuthRequest(db, { request: sent, ip, sessionId })
-        const response = await auth.handler(sent)
-        await settle?.(response, auth)
-        return response
-      } catch (error) {
-        return refusal(error)
-      }
-    },
+    custom: route(auth),
+    undivided: route({ api: auth.api }),
     fill: async (bucketKey, count) => {
       const windowStartMs = rateLimitWindowStart(Date.now(), BA_THROTTLE_WINDOW_MS)
       await db.insert(rateLimitBuckets).values({ bucketKey, windowStartMs, count })
@@ -232,7 +242,7 @@ describe.each([
     })
   })
 
-  it('keeps the undivided charge for a mount that does not pass its auth handle', async () => {
+  it('spent every request of the visit on the address before the split', async () => {
     const apps = await twoApps(ip)
     expect(await visit(apps, apps.undivided, 'user@example.test')).toEqual(VERIFIED)
     expect(await spent(apps)).toEqual({
@@ -250,11 +260,13 @@ describe.each([
     expect(await visit(before, before.undivided, two)).toEqual(['verified', 'not started'])
     expect((await spent(before))[`ba-auth:${address}`]).toBeGreaterThan(BA_THROTTLE_LIMIT)
 
-    const after = await twoApps(ip)
-    for (const email of await people(after.auth, 4)) {
-      expect(await visit(after, after.mount, email)).toEqual(VERIFIED)
+    for (const name of ['mount', 'custom'] as const) {
+      const after = await twoApps(ip)
+      for (const email of await people(after.auth, 4)) {
+        expect(await visit(after, after[name], email), name).toEqual(VERIFIED)
+      }
+      expect((await spent(after))[`ba-auth:${address}`], name).toBe(12)
     }
-    expect((await spent(after))[`ba-auth:${address}`]).toBe(12)
   })
 
   it('keeps one client working while another is exhausted, then recovers it', async () => {
@@ -321,6 +333,88 @@ describe.each([
     expect((await apps.mount(valid())).status).toBe(400)
   })
 
+  it('does not carry a reached ceiling into the window that starts during the check', async () => {
+    const apps = await twoApps(ip)
+    const refusals = { [`ba-auth-oidc-refused:${address}`]: BA_OIDC_UNVERIFIED_LIMIT }
+    await apps.fill(`ba-auth-oidc-refused:${address}`, BA_OIDC_UNVERIFIED_LIMIT)
+    const prepare = apps.sqlite.prepare.bind(apps.sqlite)
+    const statements: string[] = []
+    vi.spyOn(apps.sqlite, 'prepare').mockImplementation((sql) => {
+      statements.push(sql)
+      if (/^select .*rate_limit_buckets/i.test(sql)) {
+        vi.setSystemTime(START + BA_THROTTLE_WINDOW_MS)
+      }
+      return prepare(sql)
+    })
+    const valid = () => apps.mount(exchange(basic(apps.first.id, apps.first.key)))
+    expect((await valid()).status).toBe(429)
+    expect(Date.now()).toBe(START + BA_THROTTLE_WINDOW_MS)
+    expect(statements.some((sql) => sql.includes('oauth_client'))).toBe(false)
+    expect(await spent(apps)).toEqual(refusals)
+    expect((await valid()).status).toBe(400)
+    expect(await spent(apps)).toEqual({
+      ...refusals,
+      [`ba-auth-oidc-client:${apps.first.id}`]: 1,
+    })
+  })
+
+  it('bounds key reads that can create the first key, outside the sign-in budget', async () => {
+    const apps = await twoApps(ip)
+    const read = async () => (await apps.mount(new Request(`${ISSUER}/jwks`))).status
+    await apps.fill(`ba-auth-oidc-first-key:${address}`, BA_OIDC_FIRST_KEY_LIMIT - 1)
+    expect(await read()).toBe(200)
+    // With a key, the full first-key budget no longer matters.
+    expect(await read()).toBe(200)
+    apps.sqlite.exec('DELETE FROM jwks')
+    expect(await read()).toBe(429)
+    expect(await spent(apps)).toEqual({
+      [`ba-auth-oidc-first-key:${address}`]: BA_OIDC_FIRST_KEY_LIMIT + 1,
+      [`ba-auth-oidc-public:${address}`]: 1,
+    })
+    // The refused read created nothing, and signing in still creates the key it needs.
+    expect(await visit(apps, apps.mount, 'user@example.test')).toEqual(VERIFIED)
+    apps.sqlite.exec('DELETE FROM jwks')
+    vi.setSystemTime(START + BA_THROTTLE_WINDOW_MS)
+    expect(await read()).toBe(200)
+  })
+
+  it('serves more sign-ins than the first-key limit when App servers share an address', async () => {
+    const apps = await twoApps(ip)
+    const browsers = (await people(apps.auth, 3)).map((email, i) => {
+      const person: Person = { email }
+      const mount: Mount = (raw) => {
+        const sent = new Request(raw)
+        sent.headers.set('cf-connecting-ip', `198.51.100.${i + 1}`)
+        return apps.mount(sent)
+      }
+      return { person, mount }
+    })
+    for (let i = 0; i <= BA_OIDC_FIRST_KEY_LIMIT; i++) {
+      const { person, mount } = browsers[i % browsers.length]!
+      const client = clientOf(apps.mount, apps.first)
+      expect(await follow(mount, client, await client.start('/'), person), `${i}`).toBe('verified')
+    }
+  })
+
+  it('serves the previous key beside a new one, and signs in with the new key', async () => {
+    const apps = await twoApps(ip)
+    const keys = async () => {
+      const response = await apps.mount(new Request(`${ISSUER}/jwks`))
+      return ((await response.json()) as { keys: { kid: string }[] }).keys
+    }
+    expect(await visit(apps, apps.mount, 'user@example.test')).toEqual(VERIFIED)
+    const [previous] = await keys()
+    vi.setSystemTime(START + 1000)
+    const context = await (apps.auth as unknown as { $context: Promise<AuthContext> }).$context
+    const options = { jwks: { keyPairConfig: { alg: 'RS256' as const } } }
+    const added = await createJwk({ context } as GenericEndpointContext, options)
+    const served = await keys()
+    expect(served).toHaveLength(2)
+    expect(served).toContainEqual(previous)
+    expect(served.map((key) => key.kid)).toContain(added.id)
+    expect(await visit(apps, apps.mount, 'user@example.test')).toEqual(VERIFIED)
+  })
+
   it('keeps standalone sign-in and recovery limited, and recovers them at the window', async () => {
     const apps = await twoApps(ip)
     await apps.fill(`ba-auth:${address}`, BA_THROTTLE_LIMIT)
@@ -349,8 +443,8 @@ describe.each([
       expect(await get(`/.well-known/${path}`), path).toBe(200)
       expect(await get(`/.well-known/${path}`, 'HEAD'), path).toBe(200)
     }
-    expect(await get('/jwks')).toBe(200)
-    expect(await get('/jwks')).toBe(429)
+    // The first read creates the key, on its own budget; the next takes the last public charge.
+    expect([await get('/jwks'), await get('/jwks'), await get('/jwks')]).toEqual([200, 200, 429])
     // Everything else, path variants included, still spends the full sign-in budget.
     for (const path of ['/jwks/', '/oauth2/userinfo', '/list-sessions', '/oauth2/authorize']) {
       expect(await get(path), path).toBe(429)

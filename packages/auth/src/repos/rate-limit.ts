@@ -90,13 +90,19 @@ export async function assertRateLimit(
   }
 }
 
-/** Requests counted for `key` in the current window, refused ones included. Charges nothing. */
-export async function rateLimitCount(
+/**
+ * Throw `AppError.rateLimited` (429) once `key` has counted `limit` requests in the current window,
+ * refused ones included. Charges nothing.
+ */
+export async function assertRateLimitNotReached(
   db: KitRepoDb,
   key: string,
+  limit: number,
   windowMs: number,
-): Promise<number> {
-  const windowStartMs = rateLimitWindowStart(Date.now(), windowMs)
+): Promise<void> {
+  const now = Date.now()
+  const windowStartMs = rateLimitWindowStart(now, windowMs)
+  let count: number | undefined
   try {
     const rows = await db
       .select({ count: rateLimitBuckets.count })
@@ -104,10 +110,13 @@ export async function rateLimitCount(
       .where(
         and(eq(rateLimitBuckets.bucketKey, key), eq(rateLimitBuckets.windowStartMs, windowStartMs)),
       )
-    return rows[0]?.count ?? 0
+    count = rows[0]?.count
   } catch {
     throw AppError.internal('Rate limit store unavailable')
   }
+  if (count === undefined || count < limit) return
+  const retryAfterSeconds = Math.max(1, Math.ceil((windowStartMs + windowMs - now) / 1000))
+  throw AppError.rateLimited('Too many requests', { retryAfterSeconds })
 }
 
 /**

@@ -90,10 +90,10 @@ export type BaThrottleInput = {
    */
   sessionId: () => Promise<string | null>
   /**
-   * The Kit auth handle about to serve the request. Without it, or without the opt-in OpenID
-   * provider, OpenID server requests spend the ordinary address and session buckets.
+   * The Kit auth handle about to serve the request. With the opt-in OpenID provider, it moves an
+   * App server's requests out of the address and session buckets.
    */
-  auth?: BetterAuthLike
+  auth: BetterAuthLike
 }
 
 /** Settle once with the final response from this request's Kit Better Auth handler. */

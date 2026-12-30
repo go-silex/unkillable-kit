@@ -77,7 +77,9 @@ keys once and one code exchange. Only the browser's requests spend the person's 
 | ------------------------------------------------------------------------------------ | ---------- | ------------------------------------------------------- |
 | `GET /oauth2/authorize`, silent or not                                               | Browser    | Address, and session when signed in                     |
 | `POST /sign-in/email`, other sign-in and recovery requests                           | Browser    | Unchanged: address or Google, e-mail, session           |
-| `/.well-known/openid-configuration` or `oauth-authorization-server`, `GET /jwks`     | App server | `ba-auth-oidc-public:{ip}` only                         |
+| `/.well-known/openid-configuration` or `oauth-authorization-server`                  | App server | `ba-auth-oidc-public:{ip}` only                         |
+| `GET /jwks` once the provider has a signing key                                      | App server | `ba-auth-oidc-public:{ip}` only                         |
+| `GET /jwks` before that: the read creates the key                                    | Anyone     | `ba-auth-oidc-first-key:{ip}` only                      |
 | `POST /oauth2/token` with a valid client secret, even if the exchange then fails     | App server | `ba-auth-oidc-client:{clientId}` only                   |
 | `POST /oauth2/token` with no, wrong or unknown credentials, or a disabled client     | Anyone     | `ba-auth-oidc-refused:{ip}`, and session when signed in |
 | Any other provider path (`userinfo`, `introspect`, `revoke`, end session) or variant | Either     | Address, and session when signed in                     |
@@ -88,7 +90,11 @@ forwarding header never selects a budget. The check runs before the charge, for 
 most one client lookup and no body read, so failures at a shared address do not refuse a genuine
 client. Refusals keep counting past their limit: at 6000 in one window (`BA_OIDC_UNVERIFIED_LIMIT`),
 the address gets a 429 without any client check until the window ends. Authenticated exchanges never
-count there. If clients or counters cannot be read, the request fails with 500.
+count there. If clients, keys or counters cannot be read, the request fails with 500.
+
+The key check costs one more read per `GET /jwks`. Overlapping first reads can each store a valid key,
+so their limit stays at the 20 an address had before the split. A sign-in creates the key it needs
+without a public read.
 
 A visit made of a password sign-in to one App, a return to a second App and a silent check of the
 first spent 15 address charges before this split. It now spends 3, plus 9 public reads and 3
@@ -107,6 +113,7 @@ Across a window boundary, a client may briefly send up to **~2×** the configure
 | Better Auth, Google redirect start       | `ba-auth-start:{ip}` · same address rules and fallback as `ba-auth:`                           | 40 / 15 min                            |
 | Better Auth, Google callback             | `ba-auth-callback:{ip}` · same address rules and fallback as `ba-auth:`                        | 40 / 15 min                            |
 | Better Auth, OpenID public documents     | `ba-auth-oidc-public:{ip}` · same address rules and fallback as `ba-auth:`                     | 6000 / 15 min                          |
+| Better Auth, first OpenID signing key    | `ba-auth-oidc-first-key:{ip}` · same address rules and fallback as `ba-auth:`                  | 20 / 15 min                            |
 | Better Auth, OpenID client exchange      | `ba-auth-oidc-client:{clientId}`                                                               | 600 / 15 min, per authenticated client |
 | Better Auth, refused OpenID exchange     | `ba-auth-oidc-refused:{ip}` · same address rules and fallback as `ba-auth:`                    | 20 / 15 min                            |
 | Better Auth, trusted internal actor      | `ba-auth-actor:{actorId}`                                                                      | 20 / 15 min, per server-verified actor |

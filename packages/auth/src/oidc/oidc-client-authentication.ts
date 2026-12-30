@@ -25,3 +25,7 @@ export async function authenticateClient(context: AuthContext, authorization: st
     throw error
   }
 }
+
+export async function hasSigningKey(context: AuthContext) {
+  return (await context.adapter.findMany({ model: 'jwks', limit: 1 })).length > 0
+}

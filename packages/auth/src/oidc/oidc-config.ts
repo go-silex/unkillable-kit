@@ -1,17 +1,21 @@
 import type { KitD1Database } from '@kit/db'
 import type { AuthContext, BetterAuthPlugin } from 'better-auth'
 
+/** What the Kit throttle asks the provider before it charges a request. Both reject on a failed read. */
+export type OidcRequestChecks = {
+  /**
+   * The registered client whose secret this `Authorization` header proves, by the provider's own
+   * check, or `null`.
+   */
+  authenticateClient: (context: AuthContext, authorization: string | null) => Promise<string | null>
+  /** Whether a signing key is stored. Until then, a public key read creates one. */
+  hasSigningKey: (context: AuthContext) => Promise<boolean>
+}
+
 /** Factory-facing composition contract; it never imports the optional provider peer. */
 export type OidcProviderConfig = {
   waitUntil: (promise: Promise<unknown>) => void
-  /**
-   * The registered client whose secret this `Authorization` header proves, by the provider's own
-   * check, or `null`. Rejects when the client store cannot be read.
-   */
-  authenticateClient?: (
-    context: AuthContext,
-    authorization: string | null,
-  ) => Promise<string | null>
+  requestChecks?: OidcRequestChecks
   compose: (
     isActive: (userId: string) => Promise<boolean>,
     database: KitD1Database,

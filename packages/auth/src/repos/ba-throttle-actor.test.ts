@@ -12,6 +12,7 @@ function input(request: Request, over: { ip?: string | null } = {}) {
     request,
     ip: over.ip === undefined ? '203.0.113.1' : over.ip,
     sessionId: async () => null,
+    auth: { api: { getSession: async () => null } },
   }
 }
 
