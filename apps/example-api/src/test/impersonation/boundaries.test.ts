@@ -13,24 +13,16 @@ import { kitTasks } from '@kit/tasks/schema'
 import { and, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { TENANCY_PASSWORD } from '../../seed/tenancy-data'
-import { bearerHeaders, createSeededDemoApi, fencedRequester, loginCookie } from '../api-fixture'
+import { bearerHeaders, loginCookie } from '../api-fixture'
+import { createStaffFixture } from './staff.test-support'
 
 async function setup() {
-  const ctx = await createSeededDemoApi({ seed: { environment: 'test', notes: false } })
-  const admin = await loginCookie(ctx.app, ctx.env, 'super@kit.local', TENANCY_PASSWORD)
-  const actor = await loginCookie(ctx.app, ctx.env, 'staff@kit.local', TENANCY_PASSWORD)
-  const request = fencedRequester(ctx, 'org_acme')
-  const grant = (read: boolean, write: boolean) =>
-    request(admin, '/api/admin/impersonation/permissions', 'PATCH', { role: 'staff', read, write })
-  expect((await grant(true, true)).status).toBe(200)
-  const started = await request(actor, '/api/impersonation/start', 'POST', {
-    organizationId: 'org_acme',
-    subjectUserId: 'user_team_owner',
-    mode: 'write',
-  })
+  const ctx = await createStaffFixture()
+  await ctx.grant(true, true)
+  const started = await ctx.start('write')
   expect(started.status).toBe(200)
   const { impersonation } = (await started.json()) as { impersonation: { id: string } }
-  return { ...ctx, actor, request, grant, id: impersonation.id }
+  return { ...ctx, id: impersonation.id }
 }
 
 describe('impersonation security boundaries', () => {
@@ -161,7 +153,7 @@ describe('impersonation security boundaries', () => {
     'organization status',
   ] as const)('keeps a revoked %s delegation in recovery until stop', async (reason) => {
     const { db, actor, request, grant, id } = await setup()
-    if (reason === 'grant') expect((await grant(true, false)).status).toBe(200)
+    if (reason === 'grant') await grant(true, false)
     if (reason === 'actor membership')
       await db
         .delete(baMember)

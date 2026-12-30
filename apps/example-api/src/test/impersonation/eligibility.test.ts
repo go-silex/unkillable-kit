@@ -1,32 +1,16 @@
 import { meResponseSchema } from '@kit/api-client/me'
 import { describe, expect, it } from 'vitest'
 import { TENANCY_PASSWORD } from '../../seed/tenancy-data'
-import { createSeededDemoApi, fencedRequester, loginCookie } from '../api-fixture'
+import { loginCookie } from '../api-fixture'
+import { createStaffFixture, PERMISSIONS } from './staff.test-support'
 
 const ORG = 'org_acme'
-const PERMISSIONS = '/api/admin/impersonation/permissions'
-
-async function setup() {
-  const ctx = await createSeededDemoApi({ seed: { environment: 'test', notes: false } })
-  const superCookie = await loginCookie(ctx.app, ctx.env, 'super@kit.local', TENANCY_PASSWORD)
-  const staffCookie = await loginCookie(ctx.app, ctx.env, 'staff@kit.local', TENANCY_PASSWORD)
-  const targetCookie = await loginCookie(ctx.app, ctx.env, 'team-owner@kit.local', TENANCY_PASSWORD)
-  const request = fencedRequester(ctx, ORG)
-  const grant = (read: boolean, write: boolean, role = 'staff') =>
-    request(superCookie, PERMISSIONS, 'PATCH', { role, read, write })
-  const start = (
-    cookie: string,
-    subjectUserId = 'user_team_owner',
-    mode = 'read',
-    organizationId = ORG,
-  ) => request(cookie, '/api/impersonation/start', 'POST', { organizationId, subjectUserId, mode })
-  return { ...ctx, superCookie, staffCookie, targetCookie, request, grant, start }
-}
 
 describe('impersonation eligibility', () => {
   it('defaults both permissions off and only a super administrator can configure them', async () => {
-    const { request, superCookie, staffCookie, targetCookie, start } = await setup()
-    const list = await request(superCookie, PERMISSIONS)
+    const { app, env, request, admin, actor, start } = await createStaffFixture()
+    const targetCookie = await loginCookie(app, env, 'team-owner@kit.local', TENANCY_PASSWORD)
+    const list = await request(admin, PERMISSIONS)
     expect(list.status).toBe(200)
     expect(((await list.json()) as { permissions: unknown[] }).permissions).toEqual(
       expect.arrayContaining([
@@ -34,8 +18,8 @@ describe('impersonation eligibility', () => {
         { role: 'super_admin', read: false, write: false },
       ]),
     )
-    expect((await start(staffCookie)).status).toBe(403)
-    for (const cookie of [staffCookie, targetCookie]) {
+    expect((await start('read')).status).toBe(403)
+    for (const cookie of [actor, targetCookie]) {
       expect((await request(cookie, PERMISSIONS)).status).toBe(403)
       expect(
         (await request(cookie, PERMISSIONS, 'PATCH', { role: 'staff', read: true, write: true }))
@@ -45,43 +29,33 @@ describe('impersonation eligibility', () => {
   })
 
   it('enforces independent read and write grants', async () => {
-    const { grant, start, staffCookie, request } = await setup()
-    expect((await grant(true, false)).status).toBe(200)
-    expect((await start(staffCookie, 'user_team_owner', 'write')).status).toBe(403)
-    const read = await start(staffCookie)
+    const { grant, start, stop } = await createStaffFixture()
+    await grant(true, false)
+    expect((await start('write')).status).toBe(403)
+    const read = await start('read')
     expect(read.status).toBe(200)
     const { impersonation } = (await read.json()) as { impersonation: { id: string } }
-    expect(
-      (
-        await request(
-          staffCookie,
-          '/api/impersonation/stop',
-          'POST',
-          { impersonationId: impersonation.id },
-          impersonation.id,
-        )
-      ).status,
-    ).toBe(200)
-    expect((await grant(false, true)).status).toBe(200)
-    expect((await start(staffCookie)).status).toBe(403)
-    expect((await start(staffCookie, 'user_team_owner', 'write')).status).toBe(200)
+    expect((await stop(impersonation.id)).status).toBe(200)
+    await grant(false, true)
+    expect((await start('read')).status).toBe(403)
+    expect((await start('write')).status).toBe(200)
   })
 
   it('requires both memberships and rejects privileged, self, and chained subjects', async () => {
-    const { grant, start, superCookie, staffCookie, request } = await setup()
-    expect((await grant(true, true)).status).toBe(200)
-    expect((await grant(true, true, 'super_admin')).status).toBe(200)
-    expect((await start(superCookie)).status).toBe(403)
-    expect((await start(staffCookie, 'user_team_reader')).status).toBe(403)
-    expect((await start(staffCookie, 'user_staff')).status).toBeGreaterThanOrEqual(400)
-    expect((await start(staffCookie, 'user_super')).status).toBeGreaterThanOrEqual(400)
-    const started = await start(staffCookie)
+    const { grant, start, admin, actor, request } = await createStaffFixture()
+    await grant(true, true)
+    await grant(true, true, 'super_admin')
+    expect((await start('read', admin)).status).toBe(403)
+    expect((await start('read', actor, 'user_team_reader')).status).toBe(403)
+    expect((await start('read', actor, 'user_staff')).status).toBeGreaterThanOrEqual(400)
+    expect((await start('read', actor, 'user_super')).status).toBeGreaterThanOrEqual(400)
+    const started = await start('read')
     expect(started.status).toBe(200)
     const { impersonation } = (await started.json()) as { impersonation: { id: string } }
     expect(
       (
         await request(
-          staffCookie,
+          actor,
           '/api/impersonation/start',
           'POST',
           {
@@ -96,7 +70,7 @@ describe('impersonation eligibility', () => {
     expect(
       (
         await request(
-          staffCookie,
+          actor,
           PERMISSIONS,
           'PATCH',
           { role: 'staff', read: true, write: true },
@@ -107,16 +81,16 @@ describe('impersonation eligibility', () => {
   })
 
   it('projects the target in only the pinned organization without affecting another actor session', async () => {
-    const { app, env, grant, start, staffCookie, request } = await setup()
+    const { app, env, grant, start, actor, request } = await createStaffFixture()
     const other = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
-    expect((await grant(true, false)).status).toBe(200)
-    const before = meResponseSchema.parse(await (await request(staffCookie, '/api/me')).json())
+    await grant(true, false)
+    const before = meResponseSchema.parse(await (await request(actor, '/api/me')).json())
     expect(before.platformRole).toBe('staff')
     expect(before.impersonationPermissions).toEqual({ read: true, write: false })
-    const started = await start(staffCookie)
+    const started = await start('read')
     expect(started.status).toBe(200)
     const { impersonation } = (await started.json()) as { impersonation: { id: string } }
-    const me = meResponseSchema.parse(await (await request(staffCookie, '/api/me')).json())
+    const me = meResponseSchema.parse(await (await request(actor, '/api/me')).json())
     expect(me.subject).toBe('user_team_owner')
     expect(me.platformRole).toBeNull()
     expect(me.impersonationPermissions).toEqual({ read: true, write: false })
@@ -133,13 +107,13 @@ describe('impersonation eligibility', () => {
     const otherMe = meResponseSchema.parse(await (await request(other, '/api/me')).json())
     expect(otherMe.subject).toBe('user_staff')
     expect(otherMe.impersonation).toBeNull()
-    expect(
-      (await request(staffCookie, '/api/tasks', 'GET', undefined, impersonation.id)).status,
-    ).toBe(200)
+    expect((await request(actor, '/api/tasks', 'GET', undefined, impersonation.id)).status).toBe(
+      200,
+    )
     expect(
       (
         await request(
-          staffCookie,
+          actor,
           '/api/tasks',
           'POST',
           { title: 'Forbidden', boardKey: 'main', visibility: 'shared' },

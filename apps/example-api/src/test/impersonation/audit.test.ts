@@ -5,36 +5,12 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { authorization } from '../../middleware/authorization'
 import { onError } from '../../middleware/error-handler'
-import { TENANCY_PASSWORD } from '../../seed/tenancy-data'
-import { createSeededDemoApi, fencedRequester, loginCookie } from '../api-fixture'
+import { createStaffFixture } from './staff.test-support'
 
 async function setup() {
-  const ctx = await createSeededDemoApi({ seed: { environment: 'test', notes: false } })
-  const admin = await loginCookie(ctx.app, ctx.env, 'super@kit.local', TENANCY_PASSWORD)
-  const actor = await loginCookie(ctx.app, ctx.env, 'staff@kit.local', TENANCY_PASSWORD)
-  const request = fencedRequester(ctx, 'org_acme')
-  expect(
-    (
-      await request(
-        admin,
-        '/api/admin/impersonation/permissions',
-        'PATCH',
-        { role: 'staff', read: true, write: true },
-        'none',
-      )
-    ).status,
-  ).toBe(200)
-  const start = (mode: 'read' | 'write') =>
-    request(
-      actor,
-      '/api/impersonation/start',
-      'POST',
-      { organizationId: 'org_acme', subjectUserId: 'user_team_owner', mode },
-      'none',
-    )
-  const stop = (id: string) =>
-    request(actor, '/api/impersonation/stop', 'POST', { impersonationId: id }, id)
-  return { ...ctx, actor, request, start, stop }
+  const ctx = await createStaffFixture()
+  await ctx.grant(true, true)
+  return ctx
 }
 
 const task = { title: 'Delegated action', boardKey: 'main', visibility: 'shared' }
