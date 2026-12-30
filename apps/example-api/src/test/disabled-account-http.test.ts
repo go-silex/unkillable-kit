@@ -8,11 +8,11 @@ import { resetIdentityTickets } from '../services/mcp-identity-ticket'
 import {
   bearerHeaders,
   createSeededDemoApi,
-  fencedRequester,
   loginCookie,
   sessionHeaders,
   TEST_ORIGIN,
 } from './api-fixture'
+import { createStaffFixture } from './impersonation/staff.test-support'
 import { captureMail } from './mail-capture'
 
 const target = {
@@ -29,8 +29,7 @@ const staff = {
 async function setup() {
   const ctx = await createSeededDemoApi({ seed: { notes: false, environment: 'test' } })
   const owner = await loginCookie(ctx.app, ctx.env, 'team-owner@kit.local', TENANCY_PASSWORD)
-  const solo = await loginCookie(ctx.app, ctx.env, 'solo@kit.local', TENANCY_PASSWORD)
-  return { ...ctx, owner, solo }
+  return { ...ctx, owner }
 }
 
 async function breakAccountStateRead(db: Awaited<ReturnType<typeof setup>>['env']['DB']) {
@@ -44,7 +43,8 @@ describe('disabled accounts over HTTP', () => {
   afterEach(() => resetIdentityTickets())
 
   it('denies the existing session, API key and new login, without affecting another organization; re-enable requires a fresh session', async () => {
-    const { app, env, db, owner, solo } = await setup()
+    const { app, env, db, owner } = await setup()
+    const solo = await loginCookie(app, env, 'solo@kit.local', TENANCY_PASSWORD)
     const { key } = await mintApiKey(db, target.targetUserId, {
       organizationId: 'org_acme',
       scopes: ['read'],
@@ -87,7 +87,8 @@ describe('disabled accounts over HTTP', () => {
   })
 
   it('denies Better Auth session reads and mutations for a disabled User with a persisted session', async () => {
-    const { app, env, db, owner, solo } = await setup()
+    const { app, env, db, owner } = await setup()
+    const solo = await loginCookie(app, env, 'solo@kit.local', TENANCY_PASSWORD)
     const getSession = (cookie: string) =>
       app.request('/api/auth/get-session', { headers: sessionHeaders(cookie) }, env)
     const updateUser = (cookie: string, name: string) =>
@@ -143,7 +144,7 @@ describe('disabled accounts over HTTP', () => {
   })
 
   it('preserves unrelated Better Auth credential errors', async () => {
-    const { app, env } = await setup()
+    const { app, env } = await createSeededDemoApi({ seed: { notes: false, environment: 'test' } })
     const response = await app.request(
       '/api/auth/sign-in/email',
       {
@@ -273,32 +274,13 @@ describe('disabled accounts over HTTP', () => {
     ['represented user', target],
     ['actor', staff],
   ])('denies an established impersonation when the %s is disabled', async (_label, disabled) => {
-    const { app, env, db } = await setup()
-    const superCookie = await loginCookie(app, env, 'super@kit.local', TENANCY_PASSWORD)
-    const actorCookie = await loginCookie(app, env, 'staff@kit.local', TENANCY_PASSWORD)
-    const request = fencedRequester({ app, env }, 'org_acme')
-    expect(
-      (
-        await request(superCookie, '/api/admin/impersonation/permissions', 'PATCH', {
-          role: 'staff',
-          read: true,
-          write: false,
-        })
-      ).status,
-    ).toBe(200)
-    const started = await request(actorCookie, '/api/impersonation/start', 'POST', {
-      organizationId: 'org_acme',
-      subjectUserId: 'user_team_owner',
-      mode: 'read',
-    })
+    const { db, actor, request, grant, start } = await createStaffFixture()
+    await grant(true, false)
+    const started = await start('read')
     expect(started.status).toBe(200)
     const { impersonation } = (await started.json()) as { impersonation: { id: string } }
-    expect((await request(actorCookie, '/api/me', 'GET', undefined, impersonation.id)).status).toBe(
-      200,
-    )
+    expect((await request(actor, '/api/me', 'GET', undefined, impersonation.id)).status).toBe(200)
     expect(await disableAccount(db, disabled)).toBe(true)
-    expect((await request(actorCookie, '/api/me', 'GET', undefined, impersonation.id)).status).toBe(
-      401,
-    )
+    expect((await request(actor, '/api/me', 'GET', undefined, impersonation.id)).status).toBe(401)
   })
 })
