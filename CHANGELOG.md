@@ -114,6 +114,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   bounded purge. Without it the purge is unchanged
   ([early event expiry](packages/otel/README.md#early-event-expiry-opt-in),
   go-silex/unkillable-kit#1022).
+- `createOtelIngestApp` in `@kit/otel/hono` accepts an optional `select.omitLogAttributes` rule that
+  names top-level attributes to leave out of a kept log's stored JSON. The event, its columns and
+  the response counts stay the same; names that alerts and trace links read are refused. Omitted
+  values cannot be recovered. Without the rule nothing changes, and there is no migration
+  ([record selection](packages/otel/README.md#record-selection-opt-in),
+  go-silex/unkillable-kit#1123).
 
 ### Dependencies
 
