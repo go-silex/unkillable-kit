@@ -1,12 +1,15 @@
 import { expect, it } from 'vitest'
-import { createSeededDemoApi, sessionHeaders } from './api-fixture'
-import { businessSessionCookie } from './business-session.test-support'
+import { ensurePlatformModules } from '../services/platform-modules'
+import { createApiTestContext, sessionHeaders } from './api-fixture'
+import { businessSessionCookie, insertSessionUser } from './business-session.test-support'
 import { createNativeD1 } from './native-d1.test-support'
 
 async function bootstrapFixture() {
   const { d1, migrate } = await createNativeD1('org-bootstrap')
   await migrate()
-  const { app, env } = await createSeededDemoApi({ env: { DB: d1 }, seed: { environment: 'test' } })
+  const { app, env, db } = createApiTestContext({ DB: d1 })
+  await ensurePlatformModules(db)
+  await insertSessionUser(db, 'user_solo', 'solo@kit.local')
   const headers = sessionHeaders(await businessSessionCookie(env, 'solo@kit.local'))
   const create = (slug: string) =>
     app.request(

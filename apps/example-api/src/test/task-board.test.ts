@@ -1,9 +1,13 @@
+import * as platformModulesRepo from '@kit/auth/repos/platform-modules'
+import * as platformRolesRepo from '@kit/auth/repos/platform-roles'
+import { baMember, baOrganization } from '@kit/auth/schema'
 import { createDb } from '@kit/db'
 import { expect, it } from 'vitest'
 import { schema } from '../db/schema'
+import { ensureSystemRoles } from '../services/org-roles'
 import { ensureDefaultBoard } from '../services/task-board'
-import { createSeededDemoApi, sessionHeaders } from './api-fixture'
-import { businessSessionCookie } from './business-session.test-support'
+import { createApiTestContext, sessionHeaders } from './api-fixture'
+import { businessSessionCookie, insertSessionUser } from './business-session.test-support'
 import { createNativeD1 } from './native-d1.test-support'
 
 it('atomically initializes and repairs the main board without changing other boards', async () => {
@@ -80,10 +84,41 @@ it('atomically initializes and repairs the main board without changing other boa
   await ensureDefaultBoard(db, 'legacy')
   await assertCatalog('legacy')
 
-  const { app, env } = await createSeededDemoApi({
-    env: { DB: d1 },
-    seed: { environment: 'test' },
+  const { app, env } = createApiTestContext({ DB: d1 })
+  const now = new Date()
+  const tasks = { moduleId: 'tasks', updatedAt: now.getTime() }
+  await platformModulesRepo.upsertPlatformModule(db, {
+    ...tasks,
+    available: true,
+    configJson: null,
   })
+  await insertSessionUser(db, 'user_staff', 'staff@kit.local')
+  await platformRolesRepo.setPlatformRole(db, 'user_staff', 'staff', now.getTime())
+  await db.insert(baOrganization).values({
+    id: 'org_acme',
+    name: 'Acme Client',
+    slug: 'acme',
+    kind: 'client',
+    status: 'active',
+    createdAt: now,
+    updatedAt: now,
+  })
+  // Admin, not owner: the PATCH must keep working for a non-owner member.
+  await db.insert(baMember).values({
+    id: 'mem_org_acme_user_staff',
+    organizationId: 'org_acme',
+    userId: 'user_staff',
+    role: 'admin',
+    createdAt: now,
+  })
+  await ensureSystemRoles(db, 'org_acme')
+  await platformModulesRepo.upsertOrgModule(db, {
+    ...tasks,
+    organizationId: 'org_acme',
+    enabled: true,
+    locked: false,
+  })
+  await ensureDefaultBoard(db, 'org_acme')
   const headers = sessionHeaders(await businessSessionCookie(env, 'staff@kit.local'), 'org_acme')
   const todo = await d1
     .prepare(
