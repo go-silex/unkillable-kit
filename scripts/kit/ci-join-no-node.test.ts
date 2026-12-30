@@ -66,6 +66,9 @@ const env = {
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_OPTIONAL_LOCKS: '0',
+  // The borrowed Git store may be partial: never fetch. Git before 2.45 needs the empty allowlist.
+  GIT_NO_LAZY_FETCH: '1',
+  GIT_ALLOW_PROTOCOL: '',
   GITHUB_ACTIONS: 'true',
   GITHUB_EVENT_NAME: 'push',
   GITHUB_REF: 'refs/heads/fixture',
@@ -173,12 +176,7 @@ function fixture(): CheckoutIdentity {
   if (existsSync(join(source, marker))) {
     const { upstreamCommit } = JSON.parse(readFileSync(join(source, marker), 'utf8'))
     lockBase = String(upstreamCommit ?? '').trim()
-    // Like the inheritance preflight, never fetch: a partial clone missing this blob fails here.
-    // Git before 2.45 ignores GIT_NO_LAZY_FETCH; an empty protocol allowlist refuses any transport.
-    const lock = command(['git', 'cat-file', 'blob', `${lockBase}:bun.lock`], source, {
-      GIT_NO_LAZY_FETCH: '1',
-      GIT_ALLOW_PROTOCOL: '',
-    })
+    const lock = command(['git', 'cat-file', 'blob', `${lockBase}:bun.lock`], source)
     checked(lock, `inherited Kit bun.lock at ${lockBase}; fetch that Kit commit with its blobs`)
     write(join(checkout, 'bun.lock'), lock.stdout)
   }
