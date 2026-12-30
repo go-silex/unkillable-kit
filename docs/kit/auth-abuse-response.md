@@ -118,7 +118,8 @@ Across a window boundary, a client may briefly send up to **~2×** the configure
 | Demo email / feedback                    | subject keys                                                                                   | (see routes)                           |
 
 Better Auth limits are Kit constants (`BA_THROTTLE_LIMIT`, `BA_GOOGLE_OAUTH_LIMIT` and
-`BA_THROTTLE_WINDOW_MS` in `@kit/auth/repos/ba-throttle`): tighten them through a Kit PR
+`BA_THROTTLE_WINDOW_MS` in `@kit/auth/repos/ba-throttle`; the OpenID limits in
+`packages/auth/src/policy/oidc-request-budget.ts`): tighten them through a Kit PR
 or a Cloudflare edge rule, per the [mount contract](./product-consumer-contract.md#better-auth-mount).
 With login addresses enabled, list, request, prove and promote spend the address and session
 budgets. After validation and before sending or recording, request also spends the holder's
