@@ -369,6 +369,8 @@ Declare `@playwright/test` in the Web App's dev dependencies and commit the upda
 Put journeys in `e2e/*.e2e.ts` and this `playwright.config.ts` in the Web App. Adapt the sibling
 API path and readiness URLs. Each App supplies `dev:e2e`: the API starts on loopback with fresh
 local data, and the Web App targets that API. Neither command needs production credentials.
+Add `"playwright.config.ts"` and `"e2e"` to `include` in the Web App's `tsconfig.test.json`;
+otherwise Root `tsconfig-orphans:check` rejects the new files.
 
 ```ts
 import { defineConfig } from '@playwright/test'
@@ -377,6 +379,8 @@ const web = 'http://127.0.0.1:5173'
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.e2e.ts',
+  // Git and Biome ignore `reports/`; Playwright's default `test-results/` would fail Root lint.
+  outputDir: './reports/playwright',
   use: { baseURL: web },
   webServer: [
     { command: 'bun run --cwd ../shop-api dev:e2e', url: 'http://127.0.0.1:8787/health' },

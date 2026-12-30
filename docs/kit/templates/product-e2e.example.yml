@@ -31,5 +31,5 @@ jobs:
       - name: Run Product journeys
         working-directory: apps/shop-web
         run: |
-          bunx --no-install playwright install --with-deps chromium
+          bunx --no-install playwright install --with-deps --only-shell chromium
           bunx --no-install playwright test
