@@ -41,6 +41,8 @@ const inheritancePath = 'config/product/inheritance.json'
 const productPaths = [...defaultGates, '.github/workflows/product-ci.yml']
 const productGates = productPaths.flatMap((path) => ['--gate', path])
 const changelogHeader = '# Changelog\n\n## Unreleased\n'
+// Trailing spaces and no final newline detect normalization.
+const previousRelease = '## kit/v0.1.0 — 2026-01-01\n\n- Previously released\n\nOld tail  '
 const write = writeFileSync
 const append = appendFileSync
 const bytes = readFileSync
@@ -107,7 +109,12 @@ interface Fixture {
 
 let fixtureSeed: { repo: string; base: string } | undefined
 
-function makeFixture(tmp: string, name: string): Fixture {
+// What `entries` commits: pending notes from line 7, above one released section.
+function pendingChangelog(...notes: string[]) {
+  return `${changelogHeader}${lines('', '### Consumer changes', '', ...notes, '')}${previousRelease}`
+}
+
+function makeFixture(tmp: string, name: string, scenario?: string): Fixture {
   const dir = join(tmp, name)
   const state = (name: string) => join(dir, name)
   const env = {
@@ -266,8 +273,13 @@ function makeFixture(tmp: string, name: string): Fixture {
     },
   }
   mkdirSync(dir, { recursive: true })
-  // Trailing spaces and no final newline detect normalization.
-  write(state('old'), '## kit/v0.1.0 — 2026-01-01\n\n- Previously released\n\nOld tail  ')
+  if (scenario) {
+    // A copied scenario keeps its history and GitHub state; only the remote path is its own.
+    cpSync(scenario, dir, { recursive: true })
+    f.git('remote', 'set-url', 'origin', state('origin.git'))
+    return Object.assign(f, { base: fixtureSeed!.base })
+  }
+  write(state('old'), previousRelease)
   if (fixtureSeed) {
     cpSync(fixtureSeed.repo, f.repo, { recursive: true })
     return Object.assign(f, { base: fixtureSeed.base })
@@ -302,12 +314,25 @@ function test(name: string, body: () => void) {
   }
   suite.report(name, true)
 }
-function refreshFixture(f: Fixture) {
+// Every refresh case starts from one published proposal plus new pending notes.
+let refreshScenario: { dir: string; source: string; previous: string } | undefined
+
+function buildRefreshScenario(tmp: string) {
+  const f = makeFixture(tmp, 'refresh-scenario')
+  f.origin()
   f.entries('- A patch proposal.')
   f.apply()
   const previous = f.head()
   copyFileSync(f.state('pull'), f.state('original-pull'))
   f.entries('- **Product action:** Follow the new instructions.')
+  return { dir: f.state(''), source: f.source, previous }
+}
+
+function refreshFixture(tmp: string, name: string) {
+  refreshScenario ??= buildRefreshScenario(tmp)
+  const { dir, source, previous } = refreshScenario
+  const f = makeFixture(tmp, name, dir)
+  f.source = source
   function metadata() {
     assert.equal(f.writes(), 'POST pulls\nPATCH pulls/7', 'expected exactly one proposal PATCH')
     const { title, body } = f.pull()
@@ -339,6 +364,7 @@ function refreshFixture(f: Fixture) {
     )
   }
   return {
+    f,
     previous,
     metadata,
     refresh,
@@ -458,6 +484,28 @@ const grammarCases: [name: string, line: number, rule: string, ...notes: string[
     7,
     'HTTPS URL, a fragment, or a relative path',
     '- Read [x](mailto:kit@example.com).',
+  ],
+  [
+    'commented-heading',
+    8,
+    'HTML comments',
+    '- First pending note',
+    '<!--',
+    '## kit/v0.1.0 — 2026-01-01',
+    '-->',
+    '- Second pending note',
+    '- A nested fence',
+    '  ~~~',
+  ],
+  [
+    'commented-action',
+    7,
+    'HTML comments',
+    '<!--',
+    '- **Product action:** Draft instruction.',
+    '-->',
+    '- **Product action:**',
+    '  Carry out the real migration.',
   ],
   ['shortcut', 7, 'expected [text](destination)', '- Read [x].'],
   ['unmatched-code', 7, 'same backtick run on the same line', '- Keep ``code`.'],
@@ -616,31 +664,31 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
   const recovery = 'workflow_dispatch without sha'
   const retargeted = 'proposal no longer targets main in this repository'
   test('refresh waits for a lagging PR head before patching the title and body once', () => {
-    const f = fixture('lagging-after-push'),
-      r = refreshFixture(f)
+    const r = refreshFixture(tmp, 'lagging-after-push'),
+      { f } = r
     r.sequence('- open', `${r.previous} open`, `${r.previous} open`, '- open')
     r.refresh()
     assert.equal(chomp(read(f.state('pull-reads'))), '4')
   })
   test('a third PR head stops the refresh without a PATCH', () => {
-    const f = fixture('third-head-after-push'),
-      r = refreshFixture(f)
+    const r = refreshFixture(tmp, 'third-head-after-push'),
+      { f } = r
     r.sequence('- open', `${r.previous} open`, `${f.base} open`, '- open')
     r.refused(changed, 3)
   })
   test('a PR closing during the wait stops the refresh without a PATCH', () => {
-    const r = refreshFixture(fixture('closed-during-wait'))
+    const r = refreshFixture(tmp, 'closed-during-wait')
     r.sequence('- open', `${r.previous} open`, '- closed', '- open')
     r.refused(changed, 3)
   })
   test('a PR head that never syncs stops after the bound and names the dispatch recovery', () => {
-    const r = refreshFixture(fixture('never-syncs-after-push'))
+    const r = refreshFixture(tmp, 'never-syncs-after-push')
     r.sequence('- open', `${r.previous} open`)
     r.refused(recovery, 17)
   })
   test('reconciliation waits for a stale list result to sync and repairs metadata without a push', () => {
-    const f = fixture('lagging-at-start'),
-      r = refreshFixture(f)
+    const r = refreshFixture(tmp, 'lagging-at-start'),
+      { f } = r
     r.sequence('- open', `${r.previous} open`)
     r.refused(recovery, 17)
     const refreshed = f.head()
@@ -653,21 +701,21 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     r.metadata()
   })
   test('reconciliation stops before pushing if the start heads never converge', () => {
-    const f = fixture('never-syncs-at-start'),
-      r = refreshFixture(f)
+    const r = refreshFixture(tmp, 'never-syncs-at-start'),
+      { f } = r
     write(f.state('list-sha'), lines(f.base))
     r.sequence(`${f.base} open`)
     r.refused(recovery, 16)
     assert.equal(f.head(), r.previous)
   })
   test('a stale list entry for a retargeted PR cannot authorize a branch update or PATCH', () => {
-    const r = refreshFixture(fixture('retargeted-at-start'))
+    const r = refreshFixture(tmp, 'retargeted-at-start')
     r.sequence('- open staging')
     r.retargetRefused()
   })
   test('an open PR visibly targeting staging blocks branch updates and duplicate proposals', () => {
-    const f = fixture('retargeted-visible'),
-      r = refreshFixture(f)
+    const r = refreshFixture(tmp, 'retargeted-visible'),
+      { f } = r
     write(f.state('list-base'), lines('staging'))
     r.sequence('- open staging')
     f.refuseApply('expected refusal of an open proposal targeting staging')
@@ -677,13 +725,13 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     exactFile(f.state('pull'), f.state('original-pull'))
   })
   test('a detail response targeting main in another repository cannot authorize a branch update or PATCH', () => {
-    const r = refreshFixture(fixture('wrong-base-repo-at-start'))
+    const r = refreshFixture(tmp, 'wrong-base-repo-at-start')
     r.sequence('- open main other/kit')
     r.retargetRefused()
   })
   test('a PR retargeted during the post-push wait cannot authorize a PATCH', () => {
-    const f = fixture('retargeted-during-wait'),
-      r = refreshFixture(f)
+    const r = refreshFixture(tmp, 'retargeted-during-wait'),
+      { f } = r
     r.sequence('- open', `${r.previous} open`, '- open staging')
     r.refused(retargeted, 3)
     assert.notEqual(f.head(), r.previous)
@@ -728,9 +776,10 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
   })
   for (const [invalid, line, rule, ...notes] of grammarCases)
     test(`invalid ${invalid} fails changelog grammar`, () => {
-      let text = `${changelogHeader}${lines('', '### Consumer changes', '', ...notes, '')}## kit/v0.1.0 — 2026-01-01\n\n- Previously released\n\nOld tail  `
+      let text = pendingChangelog(...notes)
       if (invalid === 'unreleased-first')
         text = `# Changelog\n\n## kit/v0.2.0 — 2026-01-02\n${text.split('\n').slice(2).join('\n')}`
+      // `releaseSection` owns the grammar; the CLI cases below prove its wiring.
       assert.throws(
         () => releaseSection(text, 'kit'),
         (error: Error) =>
@@ -752,38 +801,14 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
       }
       f.grammarRejected(line, rule)
       f.refuse(['--check-changelog'], `doc gate accepted ${invalid}`)
-      f.expect(`CHANGELOG.md line ${line}:`)
+      f.expect(`release-prepare: CHANGELOG.md line ${line}:`)
     })
   }
-  test('same-text heading substitution fails before writing', () => {
-    const f = fixture('same-text-heading-substitution')
-    f.entries(
-      '- First pending note',
-      '<!--',
-      '## kit/v0.1.0 — 2026-01-01',
-      '-->',
-      '- Second pending note',
-      '- A nested fence',
-      '  ~~~',
-    )
-    f.grammarRejected(8, 'HTML comments')
-  })
-  test('same-count marker substitution fails before writing', () => {
-    const f = fixture('same-count-marker-substitution')
-    f.entries(
-      '<!--',
-      '- **Product action:** Draft instruction.',
-      '-->',
-      '- **Product action:**',
-      '  Carry out the real migration.',
-    )
-    f.grammarRejected(7, 'HTML comments')
-  })
   test('the grammar also checks tagged sections', () => {
-    const f = fixture('invalid-tagged-section')
-    append(f.state('old'), '\n\n> Forbidden in a tagged section')
-    f.entries('- Valid unreleased change')
-    f.grammarRejected(15, 'HTML, blockquotes and tables')
+    const text = `${pendingChangelog('- Valid unreleased change')}\n\n> Forbidden in a tagged section`
+    assert.throws(() => releaseSection(text, 'kit'), {
+      message: 'CHANGELOG.md line 15: HTML, blockquotes and tables are not allowed',
+    })
   })
   test('the complete multiline Product action appears in the PR summary', () => {
     const f = fixture('multiline-action')
@@ -869,7 +894,6 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
     f.expect(relative)
   })
   test('relative paths reject empty and dot segments and encoded separators, dots, and percent signs', () => {
-    const f = fixture('invalid-relative-path')
     for (const target of [
       'docs/kit//../README.md',
       'docs/kit//README.md',
@@ -883,16 +907,14 @@ function runKitCases(tmp: string, kitEligibility: () => string) {
       'docs/file%2Emd',
       'docs/x%252fy.md',
     ]) {
-      f.entries(`- Read [Kit docs](${target}).`)
       const rule =
         target.includes('//') || target.endsWith('/')
           ? 'use a relative path without doubled or trailing slashes'
           : 'use a repository-root-relative path without . or .. segments or encoded /, backslash, . or %'
-      const diagnostic = `release-prepare: CHANGELOG.md line 7: ${rule}: ${target}`
-      f.grammarRejected(7, rule)
-      assert(f.out.split('\n').includes(diagnostic))
-      f.refuse(['--check-changelog'], 'doc gate accepted an ambiguous relative path')
-      assert(f.out.split('\n').includes(diagnostic))
+      assert.throws(
+        () => releaseSection(pendingChangelog(`- Read [Kit docs](${target}).`), 'kit'),
+        { message: `CHANGELOG.md line 7: ${rule}: ${target}` },
+      )
     }
   })
   test('an already merged release section waits for manual tagging', () => {
@@ -2412,9 +2434,8 @@ function runMutations(tmp: string) {
     },
   )
   {
-    const f = makeFixture(tmp, 'mutant-no-post-push-wait')
-    f.origin()
-    const r = refreshFixture(f)
+    const r = refreshFixture(tmp, 'mutant-no-post-push-wait'),
+      { f } = r
     r.sequence('- open', `${r.previous} open`, '- open')
     mutant(
       f,
@@ -2426,9 +2447,8 @@ function runMutations(tmp: string) {
     killed(f, 'no-post-push-wait', 'expected the lagging proposal refresh to succeed', r.refresh)
   }
   {
-    const f = makeFixture(tmp, 'mutant-accept-third-head')
-    f.origin()
-    const r = refreshFixture(f)
+    const r = refreshFixture(tmp, 'mutant-accept-third-head'),
+      { f } = r
     r.sequence('- open', `${r.previous} open`, `${f.base} open`, '- open')
     mutant(f, tmp, 'accept-third-head', '(sha !== previous.head.sha && sha !== target)', 'false')
     killed(f, 'accept-third-head', 'expected an unsafe or unsynced proposal refresh to stop', () =>
@@ -2436,9 +2456,8 @@ function runMutations(tmp: string) {
     )
   }
   {
-    const f = makeFixture(tmp, 'mutant-accept-retargeted')
-    f.origin()
-    const r = refreshFixture(f)
+    const r = refreshFixture(tmp, 'mutant-accept-retargeted'),
+      { f } = r
     r.sequence('- open staging')
     mutant(
       f,
