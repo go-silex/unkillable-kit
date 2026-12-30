@@ -1,4 +1,3 @@
-// Local/CI orchestrator for the real browser journeys; not part of validate:full.
 import { type ChildProcess, spawn } from 'node:child_process'
 import { setDefaultResultOrder } from 'node:dns'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -56,26 +55,22 @@ class CommandExit extends Error {
   }
 }
 
-async function main() {
-  const override = process.env.E2E_API_URL || process.env.E2E_BASE_URL
-  const defaultHost = override ? new URL(override).hostname : '127.0.0.1'
-  const api = endpoint(
-    process.env.E2E_API_PORT,
-    process.env.E2E_API_URL,
-    8787,
-    'E2E_API_URL',
-    defaultHost,
-  )
-  const web = endpoint(
-    process.env.E2E_WEB_PORT,
-    process.env.E2E_BASE_URL,
-    5173,
-    'E2E_BASE_URL',
-    defaultHost,
-  )
+function endpoints() {
+  const { E2E_API_PORT, E2E_API_URL, E2E_WEB_PORT, E2E_BASE_URL } = process.env
+  const override = E2E_API_URL || E2E_BASE_URL
+  const host = override ? new URL(override).hostname : '127.0.0.1'
+  const api = endpoint(E2E_API_PORT, E2E_API_URL, 8787, 'E2E_API_URL', host)
+  const web = endpoint(E2E_WEB_PORT, E2E_BASE_URL, 5173, 'E2E_BASE_URL', host)
   if (new URL(api.url).hostname !== new URL(web.url).hostname)
     throw new Error('API and web URLs must use the same loopback hostname')
   if (api.port === web.port) throw new Error('API and web ports must differ')
+  return { api, web }
+}
+
+async function main() {
+  const { api, web } = endpoints()
+  if (process.argv[2] === '--journeys-only')
+    return import('../../apps/example-web/scripts/e2e-design-system')
   const work = mkdtempSync(join(tmpdir(), 'kit-e2e-'))
   const artifacts = process.env.E2E_ARTIFACTS_DIR
     ? resolve(process.env.E2E_ARTIFACTS_DIR)
