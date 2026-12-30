@@ -55,6 +55,7 @@ export function promotionWorkflowCases(root: string, suite: SelfTestSuite) {
   suite.test('Deploy gate can wait for the longest health timeout, and cannot loop', () => {
     const gate = workflow(root, 'deploy-gate') as {
       on: { workflow_run: { workflows: string[] } }
+      concurrency: { 'cancel-in-progress': boolean; queue?: string }
       permissions: Record<string, string>
       jobs: { promote: { 'runs-on': string; 'timeout-minutes': number; steps: WorkflowStep[] } }
     }
@@ -65,6 +66,9 @@ export function promotionWorkflowCases(root: string, suite: SelfTestSuite) {
     // Deploy verify starts from this workflow: waking it back would loop.
     assert.ok(!gate.on.workflow_run.workflows.includes('Deploy verify'))
     assert.deepEqual(gate.permissions, { contents: 'read', actions: 'read' })
+    // A single pending run would let the next green workflow replace a pending recovery dispatch.
+    assert.equal(gate.concurrency.queue, 'max')
+    assert.equal(gate.concurrency['cancel-in-progress'], false)
     const past = promote.steps.find((step) => step.id === 'gate')?.env?.PAST_UNSERVED_SHA
     assert.ok(past)
     const github = { event_name: 'workflow_dispatch' }

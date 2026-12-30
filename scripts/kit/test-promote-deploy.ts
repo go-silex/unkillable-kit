@@ -809,6 +809,15 @@ const API = 'https://api.example.com/health'
 const WEB = 'https://www.example.com/health'
 type Health = { status?: number; body?: unknown; exit?: number }
 
+function commitHealth(message: string, json: string | null) {
+  const file = join(work, 'config/product/deploy-verify.json')
+  mkdir(dirname(file))
+  if (json === null) remove(file)
+  else lines(file, json)
+  gitWork('add', '-A', '--', 'config/product')
+  return commit(message)
+}
+
 // The gate against health targets: `answers` lists what each URL answers, the last one repeating.
 function heldPromotionCases(D: string) {
   const answersFile = join(tmp, 'health.json')
@@ -831,14 +840,6 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
   )
   const serves = (tag: string | null): Health => ({ body: { versionTag: tag } })
   const config = (targets: object) => JSON.stringify({ timeoutMinutes: 1, targets })
-  function commitHealth(message: string, json: string | null) {
-    const file = join(work, 'config/product/deploy-verify.json')
-    mkdir(dirname(file))
-    if (json === null) remove(file)
-    else lines(file, json)
-    gitWork('add', '-A', '--', 'config/product')
-    return commit(message)
-  }
   function activity(after: string, secondsAgo: number) {
     const timestamp = new Date(Date.now() - secondsAgo * 1000).toISOString()
     return JSON.stringify([{ after, timestamp: timestamp.replace(/\.\d+Z$/, 'Z') }])
@@ -945,6 +946,28 @@ process.stdout.write(body + '\n' + (answer.status ?? 200))
   ;({ A, B } = deployed('{"targets":{}}', both))
   asked = held({})
   expect('an invalid config holds', stays(A) && out.includes('targets names no branch'))
+  // Valid JSON and a served SHA do not help: what Deploy verify refuses to read is not an opt-out.
+  const padded = both.padEnd(64 * 1024 + 1)
+  for (const [label, path, content] of [
+    ['larger than 64 KiB', 'config/product/deploy-verify.json', padded],
+    ['that is not UTF-8', 'config/product/deploy-verify.json', Buffer.from([0x7b, 0xff, 0x7d])],
+    ['under a file named config/product', 'config/product', 'not a directory'],
+  ] as const) {
+    restoreKit(D)
+    remove(join(work, 'config'))
+    mkdir(dirname(join(work, path)))
+    writeFileSync(join(work, path), content)
+    gitWork('add', '-A', '--', 'config')
+    const X = commit(`unreadable-${label}`)
+    pinOrigin(X)
+    const Y = commit('green-after-unreadable')
+    gitWork('push', '-q', 'origin', 'main')
+    runs('main', Y, 'success', 'success')
+    // Every target serves X, so only the config can hold.
+    held({ [API]: [serves(X)], [WEB]: [serves(X)] })
+    expect(`a config ${label} holds`, stays(X))
+  }
+  ;({ A, B } = deployed('{"targets":{}}', both))
   held({}, { ...dispatch, PAST_UNSERVED_SHA: '' })
   expect('a dispatch without the recovery input still holds', stays(A))
   for (const [label, extra] of [

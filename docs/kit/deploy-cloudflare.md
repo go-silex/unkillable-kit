@@ -139,8 +139,8 @@ one round in which every target serves it (go-silex/unkillable-kit#1121).
 
 - **Waiting.** The gate run that found a green commit waits in its concurrency slot, with the
   sampling and deadline of [Deploy verify](./deploy-verify.md#decision): `timeoutMinutes` from the
-  promotion of the deployed SHA, at most 60 minutes. It then reads `main` and the workflow runs
-  again and promotes the newest eligible commit of that moment. No manual step.
+  promotion of the deployed SHA, at most 60 minutes. It then reads the source branch and the workflow
+  runs again and promotes the newest eligible commit of that moment. No manual step.
 - **Held.** At the deadline, or when that configuration cannot be read or is invalid, the run fails
   with `Deploy gate: held` and `deploy/<branch>` does not move. The conclusion of a Deploy verify run
   is never used: a superseded run is green without proving anything.
@@ -170,8 +170,8 @@ one round in which every target serves it (go-silex/unkillable-kit#1121).
    required workflow must still be green and the push stays fast-forward. A value that is not the full
    SHA now on `deploy/<branch>` is refused, so the same input cannot serve twice.
 
-A waiting run keeps the slot, and a newer pending run replaces an older one. Before dispatching,
-cancel a gate run that is still waiting; afterwards, check that your run was not cancelled.
+Gate runs for one branch queue in order and none replaces another, so a recovery dispatch waits for
+the runs before it. To run it sooner, cancel the ones that are still waiting.
 
 **Limits.** A served tag shows that the commit is live, not that no other activation is pending.
 Before re-running a build, rolling back or changing a setting by hand, check that none is unresolved.

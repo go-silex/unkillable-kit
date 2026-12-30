@@ -7,9 +7,41 @@
  * plus `timeoutMinutes`), or a config that is unreadable or invalid: held. No such file, or no
  * target for the branch: nothing to wait for.
  */
-import { fileAt } from './deploy-gate-git'
+import { spawnSync } from 'node:child_process'
 import { CONFIG_PATH, isSha, parseConfig, type SourceBranch, verify } from './deploy-verify'
 import { probe, promotedAt } from './deploy-verify-io'
+
+const MAX_CONFIG_BYTES = 64 * 1024
+
+function git(args: string[]): Buffer {
+  const r = spawnSync('git', args)
+  if (r.status !== 0)
+    throw new Error(`git ${args.join(' ')} failed: ${String(r.stderr ?? '').trim() || r.error}`)
+  return r.stdout
+}
+
+/**
+ * The config at `rev`, or null when it is absent. Local objects, but the rules of
+ * `read-deploy-verify-config.sh`: what Deploy verify refuses to read throws here, since only a
+ * confirmed absence opts out. So each parent is a real directory, never a file or a symlink.
+ */
+function configAt(rev: string): string | null {
+  const parts = CONFIG_PATH.split('/')
+  for (let depth = 1; depth <= parts.length; depth++) {
+    const path = parts.slice(0, depth).join('/')
+    const entry = git(['ls-tree', '--full-tree', '--long', rev, '--', path]).toString().trim()
+    if (entry === '') return null
+    const [mode, , , size] = entry.split(/\s+/)
+    const readable =
+      depth < parts.length
+        ? mode === '040000'
+        : (mode === '100644' || mode === '100755') && Number(size) <= MAX_CONFIG_BYTES
+    if (!readable) throw new Error(`${path} at ${rev} is not readable (mode ${mode}, size ${size})`)
+  }
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+    git(['cat-file', 'blob', `${rev}:${CONFIG_PATH}`]),
+  )
+}
 
 type ServedState = { kind: 'no-targets' } | { kind: 'served' } | { kind: 'held'; reason: string }
 
@@ -21,7 +53,7 @@ export async function awaitServed(
 ): Promise<ServedState> {
   let text: string | null
   try {
-    text = fileAt(deployed, CONFIG_PATH)
+    text = configAt(deployed)
   } catch (error) {
     return { kind: 'held', reason: error instanceof Error ? error.message : String(error) }
   }

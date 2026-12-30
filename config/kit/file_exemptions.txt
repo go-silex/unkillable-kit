@@ -22,7 +22,7 @@ apps/example-web/src/routes/items.tsx  # 400 lines — MasterData CRUD demo (go-
 # scripts/kit/ (file-length coverage; gate scripts and self-tests over the default cap)
 scripts/kit/test-merge-gate.ts  # 6367 lines — scripts over default; split when practical
 scripts/kit/test-release-prepare.ts  # 2639 lines — scripts over default; split when practical
-scripts/kit/test-promote-deploy.ts  # 2714 lines — scripts over default; split when practical
+scripts/kit/test-promote-deploy.ts  # 2737 lines — scripts over default; split when practical
 scripts/kit/test-kit-upgrade.ts  # 2220 lines — scripts over default; split when practical
 scripts/kit/test-extract-dry-run.ts  # 1945 lines — scripts over default; split when practical
 scripts/kit/release-prepare.ts  # 1452 lines — scripts over default; split when practical
