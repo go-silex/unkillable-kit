@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { inspectHuddle, listHuddles, readHuddle } from '../huddles/files'
-import type { HuddleCall, HuddleDocument, HuddleSubject } from '../huddles/types'
+import type { HuddleCall, HuddleDocument, HuddleRead, HuddleSubject } from '../huddles/types'
 
 const subject: HuddleSubject = {
   orgId: 'org',
@@ -26,8 +26,10 @@ const approval = {
   participantIds: ['U1', 'U2'],
 }
 
-function fixture(kind: HuddleDocument['conversation'] = 'im') {
-  const channel = kind === 'im' ? 'D1' : kind === 'mpim' ? 'G1' : 'C1'
+function fixture(
+  kind: HuddleDocument['conversation'] = 'im',
+  channel = kind === 'im' ? 'D1' : kind === 'mpim' ? 'G1' : 'C1',
+) {
   const canvas: Record<string, unknown> = {
     id: 'F1',
     is_huddle_canvas: true,
@@ -740,6 +742,145 @@ describe('huddle proof and read', () => {
     f.room.participant_history = ['U1', 'U2', 'U3']
     expect(await readHuddle(f.call, subject, input, inspected.value)).toEqual(none)
     expect(textCalls(f.call)).toHaveLength(0)
+  })
+
+  describe('with every accessible channel accepted', () => {
+    const everyChannel: HuddleRead = { ...input, approvedChannelIds: 'all_accessible' }
+    const channelApproval = { ...approval, channelId: 'C1' }
+
+    it.each([
+      ['public', 'C7', { is_channel: true, is_private: false }],
+      ['private', 'C8', { is_channel: true, is_private: true }],
+      ['private group', 'G9', { is_channel: false, is_group: true, is_private: true }],
+    ])('reads a %s channel that no list names', async (_label, channel, flags) => {
+      const f = fixture('channel', channel)
+      Object.assign(f.conversation, flags)
+      const proof = { ...approval, channelId: channel, conversation: 'channel' }
+      expect(await inspectHuddle(f.call, subject, everyChannel)).toEqual({
+        status: 'ok',
+        value: proof,
+      })
+      expect(textCalls(f.call)).toHaveLength(0)
+      for (const approvedChannelIds of [[], ['C1']]) {
+        const listed = { ...input, approvedChannelIds }
+        expect(await inspectHuddle(f.call, subject, listed)).toEqual(none)
+        expect(await readHuddle(f.call, subject, listed, proof)).toEqual(none)
+      }
+      expect(textCalls(f.call)).toHaveLength(0)
+      expect(await readHuddle(f.call, subject, everyChannel, proof)).toMatchObject({
+        status: 'ok',
+        value: proof,
+      })
+    })
+
+    it.each(['im', 'mpim'] as const)('leaves %s acceptance unchanged', async (kind) => {
+      const f = fixture(kind)
+      const listed = await inspectHuddle(f.call, subject, { ...input, approvedChannelIds: [] })
+      expect(listed).toMatchObject({ value: { conversation: kind } })
+      expect(await inspectHuddle(f.call, subject, everyChannel)).toEqual(listed)
+    })
+
+    it.each([
+      undefined,
+      null,
+      true,
+      {},
+      '',
+      '*',
+      'C1',
+      'ALL_ACCESSIBLE',
+      ['*'],
+      ['all_accessible'],
+      ['C1', 'all_accessible'],
+    ])('refuses the policy value %j before any request', async (value) => {
+      const f = fixture('channel')
+      const invalid = { ...input, approvedChannelIds: value as never }
+      const refused = { status: 'permanent', code: 'payload_invalid' }
+      expect(await inspectHuddle(f.call, subject, invalid)).toEqual(refused)
+      expect(await readHuddle(f.call, subject, invalid, channelApproval)).toEqual(refused)
+      expect(f.call).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, (f: ReturnType<typeof fixture>) => void]>([
+      ['another conversation', (f) => Object.assign(f.conversation, { id: 'C2' })],
+      ['another workspace', (f) => Object.assign(f.conversation, { context_team_id: 'T999' })],
+      ['a contradictory workspace', (f) => Object.assign(f.conversation, { team_id: 'T999' })],
+      ['no workspace', (f) => Object.assign(f.conversation, { context_team_id: null })],
+      ['a channel also marked DM', (f) => Object.assign(f.conversation, { is_im: true })],
+      ['a channel also marked group DM', (f) => Object.assign(f.conversation, { is_mpim: true })],
+      ['no conversation type', (f) => Object.assign(f.conversation, { is_channel: false })],
+      ['a truthy channel marker', (f) => Object.assign(f.conversation, { is_channel: 'true' })],
+      ['a file of another workspace', (f) => Object.assign(f.metadata, { team_id: 'T999' })],
+      ['a room of another workspace', (f) => Object.assign(f.message, { team: 'T999' })],
+      ['a room of another channel', (f) => Object.assign(f.room, { channels: ['C2'] })],
+      ['a share of another channel', (f) => Object.assign(f.message, { channel: 'C2' })],
+      ['an unlinked canvas', (f) => Object.assign(f.room, { attached_file_ids: ['F9'] })],
+      ['an ongoing room', (f) => Object.assign(f.room, { has_ended: false })],
+      ['an absent subject', (f) => Object.assign(f.room, { participant_history: ['U2'] })],
+    ])('still refuses %s', async (_label, mutate) => {
+      const f = fixture('channel')
+      mutate(f)
+      expect(await inspectHuddle(f.call, subject, everyChannel)).toEqual(none)
+      expect(await readHuddle(f.call, subject, everyChannel, channelApproval)).toEqual(none)
+      expect(textCalls(f.call)).toHaveLength(0)
+    })
+
+    it('refuses a canvas proven in two accessible channels', async () => {
+      const f = fixture('channel')
+      f.canvas.shares = {
+        private: { C1: [{ thread_ts: root }] },
+        public: { C2: [{ thread_ts: root }] },
+      }
+      const base = f.call.getMockImplementation()
+      if (!base) throw new Error('missing fixture')
+      f.call.mockImplementation(async (method, form) => {
+        if (form.channel !== 'C2') return base(method, form)
+        if (method === 'conversations.info')
+          return { status: 'ok', value: { channel: { ...f.conversation, id: 'C2' } } }
+        const room = { ...f.room, channels: ['C2'] }
+        const messages = [{ ...f.message, channel: 'C2', room }]
+        return { status: 'ok', value: { has_more: false, messages } }
+      })
+      expect(await inspectHuddle(f.call, subject, everyChannel)).toEqual(none)
+      expect(await readHuddle(f.call, subject, everyChannel, channelApproval)).toEqual(none)
+      expect(textCalls(f.call)).toHaveLength(0)
+    })
+
+    it.each(['conversations.info', 'conversations.history'] as const)(
+      'reads no text when %s access is withdrawn after inspection',
+      async (withdrawn) => {
+        const f = fixture('channel')
+        const inspected = await inspectHuddle(f.call, subject, everyChannel)
+        if (inspected.status !== 'ok' || !inspected.value) throw new Error('missing proof')
+        const denied = { status: 'permanent', code: 'destination_invalid' } as const
+        const base = f.call.getMockImplementation()
+        if (!base) throw new Error('missing fixture')
+        f.call.mockImplementation(async (method, form) =>
+          method === withdrawn ? denied : base(method, form),
+        )
+        expect(await inspectHuddle(f.call, subject, everyChannel)).toEqual(denied)
+        expect(await readHuddle(f.call, subject, everyChannel, inspected.value)).toEqual(denied)
+        expect(textCalls(f.call)).toHaveLength(0)
+      },
+    )
+
+    it.each([
+      ['roster', { participant_history: ['U1', 'U2', 'U3'] }],
+      ['end', { date_end: start + 301 }],
+    ])('reads no text when the %s changes after inspection', async (_label, change) => {
+      const f = fixture('channel')
+      const inspected = await inspectHuddle(f.call, subject, everyChannel)
+      if (inspected.status !== 'ok' || !inspected.value) throw new Error('missing proof')
+      Object.assign(f.room, change)
+      expect(await readHuddle(f.call, subject, everyChannel, inspected.value)).toEqual(none)
+      expect(textCalls(f.call)).toHaveLength(0)
+    })
+
+    it('does not carry an approval over to another accessible channel', async () => {
+      const f = fixture('channel', 'C2')
+      expect(await readHuddle(f.call, subject, everyChannel, channelApproval)).toEqual(none)
+      expect(textCalls(f.call)).toHaveLength(0)
+    })
   })
 
   it('propagates provider failures and validates inputs before calls', async () => {

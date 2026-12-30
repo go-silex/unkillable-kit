@@ -49,7 +49,8 @@ export type HuddleWindow = Readonly<{
 export type HuddleRead = Readonly<{
   canvasId: string
   transcriptId: string
-  approvedChannelIds: readonly string[]
+  /** Server policy: exact channels, or any channel this personal connection can read. */
+  approvedChannelIds: readonly string[] | 'all_accessible'
   signal?: AbortSignal
 }>
 type HuddleMethod = Extract<
