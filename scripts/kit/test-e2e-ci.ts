@@ -1,21 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { testE2eWorkflow } from './lib/test-e2e-workflow'
+import { join } from 'node:path'
+import { copyRunner, RUNNER, testE2eJourneysOnly, testE2eWorkflow } from './lib/test-e2e-workflow'
 
-const ROOT = resolve(import.meta.dirname, '../..')
-const ENTRY = 'scripts/kit/e2e-ci.ts'
 const original = 'USER_SECRET=unchanged\n'
 const appDotenv = 'CLOUDFLARE_ENV=production\n'
 
@@ -28,13 +18,13 @@ const args = ['--no-install', '--no-env-file'].includes(rawArgs[0]) ? rawArgs.sl
 const { FIXTURE, FAIL_AT, SIGNAL, E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV, NO_COLOR, FORCE_COLOR } = process.env
 const isWrangler = basename(process.argv[1]) === 'wrangler'
 const entry = args[0].endsWith('/scripts/seed-local.ts') ? 'scripts/seed-local.ts' : args[0]
-const task = isWrangler ? 'wrangler-' + entry : entry === 'vite' ? 'vite-' + args[1] : entry === 'run' ? args.at(-1) : entry
+const task = isWrangler ? 'wrangler-' + entry : entry === 'vite' ? 'vite-' + args[1] : args.at(-1).endsWith('/scripts/e2e-design-system.ts') ? 'journeys' : entry
 if (isWrangler && ['.env', '.env.local'].some(file => existsSync(file) && readFileSync(file, 'utf8').includes('CLOUDFLARE_ENV=production'))) {
   console.error('fixture selected the wrong Wrangler environment')
   process.exit(41)
 }
 appendFileSync(join(FIXTURE, 'calls'), JSON.stringify({ task, args, rawArgs, cwd: process.cwd(), E2E_API_URL, E2E_BASE_URL, E2E_FULL, VITE_API_URL, E2E_ARTIFACTS_DIR, CLOUDFLARE_ENV, NO_COLOR, FORCE_COLOR }) + '\\n')
-if (task === FAIL_AT && task !== 'test:e2e:design-system') { console.error('fixture failure: ' + task); process.exit(23) }
+if (task === FAIL_AT && task !== 'journeys') { console.error('fixture failure: ' + task); process.exit(23) }
 if (task === 'wrangler-dev' || task === 'vite-preview') {
   if (task === 'wrangler-dev') writeFileSync(join(FIXTURE, 'vars-seen'), readFileSync(args[args.indexOf('--env-file') + 1]))
   const port = Number(args[args.indexOf('--port') + 1])
@@ -52,7 +42,7 @@ if (task === 'wrangler-dev' || task === 'vite-preview') {
     ? 'Ready on \\x1b]8;;' + url + '\\x07' + url + '\\x1b]8;;\\x1b\\\\'
     : '  ➜  \\x1b[1mLocal\\x1b[22m:   \\x1b[36mhttp://127.0.0.1:\\x1b[1m' + port + '\\x1b[22m/\\x1b[39m')
   process.on('SIGTERM', async () => { server.stop(true); if (descendant) await descendant.exited; process.exit(0) })
-} else if (task === 'test:e2e:design-system') {
+} else if (task === 'journeys') {
   writeFileSync(join(E2E_ARTIFACTS_DIR, 'trace.zip'), 'fixture trace')
   if (task === FAIL_AT) { console.error('fixture failure: ' + task); process.exit(23) }
   if (SIGNAL) { process.kill(process.ppid, SIGNAL); await Bun.sleep(2000) }
@@ -137,12 +127,16 @@ function assertIsolation(calls: Call[], tree: string, webUrl: string, failAt: st
 }
 
 function assertOutcome(calls: Call[], tree: string, artifacts: string, failAt: string) {
-  const ranSuite = !failAt || failAt === 'test:e2e:design-system'
-  const suite = calls.find((call) => call.task === 'test:e2e:design-system')
+  const ranSuite = !failAt || failAt === 'journeys'
+  const suite = calls.find((call) => call.task === 'journeys')
   assert.equal(suite !== undefined, ranSuite)
   if (suite) {
-    // The journey is a Kit-only root command; the App manifest has no such script.
-    assert.deepEqual(suite.args, ['run', 'test:e2e:design-system'])
+    // Launched from Root under the gate configuration, never through an App manifest script.
+    assert.deepEqual(suite.rawArgs.slice(0, -1), [
+      '--no-env-file',
+      '--config=config/kit/bunfig.gates.toml',
+      '--no-install',
+    ])
     assert.equal(suite.cwd, tree)
     assert.equal(readFileSync(join(artifacts, 'trace.zip'), 'utf8'), 'fixture trace')
   }
@@ -194,15 +188,9 @@ async function scenario(
   } = fixtureUrls(apiSocket.port, webSocket.port, mode, invalidUrl)
   const refused = occupied || invalidUrl || mode === 'conflict'
   try {
-    for (const dir of [
-      'scripts/kit',
-      'apps/example-api/node_modules/.bin',
-      'apps/example-web',
-      'bin',
-      'artifacts',
-    ])
+    copyRunner(tree)
+    for (const dir of ['apps/example-api/node_modules/.bin', 'bin', 'artifacts'])
       mkdirSync(join(tree, dir), { recursive: true })
-    copyFileSync(join(ROOT, ENTRY), join(tree, ENTRY))
     writeFileSync(join(tree, 'apps/example-api/.dev.vars'), original)
     for (const name of ['.env', '.env.local'])
       writeFileSync(join(tree, 'apps/example-api', name), appDotenv)
@@ -211,7 +199,7 @@ async function scenario(
     })
     for (const tool of ['bun', 'bunx'])
       writeFileSync(join(tree, 'bin', tool), program, { mode: 0o700 })
-    const result = spawnSync(process.execPath, ['--no-env-file', 'run', ENTRY], {
+    const result = spawnSync(process.execPath, ['--no-env-file', 'run', RUNNER], {
       cwd: tree,
       encoding: 'utf8',
       timeout: 15_000,
@@ -270,7 +258,7 @@ const cases = [
   ['seed failure', 'scripts/seed-local.ts', '', false, false],
   ['API startup failure', 'wrangler-dev', '', false, false],
   ['web startup failure', 'vite-preview', '', false, false],
-  ['suite failure', 'test:e2e:design-system', '', false, false],
+  ['suite failure', 'journeys', '', false, false],
   ['occupied port refused', '', '', true, false],
   ['remote endpoint refused', '', '', false, true],
   ['SIGINT cleanup', '', 'SIGINT', false, false],
@@ -286,13 +274,18 @@ for (const [name, failAt, signal, occupied, invalidUrl, mode] of cases) {
     console.error(`  FAIL: ${name}`, error)
   }
 }
-let workflow = 0
+try {
+  await testE2eJourneysOnly()
+  console.log('  PASS: journeys alone await their servers on non-default ports')
+} catch (error) {
+  failures++
+  console.error('  FAIL: journeys alone', error)
+}
 try {
   testE2eWorkflow()
 } catch (error) {
-  workflow = 1
   failures++
   console.error('  FAIL: workflow', error)
 }
-console.log(`\ne2e-ci self-test: ${cases.length - failures + workflow} passed, ${failures} failed`)
+console.log(`\ne2e-ci self-test: ${cases.length + 2 - failures} passed, ${failures} failed`)
 if (failures) process.exitCode = 1

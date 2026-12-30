@@ -2,12 +2,67 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { tempDir } from './self-test'
+import { tempDir, write } from './self-test'
 import { workflowValue as evaluate, type Step } from './workflow-expressions'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 const WORKFLOW = '.github/workflows/e2e.yml'
 const ZONES = 'config/kit/zero-edit-zones.json'
+export const RUNNER = 'scripts/kit/e2e-ci.ts'
+
+/** The runner and a stand-in journey module, in a tree of their own. */
+export function copyRunner(tree: string, journeys = '') {
+  write(tree, RUNNER, readFileSync(join(ROOT, RUNNER)))
+  write(tree, 'apps/example-web/scripts/e2e-design-system.ts', journeys)
+}
+
+/** The root command alone: the caller's servers on non-default ports, not ready at first. */
+export async function testE2eJourneysOnly(): Promise<void> {
+  const tree = tempDir('kit-e2e-journeys-')
+  let probes = 0
+  const api = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    routes: { '/health': () => new Response('', { status: ++probes === 1 ? 503 : 200 }) },
+    fetch: () => new Response('', { status: 404 }),
+  })
+  const web = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    routes: { '/': () => new Response('ok') },
+    fetch: () => new Response('', { status: 404 }),
+  })
+  try {
+    copyRunner(tree, "console.log('journeys', process.env.E2E_API_URL, process.env.E2E_BASE_URL)\n")
+    const child = Bun.spawn([process.execPath, '--no-env-file', 'run', RUNNER, '--journeys-only'], {
+      cwd: tree,
+      timeout: 15_000,
+      stderr: 'pipe',
+      env: {
+        ...process.env,
+        E2E_API_PORT: String(api.port),
+        E2E_WEB_PORT: String(web.port),
+        E2E_API_URL: undefined,
+        E2E_BASE_URL: undefined,
+      },
+    })
+    const [status, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    assert.equal(status, 0, stderr)
+    assert.ok(
+      stdout.includes(`journeys http://127.0.0.1:${api.port} http://127.0.0.1:${web.port}\n`),
+      stdout,
+    )
+    assert.equal(probes, 2, 'waits past the unready answer')
+  } finally {
+    api.stop(true)
+    web.stop(true)
+    rmSync(tree, { recursive: true, force: true })
+  }
+}
 
 type Job = {
   if?: string

@@ -1,4 +1,7 @@
-/** Real browser smoke; E2E_FULL=1 also exercises seeded tenancy and task journeys. */
+/**
+ * Real browser smoke; E2E_FULL=1 also exercises seeded tenancy and task journeys.
+ * `scripts/kit/e2e-ci.ts` launches it, and owns the endpoints and the wait for both servers.
+ */
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,8 +20,8 @@ import { galleryFragmentJourney } from './e2e-gallery-fragment'
 import { galleryOverlays } from './e2e-gallery-overlays'
 import { surfacesJourney } from './e2e-surfaces'
 
-const BASE = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173'
-const API = process.env.E2E_API_URL ?? 'http://127.0.0.1:8787'
+const BASE = process.env.E2E_BASE_URL!
+const API = process.env.E2E_API_URL!
 const FULL = process.env.E2E_FULL === '1'
 const COMPOSITION_ONLY = process.env.E2E_COMPOSITION_ONLY === '1'
 const API_ORIGINS = FULL ? [API] : [API, BASE]
@@ -29,26 +32,6 @@ function browserApiResponse(response: Response, path: string, method: string) {
   return matchesApiRequest(response.request(), API_ORIGINS, path, method)
 }
 
-async function pollHttpOk(url: string) {
-  const deadline = Date.now() + 30_000
-  let last = 'not started'
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) })
-      if (response.status < 500) return
-      last = `HTTP ${response.status}`
-    } catch (error) {
-      last = String(error)
-    }
-    const { promise, resolve } = Promise.withResolvers<void>()
-    setTimeout(resolve, 500)
-    await promise
-  }
-  throw new Error(`Health poll timeout (${url}): ${last}`)
-}
-
-await pollHttpOk(`${API}/health`)
-await pollHttpOk(BASE)
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
