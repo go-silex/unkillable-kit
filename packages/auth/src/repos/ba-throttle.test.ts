@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { recordSessionCookie } from '../request/effective-session-cookie'
 import { rateLimitBuckets } from '../tenancy-schema'
 import { counts, emailPost, rejectsWith, req } from '../testing/ba-throttle.test-support'
@@ -58,13 +58,7 @@ describe('isBaThrottleExempt', () => {
 })
 
 it('does not compile without the auth handle that serves the request', () => {
-  // @ts-expect-error a mount that omits `auth` would silently keep the undivided charge
-  const omitted: BaThrottleInput = {
-    request: req('GET', '/ok'),
-    ip: null,
-    sessionId: async () => null,
-  }
-  expect(omitted).not.toHaveProperty('auth')
+  expectTypeOf<Omit<BaThrottleInput, 'auth'>>().not.toExtend<BaThrottleInput>()
 })
 
 describe('throttleBetterAuthRequest', () => {
