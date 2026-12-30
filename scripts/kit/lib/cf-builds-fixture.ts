@@ -8,6 +8,7 @@ export type CfEntry =
   | 'install-monorepo.ts'
   | 'api-deploy.ts'
   | 'web-build.ts'
+  | 'require-bun-version.ts'
   | 'require-bun-version.sh'
   | 'require-deploy-sha.sh'
   | 'require-deploy-sha.ts'

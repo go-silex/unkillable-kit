@@ -606,9 +606,9 @@ exec "$@"`,
     })
     assert.equal(result.code, 2, result.stdout)
     assert.match(result.stdout, /write migrations\/0001_kit_init\.sql/)
-    const shim = fixtures.invokeShim(dir, ['--modules', 'core', '--check'])
-    assert.equal(shim.code, 2, shim.stdout)
-    assert.match(shim.stdout, /write migrations\/0001_kit_init\.sql/)
+    const absolute = invoke(dir, ['--modules', 'core', '--check'])
+    assert.equal(absolute.code, 2, absolute.stdout)
+    assert.match(absolute.stdout, /write migrations\/0001_kit_init\.sql/)
     assert.ok(!existsSync(join(dir, manifestName)))
   })
   suite.test(
