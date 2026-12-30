@@ -10,6 +10,11 @@ name: Deploy gate
 # run is still green can move the baseline — not an eternal veto. Fast-forward only, never forced.
 # This union is in force only once the revision that contains it has itself reached deploy/<branch>.
 # Cloudflare stays the executor: no Cloudflare token on GitHub.
+#
+# One commit at a time (go-silex/unkillable-kit#1121): when the deployed SHA declares health targets
+# (config/product/deploy-verify.json), this run waits in its slot until they all serve that SHA, then
+# decides again. Deploy verify starts from the end of this workflow, so it must not start it back:
+# that would loop, and GitHub stops at three chained workflow_run levels.
 # Runbook: docs/kit/deploy-cloudflare.md § "Only when CI is green" and § Cutover.
 #
 # Trust: the job runs inside a checkout of the already-promoted deploy/<branch> (green by
@@ -32,6 +37,12 @@ on:
         type: choice
         options: [main, staging]
         default: main
+      # Read docs/kit/deploy-cloudflare.md § Held promotion first.
+      past_unserved_sha:
+        description: Recovery only - full SHA now on deploy/<branch>, to promote past it unserved
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -46,8 +57,9 @@ jobs:
   promote:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     name: promote-deploy
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
+    # ubuntu-slim stops a job at 15 minutes; the wait can last timeoutMinutes, 60 at most.
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
     env:
       SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
     steps:
@@ -133,6 +145,7 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          PAST_UNSERVED_SHA: ${{ inputs.past_unserved_sha }}
         run: bun scripts/kit/promote-deploy.ts
 
       - name: Require the kit-ci App

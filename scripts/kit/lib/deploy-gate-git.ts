@@ -30,7 +30,8 @@ function assertRevToken(rev: string): void {
 }
 
 /** Blob text at `rev`, or null when that path is absent. A git failure or a non-blob throws. */
-function fileAt(rev: string, rel: string, root: string): string | null {
+export function fileAt(rev: string, rel: string, root = '.'): string | null {
+  assertRevToken(rev)
   const listed = gitAt(root, ['ls-tree', '--name-only', rev, '--', rel])
   if (listed.code !== 0) {
     throw new Error(`git ls-tree ${rev} -- ${rel} failed: ${listed.err || listed.out.trim()}`)
@@ -55,7 +56,6 @@ function fileAt(rev: string, rel: string, root: string): string | null {
  * `product` is the declaration only — kit workflows are not duplicated here.
  */
 export function readDeclarationAt(rev: string, root = '.'): RevisionDeclaration {
-  assertRevToken(rev)
   const marker = fileAt(rev, INHERITANCE_MARKER, root)
   const text = fileAt(rev, PRODUCT_CONFIG, root)
   const parsed = parseDeclaration(text, marker !== null)

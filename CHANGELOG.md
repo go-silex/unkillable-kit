@@ -148,6 +148,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Tooling
 
+- **Product action:** With health targets in `config/product/deploy-verify.json`, the Deploy gate now
+  promotes a commit only once every target serves the one already on `deploy/<branch>`. It waits up to
+  `timeoutMinutes`, then fails and holds. Check that no build watch path skips a listed Worker, sync
+  the default branch before `staging`, and use the new `past_unserved_sha` dispatch input when a
+  commit can never be published. The gate job runs on `ubuntu-latest` instead of `ubuntu-slim`.
+  Promotions without health targets are unchanged
+  ([held promotion](docs/kit/deploy-cloudflare.md#held-promotion); go-silex/unkillable-kit#1121).
 - PR merges and release preparation no longer interpret a closing keyword inside a word
   such as `unresolved`, `hotfix` or `préfixes` as an instruction to close an issue.
 - `kit-upgrade --ref <tag|commit>` upgrades a Product to a published release, or to any commit

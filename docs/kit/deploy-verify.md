@@ -5,7 +5,10 @@ commit with no signal back to GitHub. A failed or stuck build leaves the previou
 the gate run stays green. Deploy verify (`.github/workflows/deploy-verify.yml`,
 go-silex/unkillable-kit#215) checks from outside that every listed Worker serves the promoted commit
 and posts a Slack alert when one does not by the deadline. It is opt-in, per Product and per
-source branch. The rest of the CD chain is in [deploy-cloudflare.md](./deploy-cloudflare.md).
+source branch. The same configuration makes the Deploy gate wait for the deployed commit to be
+served before it promotes the next one
+([held promotion](./deploy-cloudflare.md#held-promotion)). The rest of the CD chain is in
+[deploy-cloudflare.md](./deploy-cloudflare.md).
 
 ## Contract
 
@@ -186,7 +189,10 @@ the second lookup gets a notice.
   round always runs. `timeoutMinutes` bounds that polling window; the job itself stops after
   75 minutes.
 - `deploy/<branch>` moves on: the run ends as superseded, without an alert. The gate run that moved
-  it starts the verification of the new SHA.
+  it starts the verification of the new SHA. A superseded run is green but does not show that the
+  old SHA was served, so the Deploy gate samples the targets itself and never reads this conclusion.
+- This workflow never starts the Deploy gate. The gate starts it, so the reverse would loop, and
+  GitHub stops at [three chained `workflow_run` levels](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
 - A target still serves another tag, `null`, a non-2xx status, an invalid body or no answer in the
   last round: the run fails and the alert is posted.
 
@@ -253,7 +259,8 @@ The default is 20 minutes from promotion to alert, including build queue time. T
 4. Set the repository secret `SLACK_FLINT_BOT_TOKEN`, a bot token with `chat:write` that can post
    to the Slack channel, and the repository variable `SLACK_CHANNEL_BUGS_ALERT`.
 5. Once every target reports its commit, add `config/product/deploy-verify.json` and let the
-   Deploy gate promote it.
+   Deploy gate promote it. From the next promotion on, the gate holds a commit until every target
+   serves the previous one: check that no build watch path can skip a listed Worker.
 6. Check each configured branch by hand: run Deploy verify with `workflow_dispatch` from the
    default branch. A green run is not enough: expect the notice
    `Deploy verify: N target(s) serve <sha> (deploy/<branch>)` with the promoted SHA.
@@ -261,9 +268,10 @@ The default is 20 minutes from promotion to alert, including build queue time. T
 ## Failure modes
 
 - **`Deploy verify: not served`** — a target still serves another commit at the deadline. Read the
-  Workers Build of that commit in the Cloudflare dashboard, fix it, then push a new commit or
-  retry the build. When that build succeeded, look for a cache or a gradual deployment in front of
-  the health URL.
+  Workers Build of that commit in the Cloudflare dashboard, then retry the build. The Deploy gate
+  holds later commits, a fix included, until it is served or an operator passes it
+  ([recovery](./deploy-cloudflare.md#held-promotion)). When that build succeeded, look for a cache or
+  a gradual deployment in front of the health URL.
 - **`serves no version tag (null)`** — the binding is missing in that Wrangler environment, or the
   deploy did not pass `--tag`.
 - **`invalid body`** — the URL is not the health route, or the health response has no
@@ -271,7 +279,8 @@ The default is 20 minutes from promotion to alert, including build queue time. T
 - **`unreachable`** — DNS, TLS, an access rule or a non-2xx status. Requests come from GitHub
   runners, without credentials.
 - **`deploy-verify.json` is invalid** — every finding is logged; fix the file on `main` or
-  `staging` and let the gate promote it.
+  `staging`. The gate holds that fix too: promote it with the
+  [recovery dispatch](./deploy-cloudflare.md#held-promotion).
 - **`deploy-verify.json` is not readable** — check that the resolved commit contains a regular
   UTF-8 file of up to 64 KiB and that GitHub can read its objects. A failed read is not an opt-out.
 - **`no Slack alert`** — the secret or the variable is missing, or Slack refused the post. The
@@ -279,7 +288,10 @@ The default is 20 minutes from promotion to alert, including build queue time. T
 
 ## Limits
 
-- Gradual deployments split traffic between versions; a target may answer either one.
+- Gradual deployments split traffic between versions; a target may answer either one, so one
+  matching answer does not prove that all traffic is on that commit.
+- A served tag does not show that no other activation is pending. Before re-running a build, rolling
+  back or changing a setting by hand, a person checks that none is unresolved.
 - A rule that challenges GitHub runners, such as bot protection, makes a target unreachable.
 - A break-glass push to `deploy/*` is verified at the next gate run, or by hand.
 - A break-glass laptop deploy can ship ignored files, such as a stale `.wrangler/` generated
@@ -306,6 +318,8 @@ The default is 20 minutes from promotion to alert, including build queue time. T
 - The Example API tests: `/health` reports the tag uncached, and `null` without one.
 - `bun run actions-pin:check` (in `validate:full`) checks that remote action and workflow references
   are pinned to full commit SHAs, and follows local references separately.
+- `bun run test:promote-deploy`: the Deploy gate holds on an unserved target or an unreadable
+  answer, releases to the newest green commit, and accepts the recovery input only for the deployed SHA.
 
 **Does not** prove GitHub delivering the `workflow_run` event, the repository activity API, the
 Slack post, a real Cloudflare deploy or a Product's targets. Each Product proves those at adoption.
