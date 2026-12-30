@@ -71,15 +71,68 @@ type Job = {
   steps: Pick<Step, 'id' | 'name' | 'run' | 'with'>[]
 }
 
-export function testE2eWorkflow(): void {
-  const { jobs, on } = Bun.YAML.parse(readFileSync(join(ROOT, WORKFLOW), 'utf8')) as {
-    jobs: Record<string, Job>
-    on: unknown
+type Triggers = {
+  push: unknown
+  pull_request: { types: string[]; branches: string[]; paths: string[] }
+  workflow_dispatch: unknown
+}
+
+/** Ready PRs to `main` are filtered by path; push and dispatch stay unfiltered. */
+function assertTriggers({ pull_request: { paths, ...ready }, ...unfiltered }: Triggers): void {
+  assert.deepEqual(unfiltered, { push: { branches: ['main'] }, workflow_dispatch: {} })
+  assert.deepEqual(ready, {
+    types: ['opened', 'synchronize', 'reopened', 'ready_for_review'],
+    branches: ['main'],
+  })
+
+  // Plain names and `dir/**` only, where Bun.Glob agrees with GitHub's filter patterns.
+  const globs = paths.map((pattern) => new Bun.Glob(pattern))
+  const selects = (...changed: string[]) =>
+    changed.some((file) => globs.some((glob) => glob.match(file)))
+  const web = 'apps/example-web/src/main.tsx'
+  const outside = ['docs/kit/testing.md', 'scripts/kit/smoke-quickstart.ts']
+  for (const file of [
+    web,
+    'apps/example-api/src/index.ts',
+    'packages/core/src/civil-date.ts',
+    'bun.lock',
+    WORKFLOW,
+    RUNNER,
+  ]) {
+    assert.ok(selects(file), file)
   }
-  assert.deepEqual(on, { push: { branches: ['main'] }, workflow_dispatch: {} })
-  const { browser, identity, quickstart } = jobs
+  for (const file of [...outside, '.github/workflows/ci.yml', 'apps/acme-web/src/main.tsx']) {
+    assert.ok(!selects(file), file)
+  }
+  assert.ok(selects(...outside, web), 'mixed change')
+}
+
+export function testE2eWorkflow(): void {
+  const {
+    jobs,
+    name: producer,
+    on,
+  } = Bun.YAML.parse(readFileSync(join(ROOT, WORKFLOW), 'utf8')) as {
+    jobs: Record<string, Job>
+    name: string
+    on: Triggers
+  }
+  assertTriggers(on)
+
+  // A renamed producer would otherwise stop waking `merge-on-green` without any failure.
+  const merge = Bun.YAML.parse(
+    readFileSync(join(ROOT, '.github/workflows/merge-on-green.yml'), 'utf8'),
+  ) as { on: { workflow_run: { workflows: string[] } } }
+  assert.ok(
+    merge.on.workflow_run.workflows.includes(producer),
+    `merge-on-green never wakes on ${producer}`,
+  )
+
+  const { browser, identity, quickstart, ...unguarded } = jobs
+  assert.deepEqual(unguarded, {}, 'every job waits for the draft guard of `identity`')
   assert.equal(browser.needs, 'identity')
   assert.equal(quickstart.needs, 'identity')
+  const identityIf = identity.if
   const classify = identity.steps.find((step) => step.id === 'tree')?.run
   const modeOutput = identity.outputs?.mode
   const browserIf = browser.if
@@ -87,7 +140,10 @@ export function testE2eWorkflow(): void {
   const lockedVersion = browser.steps.find((step) => step.id === 'playwright')?.run
   const cacheKey = browser.steps.find((step) => step.with?.path === '~/.cache/ms-playwright')?.with
     ?.key
-  assert.ok(classify && modeOutput && browserIf && quickstartIf && lockedVersion && cacheKey)
+  assert.ok(identityIf && classify && modeOutput && browserIf && quickstartIf)
+  assert.ok(lockedVersion && cacheKey)
+  const draft = { event_name: 'pull_request', event: { pull_request: { draft: true } } }
+  assert.equal(evaluate(identityIf, { github: draft }), 'false', 'a draft gets no runner')
   const launches = [
     [quickstart, 'Run README quickstart', 'smoke-quickstart.ts'],
     [browser, 'Run Chromium journeys', 'e2e-ci.ts'],
@@ -127,10 +183,12 @@ export function testE2eWorkflow(): void {
       ) as Record<string, string>
     }
     const schedule = (repo: string, event: string) => {
+      const github = { event_name: event, event: { pull_request: { draft: false } } }
+      assert.equal(evaluate(identityIf, { github }), 'true', event)
       const result = run(classify, repo)
       assert.equal(result.status, 0, result.stderr)
       const mode = evaluate(modeOutput, { steps: { tree: { outputs: outputs() } } })
-      const context = { github: { event_name: event }, needs: { identity: { outputs: { mode } } } }
+      const context = { github, needs: { identity: { outputs: { mode } } } }
       return {
         browser: evaluate(browserIf, context) === 'true',
         quickstart: evaluate(quickstartIf, context) === 'true',
@@ -139,8 +197,10 @@ export function testE2eWorkflow(): void {
 
     const kit = zones.kit_origin_allowlist[0]
     const product = 'example/product-fixture'
-    for (const event of ['push', 'workflow_dispatch']) {
-      assert.deepEqual(schedule(kit, event), { browser: true, quickstart: true })
+    const events = ['push', 'workflow_dispatch', 'pull_request']
+    for (const event of events) {
+      const quickstarts = event !== 'pull_request'
+      assert.deepEqual(schedule(kit, event), { browser: true, quickstart: quickstarts })
     }
     const unknown = run(classify, product)
     assert.equal(unknown.status, 1, 'an unclassified checkout fails closed')
@@ -173,7 +233,7 @@ process.exit(Number(process.env.FIXTURE_EXIT))
     const marker = join(checkout, zones.inheritance_file)
     mkdirSync(dirname(marker), { recursive: true })
     writeFileSync(marker, JSON.stringify({ upstreamCommit: '1'.repeat(40) }))
-    for (const event of ['push', 'workflow_dispatch']) {
+    for (const event of events) {
       assert.deepEqual(schedule(product, event), { browser: false, quickstart: false })
     }
     assert.equal(run(classify, kit).status, 1, 'a Kit identity with Product markers fails closed')
@@ -196,5 +256,5 @@ process.exit(Number(process.env.FIXTURE_EXIT))
   } finally {
     rmSync(checkout, { recursive: true, force: true })
   }
-  console.log('ok - Kit-only E2E workflow selection, launches and versioned Chromium cache')
+  console.log('ok - E2E workflow selection, Kit-only launches and versioned Chromium cache')
 }

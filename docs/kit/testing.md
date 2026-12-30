@@ -28,7 +28,7 @@ the expected destination matters: a round trip alone passes even if the offset i
 | **Tiered floors, not one goal**    | High floors on auth/API; low global floors on ui/web **only if** named contracts stay green.                                           |
 | **Ownership follows PRIMARY axis** | Package contracts in `packages/*`; composition in `apps/example-*`; product risks only in `apps/<product>-*`, in product repositories. |
 | **No checklist theater**           | PR boxes map to **named suites / CP-IDs**, not “tests added”.                                                                          |
-| **Optional tooling has a phase**   | Playwright / mutation: phased or explicitly out of merge — no limbo.                                                                   |
+| **Explicit merge checks**          | [Phased tooling](./testing/phased-tooling.md) distinguishes blocking Kit journeys from optional Product journeys.                      |
 
 **Anti-slogan:** “We deprioritized coverage for quality” must never mean “we lowered T0 floors” or “we deleted negative cases.”
 
@@ -218,7 +218,7 @@ run, isolation, merge floors and one receipt per App do not change.
 | What makes an effective test                          | [What a good test looks like](./testing/good-tests.md)           |
 | How coverage is measured                              | [Coverage tooling (reference)](./testing/coverage.md)            |
 | What a pull request must demonstrate                  | [PR expectations](./testing/pr-expectations.md)                  |
-| When optional tooling applies                         | [Phased tooling](./testing/phased-tooling.md)                    |
+| When browser journeys block a merge                   | [Phased tooling](./testing/phased-tooling.md)                    |
 
 For [local startup and demo users](../../README.md#quickstart), use the root README. For coverage of design decisions, see [ADR-0015: hosted MCP OAuth](./architecture/adr/0015-mcp-remote-oauth-worker.md) and [ADR-0007: tasks and comments](./architecture/adr/0007-tasks-comments-kernel.md).
 

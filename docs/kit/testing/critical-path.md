@@ -137,7 +137,7 @@ no IP network syscalls when `strace` is available.
 
 ### Browser E2E (CP-E2E)
 
-The [full Kit suite](ownership.md#browser-e2e) covers form login and HttpOnly cookie across reload, Organization invitation and RBAC, task updates, logout, and overlay keyboard interaction. See [the current CI phase](phased-tooling.md#phased-tooling).
+The [full Kit suite](ownership.md#browser-e2e) covers form login and HttpOnly cookie across reload, Organization invitation and RBAC, task updates, logout, and overlay keyboard interaction. See [when it runs in CI and what it gates](phased-tooling.md#phased-tooling).
 
 A Product tests its own journeys against its own Apps. Use the [Product browser template](ops-model.md#product-browser-journeys) even when the Example Apps are omitted.
 

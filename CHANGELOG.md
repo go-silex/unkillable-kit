@@ -163,6 +163,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ### Tooling
 
+- Ready Kit PRs to `main` that match the [browser workflow](docs/kit/testing/phased-tooling.md)
+  now run Chromium. Merge on Green waits for the check and re-evaluates on success.
+  Products keep their own optional journeys (go-silex/unkillable-kit#641).
 - **Product action:** On upgrade, take the Kit's `worktree.setup` command in `.dev/stack.yml`,
   drop `commands.worktree_setup` and keep your `worktree.copy` additions. Older checkouts can
   still call the Bash script ([stack map](docs/kit/product-consumer-contract.md#stack-map-devstackyml),

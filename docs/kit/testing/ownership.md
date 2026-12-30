@@ -128,7 +128,7 @@ Run from the repository root:
   Your services must already reach each other. `E2E_API_PORT` and `E2E_WEB_PORT` alone suit services already routed to those ports; they do not reconfigure a running Vite proxy, which picks its API target at startup. To move the API, export the same `E2E_API_URL=http://127.0.0.1:18937` before starting Vite and for this command, set `E2E_WEB_PORT=19153` for the command, and put `http://127.0.0.1:19153` in the API's `CORS_ORIGINS`.
 - **Full Kit suite:** the Kit runs its browser suite with Chromium, Vite preview and a freshly migrated and seeded local D1. Failed browser journeys retain traces and screenshots. The runner is a `kit_only` file and is absent from a Product.
 - **Quickstart smoke:** the Kit runs the README quickstart with ports 8787 and 5173 free. It migrates and seeds the checkout's local D1. The runner is a `kit_only` file and is absent from a Product.
-- **Kit only:** Kit browser E2E runs Chromium and quickstart on `main` pushes and manual dispatch, outside `validate:full`. The workflow is a `kit_only` file and is absent from a Product. See [the observation criteria](phased-tooling.md#phased-tooling). Product journeys stay the opt-in [product workflow](../templates/product-e2e.example.yml).
+- **Kit only:** Kit browser E2E runs in CI, outside `validate:full`; see [when it runs and what it gates](phased-tooling.md#phased-tooling). The workflow is a `kit_only` file and is absent from a Product. Product journeys stay the opt-in [product workflow](../templates/product-e2e.example.yml).
 
 ### When product lands
 
