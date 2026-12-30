@@ -109,4 +109,4 @@ This only stops new HTTP requests reaching the Route. Drain in-flight requests a
 | `starter-api-local`, `local-starter-api` | Product D1 name and database ID                 |
 | `@kit/starter-api` README title          | Product API title                               |
 
-After copying to a Product path, keep the existing journal and run `bash scripts/kit/kit-schema-sync.sh --app apps/<product>-api --modules core,audit` to append future Kit changes. The sync tool intentionally refuses Kit-owned starter paths. Domain migrations begin at `1000_`; never edit applied Kit migrations.
+After copying to a Product path, keep the existing journal and run the [schema sync command](../../docs/kit/kit-schema-sync.md#happy-path-greenfield) with `--modules core,audit` to append future Kit changes. The sync tool refuses Kit-owned starter paths. Domain migrations begin at `1000_`; never edit applied Kit migrations.

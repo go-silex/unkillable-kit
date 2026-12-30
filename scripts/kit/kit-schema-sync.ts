@@ -53,7 +53,7 @@ function die(message: string): never {
 
 function usage() {
   console.error(
-    'usage: kit-schema-sync.sh --app <apps/foo-api> [--modules core|all|<comma-sets>] [--adopt] [--dry-run | --check]',
+    'usage: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/kit-schema-sync.ts --app <apps/foo-api> [--modules core|all|<comma-sets>] [--adopt] [--dry-run | --check]',
   )
 }
 

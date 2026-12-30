@@ -87,7 +87,6 @@ commands:
   build_kit: bun run build:kit
   smoke_mcp: bun run smoke:mcp
   quality_gates_check: bun run quality-gates:check
-  worktree_setup: scripts/kit/worktree-setup.sh
   worktree_teardown: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/worktree-teardown.ts
 quality_gates:
   file_length:
@@ -128,16 +127,10 @@ standards:
   docs_index: docs/kit/README.md
   agent_entry: AGENTS.md
 
-# omp-build `/feature` bootstrap reads this block; dev-core reads
-# commands.worktree_setup. check-stack-contract requires
-# worktree.setup == "bash <commands.worktree_setup>" (roxabi-plugins#615
-# tracks the upstream fallback that writes setup: "" when the block is
-# absent). copy lists real files; for each apps/*/.dev.vars.example without a
-# sibling .dev.vars, the worktree setup script copies the example. Otherwise, real
-# values win.
+# omp-build copies the principal's files first. Setup seeds only missing files.
 worktree:
   copy:
     - .env
     - apps/example-api/.dev.vars
   seed: []
-  setup: bash scripts/kit/worktree-setup.sh
+  setup: bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install scripts/kit/worktree-setup.ts

@@ -10,7 +10,6 @@ import {
   productIdentity,
   requireCase,
   stack,
-  worktree,
   write,
   writeExceptions,
   writeInheritance,
@@ -370,7 +369,7 @@ export async function publicationContinuity(base: Fixture, work: string) {
   write(
     publicTree,
     '.dev/stack.yml',
-    `${stack}backend:\n  path: apps/example-api\nfrontend:\n  path: apps/example-web\n${worktree}`,
+    `${stack}backend:\n  path: apps/example-api\nfrontend:\n  path: apps/example-web\n`,
   )
   write(publicTree, 'LICENSE', 'Public root notice\nrevision 0\n')
   await f.commit(publicTree, 'chore: independent public root')

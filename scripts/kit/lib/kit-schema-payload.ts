@@ -5,7 +5,7 @@
  * kit source bytes; the payload is what follows. A file without that header hashes whole.
  * Returns null for a `-- kit-schema:` file whose header is malformed.
  *
- * Shared by kit-schema-sync.sh (CP-KIT-SCHEMA) and check-migrations-contract.ts
+ * Shared by kit-schema-sync.ts (CP-KIT-SCHEMA) and check-migrations-contract.ts
  * (CP-MIGRATION-CONTRACT): one definition of "this file is catalog module X".
  * CLI: `bun scripts/kit/lib/kit-schema-payload.ts <file>` prints the hex digest; exit 2 if malformed.
  */

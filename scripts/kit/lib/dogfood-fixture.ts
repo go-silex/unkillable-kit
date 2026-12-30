@@ -219,15 +219,13 @@ commands:
   typecheck: bun run typecheck
   zero_edit: bun run zero-edit
   quality_gates_check: bun run quality-gates:check
-  worktree_setup: scripts/kit/worktree-setup.sh
 release:
   model: trunk
   component: unkillable-kit
-`
-export const worktree = `worktree:
+worktree:
   copy: []
   seed: []
-  setup: bash scripts/kit/worktree-setup.sh
+  setup: bun setup.ts
 `
 
 export function mutateZones(
