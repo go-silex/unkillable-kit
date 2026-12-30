@@ -19,7 +19,6 @@ import {
   requireCase,
   root,
   stack,
-  worktree,
   write,
   writeExceptions,
   writeInheritance,
@@ -391,14 +390,14 @@ export async function stackCases(f: Fixture, work: string) {
   const contract = join(work, 'stack-contract')
   mkdirSync(contract)
   await f.git(contract, 'init', '-q', '-b', 'main')
-  write(contract, '.dev/stack.yml', stack + worktree)
+  write(contract, '.dev/stack.yml', stack)
   await f.commit(contract, 'chore: kit tip')
   writeInheritance(contract, await f.git(contract, 'rev-parse', 'HEAD'))
   await f.commit(contract, 'chore: pin inheritance')
   write(
     contract,
     '.dev/stack.yml',
-    (stack + worktree)
+    stack
       .replace('name: cf-chemin-a', 'name: acme')
       .replace('component: unkillable-kit', 'component: acme'),
   )
