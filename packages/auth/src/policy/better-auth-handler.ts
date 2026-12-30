@@ -41,6 +41,7 @@ export function createBetterAuthHandler(): Handler<BetterAuthHandlerEnv> {
     const settle = await throttleBetterAuthRequest(db, {
       request: c.req.raw,
       ip: clientIp(c.req),
+      auth,
       sessionId: async () => {
         const session = await auth.api.getSession({
           headers: c.req.raw.headers,

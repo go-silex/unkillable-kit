@@ -42,8 +42,12 @@ export function readCallOptions(input: CreateBetterAuthOpts): CreateBetterAuthOp
 /** The provider's methods as they are at the call; `compose` still runs on the provider itself. */
 function pinProvider(provider: OidcProviderConfig | undefined): OidcProviderConfig | undefined {
   if (!provider) return undefined
-  const { waitUntil, compose } = provider
-  return { waitUntil, compose: (isActive, database) => compose.call(provider, isActive, database) }
+  const { waitUntil, compose, requestChecks } = provider
+  return {
+    waitUntil,
+    compose: (isActive, database) => compose.call(provider, isActive, database),
+    requestChecks: requestChecks && { ...requestChecks },
+  }
 }
 
 /**

@@ -3,6 +3,7 @@ import { and, eq, gt, sql } from 'drizzle-orm'
 import { BA_BASE_PATH } from '../better-auth-base-path'
 import type { BetterAuthLike } from '../better-auth-port'
 import { emailBudgetKey } from '../policy/email-budget'
+import { openIdBudget, type RequestSource, type SourceBudget } from '../policy/oidc-request-budget'
 import { issuedSessionCookieName } from '../request/effective-session-cookie'
 import { parseCookie } from '../session'
 import { rateLimitBuckets } from '../tenancy-schema'
@@ -22,6 +23,9 @@ import { assertRateLimit, rateLimitWindowStart } from './rate-limit'
  * - `ba-auth-callback:<ip>` — exact `GET /callback/google`.
  *   Each Google bucket allows {@link BA_GOOGLE_OAUTH_LIMIT} requests before Better Auth sees
  *   OAuth state. All three source buckets use {@link BA_NO_PLATFORM_IP} without a platform address.
+ * - `ba-auth-oidc-public:<ip>`, `ba-auth-oidc-client:<client_id>`, `ba-auth-oidc-refused:<ip>` — the
+ *   requests an OpenID client App's server makes ({@link openIdBudget}), only when `input.auth` is a
+ *   Kit handle with the opt-in provider. The first two spend nothing else.
  * - `ba-auth-email:<sha256>` — POSTs that name an account by e-mail
  *   ({@link BA_EMAIL_BUDGET_PATHS}), so rotating addresses refills neither guesses nor mail sends.
  * - `ba-auth-session:<id>` — every non-exempt request that carries a session, except the POSTs that
@@ -85,6 +89,11 @@ export type BaThrottleInput = {
    * charge.
    */
   sessionId: () => Promise<string | null>
+  /**
+   * The Kit auth handle about to serve the request. With the opt-in OpenID provider, it moves an
+   * App server's requests out of the address and session buckets.
+   */
+  auth: BetterAuthLike
 }
 
 /** Settle once with the final response from this request's Kit Better Auth handler. */
@@ -106,22 +115,14 @@ export async function throttleBetterAuthRequest(
   const { method } = input.request
   const pathname = new URL(input.request.url).pathname
   if (isBaThrottleExempt(method, pathname)) return
-  const address = input.ip ?? BA_NO_PLATFORM_IP
   const isPost = method === 'POST'
-  let source = 'ba-auth'
-  if (method === 'GET' && pathname === `${BA_BASE_PATH}/callback/google`) {
-    source = 'ba-auth-callback'
-  } else if (
-    isPost &&
-    pathname === `${BA_BASE_PATH}/sign-in/social` &&
-    (await isGoogleRedirectStart(input.request))
-  ) {
-    source = 'ba-auth-start'
-  }
-  const key = `${source}:${address}`
+  const source = { pathname, address: input.ip ?? BA_NO_PLATFORM_IP }
+  const { key, limit, serverRequest } =
+    (await openIdBudget(db, input.auth, input.request, source, BA_THROTTLE_WINDOW_MS)) ??
+    (await sourceBudget(input.request, source))
   const chargedAt = isPost && pathname === `${BA_BASE_PATH}/sign-in/email` ? Date.now() : undefined
-  const limit = source === 'ba-auth' ? BA_THROTTLE_LIMIT : BA_GOOGLE_OAUTH_LIMIT
   await assertRateLimit(db, key, limit, BA_THROTTLE_WINDOW_MS, chargedAt)
+  if (serverRequest) return
   const endsSession =
     isPost && BA_SESSION_ENDING_PATHS[await spendEmail(db, input.request, pathname)]
   if (endsSession !== true) await spendSession(db, input)
@@ -129,6 +130,22 @@ export async function throttleBetterAuthRequest(
     const window = rateLimitWindowStart(chargedAt, BA_THROTTLE_WINDOW_MS)
     return settlePasswordSignIn(db, key, window, input.request.headers.get('cookie'))
   }
+}
+
+async function sourceBudget(request: Request, source: RequestSource): Promise<SourceBudget> {
+  const { method } = request
+  const { pathname, address } = source
+  if (method === 'GET' && pathname === `${BA_BASE_PATH}/callback/google`) {
+    return { key: `ba-auth-callback:${address}`, limit: BA_GOOGLE_OAUTH_LIMIT }
+  }
+  if (
+    method === 'POST' &&
+    pathname === `${BA_BASE_PATH}/sign-in/social` &&
+    (await isGoogleRedirectStart(request))
+  ) {
+    return { key: `ba-auth-start:${address}`, limit: BA_GOOGLE_OAUTH_LIMIT }
+  }
+  return { key: `ba-auth:${address}`, limit: BA_THROTTLE_LIMIT }
 }
 
 async function isGoogleRedirectStart(request: Request): Promise<boolean> {

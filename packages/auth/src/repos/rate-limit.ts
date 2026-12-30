@@ -1,5 +1,5 @@
 import { AppError } from '@kit/core'
-import { lte, sql } from 'drizzle-orm'
+import { and, eq, lte, sql } from 'drizzle-orm'
 import { rateLimitBuckets } from '../tenancy-schema'
 import type { KitRepoDb } from './db-type'
 
@@ -88,6 +88,35 @@ export async function assertRateLimit(
     if (err instanceof AppError) throw err
     throw AppError.internal('Rate limit store unavailable')
   }
+}
+
+/**
+ * Throw `AppError.rateLimited` (429) once `key` has counted `limit` requests in the current window,
+ * refused ones included. Charges nothing.
+ */
+export async function assertRateLimitNotReached(
+  db: KitRepoDb,
+  key: string,
+  limit: number,
+  windowMs: number,
+): Promise<void> {
+  const now = Date.now()
+  const windowStartMs = rateLimitWindowStart(now, windowMs)
+  let count: number | undefined
+  try {
+    const rows = await db
+      .select({ count: rateLimitBuckets.count })
+      .from(rateLimitBuckets)
+      .where(
+        and(eq(rateLimitBuckets.bucketKey, key), eq(rateLimitBuckets.windowStartMs, windowStartMs)),
+      )
+    count = rows[0]?.count
+  } catch {
+    throw AppError.internal('Rate limit store unavailable')
+  }
+  if (count === undefined || count < limit) return
+  const retryAfterSeconds = Math.max(1, Math.ceil((windowStartMs + windowMs - now) / 1000))
+  throw AppError.rateLimited('Too many requests', { retryAfterSeconds })
 }
 
 /**

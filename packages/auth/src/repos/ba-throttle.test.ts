@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { recordSessionCookie } from '../request/effective-session-cookie'
 import { rateLimitBuckets } from '../tenancy-schema'
 import { counts, emailPost, rejectsWith, req } from '../testing/ba-throttle.test-support'
@@ -35,7 +35,8 @@ function pinThrottleClock() {
 }
 
 function input(request: Request, over: Partial<BaThrottleInput> = {}): BaThrottleInput {
-  return { request, ip: '203.0.113.1', sessionId: async () => null, ...over }
+  const auth = { api: { getSession: async () => null } }
+  return { request, ip: '203.0.113.1', sessionId: async () => null, auth, ...over }
 }
 
 describe('isBaThrottleExempt', () => {
@@ -54,6 +55,10 @@ describe('isBaThrottleExempt', () => {
   ])('%s %s → %s', (method, path, exempt) => {
     expect(isBaThrottleExempt(method, path)).toBe(exempt)
   })
+})
+
+it('does not compile without the auth handle that serves the request', () => {
+  expectTypeOf<Omit<BaThrottleInput, 'auth'>>().not.toExtend<BaThrottleInput>()
 })
 
 describe('throttleBetterAuthRequest', () => {

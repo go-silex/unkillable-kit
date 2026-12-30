@@ -51,6 +51,7 @@ import {
   createSessionAccountGuard,
   withoutInactiveSession,
 } from './policy/better-auth-session-guard'
+import { recordOidcProvider } from './policy/oidc-request-budget'
 import { disablePasswordRoutes, isDisabledPasswordRoute } from './policy/password-routes'
 import { keepRelativeRedirectsOnOrigin, redirectTargetPolicy } from './policy/redirect-targets'
 import { createSessionGeneration } from './policy/session-generation'
@@ -288,6 +289,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
   })
   // Keyed by the returned handle: reading the issuer must not build the instance.
   recordSessionCookie(auth, sessionCookie, opts.secret)
+  recordOidcProvider(auth, opts.oidcProvider)
   if (opts.disablePasswordAuth) disablePasswordRoutes(auth)
   return auth
 }
