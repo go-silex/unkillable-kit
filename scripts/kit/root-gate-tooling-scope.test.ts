@@ -200,10 +200,47 @@ function assertPlanScope(
   const res = runGate(runEnv, '--plan')
   assert.equal(res.status, 0, `${label}: ${res.stderr}`)
   const plan = JSON.parse(res.stdout)
-  assert.equal(plan.toolingScope, expectedScope, `${label}: scope`)
-  const expectedCount = toolingShardCount('product', expectedScope)
-  assert.equal(plan.toolingShards.length, expectedCount, `${label}: shard count`)
-  assert.deepEqual(plan.toolingTasks, scopeTasks[expectedScope], `${label}: tasks`)
+  assertSelection(
+    plan.toolingScope,
+    plan.toolingShards.length,
+    plan.toolingTasks,
+    expectedScope,
+    label,
+  )
+}
+
+function assertSelection(
+  scope: ToolingScope,
+  shards: number,
+  tasks: string[],
+  expectedScope: ToolingScope,
+  label: string,
+) {
+  assert.equal(scope, expectedScope, `${label}: scope`)
+  assert.equal(shards, toolingShardCount('product', expectedScope), `${label}: shard count`)
+  assert.deepEqual(tasks, scopeTasks[expectedScope], `${label}: tasks`)
+}
+
+/**
+ * The selection behind the gate's `--plan`, from the resolver it calls, without starting it. Every
+ * GITHUB_ variable comes from `runEnv`, so a hosted test run cannot leak its own event.
+ */
+function resolveAs(root: string, runEnv: NodeJS.ProcessEnv) {
+  const names = Object.keys({ ...process.env, ...runEnv }).filter((k) => k.startsWith('GITHUB_'))
+  return withEnv(Object.fromEntries(names.map((name) => [name, runEnv[name]])), () =>
+    resolveToolingScope(root, 'product', fixtureTasks),
+  )
+}
+
+/** Case matrix only: `assertPlanScope` keeps the real gate witnesses. */
+function assertScope(
+  root: string,
+  runEnv: NodeJS.ProcessEnv,
+  expectedScope: ToolingScope,
+  label: string,
+) {
+  const plan = resolveAs(root, runEnv)
+  assertSelection(plan.scope, plan.batches.length, plan.tasks, expectedScope, label)
 }
 
 function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T): T {
@@ -292,18 +329,18 @@ function testUnverifiableContextFallbacks(
   fixture: ReturnType<typeof buildFixture>,
   compatEnv: NodeJS.ProcessEnv,
 ) {
-  const { dir, base, eventFile, git, put, prEnv, runGate } = fixture
+  const { dir, base, eventFile, git, put, prEnv } = fixture
 
   const badEvent = join(dir, '.git/bad-event.json')
   writeFileSync(badEvent, '{not json')
-  assertPlanScope(
-    runGate,
+  assertScope(
+    dir,
     { ...compatEnv, GITHUB_EVENT_PATH: badEvent },
     'product-contract',
     'malformed event payload falls back to product-contract',
   )
-  assertPlanScope(
-    runGate,
+  assertScope(
+    dir,
     { ...compatEnv, GITHUB_SHA: '0'.repeat(40) },
     'product-contract',
     'checkout SHA mismatch falls back to product-contract',
@@ -314,8 +351,8 @@ function testUnverifiableContextFallbacks(
   git('add', '--all')
   git('commit', '-qm', 'single parent commit')
   const singleSha = git('rev-parse', 'HEAD')
-  assertPlanScope(
-    runGate,
+  assertScope(
+    dir,
     prEnv(base, singleSha, singleSha),
     'product-contract',
     'non-merge PR checkout falls back to product-contract',
@@ -334,8 +371,8 @@ function testUnverifiableContextFallbacks(
   git('checkout', '-q', '--detach', base)
   git('merge', '--no-ff', '--no-edit', p2, p3)
   const octSha = git('rev-parse', 'HEAD')
-  assertPlanScope(
-    runGate,
+  assertScope(
+    dir,
     prEnv(base, p2, octSha),
     'product-contract',
     'octopus merge falls back to product-contract',
@@ -378,15 +415,12 @@ function resolvePr(sub: string, base: string, head: string, checkout: string) {
     eventFile,
     JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }),
   )
-  return withEnv(
-    {
-      GITHUB_ACTIONS: 'true',
-      GITHUB_EVENT_NAME: 'pull_request',
-      GITHUB_EVENT_PATH: eventFile,
-      GITHUB_SHA: checkout,
-    },
-    () => resolveToolingScope(sub, 'product', fixtureTasks),
-  )
+  return resolveAs(sub, {
+    GITHUB_ACTIONS: 'true',
+    GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_EVENT_PATH: eventFile,
+    GITHUB_SHA: checkout,
+  })
 }
 
 /**
@@ -794,7 +828,7 @@ function testNoSelectToolingFixtureLeak(dir: string, env: NodeJS.ProcessEnv) {
 }
 
 function testAdvancedBaseDeletionFallback(fixture: ReturnType<typeof buildFixture>) {
-  const { dir, base, git, put, prEnv, runGate } = fixture
+  const { dir, base, git, put, prEnv } = fixture
   git('checkout', '-q', '--detach', base)
   put(exceptionsPath, '{"version":1,"exceptions":[]}\n')
   git('add', '--all')
@@ -813,8 +847,8 @@ function testAdvancedBaseDeletionFallback(fixture: ReturnType<typeof buildFixtur
   git('add', '--all')
   git('commit', '-qm', 'merge dropping exceptions file')
   const checkout = git('rev-parse', 'HEAD')
-  assertPlanScope(
-    runGate,
+  assertScope(
+    dir,
     prEnv(base, head, checkout),
     'product-contract',
     'advanced-base merge removing zero-edit-exceptions.json must select product-contract',
@@ -977,8 +1011,8 @@ function testToolingScopeCases() {
     testRequiredProbes(fixture)
     testProductPushLane(fixture)
 
-    assertPlanScope(
-      runGate,
+    assertScope(
+      dir,
       makePr(
         [[p(fixtureApp, 'src', 'a.ts'), 'export const a = 2\n']],
         [[p(fixtureApp, 'src', 'other.ts'), 'export const other = 1\n']],
@@ -1011,15 +1045,15 @@ function testToolingScopeCases() {
       ['biome.json', '{"linter":{"enabled":true}}\n', 'unauthorized biome.json edit'],
     ]
     for (const [path, content, label] of fullInputs)
-      assertPlanScope(
-        runGate,
+      assertScope(
+        dir,
         makePr([[path, content]]),
         'product-contract',
         `${label} stays product-contract`,
       )
 
-    assertPlanScope(
-      runGate,
+    assertScope(
+      dir,
       makePr(
         [[p(fixtureApp, 'src', 'c.ts'), 'export const c = 1\n']],
         [[marker, pin('b'.repeat(40))]],
@@ -1028,55 +1062,55 @@ function testToolingScopeCases() {
       'baseAdvanced Kit upgrade',
     )
     testAdvancedBaseDeletionFallback(fixture)
-    assertPlanScope(
-      runGate,
+    assertScope(
+      dir,
       makePr([[marker, pin('c'.repeat(40))]]),
       'product-contract',
       'direct Kit upgrade',
     )
-    assertPlanScope(
-      runGate,
+    assertScope(
+      dir,
       makePr([[OMISSION_FILE, '{"version":1,"apps":["example-api"]}\n']], undefined, [
         'apps/example-api',
       ]),
       'product-contract',
       'omission file',
     )
-    assertPlanScope(
-      runGate,
+    assertScope(
+      dir,
       makePr([[p(fixtureApp, 'link'), { link: 'package.json' }]]),
       'product-contract',
       'symlink in PR',
     )
-    assertPlanScope(
-      runGate,
+    assertScope(
+      dir,
       makePr([['scripts/kit/touched.ts', '// x\n']]),
       'product-contract',
       'Kit script touched',
     )
-    assertPlanScope(runGate, makePr([]), 'product-contract', 'empty PR diff')
+    assertScope(dir, makePr([]), 'product-contract', 'empty PR diff')
     assertPlanScope(
       runGate,
       { ...env, GITHUB_EVENT_NAME: 'push', GITHUB_SHA: runGit(dir, env, 'rev-parse', 'HEAD') },
       'full',
       'Product push (outer-proof shape)',
     )
-    assertPlanScope(runGate, { ...env, GITHUB_ACTIONS: '' }, 'full', 'outside hosted CI')
+    assertScope(dir, { ...env, GITHUB_ACTIONS: '' }, 'full', 'outside hosted CI')
     const hosted = (GITHUB_EVENT_NAME: string, GITHUB_REF?: string) => ({
       ...env,
       GITHUB_EVENT_NAME,
       GITHUB_REF,
     })
     for (const ref of ['refs/heads/main', 'refs/heads/staging'])
-      assertPlanScope(runGate, hosted('push', ref), 'product-contract', `Product push ${ref}`)
-    assertPlanScope(
-      runGate,
+      assertScope(dir, hosted('push', ref), 'product-contract', `Product push ${ref}`)
+    assertScope(
+      dir,
       hosted('workflow_dispatch', 'refs/heads/main'),
       'product-contract',
       'Product dispatch',
     )
-    assertPlanScope(runGate, hosted('push', 'refs/heads/other'), 'full', 'undeclared push branch')
-    assertPlanScope(runGate, hosted('merge_group'), 'full', 'undeclared event')
+    assertScope(dir, hosted('push', 'refs/heads/other'), 'full', 'undeclared push branch')
+    assertScope(dir, hosted('merge_group'), 'full', 'undeclared event')
 
     testUnverifiableContextFallbacks(fixture, compatEnv)
     testPreExistingExceptions(dir, env)
