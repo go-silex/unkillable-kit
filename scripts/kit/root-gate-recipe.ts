@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { kitAppPrefixes } from './root-gate-enrollment'
@@ -14,7 +15,7 @@ export const gateFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.tom
 /** The launch every lane recipe (`validate:full`, `validate:tooling`) starts with. */
 export const rootGateLaunch = `bun ${gateFlags.join(' ')} run scripts/kit/root-gate.ts`
 
-export const scannerEnvOverrides = [
+const scannerEnvOverrides = [
   // Debt settings must not downgrade suppressions or disable or defer expiry checks.
   'DEBT_UNTAGGED_MODE',
   'DEBT_EXPIRY_MODE',
@@ -40,11 +41,11 @@ export const scannerEnvOverrides = [
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
 ] as const
 
-export function isRootEnvName(name: string): boolean {
+function isRootEnvName(name: string): boolean {
   return name === 'ROOT' || name.endsWith('_ROOT')
 }
 
-export function isQualityGateEnvName(name: string): boolean {
+function isQualityGateEnvName(name: string): boolean {
   return name.startsWith('QG_')
 }
 
@@ -188,4 +189,99 @@ export function recipeTasks(source: string): string[] {
   const words = source.split(' ')
   const runner = words.indexOf('scripts/kit/root-gate.ts')
   return runner === -1 ? [] : words.slice(runner + 1)
+}
+
+const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
+
+// Only the Kit tooling recipe loads and hashes its packing policy.
+export const toolingEntry = 'root-gate-tooling-scope.ts'
+const toolingRunnerInputs = ['lib/tooling-shards.ts', 'root-gate-tooling.ts', toolingEntry]
+
+function runnerHash(tooling: boolean): string {
+  const files = [
+    ...(tooling ? toolingRunnerInputs : []),
+    'root-gate.ts',
+    'check-lock-provenance.ts',
+    'check-release-age-excludes.ts',
+    'lib/jsonc-strict.ts',
+    'lib/kit-apps.ts',
+    'lib/root-gate-receipt.ts',
+    'lib/workflow-log.ts',
+    'lib/checkout-ls-files.ts',
+    'lib/checkout-integrity.ts',
+    'resolve-tree-identity.ts',
+    ...readdirSync(join(import.meta.dirname, 'lock-provenance'))
+      .filter((name) => name.endsWith('.ts'))
+      .sort()
+      .map((name) => `lock-provenance/${name}`),
+    ...readdirSync(import.meta.dirname)
+      .filter(
+        (name) =>
+          /^root-gate-.*\.ts$/.test(name) &&
+          !name.endsWith('.test.ts') &&
+          !toolingRunnerInputs.includes(name),
+      )
+      .sort(),
+  ]
+  return hash(
+    files
+      .map((name) => `${name}\0${hash(readFileSync(join(import.meta.dirname, name)))}`)
+      .join('\n'),
+  )
+}
+
+export function recipe(root: string, args: string[], contractTasks: readonly string[]) {
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, unknown>
+  }
+  const scripts = manifest.scripts ?? {}
+  const candidates = ['validate:full', 'validate:tooling'].flatMap((name) => {
+    const source = scripts[name]
+    if (typeof source !== 'string') return []
+    const tasks = recipeTasks(source)
+    return tasks.length > 0 && tasks.every((task, index) => task === args[index])
+      ? [{ name, source, tasks }]
+      : []
+  })
+  if (candidates.length !== 1) throw new Error('arguments differ from canonical recipe')
+  const { name, source, tasks } = candidates[0]
+  if (
+    source !== `${rootGateLaunch} ${tasks.join(' ')}` ||
+    !tasks.every((task) => /^[A-Za-z0-9_:-]+$/.test(task))
+  )
+    throw new Error(`malformed canonical recipe: ${name} must be "${rootGateLaunch} <task>..."`)
+  if (
+    new Set(tasks).size !== tasks.length ||
+    tasks.filter((task) => task === 'test:coverage').length !==
+      (name === 'validate:full' ? 1 : 0) ||
+    tasks.includes('validate:full') ||
+    tasks.includes('validate:tooling')
+  )
+    throw new Error('duplicate tasks or invalid coverage')
+  for (const task of tasks)
+    if (typeof scripts[task] !== 'string' || !scripts[task])
+      throw new Error(`missing script: ${task}`)
+  if (name === 'validate:tooling') {
+    const dropped = contractTasks.filter((task) => !tasks.includes(task))
+    if (dropped.length)
+      throw new Error(
+        `validate:tooling must run every Product contract task; missing: ${dropped.join(', ')}`,
+      )
+  }
+  return {
+    name,
+    tasks,
+    scripts,
+    recipeHash: hash(source),
+    runnerHash: runnerHash(name === 'validate:tooling'),
+  }
+}
+
+export function contractRecipeHash(current: ReturnType<typeof recipe>, tasks: string[]) {
+  const commands = tasks.map((task) => {
+    const command = current.scripts[task]
+    if (typeof command !== 'string' || !command.trim()) throw new Error(`missing script: ${task}`)
+    return [task, command]
+  })
+  return hash(JSON.stringify([current.recipeHash, commands]))
 }

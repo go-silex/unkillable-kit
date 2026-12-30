@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { lockProvenanceRefusal } from './check-lock-provenance'
 import { loadKitApps } from './lib/kit-apps.ts'
@@ -32,80 +31,61 @@ import {
 } from './root-gate-join'
 import { type LocalCoverageSelection, localCoverageSelection } from './root-gate-local-selection'
 import { mergeParts, partitionProof, runPart } from './root-gate-parts'
+import { joinProbeBatches, probePlan, runProbeBatch } from './root-gate-probe-receipts'
+import {
+  type ProbeSelection,
+  productProbeBatches,
+  resolveProductContract,
+} from './root-gate-product-contract'
 import { productContractToolingTasks, productPushToolingTasks } from './root-gate-product-probes'
-import { bunfigRefusal, gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import { type Outcome, type Result, runFull, runTogether, taskEnd } from './root-gate-tasks'
-import { joinTooling, localTogether, runToolingShard } from './root-gate-tooling'
-import { resolveToolingScope, toolingPlanFields } from './root-gate-tooling-scope'
+import {
+  bunfigRefusal,
+  contractRecipeHash,
+  gateEnv,
+  gateFlags,
+  recipe,
+  toolingEntry,
+} from './root-gate-recipe'
+import {
+  localTogether,
+  type Outcome,
+  type Result,
+  runFull,
+  runTogether,
+  taskEnd,
+} from './root-gate-tasks'
 
 const root = resolve(import.meta.dirname, '../..')
-const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
 function fail(message: string): never {
   throw new Error(message)
 }
-function recipe(args: string[]) {
-  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
-    scripts?: Record<string, unknown>
+
+// Only the choice of tasks and their distribution differ. Both paths use the same
+// receipt protocol, and recompute the expected batches at the join.
+async function selectProbes(current: ReturnType<typeof recipe>, product: boolean) {
+  const role = resolveTreeIdentity({ root, env: gateEnv() }).mode
+  if (product) {
+    if (role !== 'product') fail('--product-contract requires a Product CI checkout')
+    const selected = resolveProductContract(root)
+    if (selected.scope === 'full')
+      fail(`--product-contract requires Product CI: ${selected.reason}`)
+    return {
+      ...selected,
+      recipeHash: contractRecipeHash(current, selected.tasks),
+      batches: productProbeBatches(selected.tasks),
+    }
   }
-  const scripts = manifest.scripts ?? {}
-  const candidates = ['validate:full', 'validate:tooling'].flatMap((name) => {
-    const source = scripts[name]
-    if (typeof source !== 'string') return []
-    const tasks = recipeTasks(source)
-    return tasks.length > 0 && JSON.stringify(args.slice(0, tasks.length)) === JSON.stringify(tasks)
-      ? [{ name, source }]
-      : []
-  })
-  if (candidates.length !== 1) fail('arguments differ from canonical recipe')
-  const { name, source } = candidates[0]
-  const tasks = recipeTasks(source as string)
-  if (
-    source !== `${rootGateLaunch} ${tasks.join(' ')}` ||
-    !tasks.every((task) => /^[A-Za-z0-9_:-]+$/.test(task))
-  )
-    fail(`malformed canonical recipe: ${name} must be "${rootGateLaunch} <task>..."`)
-  if (
-    new Set(tasks).size !== tasks.length ||
-    tasks.filter((task) => task === 'test:coverage').length !==
-      (name === 'validate:full' ? 1 : 0) ||
-    tasks.includes('validate:full') ||
-    tasks.includes('validate:tooling')
-  )
-    fail('duplicate tasks or invalid coverage')
-  for (const task of tasks)
-    if (typeof scripts[task] !== 'string' || !scripts[task]) fail(`missing script: ${task}`)
-  const dropped = productContractToolingTasks.filter((task) => !tasks.includes(task))
-  if (name === 'validate:tooling' && dropped.length)
-    fail(`validate:tooling must run every Product contract task; missing: ${dropped.join(', ')}`)
-  return {
-    name,
-    tasks,
-    recipeHash: hash(source as string),
-    runnerHash: hash(
-      [
-        'root-gate.ts',
-        'check-lock-provenance.ts',
-        'check-release-age-excludes.ts',
-        'lib/jsonc-strict.ts',
-        'lib/kit-apps.ts',
-        'lib/root-gate-receipt.ts',
-        'lib/tooling-shards.ts',
-        'lib/workflow-log.ts',
-        'lib/checkout-ls-files.ts',
-        'lib/checkout-integrity.ts',
-        'resolve-tree-identity.ts',
-        ...readdirSync(join(import.meta.dirname, 'lock-provenance'))
-          .filter((name) => name.endsWith('.ts'))
-          .sort()
-          .map((name) => `lock-provenance/${name}`),
-        ...readdirSync(import.meta.dirname)
-          .filter((name) => /^root-gate-.*\.ts$/.test(name) && !name.endsWith('.test.ts'))
-          .sort(),
-      ]
-        .map((name) => `${name}\0${hash(readFileSync(join(import.meta.dirname, name)))}`)
-        .join('\n'),
-    ),
-  }
+  // Only the Kit ships this entry. Resolve the same path that runnerHash just read.
+  const { resolveToolingScope }: KitTooling = await import(join(import.meta.dirname, toolingEntry))
+  return { ...resolveToolingScope(root, role, current.tasks), recipeHash: current.recipeHash }
+}
+
+type KitTooling = {
+  resolveToolingScope(
+    root: string,
+    role: 'kit' | 'product',
+    tasks: string[],
+  ): ProbeSelection & { batches: string[][] }
 }
 
 function identity(recipeHash: string, runnerHash: string): ReceiptIdentity {
@@ -405,12 +385,15 @@ try {
   const lockRefusal = lockProvenanceRefusal(root)
   if (lockRefusal) fail(lockRefusal)
   const args = process.argv.slice(2)
-  const current = recipe(args)
-  const toolingSelection = () =>
-    resolveToolingScope(root, resolveTreeIdentity({ root, env: gateEnv() }).mode, current.tasks)
+  const current = recipe(root, args, productContractToolingTasks)
   const options = args
     .slice(current.tasks.length)
     .filter((arg, index) => !(arg === '--' && index === 0))
+  const productContract = options[0] === '--product-contract'
+  if (productContract) options.shift()
+  const probeAction = ['--plan', '--ci-tooling-shard', '--ci-tooling-join'].includes(options[0])
+  if (productContract && (current.name !== 'validate:full' || !probeAction))
+    fail('invalid or ambiguous options')
   const local = options.includes('--local-pre-push')
   if (
     local &&
@@ -429,11 +412,15 @@ try {
     '--ci-join',
     '--outer-proof-join',
   ].includes(options[0])
+  const probes =
+    probeAction && (productContract || current.name === 'validate:tooling')
+      ? await selectProbes(current, productContract)
+      : undefined
   const productApps =
     current.name === 'validate:full' && (validatesCore || plansCoverage)
       ? productAppWorkspaces(root)
       : []
-  if (current.tasks.includes('test:coverage')) coveragePartitions()
+  if (!productContract && current.tasks.includes('test:coverage')) coveragePartitions()
   if (validatesCore && productApps.length) enforceCoverageEnrollment(productApps, listedCoverage())
   if (options.length === 1 && options[0] === '--plan') {
     console.log(
@@ -441,8 +428,12 @@ try {
         tasks: current.tasks,
         core: selection(current.tasks, 'core'),
         coverage: selection(current.tasks, 'coverage'),
-        recipeHash: current.recipeHash,
-        ...(current.name === 'validate:tooling' ? toolingPlanFields(toolingSelection()) : {}),
+        recipeHash: probes?.recipeHash ?? current.recipeHash,
+        ...(probes && {
+          toolingScope: probes.scope,
+          toolingTasks: probes.tasks,
+          toolingShards: probePlan(probes.batches),
+        }),
         runnerHash: current.runnerHash,
       }),
     )
@@ -503,41 +494,37 @@ try {
     if (outcome.code === 0) console.log('root-gate: full Root passed')
     process.exitCode = outcome.code
   } else if (
-    current.name === 'validate:tooling' &&
+    probes &&
     options.length === 4 &&
     options[0] === '--ci-tooling-shard' &&
     options[2] === '--receipt' &&
     options[3]
   ) {
-    const selected = toolingSelection()
     console.log(
-      `root-gate: tooling scope ${selected.scope} (${selected.tasks.length} tasks, ${selected.count} shards: ${commandInert(selected.reason)})`,
+      `root-gate: tooling scope ${probes.scope} (${probes.tasks.length} tasks, ${probes.count} shards: ${commandInert(probes.reason)})`,
     )
-    process.exitCode = await runToolingShard(
+    process.exitCode = await runProbeBatch(
       options[1],
       options[3],
-      selected.tasks,
-      identity(current.recipeHash, current.runnerHash),
-      selected.count,
+      probes.batches,
+      identity(probes.recipeHash, current.runnerHash),
       together,
     )
   } else if (
-    current.name === 'validate:tooling' &&
+    probes &&
     options.length === 4 &&
     options[0] === '--ci-tooling-join' &&
     options[1] &&
     options[2] === '--producers-result' &&
     options[3]
   ) {
-    const selected = toolingSelection()
-    joinTooling(
+    joinProbeBatches(
       options[1],
       options[3],
-      selected.tasks,
-      identity(current.recipeHash, current.runnerHash),
-      selected.count,
+      probes.batches,
+      identity(probes.recipeHash, current.runnerHash),
     )
-    console.log(`root-gate: tooling passed by current-run join (${selected.scope})`)
+    console.log(`root-gate: tooling passed by current-run join (${probes.scope})`)
   } else if (
     options.length === 4 &&
     options[0] === '--ci-group' &&

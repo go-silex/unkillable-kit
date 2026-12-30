@@ -4,7 +4,12 @@ import { join, posix, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { parsePackageManifest } from './lib/jsonc-strict'
 import { dependencySections, OMISSION_FILE } from './lib/kit-apps.ts'
-import { keepsFullSelection, productAppLookup, productOwnedPath } from './root-gate-ci-context'
+import {
+  documentaryPath,
+  keepsFullSelection,
+  productAppLookup,
+  productOwnedPath,
+} from './root-gate-ci-context'
 import { kitAppPrefixes } from './root-gate-enrollment'
 
 export const root = resolve(import.meta.dirname, '../..')
@@ -138,10 +143,6 @@ export function productPushReason(paths: string[]): string | undefined {
     if (!(/^apps\/[^/]+\/src\//.test(path) || path.startsWith('docs/product/')))
       return `outside apps/*/src/ and docs/product/: ${quoteReasonValue(path)}`
   }
-}
-
-export function documentaryPath(path: string): boolean {
-  return path === 'README.md' || path === 'docs/kit' || path.startsWith('docs/kit/')
 }
 
 function toolingPathReason(path: string): string | undefined {

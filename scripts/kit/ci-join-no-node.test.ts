@@ -15,7 +15,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { OMISSION_FILE, readKitRoster, ZONES_FILE } from './lib/kit-apps'
 import { copyLoader } from './lib/omission-fixture'
+import { outerProofShards, stageOuterProofReceipts } from './lib/outer-proof-receipts.ts'
 import type { Step as WorkflowStep } from './lib/workflow-expressions'
+import { productProbeBatches } from './root-gate-product-contract.ts'
+import { productContractToolingTasks } from './root-gate-product-probes.ts'
 import { toolingShardTasks } from './root-gate-tooling'
 
 const source = resolve(import.meta.dirname, '../..')
@@ -140,7 +143,6 @@ function fixture(): CheckoutIdentity {
     'scripts/kit/lib/tooling-shards.ts',
     'scripts/kit/lib/outer-proof-receipts.ts',
     'scripts/kit/lib/product-dependabot.ts',
-    'scripts/kit/select-tooling.ts',
     'scripts/kit/select-outer-proof.ts',
     'scripts/kit/test-coverage.ts',
     ...new Bun.Glob('packages/*/package.json').scanSync({ cwd: source }),
@@ -352,13 +354,30 @@ function verify(mode: 'Kit' | 'Product', git: CheckoutIdentity) {
     coverage(`merge-${id}`, workspace, { count, blobs: Array<string>(count).fill('a'.repeat(64)) })
   }
 
-  // The Product selects Tooling on dispatch and pull requests, never on the fixture's push.
-  if (mode === 'Product') vars.GITHUB_EVENT_NAME = 'workflow_dispatch'
-  const tooling = plan<Plan>('validate:tooling', '--plan')
-  assert.equal(tooling.toolingScope, mode === 'Kit' ? 'full' : 'product-contract')
-  const { toolingTasks, toolingShards } = tooling
-  assert.ok(toolingTasks && toolingShards)
-  const shards = toolingShardTasks(toolingTasks, undefined, undefined, toolingShards.length)
+  const { tooling, shards } = toolingEvidence()
+  function toolingEvidence() {
+    if (mode === 'Kit') {
+      const tooling = plan<Plan>('validate:tooling', '--plan')
+      assert.equal(tooling.toolingScope, 'full')
+      assert.ok(tooling.toolingTasks && tooling.toolingShards)
+      const shards = toolingShardTasks(
+        tooling.toolingTasks,
+        undefined,
+        undefined,
+        tooling.toolingShards.length,
+      )
+      return { tooling, shards }
+    }
+    // A light push has no Tooling producer. Dispatch uses the full Product contract.
+    vars.GITHUB_EVENT_NAME = 'workflow_dispatch'
+    vars.GITHUB_REF = 'refs/heads/main'
+    const tooling = productContractPlan(vars)
+    assert.notEqual(tooling.recipeHash, full.recipeHash)
+    assert.ok(tooling.toolingTasks)
+    assertProductRefusals(vars)
+    assertProductWorkflow(git, tooling.toolingShards)
+    return { tooling, shards: productProbeBatches(tooling.toolingTasks) }
+  }
   for (const [offset, tasks] of shards.entries()) {
     const index = offset + 1
     receipt(
@@ -1016,10 +1035,177 @@ function verifyOmissions() {
   )
 }
 
+const productShardCount = 2
+const omittedProductPaths = [
+  'scripts/kit/select-tooling.ts',
+  'scripts/kit/select-outer-proof.ts',
+  'scripts/kit/outer-proof.ts',
+  'scripts/kit/root-gate-tooling.ts',
+  'scripts/kit/root-gate-tooling-scope.ts',
+  'scripts/kit/lib/tooling-shards.ts',
+  'scripts/kit/lib/outer-proof-receipts.ts',
+  'scripts/kit/lib/outer-proof-checkout.ts',
+  'scripts/kit/lib/outer-proof-finalize.ts',
+]
+const omittedProductCommands = ['validate:tooling', 'kit:outer-proof', 'test:e2e-ci-runner']
+
+function stripProductAxis() {
+  for (const path of omittedProductPaths) rmSync(join(checkout, path), { force: true })
+  const manifestPath = join(checkout, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+    scripts?: Record<string, string>
+  }
+  for (const name of omittedProductCommands) {
+    assert.ok(manifest.scripts?.[name], `${name} must exist before the Product strip`)
+    delete manifest.scripts[name]
+  }
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+}
+
+function productContractPlan(vars: Record<string, string>): Plan {
+  const result = command(
+    ['bun', 'run', 'validate:full', '--', '--product-contract', '--plan'],
+    checkout,
+    vars,
+  )
+  const text = `${result.stdout}${result.stderr}`
+  assert.equal(result.status, 0, text)
+  assert.doesNotMatch(text, /tooling-shards|select-tooling|select-outer-proof|root-gate-tooling/)
+  const plan = JSON.parse(result.stdout) as Plan
+  assert.equal(plan.toolingScope, 'product-contract')
+  assert.deepEqual(plan.toolingTasks, [...productContractToolingTasks])
+  assert.deepEqual(
+    plan.toolingShards,
+    Array.from({ length: productShardCount }, (_, offset) => ({
+      index: offset + 1,
+      count: productShardCount,
+      id: `tooling-${offset + 1}`,
+    })),
+  )
+  return plan
+}
+
+function assertRefused(vars: Record<string, string>, args: string[], rule: RegExp, label: string) {
+  const result = command(['bun', 'run', 'validate:full', '--', ...args], checkout, vars)
+  const text = `${result.stdout}${result.stderr}`
+  assert.equal(result.status, 1, `${label}\n${text}`)
+  assert.match(result.stderr, rule, label)
+  assert.doesNotMatch(text, /root-gate: running |tooling passed|full Root passed|toolingShards/)
+}
+
+function assertProductRefusals(vars: Record<string, string>) {
+  assertRefused(vars, ['--product-contract'], /invalid or ambiguous options/, 'naked option')
+  assertRefused(
+    {
+      ...vars,
+      GITHUB_EVENT_NAME: 'push',
+      GITHUB_REF: 'refs/heads/fixture',
+      TREE_ROLE: 'product',
+    },
+    ['--product-contract', '--plan'],
+    /event push|Product CI checkout/,
+    'TREE_ROLE is not an identity',
+  )
+  assertRefused(
+    { ...vars, GITHUB_REPOSITORY: 'go-silex/unkillable-kit' },
+    ['--product-contract', '--plan'],
+    /allowlist|Product CI checkout/,
+    'allowlisted origin',
+  )
+  const outside = command(
+    ['bun', 'run', 'validate:full', '--', '--product-contract', '--plan'],
+    checkout,
+    { ...vars, GITHUB_ACTIONS: '' },
+  )
+  assert.notEqual(outside.status, 0, outside.stdout)
+  assert.doesNotMatch(outside.stdout, /toolingShards/)
+  const gone = command(['bun', 'run', 'validate:tooling', '--', '--plan'], checkout, vars)
+  assert.notEqual(gone.status, 0, gone.stdout)
+  assert.doesNotMatch(`${gone.stdout}${gone.stderr}`, /tooling passed/)
+  const contract = join(checkout, 'scripts/kit/root-gate-product-contract.ts')
+  const held = `${contract}.held`
+  renameSync(contract, held)
+  try {
+    const missing = command(
+      ['bun', 'run', 'validate:full', '--', '--product-contract', '--plan'],
+      checkout,
+      vars,
+    )
+    const text = `${missing.stdout}${missing.stderr}`
+    assert.notEqual(missing.status, 0, text)
+    assert.match(text, /root-gate-product-contract/)
+    assert.doesNotMatch(text, /tooling-shards/)
+  } finally {
+    renameSync(held, contract)
+  }
+}
+
+function assertProductWorkflow(git: CheckoutIdentity, shards: unknown) {
+  const selection = planSteps.find((step) => step.id === 'tooling')
+  const plan = planSteps.find((step) => step.id === 'plan')
+  assert.ok(selection?.run && plan?.run)
+  const output = join(root, 'product-plan-output')
+  const vars = {
+    ...git,
+    GITHUB_OUTPUT: output,
+    GITHUB_REPOSITORY: env.GITHUB_REPOSITORY,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_REF: 'refs/heads/main',
+    BASE_SHA: git.GITHUB_SHA,
+    HEAD_SHA: git.GITHUB_SHA,
+    KIT_MAIN_PUSH: 'false',
+  }
+  const selected = command(['bash', '-e', '-o', 'pipefail', '-c', selection.run], checkout, vars)
+  const selectedText = `${selected.stdout}${selected.stderr}`
+  assert.equal(selected.status, 0, selectedText)
+  assert.match(selected.stdout, /tooling lane: (run|skip)/)
+  assert.doesNotMatch(selectedText, /Tooling selector::exit|select-tooling/)
+  const planned = command(['bash', '-e', '-o', 'pipefail', '-c', plan.run], checkout, {
+    ...vars,
+    TOOLING_SELECTION: 'true',
+  })
+  const plannedText = `${planned.stdout}${planned.stderr}`
+  assert.equal(planned.status, 0, plannedText)
+  assert.doesNotMatch(
+    plannedText,
+    /tooling-shards|select-outer-proof|select-tooling|validate:tooling/,
+  )
+  const outputs = Object.fromEntries(
+    readFileSync(output, 'utf8')
+      .trimEnd()
+      .split('\n')
+      .filter((line) => line.includes('='))
+      .map((line) => {
+        const index = line.indexOf('=')
+        return [line.slice(0, index), line.slice(index + 1)]
+      }),
+  )
+  assert.equal(outputs['outer-proof-role'], 'product')
+  assert.equal(outputs['outer-proof'], 'false')
+  assert.deepEqual(JSON.parse(outputs['tooling-shards']), shards)
+  assert.deepEqual(JSON.parse(outputs['tooling-matrix']), shards)
+}
+
+function verifyOuterProofInventory() {
+  const downloads = mkdtempSync(join(root, 'ci-proof-receipts-'))
+  for (const shard of outerProofShards.slice(1))
+    mkdirSync(join(downloads, `outer-proof-1-2-${shard}`))
+  assert.throws(() => stageOuterProofReceipts(downloads, downloads, '1-2'), /missing .*core/)
+  mkdirSync(join(downloads, 'outer-proof-1-2-core'))
+  for (const shard of ['coverage', 'extra']) {
+    const path = join(downloads, `outer-proof-1-2-${shard}`)
+    mkdirSync(path)
+    assert.throws(() => stageOuterProofReceipts(downloads, downloads, '1-2'), /unexpected outer/)
+    rmSync(path, { recursive: true })
+  }
+}
+
 try {
+  verifyOuterProofInventory()
   const git = fixture()
   verifyCoveragePlan(git)
   verify('Kit', git)
+  stripProductAxis()
   declareProductApp('high')
   write(join(checkout, marker), JSON.stringify({ upstreamCommit: git.GITHUB_SHA }))
   verify('Product', git)

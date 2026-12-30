@@ -1021,6 +1021,13 @@ process.exit(1)
         'uses: ./.github/workflows/other.yml',
       ),
     ],
+    [
+      'product contract join dropped',
+      kitCi.replace(
+        `bun run "\${recipe[@]}" --ci-tooling-join`,
+        'bun run validate:tooling -- --ci-tooling-join',
+      ),
+    ],
   ]) {
     const dir = join(tmp, `check-graph-${label.replaceAll(' ', '-')}`)
     seedKit(dir)

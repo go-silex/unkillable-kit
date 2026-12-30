@@ -1,25 +1,6 @@
-import { lstatSync, readdirSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
-import {
-  type ReceiptIdentity,
-  readReceipt,
-  requireInventory,
-  rerunGuidance,
-  validateIdentity,
-  validateResults,
-} from './lib/root-gate-receipt'
 import { toolingShardCount } from './lib/tooling-shards.ts'
-import type { Outcome } from './root-gate-tasks'
+import { together } from './root-gate-tasks'
 
-// Tasks of one shard that run together. Measured on two- and four-CPU runners: two shortens
-// every shard, four does not shorten the longest one (go-silex/unkillable-kit#233).
-export const together = 2
-// Tasks of a local run of the lane that go together, in recipe order. Measured beside
-// `validate:full`, as pre-push runs it from eight logical CPUs, on a workstation of 24 and
-// pinned to 8 and to 4 of them: with four the lane ends before `validate:full` in all three
-// cases, and six, measured on 24 and on 8, does not shorten the push
-// (go-silex/unkillable-kit#248).
-export const localTogether = 4
 // Median `root-gate:task` duration in eight passing Kit CI runs on 2026-12-22, rounded to
 // whole seconds (minimum 1): 51017358175, 51075601447, 51107597740, 51127248220,
 // 51134384709, 51135979982, 51174924947, 51176363822. Use the regular Tooling jobs,
@@ -104,17 +85,6 @@ export const wideTasks: ReadonlySet<string> = new Set([
   'test:root-gate-better-auth:enrollment',
   'test:product-root-gate',
 ])
-const fail = (message: string): never => {
-  throw new Error(message)
-}
-
-export function toolingPlan(tasks: string[], count: number) {
-  return toolingShardTasks(tasks, toolingSeconds, wideTasks, count).map((selected, offset) => {
-    if (selected.length === 0) fail('empty tooling shard')
-    const index = offset + 1
-    return { index, count, id: `tooling-${index}` }
-  })
-}
 
 /**
  * Deals the tasks onto the least-loaded shard (lowest index on ties): the wide ones first, then
@@ -158,72 +128,4 @@ export function toolingShardTasks(
     ...shard.wide,
     ...shard.others.slice(together - 1),
   ])
-}
-
-function toolingTasks(tasks: string[], index: number, count: number) {
-  return toolingShardTasks(tasks, toolingSeconds, wideTasks, count)[index - 1]
-}
-
-export async function runToolingShard(
-  spec: string,
-  path: string,
-  tasks: string[],
-  identity: ReceiptIdentity,
-  count: number,
-  run: (tasks: string[], limit: number) => Promise<Outcome>,
-) {
-  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(spec)
-  if (!match || Number(match[2]) !== count || Number(match[1]) > count)
-    return fail('invalid tooling shard')
-  const index = Number(match[1])
-  toolingPlan(tasks, count)
-  if (basename(path) !== `tooling-${index}.json`) fail('incorrect tooling receipt filename')
-  const selected = toolingTasks(tasks, index, count)
-  const outcome = await run(selected, together)
-  writeFileSync(
-    path,
-    `${JSON.stringify({ version: 1, group: 'tooling', index, count, ...identity, tasks: selected, results: outcome.results, complete: outcome.code === 0 })}\n`,
-    { flag: 'wx' },
-  )
-  return outcome.code
-}
-
-export function joinTooling(
-  dir: string,
-  status: string,
-  tasks: string[],
-  identity: ReceiptIdentity,
-  count: number,
-) {
-  if (status !== 'success')
-    fail(rerunGuidance('producer matrix did not succeed', identity.runAttempt))
-  const plan = toolingPlan(tasks, count)
-  const expected = plan.map(
-    ({ index }) => `tooling-${identity.runId}-${identity.runAttempt}-${index}`,
-  )
-  requireInventory(dir, expected, 'tooling receipt inventory mismatch', identity.runAttempt)
-  for (const { index } of plan) {
-    const folder = join(dir, `tooling-${identity.runId}-${identity.runAttempt}-${index}`)
-    validateToolingArtifact(folder, index, tasks, identity, count)
-  }
-}
-
-function validateToolingArtifact(
-  folder: string,
-  index: number,
-  tasks: string[],
-  identity: ReceiptIdentity,
-  count: number,
-) {
-  if (!lstatSync(folder).isDirectory()) fail('tooling artifact must be a directory')
-  const filename = `tooling-${index}.json`
-  if (JSON.stringify(readdirSync(folder)) !== JSON.stringify([filename]))
-    fail('tooling artifact inventory mismatch')
-  const receipt = readReceipt(join(folder, filename), 'tooling receipt')
-  validateIdentity(
-    receipt,
-    { ...identity, version: 1, group: 'tooling', index, count, complete: true },
-    'tooling receipt',
-  )
-  validateResults(receipt, toolingTasks(tasks, index, count), 'tooling receipt')
 }

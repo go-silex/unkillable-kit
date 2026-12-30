@@ -27,19 +27,14 @@ import { declareOmission } from './lib/omission-fixture'
 import { toolingShardCount } from './lib/tooling-shards.ts'
 import { resolveTreeIdentity } from './resolve-tree-identity.ts'
 import { weightsFromBlobs } from './root-gate-coverage-measure.ts'
-import { DEFAULT_WEIGHT, weightedParts } from './root-gate-coverage-weights.ts'
+import { weightedParts } from './root-gate-coverage-weights.ts'
 import { joinShards, validateCoverageProducers } from './root-gate-join'
-import { stageParts } from './root-gate-parts'
+import { mergeParts } from './root-gate-parts'
+import { joinProbeBatches } from './root-gate-probe-receipts'
 import { productContractToolingTasks } from './root-gate-product-probes'
 import { gateEnv, gateFlags, recipeTasks, rootGateLaunch } from './root-gate-recipe'
-import {
-  joinTooling,
-  localTogether,
-  together,
-  toolingSeconds,
-  toolingShardTasks,
-  wideTasks,
-} from './root-gate-tooling'
+import { localTogether, together } from './root-gate-tasks'
+import { toolingSeconds, toolingShardTasks, wideTasks } from './root-gate-tooling'
 
 const kitScripts = import.meta.dirname
 
@@ -61,6 +56,17 @@ function runToFile(fixture: string, env: NodeJS.ProcessEnv, output: string, args
     })
   } finally {
     closeSync(stdout)
+  }
+}
+
+/** Runs `action` in this process with the executables of `bin` first on PATH. */
+function withExecutables<T>(bin: string, action: () => T): T {
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path}`
+  try {
+    return action()
+  } finally {
+    process.env.PATH = path
   }
 }
 
@@ -1386,7 +1392,8 @@ function toolingShards() {
     const original = readFileSync(paths[0], 'utf8')
     const { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash } = receipts[0]
     const identity = { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash }
-    const joinDirect = () => joinTooling(directory, 'success', tasks, identity, 4)
+    const batches = toolingShardTasks(tasks, toolingSeconds, wideTasks, 4)
+    const joinDirect = () => joinProbeBatches(directory, 'success', batches, identity)
     joinDirect()
     for (const mutation of [
       { checkoutSha: '0'.repeat(40) },
@@ -2462,10 +2469,12 @@ function weightedPartitionPlanning() {
   assert.deepEqual([...parts[0], ...parts[1]].sort(), files.sort())
   assert.deepEqual(weightedParts([...files].reverse(), 2, weights), parts)
   assert.deepEqual(weightedParts([...files, files[0]], 2, weights), parts)
-  assert.deepEqual(weightedParts(['known', 'unknown'], 2, { known: DEFAULT_WEIGHT + 1 }), [
+  // A file without a measured weight counts as 1000: the heavier file takes the first part.
+  assert.deepEqual(weightedParts(['known', 'unknown'], 2, { known: 1001 }), [
     ['known'],
     ['unknown'],
   ])
+  assert.deepEqual(weightedParts(['known', 'unknown'], 2, { known: 999 }), [['unknown'], ['known']])
 }
 
 // go-silex/unkillable-kit#1020: a skipped file belongs to its run's inventory but is not a sample.
@@ -2569,9 +2578,14 @@ function partialRerunRaw() {
   const workspace = 'apps/example-api'
   const vitestVersion = '0.0.0-fixture'
   const base = mkdtempSync(join(tmpdir(), 'kit-partial-rerun-'))
-  // The merge reads only the workspace's Vitest version from the tree, which a Product tree that
-  // omits the Kit Apps does not install.
+  // The merge reads the Kit App roster and the workspace's Vitest version from the tree, which a
+  // Product tree that omits the Kit Apps does not install.
   const root = join(base, 'tree')
+  mkdirSync(join(root, 'config/kit'), { recursive: true })
+  copyFileSync(
+    join(kitScripts, '../../config/kit/zero-edit-zones.json'),
+    join(root, 'config/kit/zero-edit-zones.json'),
+  )
   mkdirSync(join(root, workspace), { recursive: true })
   writeFileSync(join(root, workspace, 'package.json'), '{}')
   mkdirSync(join(root, 'node_modules/vitest'), { recursive: true })
@@ -2609,13 +2623,36 @@ function partialRerunRaw() {
     }
     writeFileSync(join(dir, `part-${index}-8.json`), JSON.stringify(manifest))
   }
-  const stage = (raw: string, attempt: string) =>
-    stageParts(root, workspace, 8, raw, identity(attempt), mkdtempSync(join(base, 'stage-')))
+  // Stands in for native Vitest: records each call and reports one test file, listed and replayed.
+  const tools = join(base, 'bin')
+  const calls = join(base, 'native-calls')
+  const receipt = join(base, 'receipt.json')
+  const testFile = join(root, workspace, 'src/a.test.ts')
+  mkdirSync(tools)
+  writeFileSync(
+    join(tools, 'bunx'),
+    `#!/bin/sh
+printf '%s\\n' "$2" >> '${calls}'
+for arg do
+  case "$arg" in
+    --json=*) printf '%s' '${JSON.stringify([{ file: testFile }])}' > "\${arg#--json=}" ;;
+    --outputFile.json=*)
+      printf '%s' '${JSON.stringify({ testResults: [{ name: testFile }] })}' > "\${arg#--outputFile.json=}" ;;
+  esac
+done
+`,
+    { mode: 0o755 },
+  )
+  mkdirSync(join(root, 'coverage/example-api'), { recursive: true })
+  writeFileSync(join(root, 'coverage/example-api/coverage-summary.json'), '{"total":{}}')
+  const merge = (raw: string, attempt: string) =>
+    withExecutables(tools, () => mergeParts(root, workspace, 8, raw, receipt, identity(attempt)))
   const hint =
     /Attempt 2 accepts only its own evidence, never an earlier attempt's, so a rerun of only the failed jobs cannot pass: if it was one, use "Re-run all jobs" on the same SHA/
   function refused(raw: string, attempt: string, refusal: RegExp, partial: boolean, label: string) {
+    rmSync(calls, { force: true })
     assert.throws(
-      () => stage(raw, attempt),
+      () => merge(raw, attempt),
       (error: Error) => {
         assert.match(error.message, refusal, label)
         if (partial) assert.match(error.message, hint, label)
@@ -2624,6 +2661,8 @@ function partialRerunRaw() {
       },
       label,
     )
+    assert.equal(existsSync(calls), false, `${label}: refused before native Vitest`)
+    assert.equal(existsSync(receipt), false, `${label}: no receipt`)
   }
   try {
     // The reported case: the other parts passed on attempt 1, attempt 2 re-ran part 4 alone, and
@@ -2640,7 +2679,12 @@ function partialRerunRaw() {
     // A complete later attempt merges; an earlier attempt's or an extra part stays refused.
     const full = join(base, 'full')
     for (let index = 1; index <= 8; index++) part(join(full, name('2', index)), '2', index)
-    assert.equal(stage(full, '2').length, 8, 'complete later attempt')
+    merge(full, '2')
+    assert.equal(readFileSync(calls, 'utf8'), 'list\nrun\n', 'complete later attempt replays')
+    const { partition } = JSON.parse(readFileSync(receipt, 'utf8'))
+    assert.equal(partition.count, 8, 'complete later attempt')
+    assert.equal(new Set(partition.blobs).size, 8, 'complete later attempt binds every blob')
+    rmSync(receipt)
     part(join(full, name('1', 3)), '1', 3)
     refused(full, '2', mismatch, false, 'earlier attempt beside a complete one')
     rmSync(join(full, name('1', 3)), { recursive: true })
@@ -3062,16 +3106,17 @@ fi
       JSON.parse(original)
     const bound = { repository, checkoutSha, runId, runAttempt, recipeHash, runnerHash }
     const refuseBeforeNative = (label: string) => {
-      const stage = mkdtempSync(join(fixture, 'admission-'))
-      try {
-        assert.throws(
-          () => stageParts(fixture, 'apps/example-api', 2, raw, bound, stage),
-          /./,
-          label,
-        )
-      } finally {
-        rmSync(stage, { recursive: true, force: true })
-      }
+      rmSync(calls, { force: true })
+      assert.throws(
+        () =>
+          withExecutables(tools, () =>
+            mergeParts(fixture, 'apps/example-api', 2, raw, receipt, bound),
+          ),
+        /./,
+        label,
+      )
+      assert.equal(existsSync(calls), false, `${label}: refused before native Vitest`)
+      assert.equal(existsSync(receipt), false, `${label}: no receipt`)
     }
     function assertArtifactAdmission() {
       for (const [key, value] of Object.entries({

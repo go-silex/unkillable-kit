@@ -31,7 +31,7 @@ const env: NodeJS.ProcessEnv = {
   ),
   GITHUB_REPOSITORY: 'kit',
 }
-// What the pre-push selection loads; `select-tooling.ts` is only the hosted entry.
+// Hosted selection and pre-push share these files, without the Kit-only CLI.
 const pushSelectorFiles = [
   'root-gate-push-selection.ts',
   'root-gate-tooling-inputs.ts',
@@ -75,7 +75,7 @@ function select(...args: string[]): number | null {
 function selectResult(...args: string[]): SpawnSyncReturns<string> {
   const child = spawnSync(
     process.execPath,
-    [join(root, 'scripts/kit/select-tooling.ts'), ...args],
+    [join(root, 'scripts/kit/root-gate-tooling-selection.ts'), ...args],
     {
       cwd: root,
       env,
@@ -143,7 +143,7 @@ function pushResult(
   return child
 }
 // CI runs its entry; the hook loads its module and calls `decidePush`. One stand-in serves both.
-const selectorEntries = ['select-tooling.ts', 'root-gate-push-selection.ts']
+const selectorEntries = ['root-gate-tooling-selection.ts', 'root-gate-push-selection.ts']
 // Drive the selection lines of both callers as written, with a stand-in selector: only a
 // selector that decided may skip the lane, and the hook refuses a push the lanes cannot check.
 function callers() {
@@ -642,7 +642,7 @@ try {
   chmodSync(join(bin, 'git'), 0o755)
   chmodSync(join(bin, 'gh'), 0o755)
   mkdirSync(join(root, 'scripts/kit'), { recursive: true })
-  for (const name of ['select-tooling.ts', ...pushSelectorFiles]) {
+  for (const name of pushSelectorFiles) {
     mkdirSync(dirname(join(root, 'scripts/kit', name)), { recursive: true })
     cpSync(join(source, 'scripts/kit', name), join(root, 'scripts/kit', name))
   }
@@ -1017,7 +1017,13 @@ try {
     if (dirtyManifest) writeFileSync(manifestPath, '{"private":"dirty"}')
     const child = spawnSync(
       process.execPath,
-      [join(root, 'scripts/kit/select-tooling.ts'), '--base', prBase, '--head', checkout],
+      [
+        join(root, 'scripts/kit/root-gate-tooling-selection.ts'),
+        '--base',
+        prBase,
+        '--head',
+        checkout,
+      ],
       {
         cwd: root,
         env: {
