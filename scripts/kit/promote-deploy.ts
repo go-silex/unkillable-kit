@@ -29,6 +29,11 @@
  * `::` / `##[` marker cannot form a workflow command on stdout or stderr. `promote` and `target`
  * are written only to `$GITHUB_OUTPUT`.
  *
+ * One commit at a time (go-silex/unkillable-kit#1121): before it moves past the deployed SHA, the
+ * gate waits until that SHA is served (lib/deploy-hold.ts), then resolves everything again and picks
+ * the newest green commit of that moment. Held: nothing is promoted and the run fails.
+ * `PAST_UNSERVED_SHA`, from a dispatch, skips that wait only, for the deployed SHA it names.
+ *
  * `--check` (Roxabi/roxabi-boilerplate-cf#317, retirement Roxabi/roxabi-boilerplate-cf#331, Roxabi/roxabi-boilerplate-cf#325) validates the working-tree
  * declaration, then workflows the local `refs/remotes/origin/deploy/<SOURCE_BRANCH>` snapshot still
  * requires. Those blobs are read with `readDeclarationAt` and judged in this working tree, never
@@ -45,9 +50,10 @@
  * deployed SHA, not the worktree, so a dirty checkout cannot change it. Candidate blobs are read
  * with git, never checked out.
  * Env:   GITHUB_REPOSITORY (owner/repo, promotion only) · SOURCE_BRANCH (`main` | `staging`, default
- *        `main`) · GH_TOKEN (actions: read) for `gh api` — not used by `--check`
+ *        `main`) · GH_TOKEN (contents: read, actions: read) for `gh api` · PAST_UNSERVED_SHA
+ *        (optional) with GITHUB_EVENT_NAME — the last three not used by `--check`
  * Exit:  0 — decided (promote, or nothing green ahead) or `--check` clean; 1 — refused (bad input
- *        or config, deploy branch diverged, API answer incomplete) or `--check` findings.
+ *        or config, deploy branch diverged, API answer incomplete), held, or `--check` findings.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, lstatSync } from 'node:fs'
@@ -60,7 +66,9 @@ import {
   PRODUCT_WORKFLOW_NAME,
 } from './lib/deploy-gate-check'
 import { type RevisionDeclaration, readDeclarationAt } from './lib/deploy-gate-git'
+import { awaitServed, recoveryRefusal } from './lib/deploy-hold'
 import { classifyDeployRefProbe } from './lib/deploy-ref-probe'
+import type { SourceBranch } from './lib/deploy-verify'
 import { selectLatestRun } from './lib/latest-run.ts'
 import { PRODUCT_CONFIG } from './lib/product-declaration.ts'
 import { commandInert } from './lib/workflow-log'
@@ -100,6 +108,16 @@ function logLine(text: string): void {
 
 function refuse(msg: string): never {
   stderrLine(`promote-deploy: REFUSED — ${msg}`)
+  process.exit(1)
+}
+
+/** Keeps deploy/<branch> where it is and fails the run; `reason` stays in the inert log. */
+function hold(target: string, deployed: string, reason: string): never {
+  // The annotation carries only values this script validated.
+  console.log(
+    `::error title=Deploy gate: held::${target} stays on ${deployed}, which is not confirmed as served; nothing promoted. docs/kit/deploy-cloudflare.md § Held promotion.`,
+  )
+  stderrLine(`promote-deploy: HELD — ${reason}`)
   process.exit(1)
 }
 
@@ -203,7 +221,8 @@ function dirtyScan(repo: string, branch: string, deployed: string, sha: string):
   }
   return null
 }
-function sourceBranch(): string {
+
+function sourceBranch(): SourceBranch {
   const source = (process.env.SOURCE_BRANCH ?? 'main').trim()
   if (source !== 'main' && source !== 'staging') {
     refuse(`SOURCE_BRANCH must be main or staging, got '${source}'`)
@@ -211,7 +230,7 @@ function sourceBranch(): string {
   return source
 }
 
-function readSource(): { repo: string; source: string; target: string } {
+function readSource(): { repo: string; source: SourceBranch; target: string } {
   const repo = (process.env.GITHUB_REPOSITORY ?? '').trim()
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
     refuse(`GITHUB_REPOSITORY must be owner/repo, got '${repo}'`)
@@ -299,7 +318,7 @@ function pickGreen(
   deployed: string,
   candidates: string[],
   baseline: { paths: string[]; product: string[] },
-): boolean {
+): string | null {
   for (const sha of candidates) {
     const v = candidateVerdict(repo, source, sha, baseline)
     const dirty = v.green ? dirtyScan(repo, source, deployed, sha) : null
@@ -307,13 +326,12 @@ function pickGreen(
       `promote-deploy: ${sha.slice(0, 12)} ${v.green && !dirty ? 'green' : 'not green'} (${v.detail}${dirty ? `; range has ${dirty}` : ''})`,
     )
     if (!v.green || dirty) continue
-    emitPromote(sha, target)
     logLine(
       `promote-deploy: ${target} ${deployed.slice(0, 12)} → ${sha} (newest green of ${candidates.length})`,
     )
-    return true
+    return sha
   }
-  return false
+  return null
 }
 
 /**
@@ -388,34 +406,65 @@ function runActionlint(root: string, files: readonly string[]): void {
   }
 }
 
-function main(): void {
-  if (process.argv.includes('--check')) {
-    const source = sourceBranch()
-    const root = process.cwd()
-    const retained = deployedRetention(root, source)
-    const result = checkDeployGate(root, source, retained.paths)
-    const findings = [...retained.findings, ...result.findings]
-    if (findings.length > 0) reportCheck(findings)
-    runActionlint(root, result.syntaxFiles)
-    logLine(
-      `promote-deploy: check OK (${result.count} product workflow(s), source branch ${source})`,
-    )
-    return
-  }
-  const { repo, source, target } = readSource()
+/** The newest green commit ahead of the deployed SHA, from a fresh read of origin and the runs. */
+function decide(repo: string, source: SourceBranch, target: string) {
+  cache.clear()
   const { tip, deployed } = resolveDeployedTip(source, target)
   const baseline = deployedBaseline(deployed)
   const candidates = listCandidates(deployed, tip)
-  if (candidates.length === 0) {
+  if (candidates.length === 0)
     logLine(
       `promote-deploy: ${target} is at ${source} (${deployed.slice(0, 12)}) — nothing to promote`,
     )
-    return
-  }
-  if (pickGreen(repo, source, target, deployed, candidates, baseline)) return
-  logLine(
-    `promote-deploy: no green commit ahead of ${target} — ${target} unchanged, the next completed run re-evaluates`,
-  )
+  const sha = pickGreen(repo, source, target, deployed, candidates, baseline)
+  if (candidates.length > 0 && sha === null)
+    logLine(
+      `promote-deploy: no green commit ahead of ${target} — ${target} unchanged, the next completed run re-evaluates`,
+    )
+  return { deployed, sha }
 }
 
-main()
+function check(): void {
+  const source = sourceBranch()
+  const root = process.cwd()
+  const retained = deployedRetention(root, source)
+  const result = checkDeployGate(root, source, retained.paths)
+  const findings = [...retained.findings, ...result.findings]
+  if (findings.length > 0) reportCheck(findings)
+  runActionlint(root, result.syntaxFiles)
+  logLine(`promote-deploy: check OK (${result.count} product workflow(s), source branch ${source})`)
+}
+
+/** True when a dispatch names the deployed SHA to pass it unserved; any other value refuses. */
+function passesUnserved(target: string, deployed: string): boolean {
+  const named = process.env.PAST_UNSERVED_SHA ?? ''
+  if (named === '') return false
+  const refusal = recoveryRefusal(named, process.env.GITHUB_EVENT_NAME, target, deployed)
+  return refusal === null || refuse(refusal)
+}
+
+async function promote(): Promise<void> {
+  const { repo, source, target } = readSource()
+  let { deployed, sha } = decide(repo, source, target)
+  const past = passesUnserved(target, deployed)
+  if (sha === null) return
+  if (past) {
+    console.log(
+      `::warning title=Deploy gate: unserved commit passed::${target} moves past ${deployed} to ${sha} by manual dispatch, without checking that ${deployed} is served.`,
+    )
+  } else {
+    const state = await awaitServed(repo, source, deployed, logLine)
+    if (state.kind === 'held') hold(target, deployed, state.reason)
+    if (state.kind === 'served') {
+      // The wait can last: a newer commit may be green now, or this one red.
+      const served = deployed
+      ;({ deployed, sha } = decide(repo, source, target))
+      if (deployed !== served) refuse(`${target} moved from ${served} to ${deployed} meanwhile`)
+      if (sha === null) return
+    }
+  }
+  emitPromote(sha, target)
+}
+
+if (process.argv.includes('--check')) check()
+else await promote()

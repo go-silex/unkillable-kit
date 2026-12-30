@@ -280,6 +280,10 @@ function promoteKitBaselineCases(): string {
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 const args = process.argv.slice(2)
+if (/^repos\/example\/kit\/activity\?ref=refs\/heads\/deploy\/(main|staging)&per_page=1$/.test(args[1] ?? '')) {
+  process.stdout.write(process.env.PROMOTE_TEST_ACTIVITY ?? '[]')
+  process.exit(0)
+}
 const match = args[1]?.match(/^repos\/example\/kit\/actions\/runs\?head_sha=([0-9a-f]{40})&event=push&branch=(main|staging)&per_page=100$/)
 if (args.length !== 2 || args[0] !== 'api' || !match) {
   console.error('gh stub: unexpected call: ' + args.join(' '))
@@ -801,12 +805,207 @@ function promoteBranchAndHotfixCases(F: string) {
   expect('the green merge of the hotfix promotes', rc === 0 && remoteRef('deploy/main') === MH)
 }
 
+const API = 'https://api.example.com/health'
+const WEB = 'https://www.example.com/health'
+type Health = { status?: number; body?: unknown; exit?: number }
+
+function commitHealth(message: string, json: string | null) {
+  const file = join(work, 'config/product/deploy-verify.json')
+  mkdir(dirname(file))
+  if (json === null) remove(file)
+  else lines(file, json)
+  gitWork('add', '-A', '--', 'config/product')
+  return commit(message)
+}
+
+// The gate against health targets: `answers` lists what each URL answers, the last one repeating.
+function heldPromotionCases(D: string) {
+  const answersFile = join(tmp, 'health.json')
+  const curlLog = join(tmp, 'curl.log')
+  shim(
+    join(bin, 'curl'),
+    String.raw`
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+const url = process.argv.at(-1)!
+appendFileSync(process.env.PROMOTE_TEST_CURL_LOG!, url + '\n')
+if (process.env.PROMOTE_TEST_HOOK) Bun.spawnSync(['bash', '-c', process.env.PROMOTE_TEST_HOOK])
+const file = process.env.PROMOTE_TEST_HEALTH!
+const answers = JSON.parse(readFileSync(file, 'utf8'))
+const answer = answers[url].length > 1 ? answers[url].shift() : answers[url][0]
+if (process.env.PROMOTE_TEST_SEQUENCE) writeFileSync(file, JSON.stringify(answers))
+if (answer.exit) process.exit(answer.exit)
+const body = typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body)
+process.stdout.write(body + '\n' + (answer.status ?? 200))
+`,
+  )
+  const serves = (tag: string | null): Health => ({ body: { versionTag: tag } })
+  const config = (targets: object) => JSON.stringify({ timeoutMinutes: 1, targets })
+  function activity(after: string, secondsAgo: number) {
+    const timestamp = new Date(Date.now() - secondsAgo * 1000).toISOString()
+    return JSON.stringify([{ after, timestamp: timestamp.replace(/\.\d+Z$/, 'Z') }])
+  }
+  // Promoted an hour ago unless told otherwise: one round decides.
+  function held(answers: Record<string, Health[]>, extra: NodeJS.ProcessEnv = {}, source = 'main') {
+    writeFileSync(answersFile, JSON.stringify(answers))
+    writeFileSync(curlLog, '')
+    gate(source, false, {
+      PROMOTE_TEST_HEALTH: answersFile,
+      PROMOTE_TEST_CURL_LOG: curlLog,
+      PROMOTE_TEST_ACTIVITY: activity(remoteRef(`deploy/${source}`), 3600),
+      ...extra,
+    })
+    return readFileSync(curlLog, 'utf8').split('\n').filter(Boolean)
+  }
+  // A deployed with `json`, then B green and ahead of it.
+  function deployed(json: string | null, next: string | null = json) {
+    restoreKit(D)
+    const A = commitHealth('served-a', json)
+    pinOrigin(A)
+    const B = commitHealth('green-b', next)
+    gitWork('push', '-q', 'origin', 'main')
+    runs('main', B, 'success', 'success')
+    return { A, B }
+  }
+  const stays = (sha: string) => rc === 1 && !promoted && remoteRef('deploy/main') === sha
+  const both = config({ main: [API, WEB] })
+
+  let { A, B } = deployed(null, both)
+  let asked = held({})
+  expect(
+    'no health config at the deployed SHA: promoted without a request, even if the candidate adds one',
+    rc === 0 && promoted === B && asked.length === 0,
+  )
+  ;({ A, B } = deployed(config({ staging: [API] })))
+  asked = held({})
+  expect('no target for this branch: no request', rc === 0 && promoted === B && asked.length === 0)
+
+  ;({ A, B } = deployed(both, null))
+  asked = held({ [API]: [serves(A)], [WEB]: [serves(D)] })
+  expect(
+    'one target on an older commit holds, even if the candidate drops the config',
+    stays(A) && asked.length === 2 && out.includes(`stays on ${A}`),
+  )
+  for (const [label, answer] of [
+    ['a null tag', serves(null)],
+    ['a 503 with the right tag', { ...serves(A), status: 503 }],
+    ['a body that is not JSON', { body: 'ok' }],
+    ['no answer', { exit: 7 }],
+    ['the tag of the candidate', serves(B)],
+  ] as const) {
+    held({ [API]: [serves(A)], [WEB]: [answer] })
+    expect(`${label} holds the promotion`, stays(A))
+  }
+  held({ [API]: [serves(A)], [WEB]: [serves(A)] })
+  expect('every target on the deployed SHA promotes', rc === 0 && promoted === B)
+
+  // Held on the first round, then served: the newest green commit of that moment goes out.
+  ;({ A, B } = deployed(config({ main: [API] })))
+  const C = commit('green-c-later')
+  gitWork('push', '-q', 'origin', 'main')
+  runs('main', C, 'in_progress', 'success')
+  const pending = readFileSync(fixturePath('main', C), 'utf8')
+  runs('main', C, 'success', 'success')
+  const green = join(tmp, 'green.json')
+  copyFileSync(fixturePath('main', C), green)
+  writeFileSync(fixturePath('main', C), pending)
+  asked = held(
+    { [API]: [serves(D), serves(A)] },
+    {
+      PROMOTE_TEST_SEQUENCE: '1',
+      PROMOTE_TEST_ACTIVITY: activity(A, 50),
+      PROMOTE_TEST_HOOK: `cp '${green}' '${fixturePath('main', C)}'`,
+    },
+  )
+  expect(
+    'a late activation releases the hold, to the commit that turned green meanwhile',
+    rc === 0 && promoted === C && asked.length === 2,
+  )
+
+  ;({ A, B } = deployed(config({ main: [API] })))
+  const red = join(tmp, 'red.json')
+  runs('main', B, 'failure', 'success')
+  copyFileSync(fixturePath('main', B), red)
+  runs('main', B, 'success', 'success')
+  held({ [API]: [serves(A)] }, { PROMOTE_TEST_HOOK: `cp '${red}' '${fixturePath('main', B)}'` })
+  expect(
+    'a candidate that turned red during the wait is not promoted',
+    rc === 0 && !promoted && remoteRef('deploy/main') === A,
+  )
+  ;({ A, B } = deployed(config({ main: [API] })))
+  const M = commit('moved-by-hand')
+  gitWork('push', '-q', 'origin', 'main')
+  runs('main', M, 'success', 'success')
+  held(
+    { [API]: [serves(A)] },
+    { PROMOTE_TEST_HOOK: `git -C '${origin}' update-ref refs/heads/deploy/main ${B}` },
+  )
+  expect('a deploy branch moved during the wait is refused', stays(B) && out.includes('moved from'))
+
+  // Recovery: the deployed SHA, named in a dispatch; every other value or trigger is refused.
+  const dispatch = { GITHUB_EVENT_NAME: 'workflow_dispatch' }
+  ;({ A, B } = deployed('{"targets":{}}', both))
+  asked = held({})
+  expect('an invalid config holds', stays(A) && out.includes('targets names no branch'))
+  // Valid JSON and a served SHA do not help: what Deploy verify refuses to read is not an opt-out.
+  const padded = both.padEnd(64 * 1024 + 1)
+  for (const [label, path, content] of [
+    ['larger than 64 KiB', 'config/product/deploy-verify.json', padded],
+    ['that is not UTF-8', 'config/product/deploy-verify.json', Buffer.from([0x7b, 0xff, 0x7d])],
+    ['under a file named config/product', 'config/product', 'not a directory'],
+  ] as const) {
+    restoreKit(D)
+    remove(join(work, 'config'))
+    mkdir(dirname(join(work, path)))
+    writeFileSync(join(work, path), content)
+    gitWork('add', '-A', '--', 'config')
+    const X = commit(`unreadable-${label}`)
+    pinOrigin(X)
+    const Y = commit('green-after-unreadable')
+    gitWork('push', '-q', 'origin', 'main')
+    runs('main', Y, 'success', 'success')
+    // Every target serves X, so only the config can hold.
+    held({ [API]: [serves(X)], [WEB]: [serves(X)] })
+    expect(`a config ${label} holds`, stays(X))
+  }
+  ;({ A, B } = deployed('{"targets":{}}', both))
+  held({}, { ...dispatch, PAST_UNSERVED_SHA: '' })
+  expect('a dispatch without the recovery input still holds', stays(A))
+  for (const [label, extra] of [
+    ['outside a dispatch', { GITHUB_EVENT_NAME: 'workflow_run', PAST_UNSERVED_SHA: A }],
+    ['naming another commit', { ...dispatch, PAST_UNSERVED_SHA: D }],
+    ['abbreviated', { ...dispatch, PAST_UNSERVED_SHA: A.slice(0, 12) }],
+    ['blank', { ...dispatch, PAST_UNSERVED_SHA: ' ' }],
+  ] as const) {
+    held({}, extra)
+    expect(`recovery ${label} is refused`, stays(A) && out.includes('REFUSED'))
+  }
+  runs('main', B, 'failure', 'success')
+  held({}, { ...dispatch, PAST_UNSERVED_SHA: A })
+  expect(
+    'recovery does not promote a red commit',
+    rc === 0 && !promoted && remoteRef('deploy/main') === A,
+  )
+  runs('main', B, 'success', 'success')
+  held({}, { ...dispatch, PAST_UNSERVED_SHA: A })
+  expect(
+    'recovery promotes one green commit and names the unserved one',
+    rc === 0 && promoted === B && out.includes(`::${`deploy/main moves past ${A} to ${B}`}`),
+  )
+  const N = commit('after-recovery')
+  gitWork('push', '-q', 'origin', 'main')
+  runs('main', N, 'success', 'success')
+  held({}, { ...dispatch, PAST_UNSERVED_SHA: A })
+  expect('the same recovery input does not work twice', stays(B) && out.includes('REFUSED'))
+  restoreKit(D)
+}
+
 function promoteCases() {
   const D = promoteKitBaselineCases()
   promoteProductBaselineCases(D)
   promoteProductLifecycleCases(D)
   promoteWorkflowCommandCases()
   restoreKit(D)
+  heldPromotionCases(D)
   promoteBranchAndHotfixCases(D)
 }
 

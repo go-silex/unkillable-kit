@@ -70,6 +70,8 @@ Product workflows. Direct pushes and merge-only regressions may deploy without f
 The [showcase scripts](#3-connect-workers-builds-api--kit-head-only) pin Bun; deploy and web
 check the branch. API deploy tags verified `HEAD` and requires a clean local checkout.
 [Deploy verify](./deploy-verify.md) checks configured Workers against the promoted SHA and alerts.
+With the same configuration, the gate promotes a commit only once the previous one is served
+([held promotion](#held-promotion)).
 
 Products inherit the gate unchanged: `main` → `deploy/main`, `staging` → `deploy/staging`.
 It does not protect existing deployments until cutover.
@@ -127,6 +129,54 @@ Builds stay on `main` until the switch; earlier pushes are not replayed.
 5. To verify updated Workers Builds settings, use the next push from the Deploy gate that
    passes the configured [watch paths](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/#configure-paths)
    on the deploy branch. Confirm the build starts from that push, not a Deploy Hook or retry.
+
+### Held promotion
+
+Workers Builds does not document that it serializes the deployments of a Worker, so promoting B
+while A is still being published could leave A served. When `config/product/deploy-verify.json`
+**at the deployed SHA** lists health targets for the branch, the gate moves past that SHA only after
+one round in which every target serves it (go-silex/unkillable-kit#1121).
+
+- **Waiting.** The gate run that found a green commit waits in its concurrency slot, with the
+  sampling and deadline of [Deploy verify](./deploy-verify.md#decision): `timeoutMinutes` from the
+  promotion of the deployed SHA, at most 60 minutes. It then reads the source branch and the workflow
+  runs again and promotes the newest eligible commit of that moment. No manual step.
+- **Held.** At the deadline, or when that configuration cannot be read or is invalid, the run fails
+  with `Deploy gate: held` and `deploy/<branch>` does not move. The conclusion of a Deploy verify run
+  is never used: a superseded run is green without proving anything.
+- **No configuration at the deployed SHA, or no target for the branch:** no wait. The check starts
+  with the promotion that follows the one carrying the configuration.
+- Every promoted commit must therefore deploy every listed Worker. A build watch path that skips one
+  leaves it on an older commit, and the next promotion is held.
+- The workflow file comes from the default branch and the decision script from `deploy/<branch>`.
+  Land this gate on the default branch first: under an older workflow file, the job stops after
+  5 minutes and the commit stays held.
+
+**Recover.** First read the Workers Build and the deployments of every listed Worker for the held SHA.
+
+1. The failure was temporary: retry the build of that SHA. Once every target serves it, run
+   `gh workflow run "Deploy gate" -f branch=main`, or wait for the next green commit.
+2. That commit cannot be published: its fix is held too. Land the fix on `main` and wait until its
+   required workflows are green. **Resolve every activation of the held SHA first**: its builds and
+   deployments have ended or are cancelled, and none can still land. Only a person can establish
+   this; an activation that lands later would replace the fix. Then allow one promotion past it:
+
+   ```bash
+   held="$(git ls-remote origin refs/heads/deploy/main | cut -f1)"
+   gh workflow run "Deploy gate" -f branch=main -f past_unserved_sha="$held"
+   ```
+
+   The run warns `unserved commit passed` and names that SHA. It skips the health check only: every
+   required workflow must still be green and the push stays fast-forward. A value that is not the full
+   SHA now on `deploy/<branch>` is refused, so the same input cannot serve twice.
+
+Gate runs for one branch queue in order and none replaces another, so a recovery dispatch waits for
+the runs before it. To run it sooner, cancel the ones that are still waiting.
+
+**Limits.** A served tag shows that the commit is live, not that no other activation is pending.
+Before re-running a build, rolling back or changing a setting by hand, check that none is unresolved.
+Health is sampled from outside: during a gradual deployment, one answer does not prove that all
+traffic is on that commit. A hand push to `deploy/<branch>` does not go through this check.
 
 ### Break-glass
 
@@ -400,7 +450,7 @@ _Full_:
 5. **Check the remote journal** — `bunx wrangler d1 execute boilerplate-api --remote --env production --command "SELECT name FROM d1_migrations ORDER BY id"` must not list the restored-away files.
    For Better Auth with User generations, [reconcile them](../../packages/auth/README.md#reconcile-authentication-after-a-d1-restore)
    before authenticated smoke checks (§7) or reopening. Verify every serving version first.
-6. **Unfreeze** — land the revert (here the migration files go too: the restore un-applied them) or the fix on `main` as commit `R`, and wait until `R`'s CI and Secret scan are green. Then `gh workflow enable "Deploy gate"`, `gh workflow run "Deploy gate" -f branch=main`, and check that `deploy/main` is now `R` or a newer green commit on top of it (`git merge-base --is-ancestor R $(git ls-remote origin refs/heads/deploy/main | cut -f1)`). Anything else: freeze again.
+6. **Unfreeze** — land the revert (here the migration files go too: the restore un-applied them) or the fix on `main` as commit `R`, and wait until `R`'s CI and Secret scan are green. Then `gh workflow enable "Deploy gate"`, `gh workflow run "Deploy gate" -f branch=main`, and check that `deploy/main` is now `R` or a newer green commit on top of it (`git merge-base --is-ancestor R $(git ls-remote origin refs/heads/deploy/main | cut -f1)`). Anything else: freeze again. With health targets configured, the rolled-back Workers no longer serve `F`: once its activations are resolved, add `-f past_unserved_sha=<F>` to that dispatch ([held promotion](#held-promotion)).
 
 **What is lost:** every write to the database after the bookmark, in **all** tables, not only the migrated ones. Other stores are **not** restored: R2 objects, queue messages, Workflows instances and sent emails that refer to dropped rows stay, and restored `AUTOINCREMENT` / rowid values can be reused for new rows — reconcile them. **Window:** Workers Paid 30 days, Free 7 days; at most 10 restores per 10 minutes per database (Cloudflare D1 limits). Time Travel restores the whole database; it cannot restore one table.
 
@@ -503,6 +553,8 @@ Health path: **`/health`**.
 | `runs as '…', not 'Product CI'`                                                                                                      | a declared product workflow has another `name:` — rename it, or it would never trigger the gate                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `kit-ci App not configured` / token mint fails                                                                                       | repo-level `CI_APP_ID` / `CI_APP_PRIVATE_KEY` missing, or the App lacks `contents`/`workflows` write ([ci-app-setup.md](./ci-app-setup.md))                                                                                                                                                                                                                                                                                                                                                                                |
 | `Fast-forward the deploy branch` fails with `Repository not found` after a green mint, and the post-job cleanup logs `Token revoked` | A green mint proves the installation covers the repo with `contents`/`workflows` write; never widen the App installation for this. A green status page does not rule out an incident. Re-run with `gh workflow run "Deploy gate" -f branch=<source>` (it runs the default branch's YAML) after ~30 min, and again later while red. Until a push succeeds, that deploy environment stays on the old SHA; the next run checks only the 50 newest candidates: when it cannot wait, § Break-glass (gate decided, push refused) |
+| `Deploy gate: held`                                                                                                                  | the deployed SHA was not served by every health target at the deadline, or its `deploy-verify.json` is unreadable or invalid — § Held promotion                                                                                                                                                                                                                                                                                                                                                                            |
+| `PAST_UNSERVED_SHA is …`                                                                                                             | the recovery input is not the full SHA now on `deploy/<branch>` — read it again, § Held promotion                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `deploy/main` behind `main`                                                                                                          | Expected while CI runs on the newer SHA; only green SHAs move it                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ---
