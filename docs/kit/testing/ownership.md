@@ -123,7 +123,9 @@ as user-facing messages.
 
 Run from the repository root:
 
-- **Overlay smoke (API + web already up):** `bun run test:e2e:design-system`. That run also builds the surface gallery and opens the generated page to recover an invalid fragment. The command and its `apps/example-web/scripts/e2e-*.ts` journeys are `kit_only` and absent from a Product.
+- **Overlay smoke (API + web started by you):** `bun run test:e2e:design-system`. It polls the API `/health`, then the web root, for a 2xx status. Each server has a 30-second polling window; a request already in flight may finish after it. That run also builds the surface gallery and opens the generated page to recover an invalid fragment. The command and its `apps/example-web/scripts/e2e-*.ts` journeys are `kit_only` and absent from a Product.
+
+  Your services must already reach each other. `E2E_API_PORT` and `E2E_WEB_PORT` alone suit services already routed to those ports; they do not reconfigure a running Vite proxy, which picks its API target at startup. To move the API, export the same `E2E_API_URL=http://127.0.0.1:18937` before starting Vite and for this command, set `E2E_WEB_PORT=19153` for the command, and put `http://127.0.0.1:19153` in the API's `CORS_ORIGINS`.
 - **Full Kit suite:** the Kit runs its browser suite with Chromium, Vite preview and a freshly migrated and seeded local D1. Failed browser journeys retain traces and screenshots. The runner is a `kit_only` file and is absent from a Product.
 - **Quickstart smoke:** the Kit runs the README quickstart with ports 8787 and 5173 free. It migrates and seeds the checkout's local D1. The runner is a `kit_only` file and is absent from a Product.
 - **Kit only:** Kit browser E2E runs Chromium and quickstart on `main` pushes and manual dispatch, outside `validate:full`. The workflow is a `kit_only` file and is absent from a Product. See [the observation criteria](phased-tooling.md#phased-tooling). Product journeys stay the opt-in [product workflow](../templates/product-e2e.example.yml).

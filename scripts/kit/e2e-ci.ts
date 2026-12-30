@@ -10,6 +10,8 @@ const API = join(ROOT, 'apps/example-api')
 const WRANGLER = join(API, 'node_modules/.bin/wrangler')
 const SEED = join(API, 'scripts/seed-local.ts')
 const WEB = join(ROOT, 'apps/example-web')
+const JOURNEYS = require.resolve('../../apps/example-web/scripts/e2e-design-system')
+const GATE_FLAGS = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
 setDefaultResultOrder('ipv4first')
 
 function endpoint(
@@ -69,8 +71,14 @@ function endpoints() {
 
 async function main() {
   const { api, web } = endpoints()
-  if (process.argv[2] === '--journeys-only')
-    return import('../../apps/example-web/scripts/e2e-design-system')
+  Object.assign(process.env, { E2E_API_URL: api.url, E2E_BASE_URL: web.url })
+  let signal: NodeJS.Signals | undefined
+  if (process.argv[2] === '--journeys-only') {
+    // Servers started by the caller may still be booting.
+    await ready('API', `${api.url}/health`)
+    await ready('web', `${web.url}/`)
+    return import(JOURNEYS)
+  }
   const work = mkdtempSync(join(tmpdir(), 'kit-e2e-'))
   const artifacts = process.env.E2E_ARTIFACTS_DIR
     ? resolve(process.env.E2E_ARTIFACTS_DIR)
@@ -81,12 +89,9 @@ async function main() {
   const apiLog = join(work, 'api.log')
   const webLog = join(work, 'web.log')
   const children = new Set<Running>()
-  let signal: NodeJS.Signals | undefined
   let succeeded = false
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    E2E_API_URL: api.url,
-    E2E_BASE_URL: web.url,
     E2E_FULL: '1',
     E2E_ARTIFACTS_DIR: artifacts,
     VITE_API_URL: api.url,
@@ -162,28 +167,31 @@ async function main() {
     })
     checkSignal()
   }
-  async function responds(url: string): Promise<boolean> {
-    try {
-      return (await fetch(url, { signal: AbortSignal.timeout(2000) })).ok
-    } catch {
-      return false
-    }
-  }
-  async function ready(server: Running, log: string, marker: RegExp, url: string, label: string) {
-    const deadline = Date.now() + 90_000
+  // `owned` is the server this run started; without it the caller's server is awaited.
+  async function ready(
+    label: string,
+    url: string,
+    owned?: { server: Running; log: string; marker: RegExp },
+  ) {
+    const deadline = Date.now() + (owned ? 90_000 : 30_000)
+    const output = () => (owned ? readFileSync(owned.log, 'utf8') : '')
+    let last = 'no server output yet'
     while (Date.now() < deadline) {
       checkSignal()
-      if (server.exited)
-        throw new Error(`${label} exited before readiness:\n${readFileSync(log, 'utf8')}`)
+      if (owned?.server.exited) throw new Error(`${label} exited before readiness:\n${output()}`)
       // Do not probe a different process that acquired the port between the check and bind.
-      const output = Bun.stripANSI(readFileSync(log, 'utf8'))
-      if (marker.test(output) && (await responds(url)) && !server.exited) {
+      if (!owned || owned.marker.test(Bun.stripANSI(output())))
+        last = await fetch(url, { signal: AbortSignal.timeout(2000) }).then(
+          (response) => (response.ok ? '' : `HTTP ${response.status}`),
+          String,
+        )
+      if (!(last || owned?.server.exited)) {
         console.log(`e2e-ci: ready ${label} (${url})`)
         return
       }
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      await Bun.sleep(200)
     }
-    throw new Error(`timeout waiting for ${label}:\n${readFileSync(log, 'utf8')}`)
+    throw new Error(`timeout waiting for ${label} (${url}): ${last}\n${output()}`)
   }
   try {
     await freePort(api.port)
@@ -232,13 +240,11 @@ async function main() {
       work,
       apiLog,
     )
-    await ready(
-      apiServer,
-      apiLog,
-      new RegExp(`Ready on\\s+http://127\\.0\\.0\\.1:${api.port}(?:/|\\s|$)`, 'i'),
-      `${api.url}/health`,
-      'API',
-    )
+    await ready('API', `${api.url}/health`, {
+      server: apiServer,
+      log: apiLog,
+      marker: new RegExp(`Ready on\\s+http://127\\.0\\.0\\.1:${api.port}(?:/|\\s|$)`, 'i'),
+    })
     console.log(`e2e-ci: start example-web (:${web.port})`)
     const webServer = launch(
       'bunx',
@@ -256,15 +262,14 @@ async function main() {
       WEB,
       webLog,
     )
-    await ready(
-      webServer,
-      webLog,
-      new RegExp(`Local:\\s+http://127\\.0\\.0\\.1:${web.port}(?:/|\\s|$)`, 'i'),
-      `${web.url}/`,
-      'web',
-    )
+    await ready('web', `${web.url}/`, {
+      server: webServer,
+      log: webLog,
+      marker: new RegExp(`Local:\\s+http://127\\.0\\.0\\.1:${web.port}(?:/|\\s|$)`, 'i'),
+    })
     console.log('e2e-ci: run browser journeys')
-    await run('bun', ['run', 'test:e2e:design-system'])
+    // Spawned directly: the root command waits for the caller's servers, already proven here.
+    await run('bun', [...GATE_FLAGS, JOURNEYS])
     succeeded = true
     console.log('e2e-ci: OK')
   } finally {
