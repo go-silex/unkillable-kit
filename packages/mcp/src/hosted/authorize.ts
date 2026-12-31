@@ -10,7 +10,12 @@ import { localAuthorizationPage } from './authorization-page'
 import { clearConsentCookie, consentResponse, putConsent, readConsent, sameToken } from './consent'
 import type { ConsentPolicy, HostedMcpEnv } from './env'
 import { waitForGrantWriteWindow } from './grant-write-window'
-import { grantedScope, isUrlClientId, shouldAutoApproveConsent } from './host-policy'
+import {
+  AUTHORIZE_PATH,
+  grantedScope,
+  isUrlClientId,
+  shouldAutoApproveConsent,
+} from './host-policy'
 import { grantMetadata, normalizeIdentity } from './identity-props'
 import { consentLocale, type ResolvedConsentPresentation } from './presentation'
 import { isProductRegistered } from './product-registered'
@@ -79,6 +84,12 @@ async function completeAs(
   if (admission === 'unavailable') {
     return redirectError(request, 'temporarily_unavailable', 'Service unavailable', headers)
   }
+  if (admission) {
+    // The App can take any time to answer. A generation retired meanwhile must not complete:
+    // the provider would revoke the grant the User has since obtained under the current one.
+    const refused = await deps.accountAdmission(identity.userId, identity.credentialGeneration)
+    if (refused) return refused
+  }
   let redirectTo: string
   try {
     ;({ redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
@@ -96,6 +107,24 @@ async function completeAs(
   // before the client can exchange the code and update the same record.
   await waitForGrantWriteWindow()
   return new Response(null, { status: 302, headers: { ...headers, location: redirectTo } })
+}
+
+/** The consented request as the client first sent it, for the provider to validate again. */
+function storedAuthorization(request: Request, stored: AuthRequest): Request {
+  const url = new URL(AUTHORIZE_PATH, request.url)
+  const { resource = [] } = stored
+  for (const [name, value] of [
+    ['response_type', stored.responseType],
+    ['client_id', stored.clientId],
+    ['redirect_uri', stored.redirectUri],
+    ['state', stored.state],
+    ['code_challenge', stored.codeChallenge],
+    ['code_challenge_method', stored.codeChallengeMethod],
+    ...[resource].flat().map((value) => ['resource', value] as const),
+  ] as const) {
+    if (value) url.searchParams.append(name, value)
+  }
+  return new Request(url, { headers: request.headers })
 }
 
 async function handleConsentPost(
@@ -128,6 +157,17 @@ async function handleConsentPost(
   const clear = { 'set-cookie': clearConsentCookie(new URL(request.url)) }
   if (String(form.get('consent')) !== 'yes') {
     return redirectError(consent.request, 'access_denied', 'The user denied the request', clear)
+  }
+  if (deps.authorizeAdmission) {
+    // The client may have changed while the page was open. The App only decides on a valid
+    // request, and its refusal never goes to a redirect URI the client no longer registers.
+    const current = await parseRequest(
+      env,
+      storedAuthorization(request, consent.request),
+      deps.consentPresentation,
+    )
+    if (current instanceof Response) return current
+    if (current instanceof AuthorizationError) return authorizationErrorResponse(current, clear)
   }
   return completeAs(env, deps, consent.request, consent.scope, consent.identity, clear)
 }

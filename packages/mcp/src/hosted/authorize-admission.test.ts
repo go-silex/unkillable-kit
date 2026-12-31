@@ -135,6 +135,29 @@ describe.each(PATHS)('admission of a new authorization: %s', (path) => {
     },
   )
 
+  it('keeps a grant obtained under a newer credential generation while the App was deciding', async () => {
+    let whileDeciding: (() => Promise<void>) | undefined
+    const f = app(path, async () => {
+      const run = whileDeciding
+      whileDeciding = undefined
+      await run?.()
+      return true
+    })
+    const clientId = await f.register()
+    let fresh = { access_token: '', refresh_token: '' }
+    whileDeciding = async () => {
+      f.auth.sqlite
+        .prepare('UPDATE user SET credential_generation = credential_generation + 1 WHERE id = ?')
+        .run(USER)
+      fresh = await redeem(f, clientId, await authorize(f, path, clientId))
+    }
+    const stale = await authorize(f, path, clientId)
+    expect(stale.status).toBe(401)
+    expect(stale.headers.get('location')).toBeNull()
+    expect((await f.call(fresh.access_token)).status).toBe(200)
+    expect((await f.refresh(clientId, fresh.refresh_token)).status).toBe(200)
+  })
+
   it('creates no grant on a refused first authorization', async () => {
     const f = app(path, async () => false)
     expectError(await authorize(f, path, await f.register()), 'access_denied')
@@ -206,6 +229,26 @@ describe('admission around the consent page', () => {
     expect((await submit('yes', 'forged')).status).toBe(400)
     expectError(await submit('no'), 'access_denied')
     expect((await submit('yes')).status).toBe(401)
+    expect(admission).not.toHaveBeenCalled()
+    expect(await grantIds(f)).toEqual([])
+  })
+
+  it.each([
+    [
+      'its redirect URI is removed',
+      (f: Fixture, clientId: string) =>
+        f.helpers.updateClient(clientId, { redirectUris: ['http://127.0.0.1:9999/other'] }),
+    ],
+    ['it is deleted', (f: Fixture, clientId: string) => f.helpers.deleteClient(clientId)],
+  ] as const)('does not ask for a client once %s', async (_label, change) => {
+    const admission = vi.fn<AuthorizeAdmission>(async () => false)
+    const f = app('consent form', admission)
+    const clientId = await f.register()
+    const submit = await openPage(f, clientId)
+    await change(f, clientId)
+    const response = await submit('yes')
+    expect(response.status).toBe(400)
+    expect(response.headers.get('location')).toBeNull()
     expect(admission).not.toHaveBeenCalled()
     expect(await grantIds(f)).toEqual([])
   })

@@ -204,9 +204,12 @@ use it. Implementation: `packages/mcp/src/hosted/host-policy.ts`.
 > and runs on `/authorize` at one point: after the built-in checks of a positive authorization, with
 > or without a page, and immediately before the provider creates the OAuth grant and revokes the one
 > it replaces. It receives the attested User and the validated client, never a grant ID: none exists
-> yet. Rendering, Deny and an invalid form do not run it. A refusal returns `access_denied` to the
+> yet. On a submitted form the provider validates the stored request again first, so the App never
+> decides for a client that changed meanwhile.
+> Rendering, Deny and an invalid form do not run it. A refusal returns `access_denied` to the
 > client; an undecidable predicate must throw and returns `temporarily_unavailable`. Neither writes a
-> new OAuth grant nor touches an earlier one. A check made only before the page would miss a change
+> new OAuth grant nor touches an earlier one. After an admission the shell checks the live User again,
+> because the App may take any time to answer. A check made only before the page would miss a change
 > made while it is open; at the code exchange the earlier grant is already replaced. It is not atomic
 > with issuance, and it changes no consent policy, identity, scope or TTL. Omission keeps every
 > existing behavior.
