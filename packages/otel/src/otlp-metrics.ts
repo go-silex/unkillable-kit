@@ -23,9 +23,9 @@ import {
   parseTemporality,
   parseUnixNanoToMs,
 } from './otlp-schemas'
+import { boundStoredText } from './privacy/stored-text'
 import type { NewOtelMetricRow } from './repos/rows'
 import { decodeOtlpAttributes } from './sanitize'
-import { boundStoredText } from './stored-text'
 import type { OtelAggregationTemporality, OtelMetricType } from './types'
 
 export { otlpMetricsRequestSchema } from './otlp-schemas'

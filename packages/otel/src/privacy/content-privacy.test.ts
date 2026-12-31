@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { createOtelIngestApp } from './hono'
-import { createOtelTestDb, logsRequest, metricsRequest, nanos, ORG_A, str } from './otel.fixture'
-import { concat, field } from './otlp-protobuf.fixture'
+import { createOtelIngestApp } from '../hono'
+import { createOtelTestDb, logsRequest, metricsRequest, nanos, ORG_A, str } from '../otel.fixture'
+import { concat, field } from '../otlp-protobuf.fixture'
 import {
   createOtelIngestKey,
   getOtelSummary,
   listOtelEvents,
   listOtelMetrics,
   upsertOtelOrgSettings,
-} from './repos'
-import { type OtlpAnyValueInput, type OtlpKeyValueInput, sanitizeAttributes } from './sanitize'
+} from '../repos'
+import { type OtlpAnyValueInput, type OtlpKeyValueInput, sanitizeAttributes } from '../sanitize'
 
 const T0 = Date.UTC(2026, 11, 11, 14, 0, 0)
 /** Synthetic content: no stored column may hold it while capture is off. */

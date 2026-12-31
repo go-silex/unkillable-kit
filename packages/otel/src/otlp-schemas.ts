@@ -1,6 +1,6 @@
 import * as z from 'zod'
+import { boundStoredText } from './privacy/stored-text'
 import type { OtlpAnyValueInput, OtlpKeyValueInput } from './sanitize'
-import { boundStoredText } from './stored-text'
 import { MAX_TOKEN_COUNT, type OtelAggregationTemporality } from './types'
 
 const MAX_SAFE_EPOCH_MS = 9_007_199_254_740_991

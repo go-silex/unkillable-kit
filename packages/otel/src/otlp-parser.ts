@@ -15,6 +15,7 @@ import {
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
+import { boundStoredText, REDACTED } from './privacy/stored-text'
 import type { NewOtelEventRow } from './repos/rows'
 import {
   decodeOtlpAttributes,
@@ -22,7 +23,6 @@ import {
   type OtlpKeyValueInput,
   sanitizeAttributes,
 } from './sanitize'
-import { boundStoredText, REDACTED } from './stored-text'
 import { spanIdOrNull, traceIdOrNull } from './trace-ids'
 import {
   DEFAULT_MAX_ATTRIBUTES_BYTES,

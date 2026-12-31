@@ -1,4 +1,4 @@
-import { boundStoredText, REDACTED } from './stored-text'
+import { boundStoredText, REDACTED } from './privacy/stored-text'
 import { DEFAULT_MAX_STRING_CHARS } from './types'
 
 const MAX_VALUE_DEPTH = 6

@@ -6,13 +6,13 @@ import {
 } from './attributes-json'
 import { parseProtobufLogsRequest } from './otlp-protobuf'
 import { otlpProtobufBytes } from './otlp-protobuf.fixture'
+import { cleanBoundedString, redactSensitiveText } from './privacy/stored-text'
 import {
   decodeOtlpAttributes,
   isSensitiveAttributeKey,
   sanitizeAttributes,
   unwrapOtlpAnyValue,
 } from './sanitize'
-import { cleanBoundedString, redactSensitiveText } from './stored-text'
 
 describe('OTLP attribute decoding', () => {
   it('decodes AnyValue variants, keeps int64 exact and decodes JSON-encoded strings', () => {
