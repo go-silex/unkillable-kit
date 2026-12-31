@@ -19,6 +19,7 @@ import {
 import { parseUpgradeArgs, resolveLocally, resolveTip } from './lib/kit-upgrade-target.ts'
 
 const bunFlags = ['--no-env-file', '--config=config/kit/bunfig.gates.toml', '--no-install']
+const inheritance = 'config/product/inheritance.json'
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
 delete env.GIT_LITERAL_PATHSPECS
 delete env.GIT_GLOB_PATHSPECS
@@ -370,15 +371,12 @@ async function commitMerge(root: string, tip: string, bun: string, projection: U
   required(await git('diff', '--no-textconv', '--no-ext-diff', '--quiet', 'HEAD', '--', 'LICENSE'))
   checkSignal()
   try {
-    writeFileSync(
-      join(root, 'config/product/inheritance.json'),
-      `{\n  "version": 1,\n  "upstreamCommit": "${tip}"\n}\n`,
-    )
+    writeFileSync(join(root, inheritance), `{\n  "version": 1,\n  "upstreamCommit": "${tip}"\n}\n`)
   } catch (error) {
     console.error(error instanceof Error ? error.message : error)
     stop(resume)
   }
-  required(await git('add', 'bun.lock', 'config/product/inheritance.json'))
+  required(await git('add', 'bun.lock', inheritance))
   if ((await run(bun, ['install', '--frozen-lockfile', '--minimum-release-age', '0'])).code !== 0) {
     stop(
       'stop: merge remains open; frozen install of the merged lock failed (see the error above); repair the lock and resume as documented in Pulling kit upgrades',
@@ -419,6 +417,17 @@ async function refreshDependabot(tip: string) {
   }
 }
 
+async function finalize(bun: string, tip: string) {
+  // Refresh only against the recorded tip; an older one is a superseded parent.
+  if ((await quietGit('grep', '-qF', `"${tip}"`, 'HEAD', '--', inheritance)).code === 0) {
+    await refreshDependabot(tip)
+    if ((await run(bun, ['run', 'zero-edit'])).code === 0) return
+  }
+  stop(
+    'stop: merge is committed; resolve zero-edit findings or intentionally refresh exceptions as documented',
+  )
+}
+
 async function main(args: string[]) {
   const { root, check, ref, verifiedFor, bun } = await initialize(args)
   const name = ref ?? 'upstream/main'
@@ -431,6 +440,8 @@ async function main(args: string[]) {
   }
   await checkNotices(tip, name, verifiedFor)
   if ((await git('merge-base', '--is-ancestor', tip, 'HEAD')).code === 0) {
+    // Ancestry is not proof. A tree that passes needs no refresh, nor the identity a refresh requires.
+    if (!check && (await run(bun, ['run', 'zero-edit'])).code !== 0) await finalize(bun, tip)
     console.log(`already up to date with ${name}`)
     return 0
   }
@@ -442,12 +453,7 @@ async function main(args: string[]) {
   }
   await checkIgnoredCollisions(root, tip, projection.noRenames, gitCommands)
   await commitMerge(root, tip, bun, projection)
-  await refreshDependabot(tip)
-  if ((await run(bun, ['run', 'zero-edit'])).code !== 0) {
-    stop(
-      'stop: merge is committed; resolve zero-edit findings or intentionally refresh exceptions as documented',
-    )
-  }
+  await finalize(bun, tip)
   return 0
 }
 

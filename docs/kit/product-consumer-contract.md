@@ -606,9 +606,13 @@ When the inherited pin has no `kit_only` property and the incoming tip does, ado
 bun run kit-upgrade
 ```
 
-The script requires a clean Product clone, refuses an open merge, and never pushes:
+The script requires a clean Product clone, refuses an open merge, and never pushes. If it stops after
+the merge commit, fix the cause and rerun the same command; it reports up to date only when the
+checks that follow the commit pass.
 
-1. Fetch `upstream`; exit if current. Report a `packageManager` move and stop at a new App token pin.
+1. Fetch `upstream`. Report a `packageManager` move and stop at a new App token pin. If the Product
+   already contains the tip, skip steps 2 and 3 and verify with `zero-edit`; if that fails at the
+   recorded `upstreamCommit`, rerun step 4.
 2. Open the merge, prune omitted Apps and `kit_only` paths, drop those root commands, restore the root `LICENSE`, and record the Kit tip.
 3. Stage `bun.lock` and the marker. Frozen-install (`--minimum-release-age 0`), unset
    `LOCK_RANGES_ROOT` and run `lock-ranges:check`; run `lock-provenance:check` with an omission
@@ -634,8 +638,9 @@ the script skips the fetch in step 1 and reads local refs only, so fetch first. 
 commit and records it as `upstreamCommit`; the other steps are the same. A ref that is missing
 locally, is not a commit or is not reachable from the cached `upstream/main` is refused before any
 write, Git refs and `FETCH_HEAD` included. If your `upstream` remote does not fetch tags, also run
-`git fetch upstream tag <tag>`. A commit the Product already contains is reported as up to date;
-`--ref` never downgrades. When you resume by hand, use the same commit instead of `upstream/main`.
+`git fetch upstream tag <tag>`. A commit the Product already contains is not merged again, and is
+reported as up to date once `zero-edit` passes; `--ref` never downgrades. When you resume by hand,
+use the same commit instead of `upstream/main`.
 
 For a conflict, lock-ranges resume, or independent-lineage join, follow the applicable
 lines in the script that opened the merge, including the preview and `LICENSE` restore. On a first
