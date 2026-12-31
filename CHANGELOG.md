@@ -129,6 +129,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   values cannot be recovered. Without the rule nothing changes, and there is no migration
   ([record selection](packages/otel/README.md#record-selection-opt-in),
   go-silex/unkillable-kit#1123).
+- **Product action:** with an Organization's content capture off, `@kit/otel` now stores attribute
+  text only under metadata names the Kit recognizes or the App declares; any other text is removed,
+  nested or malformed JSON included. Before upgrading, declare each custom text attribute your
+  views, `select` rules or alerts read with
+  `createOtelIngestApp({ textMetadata: defineTextMetadata({ … }) })`: text dropped at ingestion
+  cannot be recovered. Error text is stored as `[redacted]`, in `error_message` too, so error
+  counts do not change; group errors by `error_type`. Rows already stored are not rewritten. No
+  database setting, schema or migration change; Organizations with capture on are unchanged
+  ([privacy](packages/otel/README.md#privacy)).
 
 ### Dependencies
 

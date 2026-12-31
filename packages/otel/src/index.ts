@@ -32,6 +32,11 @@ export {
   type ParseOtlpTracesOptions,
   parseOtlpTracesRequest,
 } from './otlp-traces'
+export {
+  defineTextMetadata,
+  type TextMetadata,
+  type TextMetadataRule,
+} from './privacy/text-metadata'
 export type {
   CreatedOtelIngestKey,
   NewOtelEventRow,

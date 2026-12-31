@@ -6,7 +6,7 @@ const MAX_OBJECT_KEYS = 128
 const MAX_KEY_CHARS = 256
 /** JSON-encoded attribute strings up to this size are decoded so nested keys get filtered. */
 const MAX_JSON_STRING_CHARS = 65_536
-const REDACTED = '[redacted]'
+export const REDACTED = '[redacted]'
 
 /** Identifier and token-counter attributes preserved even when content capture is off. */
 const ALWAYS_ALLOWED_KEYS: Record<string, true> = {

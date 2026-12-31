@@ -9,17 +9,21 @@ import {
   asString,
   asTokenCount,
   extractToolParams,
+  firstString,
   type OtlpLogRecord,
   type OtlpLogsRequest,
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
+import type { TextMetadata } from './privacy/text-metadata'
+import { withholdContent } from './privacy/withhold-content'
 import type { NewOtelEventRow } from './repos/rows'
 import {
   boundStoredText,
   decodeOtlpAttributes,
   type OtlpAnyValueInput,
   type OtlpKeyValueInput,
+  REDACTED,
   sanitizeAttributes,
 } from './sanitize'
 import { spanIdOrNull, traceIdOrNull } from './trace-ids'
@@ -38,6 +42,8 @@ export interface ParseOtlpOptions {
   maxBatchRecords?: number
   maxStringChars?: number
   maxAttributesBytes?: number
+  /** Text attributes also kept with capture off (`defineTextMetadata`). */
+  textMetadata?: TextMetadata
 }
 
 export interface ParsedOtlpLogs {
@@ -116,12 +122,13 @@ export function rowAttributesJson(
     captureContent: options.captureContent,
     maxStringChars: limits.maxString,
   })
-  return composeAttributesJson(
+  const selected = composeAttributesJson(
     [resource.fragments, toAttributeFragments(sanitized)],
     limits.maxAttrBytes,
     toAttributeFragments(priority.structural ?? {}),
     priority.keepFirst,
   )
+  return options.captureContent ? selected : withholdContent(selected, options.textMetadata)
 }
 
 /**
@@ -133,20 +140,6 @@ function traceLinkAttributes(rec: OtlpLogRecord): Record<string, string> {
   if (!traceId) return {}
   const spanId = spanIdOrNull(rec.spanId)
   return spanId ? { trace_id: traceId, span_id: spanId } : { trace_id: traceId }
-}
-
-export function firstString(
-  sources: readonly Record<string, unknown>[],
-  keys: readonly string[],
-  maxChars: number,
-): string | null {
-  for (const src of sources) {
-    for (const key of keys) {
-      const value = asString(src[key], maxChars)
-      if (value !== null) return value
-    }
-  }
-  return null
 }
 
 /** Explicit event metadata first; the body names the event only when content capture is on. */
@@ -170,6 +163,12 @@ function resolveBodyText(rec: OtlpLogRecord, eventName: string, captureContent: 
   const raw = typeof rec.body?.stringValue === 'string' ? rec.body.stringValue.trim() : null
   if (!raw || raw === eventName) return null
   return boundStoredText(raw, MAX_BODY_TEXT_CHARS)
+}
+
+/** With capture off, a fixed marker keeps the event counted as an error without its text. */
+function resolveErrorMessage(recAttrs: Record<string, unknown>, captureContent: boolean) {
+  const text = firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048)
+  return text === null || captureContent ? text : REDACTED
 }
 
 /** Read Codex counters from the unmodified wire value, before bounded attribute decoding. */
@@ -258,7 +257,7 @@ function toEventRow(
       (codexCompleted ? (codexCounts.cached_token_count ?? null) : null),
     cacheCreationTokens: asTokenCount(recAttrs.cache_creation_tokens),
     errorType: firstString([recAttrs], ['error_type', 'error.type'], 256),
-    errorMessage: firstString([recAttrs], ['error', 'error.message', 'error_message'], 2048),
+    errorMessage: resolveErrorMessage(recAttrs, options.captureContent),
     bodyText: resolveBodyText(rec, eventName, options.captureContent),
     attributesJson: rowAttributesJson(recAttrs, resource, options, limits, {
       structural: traceLinkAttributes(rec),

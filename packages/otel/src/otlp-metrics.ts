@@ -4,7 +4,6 @@ import {
   type OtelMetricLoss,
 } from './metric-losses'
 import {
-  firstString,
   type ParseLimits,
   type ParseOtlpOptions,
   type ResourceContext,
@@ -14,6 +13,7 @@ import {
 } from './otlp-parser'
 import {
   asString,
+  firstString,
   type OtlpDistributionDataPoint,
   type OtlpMetric,
   type OtlpMetricsRequest,

@@ -216,4 +216,27 @@ unless content capture is on and the body is a valid event name.
 
 ## Privacy
 
-Organizations start with `captureContent: false`: prompts, responses, tool inputs, outputs and parameters, and shell commands are dropped before storage. This includes the `arguments` and `output` attributes, workspace paths (`workspace.host_paths`) and the local login (`process.owner`). The same key rules apply to resource, log and metric point attributes, nested ones included, over JSON and protobuf. Events, metric values, account attribution, tool and session identifiers and token counts are kept. With `captureContent: true`, content attributes are stored too, for new ingestion only. In both modes, credential attributes are dropped, and stored strings have bearer tokens and key assignments redacted. Histogram and summary points keep their sum and count only. See [ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md) D3–D5 for the full contract.
+Organizations start with `captureContent: false`: prompts, responses, tool inputs, outputs and parameters, and shell commands are dropped before storage. This includes the `arguments` and `output` attributes, workspace paths (`workspace.host_paths`) and the local login (`process.owner`). The same key rules apply to resource, log and metric point attributes, nested ones included, over JSON and protobuf. Events, metric values, account attribution, tool and session identifiers and token counts are kept.
+
+With capture off, text in `attributes_json` is kept only under a metadata name the Kit recognizes or your App declares, at any depth, on resources, log records and metric points. Text under any other name is removed, whatever its form. Numbers and booleans are kept unless their name is a content one. Sent as text, they are kept in any spelling under the names that feed numeric columns and under codes and statuses, and elsewhere as `true`, `false` or a decimal number of up to 40 characters; inside an error value, only recognized names keep them. The names are the list in [`text-metadata.ts`](src/privacy/text-metadata.ts): the attributes that feed columns, service, environment, runtime and host identity, trace links, `kit.*` alert keys, and error types and codes. Text under these names is kept up to 320 characters, the environment without that limit. The short generic names `type`, `code`, `name`, `class`, `category`, `status` and `kind` keep a single token only; a sentence there becomes the `[redacted]` marker. Byte caps choose attributes before this filter, so it never changes which others a row keeps.
+
+Error text becomes the marker `[redacted]` in the `error_message` column and in `error`, `exception`, `stack`, error or exception message and stack attributes, where it is cut to the length of shorter text. An event with only an error message therefore still counts as an error. A structured `error` keeps its recognized types and codes.
+
+Declare the other text attributes your App reads, by exact name, once for every Organization:
+
+```ts
+import { defineTextMetadata } from '@kit/otel'
+
+createOtelIngestApp({
+  getDb,
+  textMetadata: defineTextMetadata({
+    'app.profile': 'identifier', // one token, up to 128 characters
+    'app.mode': ['sync', 'async'], // one of these exact values
+    'app.models': { list: 'identifier' }, // comma-separated string, up to 64 items
+  }),
+})
+```
+
+A value that does not fit its rule becomes the same `[redacted]` marker, so a `select` rule can still tell it from an absent attribute; the marker never fits a declared rule unless you list it. Text under undeclared names leaves no trace. `defineTextMetadata` throws on names that carry content, credentials or error text, on names the Kit already keeps, on more than 64 names, and on invalid rules. `select` rules run later and cannot recover removed text. The guarantee rests on names: a sender that puts a prompt under a recognized name, or in an attribute name, has it stored.
+
+With `captureContent: true`, content attributes are stored too, for new ingestion only. In both modes, credential attributes are dropped, and stored strings have bearer tokens and key assignments redacted. Histogram and summary points keep their sum and count only. See [ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md) D3–D5 for the full contract.

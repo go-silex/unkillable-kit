@@ -152,6 +152,20 @@ export function asString(value: unknown, maxChars: number): string | null {
   return stored.length > 0 ? stored : null
 }
 
+export function firstString(
+  sources: readonly Record<string, unknown>[],
+  keys: readonly string[],
+  maxChars: number,
+): string | null {
+  for (const src of sources) {
+    for (const key of keys) {
+      const value = asString(src[key], maxChars)
+      if (value !== null) return value
+    }
+  }
+  return null
+}
+
 /** A finite number within `[min, max]`, from a number or numeric string; otherwise null. */
 export function asNumber(value: unknown, min: number, max: number): number | null {
   const num =
