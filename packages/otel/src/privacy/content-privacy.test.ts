@@ -286,7 +286,7 @@ describe('content privacy of stored telemetry', () => {
     expect(stored(fits)).toEqual({})
     const names = Object.keys(fits).filter((key) => key !== 'nested')
     const all = (value: unknown) => Object.fromEntries(names.map((key) => [key, value]))
-    for (const text of [TEXT, '{"prompt":"x"}', '["a"]', 'a, b c', 'a\nb', 'x'.repeat(129)]) {
+    for (const text of [TEXT, '{"prompt":"x"}', '["a"]', 'a, b c', 'a\nb', 'x'.repeat(193)]) {
       expect(stored(all(text), declared)).toEqual(all('[redacted]'.slice(0, text.length)))
     }
     for (const value of [[{ note: TEXT }], { note: TEXT }, [TEXT], { n: 1 }, [], {}, '']) {

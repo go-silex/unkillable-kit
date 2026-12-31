@@ -1,19 +1,24 @@
 import { REDACTED } from '../sanitize'
-import { isContentKey, isErrorTextKey } from './content-keys'
+import { isContentKey, isErrorTextKey, isFailureKey } from './content-keys'
 import { isPlainScalar, type TextMetadata, textRule } from './text-metadata'
 
 /** Never longer than what it replaces, so the row stays within its byte cap. */
 const marker = (length: number) => REDACTED.slice(0, Math.max(0, length))
 
+/**
+ * Whether a refused value stays visible, as a marker or an empty container, so that readers and
+ * `select` rules can tell it from an absent one.
+ */
+const leavesTrace = (key: string, declared?: TextMetadata) =>
+  textRule(key, declared) !== undefined || isFailureKey(key)
+
 function withholdText(text: string, key: string, inError: boolean, declared?: TextMetadata) {
   const masked = text.trim() === '' ? text : marker(text.length)
   if (isErrorTextKey(key)) return masked
-  const rule = textRule(key, declared)
-  if (rule?.(text)) return text
+  if (textRule(key, declared)?.(text)) return text
   if (inError) return masked
   if (isPlainScalar(text)) return text
-  // A known name stays present, so `select` rules can tell a bad value from an absent one.
-  return rule ? masked : undefined
+  return leavesTrace(key, declared) ? masked : undefined
 }
 
 /** The stored form of one value, or undefined when nothing of it may be stored. */
@@ -33,11 +38,13 @@ function withholdValue(
     const items = value
       .map((item) => withholdValue(item, '', isErrorValue, declared))
       .filter((item) => item !== undefined)
-    return items.length > 0 || value.length === 0 ? items : undefined
+    const isKept = items.length > 0 || value.length === 0 || leavesTrace(key, declared)
+    return isKept ? items : undefined
   }
   const entries = Object.entries(value)
   const kept = withholdMembers(entries, isErrorValue, declared)
-  return entries.length === 0 || Object.keys(kept).length > 0 ? kept : undefined
+  const isKept = entries.length === 0 || Object.keys(kept).length > 0 || leavesTrace(key, declared)
+  return isKept ? kept : undefined
 }
 
 function withholdMembers(

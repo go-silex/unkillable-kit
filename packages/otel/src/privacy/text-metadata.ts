@@ -18,11 +18,19 @@ export type TextMetadata = ReadonlyMap<string, AcceptText> & { readonly [defined
 const MAX_DECLARED = 64
 const MAX_VALUES = 64
 const MAX_LIST_ITEMS = 64
+/** Fixed values, list items and generic names. */
 const MAX_VALUE_CHARS = 128
+/** A declared `identifier` on its own. */
+const MAX_IDENTIFIER_CHARS = 192
 /** The longest text column fed by an attribute (`user_email`). */
 const MAX_COLUMN_CHARS = 320
 
-const isIdentifier: AcceptText = (text) => /^[A-Za-z0-9][\w.:/@+[\]-]{0,127}$/.test(text)
+const identifierUpTo =
+  (maxChars: number): AcceptText =>
+  (text) =>
+    text.length <= maxChars && /^[A-Za-z0-9][\w.:/@+[\]-]*$/.test(text)
+const isShortIdentifier = identifierUpTo(MAX_VALUE_CHARS)
+const isDeclaredIdentifier = identifierUpTo(MAX_IDENTIFIER_CHARS)
 
 /** Any spelling of a number or a flag that the column readers accept. */
 const isScalar: AcceptText = (text) =>
@@ -75,20 +83,20 @@ const STANDARD_RULES: ReadonlyMap<string, AcceptText> = new Map([
   ),
   // Too generic to trust with a sentence.
   ...names(
-    (text) => isIdentifier(text) || isScalar(text),
+    (text) => isShortIdentifier(text) || isScalar(text),
     'type code name class category status kind',
   ),
 ])
 
 function compileRule(name: string, rule: TextMetadataRule): AcceptText {
   if (typeof rule === 'object' && 'list' in rule) {
-    const accepts = compileRule(name, rule.list)
+    const accepts = rule.list === IDENTIFIER ? isShortIdentifier : compileRule(name, rule.list)
     return (text) => {
       const items = text.split(',', MAX_LIST_ITEMS + 1)
       return items.length <= MAX_LIST_ITEMS && items.every((item) => accepts(item.trim()))
     }
   }
-  if (rule === IDENTIFIER) return isIdentifier
+  if (rule === IDENTIFIER) return isDeclaredIdentifier
   const isValid =
     Array.isArray(rule) &&
     rule.length > 0 &&
