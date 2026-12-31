@@ -1,11 +1,18 @@
-import { requiredEnv } from '../config'
+import { ConfigError, requiredEnv } from '../config'
 import { type IncidentScope, scopeKey, type TimeRange } from '../incident-groups'
 import type { SlackDestination } from '../slack'
 import { type ApplicationAlertsConfig, readApplicationAlertsConfig } from './config'
 import { type ApplicationAlertsDecisions, decide } from './decide'
 import { renderDegraded, renderIncidents, renderRegression, renderRestored } from './messages'
 import { type ApplicationAlertDecision, scopeOf } from './plan'
-import { commit, type DeliveryResult, deliver, loadState, type Planned } from './store'
+import {
+  type ApplicationAlertsCheckpoint,
+  commit,
+  type DeliveryResult,
+  deliver,
+  loadState,
+  type Planned,
+} from './store'
 import type { AlertsD1Database } from './telemetry'
 
 export type { DeliveryKind, DeliveryResult } from './store'
@@ -38,6 +45,9 @@ const CHANNEL = /^[CG][A-Z0-9]{8,}$/
  * advances the incident book, decides degraded monitoring and release regressions, commits the
  * state and one `sending` receipt per message atomically, then sends each message once. A send
  * is never retried: a refused or ambiguous outcome stays on its receipt for an operator.
+ *
+ * Throws before that commit when the targets changed since the last one and windows would be
+ * skipped: no later tick could evaluate them, nor recover the incidents of a removed target.
  */
 export async function runApplicationAlerts(
   db: AlertsD1Database,
@@ -82,6 +92,10 @@ export async function runApplicationAlerts(
     return result
   }
 
+  if (evaluated.skippedWindows > 0 && targetsChanged(config, state))
+    throw new ConfigError(
+      'The application alert targets changed after the catch-up limit, so windows would be skipped: operator intervention required',
+    )
   const committed = await commit(db, {
     evaluator: config.evaluator,
     version: state.version,
@@ -113,6 +127,21 @@ export async function runApplicationAlerts(
   if (committed.stranded)
     result.errors.push(`${committed.stranded} earlier deliveries are ambiguous`)
   return result
+}
+
+/**
+ * Whether the configured scopes differ from those of the last commit, which records every target.
+ * Order and display labels do not count; nothing has changed before the first commit.
+ */
+function targetsChanged(
+  { targets }: ApplicationAlertsConfig,
+  { evaluatedUntil, scopes }: ApplicationAlertsCheckpoint,
+): boolean {
+  if (evaluatedUntil === 0) return false
+  return (
+    targets.length !== Object.keys(scopes).length ||
+    targets.some((target) => !Object.hasOwn(scopes, scopeKey(target)))
+  )
 }
 
 /** One Slack message per decision, in decision order. */
