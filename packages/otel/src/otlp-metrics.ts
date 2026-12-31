@@ -4,7 +4,6 @@ import {
   type OtelMetricLoss,
 } from './metric-losses'
 import {
-  firstString,
   type ParseLimits,
   type ParseOtlpOptions,
   type ResourceContext,
@@ -14,6 +13,7 @@ import {
 } from './otlp-parser'
 import {
   asString,
+  firstString,
   type OtlpDistributionDataPoint,
   type OtlpMetric,
   type OtlpMetricsRequest,
@@ -24,7 +24,8 @@ import {
   parseUnixNanoToMs,
 } from './otlp-schemas'
 import type { NewOtelMetricRow } from './repos/rows'
-import { boundStoredText, decodeOtlpAttributes } from './sanitize'
+import { decodeOtlpAttributes } from './sanitize'
+import { boundStoredText } from './stored-text'
 import type { OtelAggregationTemporality, OtelMetricType } from './types'
 
 export { otlpMetricsRequestSchema } from './otlp-schemas'

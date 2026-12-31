@@ -108,7 +108,7 @@ describe('OTLP/HTTP JSON log parser', () => {
       cacheCreationTokens: null,
       success: 0,
       errorType: 'rate_limit',
-      errorMessage: '429 for [redacted]',
+      errorMessage: '[redacted]',
     })
     expect(second?.costUsd).toBeCloseTo(0.042)
   })

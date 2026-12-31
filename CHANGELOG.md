@@ -129,6 +129,13 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   values cannot be recovered. Without the rule nothing changes, and there is no migration
   ([record selection](packages/otel/README.md#record-selection-opt-in),
   go-silex/unkillable-kit#1123).
+- **Product action:** `@kit/otel` no longer stores error text while an Organization's content
+  capture is off. The `error_message` column and error, exception and stack text attributes hold
+  `[redacted]` instead, so error counts do not change; raw `body` and `content` attributes and shell
+  commands under qualified names such as `<vendor>.shell.command` are dropped. Rows already stored
+  are not rewritten. Views that display or group by error text should use `error_type`. No setting,
+  schema or migration change; Organizations with capture on are unchanged
+  ([privacy](packages/otel/README.md#privacy)).
 
 ### Dependencies
 

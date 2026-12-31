@@ -1,5 +1,6 @@
 import * as z from 'zod'
-import { boundStoredText, type OtlpAnyValueInput, type OtlpKeyValueInput } from './sanitize'
+import type { OtlpAnyValueInput, OtlpKeyValueInput } from './sanitize'
+import { boundStoredText } from './stored-text'
 import { MAX_TOKEN_COUNT, type OtelAggregationTemporality } from './types'
 
 const MAX_SAFE_EPOCH_MS = 9_007_199_254_740_991
@@ -150,6 +151,20 @@ export function asString(value: unknown, maxChars: number): string | null {
   if (typeof value !== 'string') return null
   const stored = boundStoredText(value.trim(), maxChars)
   return stored.length > 0 ? stored : null
+}
+
+export function firstString(
+  sources: readonly Record<string, unknown>[],
+  keys: readonly string[],
+  maxChars: number,
+): string | null {
+  for (const src of sources) {
+    for (const key of keys) {
+      const value = asString(src[key], maxChars)
+      if (value !== null) return value
+    }
+  }
+  return null
 }
 
 /** A finite number within `[min, max]`, from a number or numeric string; otherwise null. */

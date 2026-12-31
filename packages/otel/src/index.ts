@@ -47,16 +47,15 @@ export type {
   OtelTrace,
 } from './repos/rows'
 export {
-  cleanBoundedString,
   decodeOtlpAttributes,
   isSensitiveAttributeKey,
   type OtlpAnyValueInput,
   type OtlpKeyValueInput,
-  redactSensitiveText,
   type SanitizeOptions,
   sanitizeAttributes,
   unwrapOtlpAnyValue,
 } from './sanitize'
+export { cleanBoundedString, redactSensitiveText } from './stored-text'
 export {
   DEFAULT_TRACE_SPANS,
   type GetOtelTraceQuery,

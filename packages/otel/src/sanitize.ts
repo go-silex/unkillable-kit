@@ -1,3 +1,4 @@
+import { boundStoredText, REDACTED } from './stored-text'
 import { DEFAULT_MAX_STRING_CHARS } from './types'
 
 const MAX_VALUE_DEPTH = 6
@@ -6,7 +7,6 @@ const MAX_OBJECT_KEYS = 128
 const MAX_KEY_CHARS = 256
 /** JSON-encoded attribute strings up to this size are decoded so nested keys get filtered. */
 const MAX_JSON_STRING_CHARS = 65_536
-const REDACTED = '[redacted]'
 
 /** Identifier and token-counter attributes preserved even when content capture is off. */
 const ALWAYS_ALLOWED_KEYS: Record<string, true> = {
@@ -44,26 +44,25 @@ const CONTENT_EXACT_KEYS: Record<string, true> = {
   tool_result: true,
   tool_content: true,
   tool_result_content: true,
-  bash_command: true,
-  full_command: true,
+  body: true,
   body_content: true,
+  content: true,
   message_content: true,
   completion: true,
 }
 
-const CONTENT_SUFFIX_RE = /(?:[._])(prompt|prompt_text|response|response_text|raw_body|api_body)$/i
+const CONTENT_SUFFIX_RE =
+  /[._](?:prompt|prompt_text|response|response_text|raw_body|api_body)$|\.body$/i
 
-/** A credential assignment inside free text or a JSON fragment (`"api_key": …`, `x-auth-token=…`). */
-const EMBEDDED_CREDENTIAL_RE =
-  /["']?(?:authorization|password|passwd|secret|api[_-]?key|token|private[_-]?key|cookie|credentials?)["']?\s*[:=]/i
+/** Shell command lines, qualified or not; `command_name` and other command metadata do not match. */
+const COMMAND_KEY_RE = /(?:^|\.|(?:^|[._])(?:shell|bash|full)_)command(?:_line|_args)?$/i
 
 /**
- * Known credential shapes. Generic prefixes (`Bearer`, `sk-`, `sk_`) need a word boundary so
- * identifiers such as `risk-assessment-checklist` survive; distinctive formats match anywhere,
- * even glued to a preceding word.
+ * Free error text, which can quote prompts or tool data. Types, codes, classes and counters do not
+ * match, nor do `*_error` flags.
  */
-const SECRET_TOKEN_RE =
-  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:sk-[A-Za-z0-9_-]{16,}|sk_[A-Za-z0-9_]{16,})|otlp_[0-9a-f]{48}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}/g
+const ERROR_TEXT_KEY_RE =
+  /(?:^|\.)(?:error|exception)$|^stack$|(?:^|[._])(?:(?:error|exception)[._]?(?:message|stack)|stack[._]?trace)$/i
 
 export interface OtlpKeyValueInput {
   key: string
@@ -85,29 +84,6 @@ export interface SanitizeOptions {
   maxStringChars?: number
 }
 
-/** Remove NUL bytes (rejected by SQLite CHECKs) and bound length cleanly. */
-export function cleanBoundedString(value: string, maxChars: number): string {
-  const withoutNul = value.includes('\0') ? value.replaceAll('\0', '') : value
-  return withoutNul.slice(0, maxChars)
-}
-
-/** Replace a whole string carrying a credential assignment, and known token shapes inside it. */
-export function redactSensitiveText(value: string): string {
-  if (EMBEDDED_CREDENTIAL_RE.test(value)) return REDACTED
-  return value.replace(SECRET_TOKEN_RE, REDACTED)
-}
-
-/**
- * The stored form of a telemetry string: NULs removed, then credentials redacted, then bounded.
- * Matching the NUL-free text keeps a NUL from splitting a credential past the matcher, and
- * redacting before the cap keeps a cut from shortening a credential below its matcher's length.
- */
-export function boundStoredText(value: string, maxChars: number): string {
-  const withoutNul = value.includes('\0') ? value.replaceAll('\0', '') : value
-  const redacted = redactSensitiveText(withoutNul)
-  return redacted.length <= maxChars ? redacted : redacted.slice(0, maxChars)
-}
-
 /** The stored form of an attribute key, or null when it is empty, too long or has control chars. */
 function canonicalKey(key: string): string | null {
   for (let i = 0; i < key.length; i += 1) {
@@ -126,7 +102,11 @@ export function isSensitiveAttributeKey(key: string, captureContent: boolean): b
   if (Object.hasOwn(ALWAYS_ALLOWED_KEYS, lower)) return false
   if (CREDENTIAL_KEY_RE.test(lower)) return true
   if (captureContent) return false
-  return Object.hasOwn(CONTENT_EXACT_KEYS, lower) || CONTENT_SUFFIX_RE.test(lower)
+  return (
+    Object.hasOwn(CONTENT_EXACT_KEYS, lower) ||
+    CONTENT_SUFFIX_RE.test(lower) ||
+    COMMAND_KEY_RE.test(lower)
+  )
 }
 
 function boundJsonValue(value: unknown, maxStringChars: number, depth: number): unknown {
@@ -226,6 +206,15 @@ export function decodeOtlpAttributes(
   return out
 }
 
+/**
+ * Error text with content capture off: a fixed marker, so readers still see that there was an
+ * error. Empty values, booleans and numbers carry no text and are left to the common rules.
+ */
+function isErrorText(value: unknown): boolean {
+  if (typeof value === 'string') return value.replaceAll('\0', '').trim() !== ''
+  return typeof value === 'object' && value !== null && Object.keys(value).length > 0
+}
+
 function sanitizeRecord(
   value: Record<string, unknown>,
   captureContent: boolean,
@@ -235,7 +224,11 @@ function sanitizeRecord(
   const out: Record<string, unknown> = {}
   for (const [key, entry] of Object.entries(value)) {
     if (isSensitiveAttributeKey(key, captureContent)) continue
-    out[key.trim()] = sanitizeValue(entry, captureContent, maxStringChars, depth)
+    const name = key.trim()
+    out[name] =
+      !captureContent && ERROR_TEXT_KEY_RE.test(name) && isErrorText(entry)
+        ? REDACTED
+        : sanitizeValue(entry, captureContent, maxStringChars, depth)
   }
   return out
 }
@@ -269,7 +262,10 @@ function sanitizeValue(
   return null
 }
 
-/** Strip sensitive keys according to org privacy posture, redact secrets and cap string values. */
+/**
+ * Strip sensitive keys and mask error text according to org privacy posture, redact secrets and
+ * cap string values.
+ */
 export function sanitizeAttributes(
   raw: Record<string, unknown>,
   options: SanitizeOptions,
