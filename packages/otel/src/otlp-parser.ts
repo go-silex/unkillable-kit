@@ -3,7 +3,6 @@ import {
   composeAttributesJson,
   toAttributeFragments,
 } from './attributes-json'
-import { resolveEventName } from './event-name'
 import {
   asBoolInt,
   asNumber,
@@ -16,6 +15,7 @@ import {
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
+import { resolveEventName } from './privacy/event-name'
 import type { TextMetadata } from './privacy/text-metadata'
 import { withholdContent } from './privacy/withhold-content'
 import type { NewOtelEventRow } from './repos/rows'

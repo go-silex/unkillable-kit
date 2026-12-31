@@ -1,5 +1,5 @@
-import { asString, type OtlpLogRecord } from './otlp-schemas'
-import { textRule } from './privacy/text-metadata'
+import { asString, type OtlpLogRecord } from '../otlp-schemas'
+import { textRule } from './text-metadata'
 
 const EVENT_NAME_RE = /^[A-Za-z0-9._:/-]+$/
 const TRACING_DEFAULT_EVENT_NAME_RE = /^event [^\r\n]+\.rs:[0-9]+$/
