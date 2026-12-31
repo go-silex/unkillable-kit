@@ -168,8 +168,13 @@ describe('OTLP attribute privacy', () => {
     })
     for (const attrs of [maskedAttributes, capturedAttributes]) {
       expect(attrs.error).toBe('[redacted]')
-      expect(attrs.context).toEqual({ region: 'local', labels: ['sample', true, -7, 'AQID', 1.25] })
     }
+    // Unrecognized text is stored only with capture on.
+    expect(maskedAttributes.context).toEqual({ labels: [true, -7, 1.25] })
+    expect(capturedAttributes.context).toEqual({
+      region: 'local',
+      labels: ['sample', true, -7, 'AQID', 1.25],
+    })
     expect(capturedAttributes).not.toHaveProperty('tool_parameters.api_key')
   })
 

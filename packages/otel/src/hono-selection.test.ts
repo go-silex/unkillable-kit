@@ -6,6 +6,7 @@ import { createOtelTestDb, logsRequest, ORG_A, ORG_B } from './otel.fixture'
 import { concat, field, fixed } from './otlp-protobuf.fixture'
 import { encodeProtobufExportResponse } from './otlp-protobuf-response'
 import { tracesJson, tracesProtobufBytes } from './otlp-traces.fixture'
+import { defineTextMetadata } from './privacy/text-metadata'
 import {
   createOtelIngestKey,
   listOtelIngestKeys,
@@ -103,6 +104,12 @@ function metricsProtobuf(points: Point[]) {
   return field(1, concat(RESOURCE_FIELD, field(2, concat(...metrics))))
 }
 
+const TEXT_METADATA = defineTextMetadata({
+  note: 'identifier',
+  'note.detail': 'identifier',
+  notes: 'identifier',
+})
+
 /** Organization A keeps failures and its request series; B keeps everything. */
 const SELECT: OtelIngestSelection = {
   logs: (record) => (record.orgId === ORG_A ? record.errorType !== null : true),
@@ -121,6 +128,7 @@ async function createTestEnv(options: EnvOptions = { select: SELECT }) {
     maxBodyBytes: 8192,
     maxBatchRecords: 3,
     traces: true,
+    textMetadata: TEXT_METADATA,
     now: () => T0,
     ...(options.select && { select: options.select }),
   })

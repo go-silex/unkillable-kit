@@ -11,6 +11,7 @@ import {
   upsertOtelOrgSettings,
 } from '../repos'
 import { type OtlpAnyValueInput, type OtlpKeyValueInput, sanitizeAttributes } from '../sanitize'
+import { defineTextMetadata, type TextMetadata, type TextMetadataRule } from './text-metadata'
 import { withholdContent } from './withhold-content'
 
 const T0 = Date.UTC(2026, 11, 11, 14, 0, 0)
@@ -73,9 +74,9 @@ const RECORDS: OtlpKeyValueInput[][] = [
 ]
 
 /** Attributes as a row stores them with capture off, away from its byte caps. */
-function stored(raw: Record<string, unknown>, maxStringChars = 2048): Record<string, unknown> {
-  const known = sanitizeAttributes(raw, { captureContent: false, maxStringChars })
-  return JSON.parse(withholdContent(JSON.stringify(known), maxStringChars))
+function stored(raw: Record<string, unknown>, declared?: TextMetadata): Record<string, unknown> {
+  const known = sanitizeAttributes(raw, { captureContent: false })
+  return JSON.parse(withholdContent(JSON.stringify(known), declared))
 }
 
 const labels = (count: number, size: number, prefix = 'k') =>
@@ -133,7 +134,7 @@ describe('content privacy of stored telemetry', () => {
         errorMessage: '[redacted]',
         'exception.message': '[redacted]',
         stack: '[redacted]',
-        context: { errorMessage: '[redacted]', region: 'local', error: true },
+        context: { errorMessage: '[redacted]', error: true },
         attempts: [{ error: '[redacted]' }],
         details: { error: { note: '[redacted]' }, code: 429 },
       })
@@ -192,40 +193,112 @@ describe('content privacy of stored telemetry', () => {
     expect(JSON.stringify(stored({ error: { type: { note: TEXT } } }))).not.toContain(TEXT)
   })
 
-  it('empties nested JSON text that the key rules would change, and keeps other text', () => {
-    const off = (attempt: string, maxStringChars?: number) =>
-      stored({ details: { attempt } }, maxStringChars)
-    const emptied = { details: { attempt: '' } }
+  it('stores no text under an unrecognized name, whatever its form or depth', () => {
     const nested = JSON.stringify({ data: JSON.stringify({ prompt: TEXT }) })
-    for (const text of [
-      `{"errorMessage":"${TEXT}","code":7}`,
+    const texts = [
+      TEXT,
       `{"errorMessage ":"${TEXT}"}`,
-      `{"error":{"type":"Timeout","note":"${TEXT}"}}`,
-      `[{"prompt":"${TEXT}"}]`,
-      // The parsed value keeps only the last of repeated members; the sent text holds them all.
       `{"step":{"prompt":"${TEXT}"},"step":"ok"}`,
-      `{"id":9007199254740993,"prompt":"${TEXT}"}`,
-      `{"pr\\u006fmpt":"${TEXT}"}`,
       `{"api_key\\f":"${TEXT}"}`,
-      nested,
-      // Cut before it reached the parser.
-      `{"step":1,"prompt":"${TEXT}`,
-      `[1,{"prompt":"${TEXT}`,
-    ]) {
-      expect(off(text)).toEqual(emptied)
+      `["{\\"prompt\\"\\u003a\\"${TEXT}`,
+      `[NaN,{"prompt":"${TEXT}"}]`,
+      ...Array.from({ length: nested.length }, (_, end) => nested.slice(0, end + 1)),
+    ]
+    for (const text of texts) {
+      const attributes = [
+        str('note', text),
+        str('details', JSON.stringify({ attempt: text, deep: [{ note: text }, [text]] })),
+        { key: 'notes', value: { arrayValue: { values: [{ stringValue: text }] } } },
+        kvlist('context', [str('note', text), str('status', text)]),
+        str('error', JSON.stringify({ note: text, code: 504 })),
+      ]
+      const options = { orgId: ORG_A, receivedAt: T0, captureContent: false }
+      const { events } = parseOtlpLogsRequest(logsRequest([{ attributes }], attributes), options)
+      expect(events[0]?.attributesJson).not.toMatch(/canary|prompt|data/)
+      expect(JSON.parse(events[0]?.attributesJson ?? '')).toMatchObject({ error: { code: 504 } })
     }
-    for (let cap = nested.indexOf(TEXT) + 1; cap <= nested.length; cap += 1) {
-      expect(off(nested, cap)).toEqual(emptied)
+  })
+
+  it('keeps the attributes that columns repeat, and numbers and flags sent as text', () => {
+    const kept = {
+      'service.name': 'agent',
+      'user.email': 'a@example.test',
+      'user.account_uuid': 'u-1',
+      'session.id': 's 1',
+      model: 'model-x[1m]',
+      tool_name: 'Bash "quoted"',
+      skill_name: 'brief',
+      error_type: 'Rate limited: {retry}',
+      'deployment.environment.name': '["tier":blue]',
+      'kit.fingerprint': 'f1',
+      'kit.runtime': 'server',
+      type: 'input',
+      status: 'error',
+      status_code: '429',
+      duration_ms: '12.5',
+      cost_usd: '1e-3',
+      success: 'false',
+      attempts: 2,
+      usage: { input_tokens: 3, cached: true },
     }
-    for (const text of [
-      '{"error":{"type":"Timeout","code":504}}',
-      '{"ok":true,"error":null,"input_tokens":3}',
-      JSON.stringify({ data: JSON.stringify({ id: 1 }) }),
-      '[INFO] started',
-      '{service} started',
-      '["prompt","error"]',
+    expect(stored({ ...kept, status_text: 'free words' })).toEqual(kept)
+  })
+
+  it('keeps declared text that fits its rule, and nothing else under those names', () => {
+    const declared = defineTextMetadata({
+      'app.profile': 'identifier',
+      'app.mode': ['sync', 'in review'],
+      'app.models': { list: 'identifier' },
+      'app.reasons': { list: ['no_price', 'no_usage'] },
+    })
+    const fits = {
+      'app.profile': 'reviewer-2',
+      'app.mode': 'in review',
+      'app.models': 'model-a, vendor/model-b[1m]',
+      'app.reasons': 'no_price,no_usage',
+      nested: { 'app.profile': 'x' },
+    }
+    expect(stored(fits, declared)).toEqual(fits)
+    expect(stored(fits)).toEqual({})
+    for (const text of [TEXT, `{"prompt":"x"}`, '["a"]', 'a, b c', '', 'a\nb', 'x'.repeat(129)]) {
+      const raw = Object.fromEntries(Object.keys(fits).map((key) => [key, text]))
+      expect(stored(raw, declared)).toEqual({})
+      const objects = Object.fromEntries(Object.keys(fits).map((key) => [key, [{ note: text }]]))
+      expect(stored(objects, declared)).toEqual({})
+    }
+  })
+
+  it('refuses declarations that could store content, credentials or error text', () => {
+    for (const name of [
+      'prompt',
+      'Tool_Output',
+      'vendor.response',
+      'http.request.body',
+      'vendor.shell.command',
+      'gen_ai.input.messages',
+      'api_key',
+      'error',
+      'exception.message',
+      'stack_trace',
+      ' padded',
+      '',
+      'n'.repeat(257),
+      'service.name',
+      'Model',
     ]) {
-      expect(off(text)).toEqual({ details: { attempt: text } })
+      expect(() => defineTextMetadata({ [name]: 'identifier' }), name).toThrow(TypeError)
+    }
+    for (const rule of [
+      [],
+      [''],
+      ['x'.repeat(129)],
+      'text',
+      { list: [] },
+      null,
+      { list: { list: [] } },
+    ]) {
+      const declared = { 'app.mode': rule as unknown as TextMetadataRule }
+      expect(() => defineTextMetadata(declared), JSON.stringify(rule)).toThrow(TypeError)
     }
   })
 
@@ -241,7 +314,7 @@ describe('content privacy of stored telemetry', () => {
     }
   })
 
-  it('keeps the same unfiltered attributes in both capture modes at every byte cap', () => {
+  it('keeps the same recognized attributes in both capture modes at every byte cap', () => {
     const environment = (size: number) => str('deployment.environment.name', 'e'.repeat(size))
     const attempt = (data: Record<string, unknown>) =>
       str('details', JSON.stringify({ attempt: JSON.stringify(data) }))
@@ -271,13 +344,20 @@ describe('content privacy of stored telemetry', () => {
         resource: [],
         attributes: [
           ...labels(7, 2031),
-          str('kzz', 'v'.repeat(2030)),
+          environment(2006),
           attempt({ id: 'i'.repeat(2015), prompt: 'x' }),
         ],
         caps: [16_200, 16_600],
       },
     ]
-    const filteredKeys = ['error', 'errorMessage', 'command', 'details', 'process.command_line']
+    // Custom labels are never stored: only recognized attributes can be displaced.
+    const recognized = [
+      'service.name',
+      'deployment.environment.name',
+      'kit.runtime',
+      'trace_id',
+      '_truncated',
+    ]
     for (const { resource, attributes, caps } of rows) {
       const [from = 0, to = 0] = caps
       const request = logsRequest([{ attributes, traceId: 'a'.repeat(32) }], resource)
@@ -285,7 +365,7 @@ describe('content privacy of stored telemetry', () => {
         const options = { orgId: ORG_A, receivedAt: T0, captureContent, maxAttributesBytes }
         const json = parseOtlpLogsRequest(request, options).events[0]?.attributesJson ?? ''
         expect(utf8.encode(json).length).toBeLessThanOrEqual(maxAttributesBytes)
-        return Object.keys(JSON.parse(json)).filter((key) => !filteredKeys.includes(key))
+        return Object.keys(JSON.parse(json)).filter((key) => recognized.includes(key))
       }
       for (let cap = from; cap <= to; cap += 7) expect(keys(false, cap)).toEqual(keys(true, cap))
       expect(keys(false, 16_384)).toEqual(keys(true, 16_384))
@@ -359,9 +439,7 @@ describe('content privacy of stored telemetry', () => {
       is_error: 'true',
       num_non_blocking_error: '1',
       command_name: 'compact',
-      command_source: 'builtin',
       'http.request.body.size': 12,
-      'tech.stack': 'workers',
     }
     expect(stored(signals)).toEqual(signals)
   })

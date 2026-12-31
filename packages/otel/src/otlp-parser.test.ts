@@ -161,7 +161,7 @@ describe('OTLP/HTTP JSON log parser', () => {
     const expected = [
       {
         captureContent: false,
-        stored: { ...kept, context: [{ success: true }], details: { output_format: 'text' } },
+        stored: { ...kept, context: [{ success: true }] },
       },
       {
         captureContent: true,

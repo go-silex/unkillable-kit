@@ -14,6 +14,7 @@ import {
 import { encodeProtobufExportResponse, encodeProtobufStatus } from './otlp-protobuf-response'
 import { otlpMetricsRequestSchema } from './otlp-schemas'
 import { type ParsedOtlpTraces, parseOtlpTracesRequest } from './otlp-traces'
+import type { TextMetadata } from './privacy/text-metadata'
 import { InvalidProtobufError } from './protobuf-wire'
 import { writeOtelEvents, writeOtelMetrics } from './repos/ingest'
 import {
@@ -65,13 +66,12 @@ export interface CreateOtelIngestAppOptions<
   maxBatchRecords?: number
   maxStringChars?: number
   maxAttributesBytes?: number
-  /**
-   * Serve `POST /v1/traces` (default false). Requires the `otel_traces` schema set; without it
-   * the route is not mounted and logs and metrics never touch span storage.
-   */
+  /** Serve `POST /v1/traces` (default false); requires the `otel_traces` schema set. */
   traces?: boolean
   /** Opt-in selection of the log records and metric points to store (ADR-0030 D8). */
   select?: OtelIngestSelection
+  /** Text attributes also kept with capture off, for every Organization (ADR-0030 D4). */
+  textMetadata?: TextMetadata
   now?: () => number
 }
 
@@ -242,9 +242,8 @@ async function readCaptureContent(db: KitD1Database, signal: Signal, orgId: stri
 }
 
 /**
- * Create a mountable Hono app serving OTLP/HTTP `POST /v1/logs` and `POST /v1/metrics`, plus
- * `POST /v1/traces` when `traces` is set. Authenticates exclusively with dedicated write-only
- * `otlp_` keys (ADR-0030 D2).
+ * Create a mountable Hono app serving OTLP/HTTP logs, metrics and, with `traces`, traces.
+ * Authenticates exclusively with dedicated write-only `otlp_` keys (ADR-0030 D2).
  */
 export function createOtelIngestApp<TEnv extends Record<string, unknown> = Record<string, unknown>>(
   options: CreateOtelIngestAppOptions<TEnv>,
@@ -255,6 +254,7 @@ export function createOtelIngestApp<TEnv extends Record<string, unknown> = Recor
     maxBatchRecords: options.maxBatchRecords ?? DEFAULT_MAX_BATCH_RECORDS,
     maxStringChars: options.maxStringChars ?? DEFAULT_MAX_STRING_CHARS,
     maxAttributesBytes: options.maxAttributesBytes ?? DEFAULT_MAX_ATTRIBUTES_BYTES,
+    textMetadata: options.textMetadata,
   }
   const now = options.now ?? (() => Date.now())
   const lossesApplied = trackLosses()

@@ -1,69 +1,62 @@
-import { REDACTED, sanitizeAttributes, unwrapOtlpAnyValue } from '../sanitize'
+import { REDACTED } from '../sanitize'
+import { isContentKey, isErrorTextKey } from './content-keys'
+import { type TextMetadata, textRule } from './text-metadata'
 
-const CONTENT_KEYS = new Set([
-  'body',
-  'content',
-  'new_context',
-  'system_reminders',
-  'system_prompt_preview',
-  'response.model_output',
-  'gen_ai.input.messages',
-  'gen_ai.output.messages',
-  'gen_ai.system_instructions',
-  'gen_ai.tool.call.arguments',
-  'gen_ai.tool.call.result',
-])
+/** Numbers and flags that exporters send as text. */
+const SCALAR_TEXT_RE = /^(?:true|false|[-+]?\d{1,20}(?:\.\d{1,20})?(?:e[-+]?\d{1,3})?)$/i
 
-/** Raw bodies and shell command lines, qualified or not; `command_name` and sizes do not match. */
-const CONTENT_KEY_RE = /\.body$|(?:^|\.|(?:^|[._])(?:shell|bash|full)_)command(?:_line|_args)?$/i
-
-/**
- * Free error text, which can quote prompts or tool data. Types, codes, classes and counters do not
- * match, nor do `*_error` flags.
- */
-const ERROR_TEXT_KEY_RE =
-  /(?:^|\.)(?:error|exception)$|^stack$|(?:^|[._])(?:(?:error|exception)[._]?(?:message|stack)|stack[._]?trace)$/i
-
-/** Members that identify an error inside a structured `error` or `exception` value. */
-const ERROR_ID_KEY_RE = /^(?:(?:error|exception)[._]?)?(?:type|code|name|class|category|status)$/i
-
-/** Text that starts as JSON and holds a member, although it does not parse, as when it was cut. */
-const BROKEN_JSON_RE = /^\s*(?:\{\s*"|\[\s*(?:["{[\d-]|true|false|null)).*"\s*:/s
-
-/** JSON text is stored only when the decoder and every key rule leave it exactly as it was sent. */
-function withholdJsonText(text: string, maxStringChars: number): string {
-  if (!/^\s*[[{]/.test(text)) return text
-  const value = unwrapOtlpAnyValue({ stringValue: text }, maxStringChars)
-  if (typeof value === 'string') return BROKEN_JSON_RE.test(text) ? '' : text
-  const known = sanitizeAttributes({ value }, { captureContent: false, maxStringChars })
-  return JSON.stringify(withholdValue(known.value, false, maxStringChars)) === text ? text : ''
+function withholdText(text: string, key: string, inError: boolean, declared?: TextMetadata) {
+  // Never longer than the text, so the row stays within its byte cap.
+  const marker = text.trim() === '' ? text : REDACTED.slice(0, text.length)
+  if (isErrorTextKey(key)) return marker
+  const rule = textRule(key, declared)
+  if (rule?.(text)) return text
+  if (inError) return marker
+  return SCALAR_TEXT_RE.test(text) ? text : undefined
 }
 
-function withholdValue(value: unknown, isErrorText: boolean, maxStringChars: number): unknown {
-  if (typeof value === 'string') {
-    if (!isErrorText) return withholdJsonText(value, maxStringChars)
-    // Never longer than the text, so the row stays within its byte cap.
-    return value.trim() === '' ? value : REDACTED.slice(0, value.length)
-  }
+/** The stored form of one value, or undefined when nothing of it may be stored. */
+function withholdValue(
+  value: unknown,
+  key: string,
+  inError: boolean,
+  declared?: TextMetadata,
+): unknown {
+  if (typeof value === 'string') return withholdText(value, key, inError, declared)
   if (typeof value !== 'object' || value === null) return value
+  const isErrorValue = inError || isErrorTextKey(key)
   if (Array.isArray(value)) {
-    return value.map((item) => withholdValue(item, isErrorText, maxStringChars))
+    // Items have no name of their own: only error markers, numbers, flags and members remain.
+    const items = value
+      .map((item) => withholdValue(item, '', isErrorValue, declared))
+      .filter((item) => item !== undefined)
+    return items.length > 0 || value.length === 0 ? items : undefined
   }
+  const entries = Object.entries(value)
+  const kept = withholdMembers(entries, isErrorValue, declared)
+  return entries.length === 0 || Object.keys(kept).length > 0 ? kept : undefined
+}
+
+function withholdMembers(
+  entries: [string, unknown][],
+  inError: boolean,
+  declared?: TextMetadata,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const [key, entry] of Object.entries(value)) {
-    if (CONTENT_KEYS.has(key.toLowerCase()) || CONTENT_KEY_RE.test(key)) continue
-    const isErrorId = typeof entry === 'string' && ERROR_ID_KEY_RE.test(key)
-    const isText = ERROR_TEXT_KEY_RE.test(key) || (isErrorText && !isErrorId)
-    out[key] = withholdValue(entry, isText, maxStringChars)
+  for (const [key, entry] of entries) {
+    if (isContentKey(key)) continue
+    const stored = withholdValue(entry, key, inError, declared)
+    if (stored !== undefined) out[key] = stored
   }
   return out
 }
 
 /**
- * With content capture off, the stored form of the attributes a row keeps: error text is masked and
- * content that the key rules of `sanitize.ts` let through is removed. It runs after the byte caps
- * chose the attributes and only makes values smaller, so it never changes which others are kept.
+ * With content capture off, the stored form of the attributes a row keeps: text stays only under a
+ * recognized or declared metadata name, and error text becomes a marker. It runs after the byte
+ * caps chose the attributes and only makes them smaller, so it never changes which others are kept.
  */
-export function withholdContent(attributesJson: string, maxStringChars: number): string {
-  return JSON.stringify(withholdValue(JSON.parse(attributesJson), false, maxStringChars))
+export function withholdContent(attributesJson: string, declared?: TextMetadata): string {
+  const attributes = JSON.parse(attributesJson) as Record<string, unknown>
+  return JSON.stringify(withholdMembers(Object.entries(attributes), false, declared))
 }

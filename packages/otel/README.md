@@ -218,6 +218,25 @@ unless content capture is on and the body is a valid event name.
 
 Organizations start with `captureContent: false`: prompts, responses, tool inputs, outputs and parameters, and shell commands are dropped before storage. This includes the `arguments` and `output` attributes, workspace paths (`workspace.host_paths`) and the local login (`process.owner`). The same key rules apply to resource, log and metric point attributes, nested ones included, over JSON and protobuf. Events, metric values, account attribution, tool and session identifiers and token counts are kept.
 
-Error text can quote a prompt or a command. With capture off, the `error_message` column and the text of `error`, `exception`, `stack`, error or exception message and stack attributes are stored as the marker `[redacted]`, cut to the length of shorter text, so an event with only an error message still counts as an error. Error types, codes, durations and `success` are kept, including inside a structured `error` or `exception`. JSON text nested inside a JSON value is kept as sent when these rules leave it unchanged, and is otherwise stored empty. That includes text that is not in compact JSON form or holds integers beyond the safe range. Byte caps choose attributes before this masking, so it never changes which others a row keeps. Filtering is by attribute name: text sent under an unrelated custom name is stored, so exporters must not put content there.
+With capture off, text in `attributes_json` is kept only under a metadata name the Kit recognizes or your App declares, at any depth, on resources, log records and metric points. Text under any other name is removed, whatever its form. Numbers and booleans, sent as text or not, are kept unless their name is a content one. The names are the list in [`text-metadata.ts`](src/privacy/text-metadata.ts): the attributes that feed columns, service, environment, runtime and host identity, trace links, `kit.*` alert keys, and error types and codes. The short generic names `type`, `code`, `name`, `class`, `category`, `status` and `kind` keep single tokens only. Byte caps choose attributes before this filter, so it never changes which others a row keeps.
+
+Error text becomes the marker `[redacted]`, cut to the length of shorter text, in the `error_message` column and in `error`, `exception`, `stack`, error or exception message and stack attributes. An event with only an error message therefore still counts as an error. A structured `error` keeps its recognized types and codes.
+
+Declare the other text attributes your App reads, by exact name, once for every Organization:
+
+```ts
+import { defineTextMetadata } from '@kit/otel'
+
+createOtelIngestApp({
+  getDb,
+  textMetadata: defineTextMetadata({
+    'app.profile': 'identifier', // one token, up to 128 characters
+    'app.mode': ['sync', 'async'], // one of these exact values
+    'app.models': { list: 'identifier' }, // comma-separated string, up to 64 items
+  }),
+})
+```
+
+Text that does not fit its rule is removed whole. `defineTextMetadata` throws on names that carry content, credentials or error text, on names the Kit already keeps, on more than 64 names, and on invalid rules. `select` rules run later and cannot recover removed text. The guarantee rests on names: a sender that puts a prompt under a recognized name, or in an attribute name, has it stored.
 
 With `captureContent: true`, content attributes are stored too, for new ingestion only. In both modes, credential attributes are dropped, and stored strings have bearer tokens and key assignments redacted. Histogram and summary points keep their sum and count only. See [ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md) D3–D5 for the full contract.

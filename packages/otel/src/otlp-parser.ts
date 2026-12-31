@@ -15,6 +15,7 @@ import {
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
+import type { TextMetadata } from './privacy/text-metadata'
 import { withholdContent } from './privacy/withhold-content'
 import type { NewOtelEventRow } from './repos/rows'
 import {
@@ -41,6 +42,8 @@ export interface ParseOtlpOptions {
   maxBatchRecords?: number
   maxStringChars?: number
   maxAttributesBytes?: number
+  /** Text attributes also kept with capture off (`defineTextMetadata`). */
+  textMetadata?: TextMetadata
 }
 
 export interface ParsedOtlpLogs {
@@ -125,7 +128,7 @@ export function rowAttributesJson(
     toAttributeFragments(priority.structural ?? {}),
     priority.keepFirst,
   )
-  return options.captureContent ? selected : withholdContent(selected, limits.maxString)
+  return options.captureContent ? selected : withholdContent(selected, options.textMetadata)
 }
 
 /**

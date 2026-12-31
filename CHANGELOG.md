@@ -129,14 +129,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   values cannot be recovered. Without the rule nothing changes, and there is no migration
   ([record selection](packages/otel/README.md#record-selection-opt-in),
   go-silex/unkillable-kit#1123).
-- **Product action:** `@kit/otel` no longer stores error text while an Organization's content
-  capture is off. The `error_message` column and error, exception and stack text attributes hold
-  `[redacted]` instead, so error counts do not change; raw `body` and `content` attributes, standard
-  `gen_ai` messages and tool call data, and shell commands under qualified names such as
-  `<vendor>.shell.command` are dropped. JSON text nested in a JSON value is stored empty unless it
-  is compact and holds nothing to filter. Rows already stored are not rewritten. Views that display
-  or group by error text should use `error_type`. No setting, schema or migration change;
-  Organizations with capture on are unchanged
+- **Product action:** with an Organization's content capture off, `@kit/otel` now stores attribute
+  text only under metadata names the Kit recognizes or the App declares; any other text is removed,
+  nested or malformed JSON included. Before upgrading, declare each custom text attribute your
+  views, `select` rules or alerts read with
+  `createOtelIngestApp({ textMetadata: defineTextMetadata({ … }) })`: text dropped at ingestion
+  cannot be recovered. Error text is stored as `[redacted]`, in `error_message` too, so error
+  counts do not change; group errors by `error_type`. Rows already stored are not rewritten. No
+  database setting, schema or migration change; Organizations with capture on are unchanged
   ([privacy](packages/otel/README.md#privacy)).
 
 ### Dependencies
