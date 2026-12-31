@@ -1450,8 +1450,8 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
         'install --frozen-lockfile --minimum-release-age 0\nrun lock-ranges:check\nrun zero-edit\n',
       )
     })
-    suite.test('stale Product scan refreshes in a separate commit before final zero-edit', () => {
-      fixture('refresh')
+    function staleScanFixture(name: string) {
+      fixture(name)
       const scan = '.github/dependabot.yml'
       const generator = 'scripts/kit/configure-product-dependabot.ts'
       const checker = 'scripts/kit/check-zero-edit-zones.ts'
@@ -1490,6 +1490,10 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       sg('add', 'later')
       sg('commit', '-qm', 'new Kit tip')
       push()
+      return scan
+    }
+    suite.test('stale Product scan refreshes in a separate commit before final zero-edit', () => {
+      const scan = staleScanFixture('refresh')
       assert.match(
         passed(upgrade([], { REAL_ZERO_EDIT: '1' })),
         /check-zero-edit-zones: (?:OK|PASS)/,
@@ -1497,6 +1501,39 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       assert.equal(pg('log', '-1', '--format=%s'), 'chore(deps): refresh Product Dependabot scan')
       assert.equal(pg('rev-list', '--parents', '-n', '1', 'HEAD^').split(/\s+/).length, 3)
       assert.match(pg('show', `HEAD:${scan}`), /^ +- "\/apps\/product-web"$/m)
+      assert.equal(status(), '')
+    })
+    suite.test('a rerun finishes an interrupted post-merge refresh', () => {
+      const scan = staleScanFixture('interrupted-refresh')
+      const tip = sg('rev-parse', 'HEAD')
+      const oldPin = sg('rev-parse', 'HEAD^')
+      fetch()
+      const origin = pg('remote', 'get-url', 'origin')
+      const run = (args: string[]) => upgrade(args, { REAL_ZERO_EDIT: '1', GITHUB_REPOSITORY: '' })
+      // A local-only origin gives the generator no repository identity.
+      pg('remote', 'set-url', 'origin', 'product')
+      refused(run(['--ref', tip]), /repository identity required/)
+      assert.equal(parents(), 3)
+      const merged = head()
+      for (const args of [['--ref', tip], []]) {
+        assert.doesNotMatch(refused(run(args), /repository identity required/), /up to date/)
+      }
+      // An older ref only verifies: the stale scan still fails, and nothing is regenerated.
+      const stale = refused(run(['--ref', oldPin]), /zero-edit findings/)
+      assert.doesNotMatch(stale, /repository identity required|up to date/)
+      assert.match(passed(run(['--check', '--ref', tip])), /already up to date/)
+      assert.equal(head(), merged)
+      assert.equal(status(), '')
+      pg('remote', 'set-url', 'origin', origin)
+      assert.match(passed(run(['--ref', tip])), /already up to date/)
+      assert.equal(pg('rev-parse', 'HEAD^'), merged)
+      assert.equal(pg('log', '-1', '--format=%s'), 'chore(deps): refresh Product Dependabot scan')
+      assert.match(pg('show', `HEAD:${scan}`), /^ +- "\/apps\/product-web"$/m)
+      const complete = head()
+      passed(run(['--ref', tip]))
+      pg('remote', 'set-url', 'origin', 'product')
+      passed(run(['--ref', oldPin]))
+      assert.equal(head(), complete)
       assert.equal(status(), '')
     })
     suite.test('LICENSE preserved when present and different', () => {
