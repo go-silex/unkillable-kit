@@ -1,9 +1,6 @@
 import {
   type AttributeFragment,
   composeAttributesJson,
-  fragmentsSize,
-  limitFragments,
-  rankBySentSize,
   toAttributeFragments,
 } from './attributes-json'
 import {
@@ -18,12 +15,14 @@ import {
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
-import { boundStoredText, REDACTED } from './privacy/stored-text'
+import { withholdContent } from './privacy/withhold-content'
 import type { NewOtelEventRow } from './repos/rows'
 import {
+  boundStoredText,
   decodeOtlpAttributes,
   type OtlpAnyValueInput,
   type OtlpKeyValueInput,
+  REDACTED,
   sanitizeAttributes,
 } from './sanitize'
 import { spanIdOrNull, traceIdOrNull } from './trace-ids'
@@ -92,11 +91,10 @@ export function resourceContext(
     captureContent: options.captureContent,
     maxStringChars: limits.maxString,
   })
-  const fragments = toAttributeFragments(sanitized)
   return {
     attrs,
-    fragments: limitFragments(
-      options.captureContent ? fragments : rankBySentSize(fragments, attrs, limits.maxString),
+    fragments: toAttributeFragments(
+      sanitized,
       Math.min(RESOURCE_ATTRIBUTES_BUDGET_BYTES, limits.maxAttrBytes),
       exempt,
     ),
@@ -107,7 +105,8 @@ export function resourceContext(
 
 /**
  * Row attributes: sanitized record attributes over the resource's shared fragments, byte-capped.
- * Validated `structural` members override same-named ones; truncation keeps `keepFirst`, then them.
+ * Validated `structural` members override same-named attributes. On truncation, `keepFirst`
+ * attributes are kept first, then `structural` members.
  */
 export function rowAttributesJson(
   recordAttrs: Record<string, unknown>,
@@ -120,17 +119,13 @@ export function rowAttributesJson(
     captureContent: options.captureContent,
     maxStringChars: limits.maxString,
   })
-  let fragments = toAttributeFragments(sanitized)
-  const size = fragmentsSize([...resource.fragments, ...fragments])
-  if (!options.captureContent && size >= limits.maxAttrBytes) {
-    fragments = rankBySentSize(fragments, recordAttrs, limits.maxString)
-  }
-  return composeAttributesJson(
-    [resource.fragments, fragments],
+  const selected = composeAttributesJson(
+    [resource.fragments, toAttributeFragments(sanitized)],
     limits.maxAttrBytes,
     toAttributeFragments(priority.structural ?? {}),
     priority.keepFirst,
   )
+  return options.captureContent ? selected : withholdContent(selected, limits.maxString)
 }
 
 /**

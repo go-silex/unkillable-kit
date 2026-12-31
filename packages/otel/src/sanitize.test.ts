@@ -6,10 +6,11 @@ import {
 } from './attributes-json'
 import { parseProtobufLogsRequest } from './otlp-protobuf'
 import { otlpProtobufBytes } from './otlp-protobuf.fixture'
-import { cleanBoundedString, redactSensitiveText } from './privacy/stored-text'
 import {
+  cleanBoundedString,
   decodeOtlpAttributes,
   isSensitiveAttributeKey,
+  redactSensitiveText,
   sanitizeAttributes,
   unwrapOtlpAnyValue,
 } from './sanitize'

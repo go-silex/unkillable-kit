@@ -32,7 +32,6 @@ export {
   type ParseOtlpTracesOptions,
   parseOtlpTracesRequest,
 } from './otlp-traces'
-export { cleanBoundedString, redactSensitiveText } from './privacy/stored-text'
 export type {
   CreatedOtelIngestKey,
   NewOtelEventRow,
@@ -48,10 +47,12 @@ export type {
   OtelTrace,
 } from './repos/rows'
 export {
+  cleanBoundedString,
   decodeOtlpAttributes,
   isSensitiveAttributeKey,
   type OtlpAnyValueInput,
   type OtlpKeyValueInput,
+  redactSensitiveText,
   type SanitizeOptions,
   sanitizeAttributes,
   unwrapOtlpAnyValue,

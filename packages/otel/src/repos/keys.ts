@@ -10,7 +10,7 @@ import {
   otelIngestKeyPrefix,
   verifyOtelIngestKey,
 } from '../keys'
-import { cleanBoundedString } from '../privacy/stored-text'
+import { cleanBoundedString } from '../sanitize'
 import {
   type AuthenticatedIngestKey,
   DEFAULT_RETENTION_DAYS,

@@ -11,6 +11,7 @@ import {
   upsertOtelOrgSettings,
 } from '../repos'
 import { type OtlpAnyValueInput, type OtlpKeyValueInput, sanitizeAttributes } from '../sanitize'
+import { withholdContent } from './withhold-content'
 
 const T0 = Date.UTC(2026, 11, 11, 14, 0, 0)
 /** Synthetic content: no stored column may hold it while capture is off. */
@@ -71,6 +72,17 @@ const RECORDS: OtlpKeyValueInput[][] = [
   [str('event.name', 'user_prompt'), str('error', ' '), str('command_name', 'compact')],
 ]
 
+/** Attributes as a row stores them with capture off, away from its byte caps. */
+function stored(raw: Record<string, unknown>, maxStringChars = 2048): Record<string, unknown> {
+  const known = sanitizeAttributes(raw, { captureContent: false, maxStringChars })
+  return JSON.parse(withholdContent(JSON.stringify(known), maxStringChars))
+}
+
+const labels = (count: number, size: number, prefix = 'k') =>
+  Array.from({ length: count }, (_, i) =>
+    str(`${prefix}${String(i).padStart(2, '0')}`, 'v'.repeat(size)),
+  )
+
 async function ingest(format: 'json' | 'protobuf', captureContent: boolean) {
   const d1 = await createOtelTestDb()
   await upsertOtelOrgSettings(d1, { orgId: ORG_A, captureContent, nowMs: T0 })
@@ -92,10 +104,10 @@ async function ingest(format: 'json' | 'protobuf', captureContent: boolean) {
     )
     await post('/v1/logs', 'application/x-protobuf', wire)
   }
-  const stored = await d1.prepare('SELECT * FROM otel_events').bind().all()
+  const rows = await d1.prepare('SELECT * FROM otel_events').bind().all()
   const events = (await listOtelEvents(d1, { orgId: ORG_A })).items
   const summary = await getOtelSummary(d1, { orgId: ORG_A, fromMs: T0 - 1, toMs: T0 + 1 })
-  return { d1, post, raw: JSON.stringify(stored), events, summary }
+  return { d1, post, raw: JSON.stringify(rows), events, summary }
 }
 
 describe('content privacy of stored telemetry', () => {
@@ -175,47 +187,43 @@ describe('content privacy of stored telemetry', () => {
     const error = { type: 'TimeoutError', code: 504, message: TEXT, causes: [TEXT], status: 'x' }
     const masked = { ...error, message: '[redacted]', causes: ['[redacted]'] }
     for (const key of ['error', 'exception', 'errorMessage']) {
-      expect(sanitizeAttributes({ [key]: error }, { captureContent: false })).toEqual({
-        [key]: masked,
-      })
-      expect(sanitizeAttributes({ [key]: error }, { captureContent: true })).toEqual({
-        [key]: error,
-      })
+      expect(stored({ [key]: error })).toEqual({ [key]: masked })
     }
-    const nestedType = { error: { type: { note: TEXT } } }
-    expect(JSON.stringify(sanitizeAttributes(nestedType, { captureContent: false }))).not.toContain(
-      TEXT,
-    )
+    expect(JSON.stringify(stored({ error: { type: { note: TEXT } } }))).not.toContain(TEXT)
   })
 
-  it('drops nested JSON text that holds filtered values, and keeps other text as sent', () => {
-    const off = (attempt: string, maxStringChars = 2048) =>
-      sanitizeAttributes({ details: { attempt } }, { captureContent: false, maxStringChars })
-    const dropped = { details: { attempt: null } }
+  it('empties nested JSON text that the key rules would change, and keeps other text', () => {
+    const off = (attempt: string, maxStringChars?: number) =>
+      stored({ details: { attempt } }, maxStringChars)
+    const emptied = { details: { attempt: '' } }
     const nested = JSON.stringify({ data: JSON.stringify({ prompt: TEXT }) })
     for (const text of [
       `{"errorMessage":"${TEXT}","code":7}`,
+      `{"errorMessage ":"${TEXT}"}`,
+      `{"error":{"type":"Timeout","note":"${TEXT}"}}`,
       `[{"prompt":"${TEXT}"}]`,
-      // The parsed value keeps only the last of repeated members; the stored text would not.
+      // The parsed value keeps only the last of repeated members; the sent text holds them all.
       `{"step":{"prompt":"${TEXT}"},"step":"ok"}`,
       `{"id":9007199254740993,"prompt":"${TEXT}"}`,
       `{"pr\\u006fmpt":"${TEXT}"}`,
+      `{"api_key\\f":"${TEXT}"}`,
       nested,
+      // Cut before it reached the parser.
+      `{"step":1,"prompt":"${TEXT}`,
+      `[1,{"prompt":"${TEXT}`,
     ]) {
-      expect(off(text)).toEqual(dropped)
-      expect(sanitizeAttributes({ details: { attempt: text } }, { captureContent: true })).toEqual({
-        details: { attempt: text },
-      })
+      expect(off(text)).toEqual(emptied)
     }
-    // Text cut by the length cap, at every position where some content is left.
     for (let cap = nested.indexOf(TEXT) + 1; cap <= nested.length; cap += 1) {
-      expect(off(nested, cap)).toEqual(dropped)
+      expect(off(nested, cap)).toEqual(emptied)
     }
     for (const text of [
-      '{ "id": 9007199254740993, "cost": 1e20 }',
+      '{"error":{"type":"Timeout","code":504}}',
       '{"ok":true,"error":null,"input_tokens":3}',
+      JSON.stringify({ data: JSON.stringify({ id: 1 }) }),
       '[INFO] started',
-      '["prompt", "error"]',
+      '{service} started',
+      '["prompt","error"]',
     ]) {
       expect(off(text)).toEqual({ details: { attempt: text } })
     }
@@ -229,44 +237,80 @@ describe('content privacy of stored telemetry', () => {
       'gen_ai.tool.call.arguments',
       'gen_ai.tool.call.result',
     ]) {
-      expect(sanitizeAttributes({ [key]: TEXT }, { captureContent: false })).toEqual({})
-      expect(sanitizeAttributes({ [key]: TEXT }, { captureContent: true })).toEqual({ [key]: TEXT })
+      expect(stored({ [key]: TEXT })).toEqual({})
     }
   })
 
-  it('never drops attributes of a row because short error text was masked', () => {
-    const attributes = [str('errorMessage', 'x'), str('kit.runtime', 'server')]
-    const resource = [
-      str('deployment.environment.name', 'production'),
-      str('error', 'x'),
-      ...Array.from({ length: 49 }, (_, i) =>
-        str(`k${String(i).padStart(2, '0')}`, 'v'.repeat(31)),
-      ),
+  it('keeps the same unfiltered attributes in both capture modes at every byte cap', () => {
+    const environment = (size: number) => str('deployment.environment.name', 'e'.repeat(size))
+    const attempt = (data: Record<string, unknown>) =>
+      str('details', JSON.stringify({ attempt: JSON.stringify(data) }))
+    const rows = [
+      {
+        resource: [environment(10), str('error', 'x'), ...labels(49, 31)],
+        attributes: [str('errorMessage', 'x'), str('command', TEXT), str('kit.runtime', 'server')],
+        caps: [60, 2300],
+      },
+      // The room a shrunk or removed resource value leaves must not admit another member.
+      ...[
+        attempt({ id: 'i'.repeat(39), prompt: 'x' }),
+        str('process.command_line', 'x'.repeat(60)),
+      ].map((filtered) => ({
+        resource: [
+          str('service.name', 'agent'),
+          ...labels(21, 80, 'r'),
+          str('raa', 'v'.repeat(20)),
+          str('rzz', 'v'.repeat(91)),
+          filtered,
+        ],
+        attributes: [...labels(100, 133), environment(120)],
+        caps: [15_800, 16_800],
+      })),
+      // Only the trace link pushes this row over its cap.
+      {
+        resource: [],
+        attributes: [
+          ...labels(7, 2031),
+          str('kzz', 'v'.repeat(2030)),
+          attempt({ id: 'i'.repeat(2015), prompt: 'x' }),
+        ],
+        caps: [16_200, 16_600],
+      },
     ]
-    const keys = (captureContent: boolean, maxAttributesBytes: number) => {
-      const options = { orgId: ORG_A, receivedAt: T0, captureContent, maxAttributesBytes }
-      const { events } = parseOtlpLogsRequest(logsRequest([{ attributes }], resource), options)
-      return Object.keys(JSON.parse(events[0]?.attributesJson ?? '{}'))
-    }
-    for (let cap = 60; cap <= 2300; cap += 1) {
-      const masked = keys(false, cap)
-      expect(keys(true, cap).filter((key) => !masked.includes(key))).toEqual([])
+    const filteredKeys = ['error', 'errorMessage', 'command', 'details', 'process.command_line']
+    for (const { resource, attributes, caps } of rows) {
+      const [from = 0, to = 0] = caps
+      const request = logsRequest([{ attributes, traceId: 'a'.repeat(32) }], resource)
+      const keys = (captureContent: boolean, maxAttributesBytes: number) => {
+        const options = { orgId: ORG_A, receivedAt: T0, captureContent, maxAttributesBytes }
+        const json = parseOtlpLogsRequest(request, options).events[0]?.attributesJson ?? ''
+        expect(utf8.encode(json).length).toBeLessThanOrEqual(maxAttributesBytes)
+        return Object.keys(JSON.parse(json)).filter((key) => !filteredKeys.includes(key))
+      }
+      for (let cap = from; cap <= to; cap += 7) expect(keys(false, cap)).toEqual(keys(true, cap))
+      expect(keys(false, 16_384)).toEqual(keys(true, 16_384))
     }
   })
 
   it('keeps the environment of metric points and losses when filtering shrinks a value', async () => {
-    const labels = (count: number, size: number, last: number) => [
-      ...Array.from({ length: count }, (_, i) =>
-        str(`k${String(i).padStart(2, '0')}`, 'v'.repeat(size)),
-      ),
-      str('kzz', 'v'.repeat(last)),
-    ]
     const environment = str('deployment.environment.name', 'production')
     // Each group fills the resource budget exactly, before the filtered value.
     const cases = [
-      [...labels(49, 31, 13), str('details', JSON.stringify({ data: `{"prompt":"${TEXT}"}` }))],
-      [...labels(48, 32, 5), str('worker.backend.io.exception.message', '\u20ac')],
-      [...labels(48, 32, 5), str('worker.backend.io.exception.message', TEXT)],
+      [
+        ...labels(49, 31),
+        str('kzz', 'v'.repeat(13)),
+        str('details', JSON.stringify({ data: `{"prompt":"${TEXT}"}` })),
+      ],
+      [
+        ...labels(48, 32),
+        str('kzz', 'v'.repeat(5)),
+        str('worker.backend.io.exception.message', '\u20ac'),
+      ],
+      [
+        ...labels(48, 32),
+        str('kzz', 'v'.repeat(5)),
+        str('worker.backend.io.exception.message', TEXT),
+      ],
     ]
     for (const extra of cases) {
       const d1 = await createOtelTestDb()
@@ -289,7 +333,6 @@ describe('content privacy of stored telemetry', () => {
   })
 
   it('separates error text and command lines from structured signals by key', () => {
-    const off = (raw: Record<string, unknown>) => sanitizeAttributes(raw, { captureContent: false })
     for (const key of [
       'error',
       ' Error ',
@@ -300,11 +343,11 @@ describe('content privacy of stored telemetry', () => {
       'error.stack',
       'stack_trace',
     ]) {
-      expect(off({ [key]: TEXT })).toEqual({ [key.trim()]: '[redacted]' })
-      expect(off({ [key]: '' })).toEqual({ [key.trim()]: '' })
+      expect(stored({ [key]: TEXT })).toEqual({ [key.trim()]: '[redacted]' })
+      expect(stored({ [key]: '' })).toEqual({ [key.trim()]: '' })
     }
     for (const key of ['command', 'process.command_line', 'bash_command', 'http.request.body']) {
-      expect(off({ [key]: TEXT })).toEqual({})
+      expect(stored({ [key]: TEXT })).toEqual({})
     }
     const signals = {
       error: false,
@@ -320,6 +363,6 @@ describe('content privacy of stored telemetry', () => {
       'http.request.body.size': 12,
       'tech.stack': 'workers',
     }
-    expect(off(signals)).toEqual(signals)
+    expect(stored(signals)).toEqual(signals)
   })
 })
