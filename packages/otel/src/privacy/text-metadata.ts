@@ -22,8 +22,6 @@ const MAX_VALUE_CHARS = 128
 const MAX_COLUMN_CHARS = 320
 
 const isIdentifier: AcceptText = (text) => /^[A-Za-z0-9][\w.:/@+[\]-]{0,127}$/.test(text)
-/** One line that cannot hold a JSON member. */
-const isLabel: AcceptText = (text) => /^[^\r\n"{]{0,256}$/.test(text)
 
 const names = (accepts: AcceptText, keys: string): [string, AcceptText][] =>
   keys
@@ -35,7 +33,7 @@ const names = (accepts: AcceptText, keys: string): [string, AcceptText][] =>
 const STANDARD_RULES: ReadonlyMap<string, AcceptText> = new Map([
   // Readers match the environment and loss markers copy it, so its value is never judged.
   ...names(() => true, 'deployment.environment.name'),
-  // The row's columns hold these same values, so any text a column keeps whole stays here too.
+  // Judged by name and length only: several feed columns, which hold these same values.
   ...names(
     (text) => text.length <= MAX_COLUMN_CHARS,
     `
@@ -45,11 +43,6 @@ const STANDARD_RULES: ReadonlyMap<string, AcceptText> = new Map([
     mcp_server_name tool_parameters.mcp_server_name mcp.server
     mcp_tool_name tool_parameters.mcp_tool_name mcp.tool
     model gen_ai.request.model decision error_type error.type
-    `,
-  ),
-  ...names(
-    isLabel,
-    `
     deployment.environment service.namespace service.instance.id
     telemetry.sdk.name telemetry.sdk.language telemetry.sdk.version
     host.name host.id host.arch os.type os.name os.version
@@ -62,6 +55,7 @@ const STANDARD_RULES: ReadonlyMap<string, AcceptText> = new Map([
     exception.type exception.code
     `,
   ),
+  // Too generic to trust with a sentence.
   ...names(isIdentifier, 'type code name class category status kind'),
 ])
 

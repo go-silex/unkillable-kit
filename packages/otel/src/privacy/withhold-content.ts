@@ -1,9 +1,12 @@
+import { asBoolInt, asNumber } from '../otlp-schemas'
 import { REDACTED } from '../sanitize'
 import { isContentKey, isErrorTextKey } from './content-keys'
 import { type TextMetadata, textRule } from './text-metadata'
 
-/** Numbers and flags that exporters send as text. */
-const SCALAR_TEXT_RE = /^(?:true|false|[-+]?\d{1,20}(?:\.\d{1,20})?(?:e[-+]?\d{1,3})?)$/i
+/** Numbers and flags that exporters send as text, as the column readers accept them. */
+function isScalarText(text: string): boolean {
+  return asNumber(text, -Number.MAX_VALUE, Number.MAX_VALUE) !== null || asBoolInt(text) !== null
+}
 
 /** Never longer than what it replaces, so the row stays within its byte cap. */
 const marker = (length: number) => REDACTED.slice(0, Math.max(0, length))
@@ -13,8 +16,8 @@ function withholdText(text: string, key: string, inError: boolean, declared?: Te
   if (isErrorTextKey(key)) return masked
   const rule = textRule(key, declared)
   if (rule?.(text)) return text
+  if (isScalarText(text)) return text
   if (inError) return masked
-  if (SCALAR_TEXT_RE.test(text)) return text
   // A known name stays present, so `select` rules can tell a bad value from an absent one.
   return rule ? masked : undefined
 }
