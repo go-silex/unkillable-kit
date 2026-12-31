@@ -138,11 +138,12 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   counts do not change; group errors by `error_type`. Rows already stored are not rewritten. No
   database setting, schema or migration change; Organizations with capture on are unchanged
   ([privacy](packages/otel/README.md#privacy)).
-- With content capture off, `@kit/otel` no longer lets a refused top-level value read as an absent
-  one: an object or array emptied under a recognized name is stored as `{}` or `[]`, and refused
-  text under a name that contains `error` or ends with `status_code` as `[redacted]`. Attributes
-  whose name holds a recognizable credential are dropped. A declared `identifier` now holds up to
-  192 characters instead of 128; list items and fixed values stay at 128
+- **Product action:** with content capture off, declare with `defineTextMetadata` each text
+  attribute your rules, views or early expiry read as a failure, such as `error_reason`: under an
+  undeclared name, refused text leaves no trace. `@kit/otel` now stores a top-level object or array
+  emptied under a recognized name as `{}` or `[]`, so it no longer reads as absent, and drops
+  attributes whose name holds a recognizable credential. A declared `identifier` holds up to 192
+  characters instead of 128; list items and fixed values stay at 128
   ([privacy](packages/otel/README.md#privacy)).
 
 ### Dependencies

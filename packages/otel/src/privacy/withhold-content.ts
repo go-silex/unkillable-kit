@@ -1,30 +1,19 @@
 import { REDACTED, redactSensitiveText } from '../sanitize'
-import { isContentKey, isErrorTextKey, isFailureKey } from './content-keys'
+import { isContentKey, isErrorTextKey } from './content-keys'
 import { isPlainScalar, type TextMetadata, textRule } from './text-metadata'
 
 /** Never longer than what it replaces, so the row stays within its byte cap. */
 const marker = (length: number) => REDACTED.slice(0, Math.max(0, length))
 
-const mask = (text: string) => (text.trim() === '' ? text : marker(text.length))
-
 function withholdText(text: string, key: string, inError: boolean, declared?: TextMetadata) {
-  if (isErrorTextKey(key)) return mask(text)
+  const masked = text.trim() === '' ? text : marker(text.length)
+  if (isErrorTextKey(key)) return masked
   const rule = textRule(key, declared)
   if (rule?.(text)) return text
-  if (inError) return mask(text)
+  if (inError) return masked
   if (isPlainScalar(text)) return text
   // A known name stays present, so `select` rules can tell a bad value from an absent one.
-  return rule ? mask(text) : undefined
-}
-
-/**
- * What stays of a top-level value that was refused whole, under a recognized or failure name:
- * readers and `select` rules, which read that level, can then tell it from an absent one.
- */
-function refusedTrace(value: unknown, key: string, declared?: TextMetadata): unknown {
-  if (!textRule(key, declared) && !isFailureKey(key)) return undefined
-  if (typeof value === 'string') return mask(value)
-  return Array.isArray(value) ? [] : {}
+  return rule ? masked : undefined
 }
 
 /** The stored form of one value, or undefined when nothing of it may be stored. */
@@ -62,7 +51,11 @@ function withholdMembers(
     // The sanitizer redacts credentials in values only; a name that holds one is dropped here.
     if (isContentKey(key) || redactSensitiveText(key) !== key) continue
     let stored = withholdValue(entry, key, inError, declared)
-    if (stored === undefined && isTopLevel) stored = refusedTrace(entry, key, declared)
+    // Rules read the top level: a container emptied there under a known name stays present. Only
+    // names from that closed list do, since a sender can write content in any other name.
+    if (stored === undefined && isTopLevel && textRule(key, declared)) {
+      stored = Array.isArray(entry) ? [] : {}
+    }
     if (stored !== undefined) out[key] = stored
   }
   return out

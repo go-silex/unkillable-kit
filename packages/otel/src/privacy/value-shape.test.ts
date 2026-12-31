@@ -65,7 +65,7 @@ describe('shape of refused values with capture off', () => {
   })
 
   it('still removes emptied containers under other names, content and credentials', () => {
-    const removed = ['note', 'details', 'body', 'prompt', 'shell.command', 'api_key', 'error.body']
+    const removed = ['note', 'error_reason', 'body', 'prompt', 'shell.command', 'api_key']
     for (const key of removed) {
       expect(stored([object(key, [str('note', TEXT)])])).toEqual({})
       expect(stored([array(key, TEXT)])).toEqual({})
@@ -83,7 +83,7 @@ describe('shape of refused values with capture off', () => {
   it('applies to metric points', () => {
     const point = {
       asInt: '1',
-      attributes: [array('model', TEXT), str('error_reason', TEXT), str('note', TEXT)],
+      attributes: [array('model', TEXT), str('status_code', TEXT), str('note', TEXT)],
     }
     const { metrics } = parseOtlpMetricsRequest(
       metricsRequest([{ name: 'calls', gauge: { dataPoints: [point] } }]),
@@ -91,36 +91,46 @@ describe('shape of refused values with capture off', () => {
     )
     expect(JSON.parse(metrics[0]?.attributesJson ?? '')).toEqual({
       model: [],
-      error_reason: '[redacted]',
+      status_code: '[redacted]',
     })
   })
 })
 
 describe('failure signals with capture off', () => {
-  it('keeps the presence of refused text under error and status code names', () => {
-    for (const key of ['error_reason', 'lastErrorDetail', 'upstream.status_code', 'status_code']) {
-      expect(stored([str(key, '500 Internal')])).toEqual({ [key]: '[redacted]' })
-      expect(stored([array(key, TEXT)])).toEqual({ [key]: [] })
-      expect(stored([str(key, '')])).toEqual({ [key]: '' })
+  const textMetadata = defineTextMetadata({
+    error_reason: ['timeout', 'quota'],
+    upstream_status_code: ['unset'],
+  })
+
+  it('marks refused text under a recognized or declared name', () => {
+    for (const key of ['http.response.status_code', 'upstream_status_code', 'error_reason']) {
+      const kept = (text: string) => stored([str(key, text)], { textMetadata })
+      expect(kept('500 Internal')).toEqual({ [key]: '[redacted]' })
+      // A short refused text leaves a shorter marker, never an empty or numeric status.
+      expect(kept('ko')).toEqual({ [key]: '[r' })
+      expect(kept('?')).toEqual({ [key]: '[' })
+      for (const text of ['200', '0', 'false', '', ' ']) expect(kept(text)).toEqual({ [key]: text })
     }
-    for (const key of ['error_reason', 'upstream.status_code']) {
-      expect(stored([object('context', [str(key, TEXT)])])).toEqual({})
-    }
-    // A name with spaces may be a sentence.
-    for (const key of [`error: ${TEXT}`, `error\t${TEXT}`, `${TEXT} status_code`]) {
+    expect(stored([str('error_reason', 'quota')], { textMetadata })).toEqual({
+      error_reason: 'quota',
+    })
+  })
+
+  it('keeps no undeclared name for a refused value, whatever the name holds', () => {
+    const names = [
+      'error_reason',
+      'upstream_status_code',
+      'error:{"note":"canary"}',
+      'canary-free-phrase-error',
+      'canary.status_code',
+      `error: ${TEXT}`,
+    ]
+    for (const key of names) {
       expect(stored([str(key, TEXT)])).toEqual({})
       expect(stored([array(key, TEXT)])).toEqual({})
+      expect(stored([object(key, [str('note', TEXT)])])).toEqual({})
     }
-    // A short refused text leaves a shorter marker, never an empty or numeric status.
-    for (const key of ['http.response.status_code', 'upstream_status_code', 'error_reason']) {
-      expect(stored([str(key, 'ko')])).toEqual({ [key]: '[r' })
-      expect(stored([str(key, '?')])).toEqual({ [key]: '[' })
-      for (const text of ['200', '', ' ']) expect(stored([str(key, text)])).toEqual({ [key]: text })
-    }
-    // Its only member is a content one.
-    for (const key of ['error', 'exception']) {
-      expect(stored([object(key, [str('command', TEXT)])])).toEqual({ [key]: {} })
-    }
+    expect(stored([object('error:{"note":"canary"}.error', [str('command', TEXT)])])).toEqual({})
   })
 
   it('leaves valid counters, flags and codes as sent, and neutral text without a trace', () => {
@@ -139,6 +149,7 @@ describe('failure signals with capture off', () => {
 })
 
 describe('credentials in attribute names with capture off', () => {
+  const options = { orgId: ORG_A, receivedAt: T0, captureContent: false }
   const named = (key: string): OtlpKeyValueInput[] => [
     str(`export.error.${key}`, TEXT),
     str(key, '42'),
@@ -146,14 +157,17 @@ describe('credentials in attribute names with capture off', () => {
     object(key, [array('model', TEXT)]),
     object('context', [{ key, value: { boolValue: true } }]),
     object('error', [str(key, TEXT), str('code', '504')]),
+    { key: ` ${key} `, value: { intValue: '3' } },
+    str('details', JSON.stringify({ [` ${key}`]: 3, deep: [{ [key]: true }] })),
   ]
 
   it('drops the attribute at every depth, on logs, resources and metric points', () => {
-    const options = { orgId: ORG_A, receivedAt: T0, captureContent: false }
     for (const key of [SECRET, `sk_${'a1'.repeat(10)}`, 'password=hunter']) {
       const attributes = named(key)
-      const { events } = parseOtlpLogsRequest(logsRequest([{ attributes }], attributes), options)
-      expect(JSON.parse(events[0]?.attributesJson ?? '')).toEqual({ error: { code: '504' } })
+      for (const request of [logsRequest([{ attributes }]), logsRequest([{}], attributes)]) {
+        const { events } = parseOtlpLogsRequest(request, options)
+        expect(JSON.parse(events[0]?.attributesJson ?? '')).toEqual({ error: { code: '504' } })
+      }
       const { metrics } = parseOtlpMetricsRequest(
         metricsRequest([{ name: 'calls', gauge: { dataPoints: [{ asInt: '1', attributes }] } }]),
         options,
@@ -207,7 +221,7 @@ describe('declared identifier length', () => {
     )
     const attributes = [
       str('model', JSON.stringify([TEXT])),
-      str('error_reason', '\u20ac'.repeat(40)),
+      str('error.message', '\u20ac'.repeat(40)),
       str('kit.runtime', '\u20ac'.repeat(100)),
       ...names.map((name) => str(name, 'x'.repeat(192))),
     ]
@@ -224,6 +238,12 @@ describe('declared identifier length', () => {
 })
 
 describe('selection rules over refused values', () => {
+  const textMetadata = defineTextMetadata({
+    'app.request': 'identifier',
+    error_reason: ['timeout'],
+    'upstream.status_code': ['unset'],
+  })
+
   /** Strict reader: each name is absent or valid, and an event that shows a failure is refused. */
   function isClean(row: Readonly<NewOtelEventRow>): boolean {
     const attributes = JSON.parse(row.attributesJson) as Record<string, unknown>
@@ -254,7 +274,7 @@ describe('selection rules over refused values', () => {
     const app = createOtelIngestApp({
       getDb: () => d1,
       now: () => T0,
-      textMetadata: defineTextMetadata({ 'app.request': 'identifier' }),
+      textMetadata,
       select: {
         logs: (row) => {
           expect(row.orgId).toBe(ORG_A)
