@@ -1,4 +1,4 @@
-import { REDACTED } from '../sanitize'
+import { REDACTED, redactSensitiveText } from '../sanitize'
 import { isContentKey, isErrorTextKey } from './content-keys'
 import { isPlainScalar, type TextMetadata, textRule } from './text-metadata'
 
@@ -44,11 +44,18 @@ function withholdMembers(
   entries: [string, unknown][],
   inError: boolean,
   declared?: TextMetadata,
+  isTopLevel = false,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, entry] of entries) {
-    if (isContentKey(key)) continue
-    const stored = withholdValue(entry, key, inError, declared)
+    // The sanitizer redacts credentials in values only; a name that holds one is dropped here.
+    if (isContentKey(key) || redactSensitiveText(key) !== key) continue
+    let stored = withholdValue(entry, key, inError, declared)
+    // Rules read the top level: a container emptied there under a known name stays present. Only
+    // names from that closed list do, since a sender can write content in any other name.
+    if (stored === undefined && isTopLevel && textRule(key, declared)) {
+      stored = Array.isArray(entry) ? [] : {}
+    }
     if (stored !== undefined) out[key] = stored
   }
   return out
@@ -61,5 +68,5 @@ function withholdMembers(
  */
 export function withholdContent(attributesJson: string, declared?: TextMetadata): string {
   const attributes = JSON.parse(attributesJson) as Record<string, unknown>
-  return JSON.stringify(withholdMembers(Object.entries(attributes), false, declared))
+  return JSON.stringify(withholdMembers(Object.entries(attributes), false, declared, true))
 }
