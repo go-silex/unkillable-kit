@@ -131,8 +131,9 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   go-silex/unkillable-kit#1123).
 - **Product action:** `@kit/otel` no longer stores error text while an Organization's content
   capture is off. The `error_message` column and error, exception and stack text attributes hold
-  `[redacted]` instead, so error counts do not change; raw `body` and `content` attributes and shell
-  commands under qualified names such as `<vendor>.shell.command` are dropped. Rows already stored
+  `[redacted]` instead, so error counts do not change; raw `body` and `content` attributes, standard
+  `gen_ai` messages and tool call data, and shell commands under qualified names such as
+  `<vendor>.shell.command` are dropped, also inside nested JSON text. Rows already stored
   are not rewritten. Views that display or group by error text should use `error_type`. No setting,
   schema or migration change; Organizations with capture on are unchanged
   ([privacy](packages/otel/README.md#privacy)).

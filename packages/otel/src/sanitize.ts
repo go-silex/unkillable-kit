@@ -1,4 +1,5 @@
-import { boundStoredText, REDACTED } from './privacy/stored-text'
+import { isErrorTextKey, maskErrorText } from './privacy/error-text'
+import { boundStoredText } from './privacy/stored-text'
 import { DEFAULT_MAX_STRING_CHARS } from './types'
 
 const MAX_VALUE_DEPTH = 6
@@ -49,6 +50,15 @@ const CONTENT_EXACT_KEYS: Record<string, true> = {
   content: true,
   message_content: true,
   completion: true,
+  new_context: true,
+  system_reminders: true,
+  system_prompt_preview: true,
+  'response.model_output': true,
+  'gen_ai.input.messages': true,
+  'gen_ai.output.messages': true,
+  'gen_ai.system_instructions': true,
+  'gen_ai.tool.call.arguments': true,
+  'gen_ai.tool.call.result': true,
 }
 
 const CONTENT_SUFFIX_RE =
@@ -56,13 +66,6 @@ const CONTENT_SUFFIX_RE =
 
 /** Shell command lines, qualified or not; `command_name` and other command metadata do not match. */
 const COMMAND_KEY_RE = /(?:^|\.|(?:^|[._])(?:shell|bash|full)_)command(?:_line|_args)?$/i
-
-/**
- * Free error text, which can quote prompts or tool data. Types, codes, classes and counters do not
- * match, nor do `*_error` flags.
- */
-const ERROR_TEXT_KEY_RE =
-  /(?:^|\.)(?:error|exception)$|^stack$|(?:^|[._])(?:(?:error|exception)[._]?(?:message|stack)|stack[._]?trace)$/i
 
 export interface OtlpKeyValueInput {
   key: string
@@ -207,12 +210,19 @@ export function decodeOtlpAttributes(
 }
 
 /**
- * Error text with content capture off: a fixed marker, so readers still see that there was an
- * error. Empty values, booleans and numbers carry no text and are left to the common rules.
+ * With capture off, apply the key rules inside JSON text nested in a decoded value. Text that
+ * needs no filtering is kept as sent. Text cut by the length cap cannot be filtered: dropped.
  */
-function isErrorText(value: unknown): boolean {
-  if (typeof value === 'string') return value.replaceAll('\0', '').trim() !== ''
-  return typeof value === 'object' && value !== null && Object.keys(value).length > 0
+function filterJsonText(text: string, maxStringChars: number, depth: number): string | null {
+  if (!/^\s*[[{]/.test(text)) return text
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return text.length < maxStringChars ? text : null
+  }
+  const filtered = JSON.stringify(sanitizeValue(parsed, false, maxStringChars, depth, false))
+  return filtered === JSON.stringify(parsed) ? text : filtered
 }
 
 function sanitizeRecord(
@@ -220,15 +230,14 @@ function sanitizeRecord(
   captureContent: boolean,
   maxStringChars: number,
   depth: number,
+  inError = false,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, entry] of Object.entries(value)) {
     if (isSensitiveAttributeKey(key, captureContent)) continue
     const name = key.trim()
-    out[name] =
-      !captureContent && ERROR_TEXT_KEY_RE.test(name) && isErrorText(entry)
-        ? REDACTED
-        : sanitizeValue(entry, captureContent, maxStringChars, depth)
+    const isErrorText = !captureContent && isErrorTextKey(name, entry, inError)
+    out[name] = sanitizeValue(entry, captureContent, maxStringChars, depth, isErrorText)
   }
   return out
 }
@@ -238,10 +247,13 @@ function sanitizeValue(
   captureContent: boolean,
   maxStringChars: number,
   depth: number,
+  isErrorText: boolean,
 ): unknown {
   if (value === null || value === undefined) return null
   if (typeof value === 'string') {
-    return boundStoredText(value, maxStringChars)
+    const stored = boundStoredText(value, maxStringChars)
+    if (captureContent) return stored
+    return isErrorText ? maskErrorText(stored) : filterJsonText(stored, maxStringChars, depth)
   }
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
   if (typeof value === 'boolean') return value
@@ -249,7 +261,7 @@ function sanitizeValue(
   if (Array.isArray(value)) {
     return value
       .slice(0, MAX_ARRAY_ITEMS)
-      .map((v) => sanitizeValue(v, captureContent, maxStringChars, depth + 1))
+      .map((v) => sanitizeValue(v, captureContent, maxStringChars, depth + 1, isErrorText))
   }
   if (typeof value === 'object') {
     return sanitizeRecord(
@@ -257,6 +269,7 @@ function sanitizeValue(
       captureContent,
       maxStringChars,
       depth + 1,
+      isErrorText,
     )
   }
   return null

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createOtelIngestApp } from '../hono'
 import { createOtelTestDb, logsRequest, metricsRequest, nanos, ORG_A, str } from '../otel.fixture'
+import { parseOtlpLogsRequest } from '../otlp-parser'
 import { concat, field } from '../otlp-protobuf.fixture'
 import {
   createOtelIngestKey,
@@ -122,7 +123,7 @@ describe('content privacy of stored telemetry', () => {
         stack: '[redacted]',
         context: { errorMessage: '[redacted]', region: 'local', error: true },
         attempts: [{ error: '[redacted]' }],
-        details: { error: '[redacted]', code: 429 },
+        details: { error: { note: '[redacted]' }, code: 429 },
       })
       const body = events.find((event) => event.eventName === 'api_request_body')
       expect(body?.attributes).toMatchObject({ body_length: '26' })
@@ -168,6 +169,71 @@ describe('content privacy of stored telemetry', () => {
     const [metric] = (await listOtelMetrics(d1, { orgId: ORG_A })).items
     expect(metric?.value).toBe(3)
     expect(metric?.attributes).toEqual({ error: '[redacted]', 'error.type': 'Timeout' })
+  })
+
+  it('keeps the types and codes of structured errors and masks their text', async () => {
+    const error = { type: 'TimeoutError', code: 504, message: TEXT, causes: [TEXT], status: 'x' }
+    const masked = { ...error, message: '[redacted]', causes: ['[redacted]'] }
+    for (const key of ['error', 'exception', 'errorMessage']) {
+      expect(sanitizeAttributes({ [key]: error }, { captureContent: false })).toEqual({
+        [key]: masked,
+      })
+      expect(sanitizeAttributes({ [key]: error }, { captureContent: true })).toEqual({
+        [key]: error,
+      })
+    }
+    const nestedType = { error: { type: { note: TEXT } } }
+    expect(JSON.stringify(sanitizeAttributes(nestedType, { captureContent: false }))).not.toContain(
+      TEXT,
+    )
+  })
+
+  it('filters JSON text nested in JSON values, and leaves other text as sent', () => {
+    const inner = JSON.stringify({ errorMessage: TEXT, prompt: TEXT, code: 7 })
+    const plain = '{ "id": 9007199254740993 }'
+    const raw = { details: { attempt: inner, list: [inner], plain, log: '[INFO] started' } }
+    const filtered = JSON.stringify({ errorMessage: '[redacted]', code: 7 })
+    expect(sanitizeAttributes(raw, { captureContent: false })).toEqual({
+      details: { attempt: filtered, list: [filtered], plain, log: '[INFO] started' },
+    })
+    expect(sanitizeAttributes(raw, { captureContent: true })).toEqual(raw)
+    const cut = { details: { attempt: inner.slice(0, 40) } }
+    expect(sanitizeAttributes(cut, { captureContent: false, maxStringChars: 40 })).toEqual({
+      details: { attempt: null },
+    })
+  })
+
+  it('drops the standard generative AI message and tool call attributes', () => {
+    for (const key of [
+      'gen_ai.input.messages',
+      'gen_ai.output.messages',
+      'gen_ai.system_instructions',
+      'gen_ai.tool.call.arguments',
+      'gen_ai.tool.call.result',
+    ]) {
+      expect(sanitizeAttributes({ [key]: TEXT }, { captureContent: false })).toEqual({})
+      expect(sanitizeAttributes({ [key]: TEXT }, { captureContent: true })).toEqual({ [key]: TEXT })
+    }
+  })
+
+  it('never drops attributes of a row because short error text was masked', () => {
+    const attributes = [str('errorMessage', 'x'), str('kit.runtime', 'server')]
+    const resource = [
+      str('deployment.environment.name', 'production'),
+      str('error', 'x'),
+      ...Array.from({ length: 49 }, (_, i) =>
+        str(`k${String(i).padStart(2, '0')}`, 'v'.repeat(31)),
+      ),
+    ]
+    const keys = (captureContent: boolean, maxAttributesBytes: number) => {
+      const options = { orgId: ORG_A, receivedAt: T0, captureContent, maxAttributesBytes }
+      const { events } = parseOtlpLogsRequest(logsRequest([{ attributes }], resource), options)
+      return Object.keys(JSON.parse(events[0]?.attributesJson ?? '{}'))
+    }
+    for (let cap = 60; cap <= 2300; cap += 1) {
+      const masked = keys(false, cap)
+      expect(keys(true, cap).filter((key) => !masked.includes(key))).toEqual([])
+    }
   })
 
   it('separates error text and command lines from structured signals by key', () => {
