@@ -179,6 +179,26 @@ describe('admission around the consent page', () => {
     await redeem(f, clientId, await submitAfterGain('yes'))
   })
 
+  it('consumes the form on an outage while the earlier grant stays usable', async () => {
+    let policy: AuthorizeAdmission = async () => true
+    const f = app('consent form', (input, env) => policy(input, env))
+    const clientId = await f.register()
+    const earlier = await redeem(f, clientId, await authorize(f, 'consent form', clientId))
+    const submit = await openPage(f, clientId)
+    policy = async () => {
+      throw new Error('offline')
+    }
+    expectError(await submit('yes'), 'temporarily_unavailable')
+
+    policy = async () => true
+    expect((await submit('yes')).status).toBe(401)
+    expect((await f.call(earlier.access_token)).status).toBe(200)
+
+    const next = await redeem(f, clientId, await authorize(f, 'consent form', clientId))
+    expect((await f.call(next.access_token)).status).toBe(200)
+    expect((await f.call(earlier.access_token)).status).toBe(401)
+  })
+
   it('neither asks nor writes on display, invalid submission, cancellation or replay', async () => {
     const admission = vi.fn<AuthorizeAdmission>(async () => true)
     const f = app('consent form', admission)
