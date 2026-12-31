@@ -3,7 +3,7 @@ title: 'ADR-0015 — Remote MCP uses Streamable HTTP + Worker-issued OAuth token
 status: accepted
 normative: true
 date: 2026-09-16
-amended: 2026-12-08
+amended: 2026-12-31
 supersedes_notes: >
   The current decision incorporates the 2026-10-24 hosted-shell, consent-policy,
   provider 1.2 and configured-origin decisions, the 2026-11-07 static
@@ -23,6 +23,9 @@ supersedes_notes: >
   2026-12-08: D1 admits an opt-in Organization-bound API-key Bearer on a
   dedicated key route, `/mcp-key`, while `/mcp` stays OAuth-only; D6 and D7
   distinguish its admission and identity from OAuth (go-silex/unkillable-kit#596).
+  2026-12-31: D5 and D8 gain the optional deny-only authorizeAdmission seam, asked
+  before a new OAuth grant is created or replaced, on two observed Product needs.
+  grantAdmission and consent policy are unchanged (go-silex/unkillable-kit#1167).
 axial: false
 related:
   - docs/kit/architecture/adr/0001-primary-axis-packages-compose-apps.md
@@ -139,6 +142,7 @@ The optional `grantAdmission` predicate is deny-only and receives a
 provider-verified grant tuple. It cannot mint or alter identity, scope, audience,
 TTL or consent, and does not authorize individual tools. It runs on authenticated
 requests and code or refresh exchanges, not on authorization or revocation.
+A policy on a new authorization is the separate `authorizeAdmission` seam (D5).
 Caller hooks with `OAUTH_KV` access are trusted code: KV write access can mint grants.
 
 A refusal on exchange revokes the grant; a refusal on `/mcp` does not.
@@ -195,6 +199,20 @@ use it. Implementation: `packages/mcp/src/hosted/host-policy.ts`.
 > **Presentation only.** Optional `consentPresentation` is independent of `consent`. Omission preserves the existing English consent-page behavior; it does not change whether consent is required.
 
 > **Consent and `grantAdmission`.** The D2 admission seam never runs on `/authorize`: it cannot show, skip or force this page, and it changes no consent record, cookie, CSRF check, redirect-class warning or Deny redirect. A user can therefore Allow and the client still receive `invalid_grant` at the code exchange, which revokes that new OAuth grant.
+
+> **Admission of a new authorization.** The optional `authorizeAdmission` predicate is deny-only
+> and runs on `/authorize` at one point: after the built-in checks of a positive authorization, with
+> or without a page, and immediately before the provider creates the OAuth grant and revokes the one
+> it replaces. It receives the attested User and the validated client, never a grant ID: none exists
+> yet. On a submitted form the provider validates the stored request again first, so the App never
+> decides for a client that changed meanwhile.
+> Rendering, Deny and an invalid form do not run it. A refusal returns `access_denied` to the
+> client; an undecidable predicate must throw and returns `temporarily_unavailable`. Neither writes a
+> new OAuth grant nor touches an earlier one. After an admission the shell checks the live User again,
+> because the App may take any time to answer. A check made only before the page would miss a change
+> made while it is open; at the code exchange the earlier grant is already replaced. It is not atomic
+> with issuance, and it changes no consent policy, identity, scope or TTL. Omission keeps every
+> existing behavior.
 
 Consent presentation is static data, independent of consent policy. Product
 disclosures describe Product policy, not enforcement. Branding assets must be
@@ -258,6 +276,12 @@ Product copy stays Product-owned.
 The deny-only `grantAdmission` seam has an exception to the second-consumer
 condition for this seam alone. The barrier and its storage remain Product-owned.
 Tests, fixtures and dogfood prove behavior, not consumer provenance.
+
+The deny-only `authorizeAdmission` seam (D5) rests on two observed Product needs: one hosted
+composition checks account eligibility ahead of its consent page, and a separate standalone
+composition checks membership status when the person confirms. This cites those needs, not adoption
+of the seam, and does not extend the `grantAdmission` exception. The policy, its data and its
+storage remain Product-owned.
 
 The `isReservedPath` export has a separate exception. A caller may use it to
 refuse reserved paths before delegation without duplicating classification, but
