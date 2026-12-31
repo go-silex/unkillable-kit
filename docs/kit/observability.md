@@ -715,6 +715,11 @@ Set `APPLICATION_ALERTS_SLACK_TOKEN` (secret) and `APPLICATION_ALERTS_SLACK_CHAN
 is the Cron event's `scheduledTime`; each tick evaluates the closed windows since the previous
 one, at most `maxCatchUpWindows`, never one past the lateness horizon.
 
+Change `targets` while the evaluator is up to date. If the set of scopes changed and the tick would
+skip windows, the evaluation fails before writing or sending anything, and so does every later
+tick until an operator intervenes. The order of the targets and their labels do not count as a
+change, nor does a first evaluation. A dry run is not refused: it reports `skippedWindows`.
+
 **Migration.** Sync the opt-in `application_alerts` schema set (`0042_application_alerts.sql`)
 with `--modules core,audit,otel,otel_metric_losses,application_alerts` and apply it before
 setting the configuration. It adds `application_alert_state` (one row per evaluator) and

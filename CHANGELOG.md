@@ -123,6 +123,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   bounded purge. Without it the purge is unchanged
   ([early event expiry](packages/otel/README.md#early-event-expiry-opt-in),
   go-silex/unkillable-kit#1022).
+- Scheduled application alerts now fail before writing or sending when `targets` changed and the
+  tick would skip windows; an operator must then intervene. Late ticks with the same targets still
+  catch up as before
+  ([scheduled application alerts](docs/kit/observability.md#scheduled-application-alerts-opt-in)).
 - `createOtelIngestApp` in `@kit/otel/hono` accepts an optional `select.omitLogAttributes` rule that
   names top-level attributes to leave out of a kept log's stored JSON. The event, its columns and
   the response counts stay the same; names that alerts and trace links read are refused. Omitted
