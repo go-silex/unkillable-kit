@@ -417,14 +417,15 @@ async function refreshDependabot(tip: string) {
   }
 }
 
-// Both post-merge steps are repeatable; `pinned` is the recorded tip, the only one to refresh against.
-async function finalize(bun: string, pinned: string | undefined) {
-  if (pinned) await refreshDependabot(pinned)
-  if ((await run(bun, ['run', 'zero-edit'])).code !== 0) {
-    stop(
-      'stop: merge is committed; resolve zero-edit findings or intentionally refresh exceptions as documented',
-    )
+async function finalize(bun: string, tip: string) {
+  // Refresh only against the recorded tip; an older one is a superseded parent.
+  if ((await quietGit('grep', '-qF', `"${tip}"`, 'HEAD', '--', inheritance)).code === 0) {
+    await refreshDependabot(tip)
+    if ((await run(bun, ['run', 'zero-edit'])).code === 0) return
   }
+  stop(
+    'stop: merge is committed; resolve zero-edit findings or intentionally refresh exceptions as documented',
+  )
 }
 
 async function main(args: string[]) {
@@ -439,10 +440,8 @@ async function main(args: string[]) {
   }
   await checkNotices(tip, name, verifiedFor)
   if ((await git('merge-base', '--is-ancestor', tip, 'HEAD')).code === 0) {
-    if (!check) {
-      const pinned = await quietGit('grep', '-qF', `"${tip}"`, 'HEAD', '--', inheritance)
-      await finalize(bun, pinned.code === 0 ? tip : undefined)
-    }
+    // Ancestry is not proof. A tree that passes needs no refresh, nor the identity a refresh requires.
+    if (!check && (await run(bun, ['run', 'zero-edit'])).code !== 0) await finalize(bun, tip)
     console.log(`already up to date with ${name}`)
     return 0
   }

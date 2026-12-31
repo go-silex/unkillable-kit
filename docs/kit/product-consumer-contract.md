@@ -611,8 +611,8 @@ the merge commit, fix the cause and rerun the same command; it reports up to dat
 checks that follow the commit pass.
 
 1. Fetch `upstream`. Report a `packageManager` move and stop at a new App token pin. If the Product
-   already contains the tip, skip steps 2 and 3 and verify with `zero-edit`; at the recorded
-   `upstreamCommit`, first rerun step 4's scan refresh.
+   already contains the tip, skip steps 2 and 3 and verify with `zero-edit`; if that fails at the
+   recorded `upstreamCommit`, rerun step 4.
 2. Open the merge, prune omitted Apps and `kit_only` paths, drop those root commands, restore the root `LICENSE`, and record the Kit tip.
 3. Stage `bun.lock` and the marker. Frozen-install (`--minimum-release-age 0`), unset
    `LOCK_RANGES_ROOT` and run `lock-ranges:check`; run `lock-provenance:check` with an omission

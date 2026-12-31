@@ -165,8 +165,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 - Rerunning `kit-upgrade` after it stopped past the merge commit now finishes the Product scan
   refresh and `zero-edit` instead of reporting `already up to date`. On a commit the Product already
-  contains, the command now runs `zero-edit` and fails if it fails; at the recorded
-  `upstreamCommit` it also needs the repository identity that the scan generator needs
+  contains, the command now runs `zero-edit`. If that fails at the recorded `upstreamCommit`, it
+  refreshes the scan, which needs the repository identity, and checks again; otherwise it stops
   ([Pulling kit upgrades](docs/kit/product-consumer-contract.md#pulling-kit-upgrades),
   go-silex/unkillable-kit#1147).
 - Ready Kit PRs to `main` that match the [browser workflow](docs/kit/testing/phased-tooling.md)

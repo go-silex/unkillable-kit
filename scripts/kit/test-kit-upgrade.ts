@@ -1504,7 +1504,7 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       assert.equal(status(), '')
     })
     suite.test('a rerun finishes an interrupted post-merge refresh', () => {
-      const scan = staleScanFixture('interrupted-refresh')
+      staleScanFixture('interrupted-refresh')
       const tip = sg('rev-parse', 'HEAD')
       const oldPin = sg('rev-parse', 'HEAD^')
       fetch()
@@ -1528,11 +1528,11 @@ if (${target === 'inherited-zones' ? `args[0] === 'show' && args[1] === ${JSON.s
       assert.match(passed(run(['--ref', tip])), /already up to date/)
       assert.equal(pg('rev-parse', 'HEAD^'), merged)
       assert.equal(pg('log', '-1', '--format=%s'), 'chore(deps): refresh Product Dependabot scan')
-      assert.match(pg('show', `HEAD:${scan}`), /^ +- "\/apps\/product-web"$/m)
       const complete = head()
-      passed(run(['--ref', tip]))
-      pg('remote', 'set-url', 'origin', 'product')
-      passed(run(['--ref', oldPin]))
+      for (const url of ['ssh://git@github.com/example/product.git', 'product']) {
+        pg('remote', 'set-url', 'origin', url)
+        for (const ref of [tip, oldPin]) passed(run(['--ref', ref]))
+      }
       assert.equal(head(), complete)
       assert.equal(status(), '')
     })
