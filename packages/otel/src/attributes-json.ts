@@ -1,3 +1,4 @@
+import { sanitizeAttributes } from './sanitize'
 import { DEFAULT_MAX_ATTRIBUTES_BYTES } from './types'
 
 /** One serialized `"key":value` member of an attributes object, with its UTF-8 byte length. */
@@ -5,6 +6,8 @@ export interface AttributeFragment {
   key: string
   json: string
   bytes: number
+  /** Bytes the member had before content filtering, which rank it; `bytes` when absent. */
+  sentBytes?: number
 }
 
 export const TRUNCATED_KEY = '_truncated'
@@ -28,6 +31,30 @@ function utf8ByteLength(text: string): number {
   return bytes
 }
 
+const bySentSize = (a: AttributeFragment, b: AttributeFragment) =>
+  (a.sentBytes ?? a.bytes) - (b.sentBytes ?? b.bytes)
+
+/** Bytes of the members and their separators. */
+export function fragmentsSize(fragments: readonly AttributeFragment[]): number {
+  return fragments.reduce((sum, fragment) => sum + fragment.bytes + 1, 0)
+}
+
+/**
+ * Rank members by the size they were sent with. Without it, a value that content filtering made
+ * smaller would pass ahead of an unfiltered attribute and take its room.
+ */
+export function rankBySentSize(
+  fragments: readonly AttributeFragment[],
+  attrs: Record<string, unknown>,
+  maxStringChars: number,
+): AttributeFragment[] {
+  const sent = toAttributeFragments(
+    sanitizeAttributes(attrs, { captureContent: true, maxStringChars }),
+  )
+  const sizes = new Map(sent.map((fragment) => [fragment.key, fragment.bytes]))
+  return fragments.map((fragment) => ({ ...fragment, sentBytes: sizes.get(fragment.key) }))
+}
+
 /** Removes the members named in `keys` from `members` and returns them in `keys` order. */
 function takeKeys(members: Map<string, AttributeFragment>, keys: readonly string[]) {
   const taken: AttributeFragment[] = []
@@ -40,31 +67,36 @@ function takeKeys(members: Map<string, AttributeFragment>, keys: readonly string
   return taken
 }
 
-/**
- * Serialize each attribute once. With a budget, keep the smallest members that fit so a shared
- * group (resource attributes) costs at most `budgetBytes` in every row that repeats it. The
- * `exempt` members are always kept and not counted: the row cap, applied once later attributes
- * have overridden them, decides whether they stay.
- */
+/** Serialize each attribute once, within an optional budget (see `limitFragments`). */
 export function toAttributeFragments(
   attrs: Record<string, unknown>,
   budgetBytes = Number.POSITIVE_INFINITY,
   exempt: readonly string[] = [],
 ): AttributeFragment[] {
-  const fragments: AttributeFragment[] = []
-  let total = 0
-  for (const [key, value] of Object.entries(attrs)) {
+  const fragments = Object.entries(attrs).map(([key, value]) => {
     const json = `${JSON.stringify(key)}:${JSON.stringify(value ?? null)}`
-    const bytes = utf8ByteLength(json)
-    fragments.push({ key, json, bytes })
-    total += bytes + 1
-  }
-  if (total <= budgetBytes) return fragments
+    return { key, json, bytes: utf8ByteLength(json) }
+  })
+  return limitFragments(fragments, budgetBytes, exempt)
+}
+
+/**
+ * Within a budget, keep the smallest members that fit so a shared
+ * group (resource attributes) costs at most `budgetBytes` in every row that repeats it. The
+ * `exempt` members are always kept and not counted: the row cap, applied once later attributes
+ * have overridden them, decides whether they stay.
+ */
+export function limitFragments(
+  fragments: AttributeFragment[],
+  budgetBytes: number,
+  exempt: readonly string[],
+): AttributeFragment[] {
+  if (fragmentsSize(fragments) <= budgetBytes) return fragments
   const others = new Map(fragments.map((fragment) => [fragment.key, fragment]))
   const kept = takeKeys(others, exempt)
   let size = 0
-  for (const fragment of [...others.values()].sort((a, b) => a.bytes - b.bytes)) {
-    if (size + fragment.bytes + 1 > budgetBytes) break
+  for (const fragment of [...others.values()].sort(bySentSize)) {
+    if (size + fragment.bytes + 1 > budgetBytes) continue
     kept.push(fragment)
     size += fragment.bytes + 1
   }
@@ -91,8 +123,8 @@ export function composeAttributesJson(
   }
   for (const fragment of reserved) merged.set(fragment.key, fragment)
   const members = [...merged.values()]
-  const total = members.reduce((sum, fragment) => sum + fragment.bytes + 1, 1)
-  if (total <= maxBytes) return `{${members.map((fragment) => fragment.json).join(',')}}`
+  if (fragmentsSize(members) + 1 <= maxBytes)
+    return `{${members.map((fragment) => fragment.json).join(',')}}`
 
   merged.delete(TRUNCATED_KEY)
   for (const fragment of reserved) merged.delete(fragment.key)
@@ -103,8 +135,8 @@ export function composeAttributesJson(
   let size = fitting.reduce((sum, fragment) => sum + fragment.bytes + 1, 2)
   size += TRUNCATED_MEMBER.length
   if (size > maxBytes) return `{${kept.join(',')}}`
-  for (const fragment of [...merged.values()].sort((a, b) => a.bytes - b.bytes)) {
-    if (size + fragment.bytes + 1 > maxBytes) break
+  for (const fragment of [...merged.values()].sort(bySentSize)) {
+    if (size + fragment.bytes + 1 > maxBytes) continue
     kept.push(fragment.json)
     size += fragment.bytes + 1
   }

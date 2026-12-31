@@ -1,4 +1,5 @@
-import { isErrorTextKey, maskErrorText } from './privacy/error-text'
+import { isErrorId, isErrorTextKey, maskErrorText } from './privacy/error-text'
+import { someJsonMember } from './privacy/json-text'
 import { boundStoredText } from './privacy/stored-text'
 import { DEFAULT_MAX_STRING_CHARS } from './types'
 
@@ -210,19 +211,23 @@ export function decodeOtlpAttributes(
 }
 
 /**
- * With capture off, apply the key rules inside JSON text nested in a decoded value. Text that
- * needs no filtering is kept as sent. Text cut by the length cap cannot be filtered: dropped.
+ * The stored form of a text value. With capture off, error text is masked, and JSON text holding a
+ * member that must not be stored is dropped whole: rewriting it would alter its other values.
  */
-function filterJsonText(text: string, maxStringChars: number, depth: number): string | null {
-  if (!/^\s*[[{]/.test(text)) return text
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return text.length < maxStringChars ? text : null
-  }
-  const filtered = JSON.stringify(sanitizeValue(parsed, false, maxStringChars, depth, false))
-  return filtered === JSON.stringify(parsed) ? text : filtered
+function sanitizeText(
+  value: string,
+  captureContent: boolean,
+  maxStringChars: number,
+  isErrorText: boolean,
+): string | null {
+  const stored = boundStoredText(value, maxStringChars)
+  if (captureContent) return stored
+  if (isErrorText) return maskErrorText(stored)
+  const isFiltered = someJsonMember(
+    stored,
+    (key, isText) => isSensitiveAttributeKey(key, false) || (isText && isErrorTextKey(key)),
+  )
+  return isFiltered ? null : stored
 }
 
 function sanitizeRecord(
@@ -236,7 +241,8 @@ function sanitizeRecord(
   for (const [key, entry] of Object.entries(value)) {
     if (isSensitiveAttributeKey(key, captureContent)) continue
     const name = key.trim()
-    const isErrorText = !captureContent && isErrorTextKey(name, entry, inError)
+    const isErrorText =
+      !captureContent && (isErrorTextKey(name) || (inError && !isErrorId(name, entry)))
     out[name] = sanitizeValue(entry, captureContent, maxStringChars, depth, isErrorText)
   }
   return out
@@ -251,9 +257,7 @@ function sanitizeValue(
 ): unknown {
   if (value === null || value === undefined) return null
   if (typeof value === 'string') {
-    const stored = boundStoredText(value, maxStringChars)
-    if (captureContent) return stored
-    return isErrorText ? maskErrorText(stored) : filterJsonText(stored, maxStringChars, depth)
+    return sanitizeText(value, captureContent, maxStringChars, isErrorText)
   }
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
   if (typeof value === 'boolean') return value

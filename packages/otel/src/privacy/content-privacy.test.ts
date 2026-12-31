@@ -188,19 +188,37 @@ describe('content privacy of stored telemetry', () => {
     )
   })
 
-  it('filters JSON text nested in JSON values, and leaves other text as sent', () => {
-    const inner = JSON.stringify({ errorMessage: TEXT, prompt: TEXT, code: 7 })
-    const plain = '{ "id": 9007199254740993 }'
-    const raw = { details: { attempt: inner, list: [inner], plain, log: '[INFO] started' } }
-    const filtered = JSON.stringify({ errorMessage: '[redacted]', code: 7 })
-    expect(sanitizeAttributes(raw, { captureContent: false })).toEqual({
-      details: { attempt: filtered, list: [filtered], plain, log: '[INFO] started' },
-    })
-    expect(sanitizeAttributes(raw, { captureContent: true })).toEqual(raw)
-    const cut = { details: { attempt: inner.slice(0, 40) } }
-    expect(sanitizeAttributes(cut, { captureContent: false, maxStringChars: 40 })).toEqual({
-      details: { attempt: null },
-    })
+  it('drops nested JSON text that holds filtered values, and keeps other text as sent', () => {
+    const off = (attempt: string, maxStringChars = 2048) =>
+      sanitizeAttributes({ details: { attempt } }, { captureContent: false, maxStringChars })
+    const dropped = { details: { attempt: null } }
+    const nested = JSON.stringify({ data: JSON.stringify({ prompt: TEXT }) })
+    for (const text of [
+      `{"errorMessage":"${TEXT}","code":7}`,
+      `[{"prompt":"${TEXT}"}]`,
+      // The parsed value keeps only the last of repeated members; the stored text would not.
+      `{"step":{"prompt":"${TEXT}"},"step":"ok"}`,
+      `{"id":9007199254740993,"prompt":"${TEXT}"}`,
+      `{"pr\\u006fmpt":"${TEXT}"}`,
+      nested,
+    ]) {
+      expect(off(text)).toEqual(dropped)
+      expect(sanitizeAttributes({ details: { attempt: text } }, { captureContent: true })).toEqual({
+        details: { attempt: text },
+      })
+    }
+    // Text cut by the length cap, at every position where some content is left.
+    for (let cap = nested.indexOf(TEXT) + 1; cap <= nested.length; cap += 1) {
+      expect(off(nested, cap)).toEqual(dropped)
+    }
+    for (const text of [
+      '{ "id": 9007199254740993, "cost": 1e20 }',
+      '{"ok":true,"error":null,"input_tokens":3}',
+      '[INFO] started',
+      '["prompt", "error"]',
+    ]) {
+      expect(off(text)).toEqual({ details: { attempt: text } })
+    }
   })
 
   it('drops the standard generative AI message and tool call attributes', () => {
@@ -233,6 +251,40 @@ describe('content privacy of stored telemetry', () => {
     for (let cap = 60; cap <= 2300; cap += 1) {
       const masked = keys(false, cap)
       expect(keys(true, cap).filter((key) => !masked.includes(key))).toEqual([])
+    }
+  })
+
+  it('keeps the environment of metric points and losses when filtering shrinks a value', async () => {
+    const labels = (count: number, size: number, last: number) => [
+      ...Array.from({ length: count }, (_, i) =>
+        str(`k${String(i).padStart(2, '0')}`, 'v'.repeat(size)),
+      ),
+      str('kzz', 'v'.repeat(last)),
+    ]
+    const environment = str('deployment.environment.name', 'production')
+    // Each group fills the resource budget exactly, before the filtered value.
+    const cases = [
+      [...labels(49, 31, 13), str('details', JSON.stringify({ data: `{"prompt":"${TEXT}"}` }))],
+      [...labels(48, 32, 5), str('worker.backend.io.exception.message', '\u20ac')],
+      [...labels(48, 32, 5), str('worker.backend.io.exception.message', TEXT)],
+    ]
+    for (const extra of cases) {
+      const d1 = await createOtelTestDb()
+      const app = createOtelIngestApp({ getDb: () => d1, now: () => T0, maxBatchRecords: 1 })
+      const { plaintextKey } = await createOtelIngestKey(d1, { orgId: ORG_A, name: 'k', nowMs: T0 })
+      const dataPoints = [1, 2].map((asInt) => ({ timeUnixNano: nanos(T0), asInt }))
+      const [group] = metricsRequest([{ name: 'calls', gauge: { dataPoints } }]).resourceMetrics
+      const attributes = [str('service.name', 'agent'), environment, ...extra]
+      const response = await app.request('/v1/metrics', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${plaintextKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ resourceMetrics: [{ ...group, resource: { attributes } }] }),
+      })
+      expect(response.status).toBe(200)
+      const [metric] = (await listOtelMetrics(d1, { orgId: ORG_A })).items
+      expect(metric?.attributes['deployment.environment.name']).toBe('production')
+      const loss = await d1.prepare('SELECT environment FROM otel_metric_losses').bind().first()
+      expect(loss).toEqual({ environment: 'production' })
     }
   })
 

@@ -10,10 +10,13 @@ const ERROR_TEXT_KEY_RE =
 /** Members that identify an error inside a structured `error` or `exception` value. */
 const ERROR_ID_KEY_RE = /^(?:(?:error|exception)[._]?)?(?:type|code|name|class|category|status)$/i
 
-/** Whether the text under `key` is error text, given that its parent may be an error value. */
-export function isErrorTextKey(key: string, value: unknown, inError: boolean): boolean {
-  if (ERROR_TEXT_KEY_RE.test(key)) return true
-  return inError && !(typeof value === 'string' && ERROR_ID_KEY_RE.test(key))
+export function isErrorTextKey(key: string): boolean {
+  return ERROR_TEXT_KEY_RE.test(key)
+}
+
+/** Whether a member of an error value identifies the error instead of describing it. */
+export function isErrorId(key: string, value: unknown): boolean {
+  return typeof value === 'string' && ERROR_ID_KEY_RE.test(key)
 }
 
 /**
