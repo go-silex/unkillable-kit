@@ -237,6 +237,8 @@ describe('content privacy of stored telemetry', () => {
       status_code: '429',
       'http.route': '/users/{id}',
       'duration.ms': '.5',
+      input_tokens: '0x10',
+      retries: ' -1.5e3 ',
       padded: ' false ',
       error: { code: '-32601', type: 'Timeout' },
       duration_ms: '12.5',
@@ -246,6 +248,24 @@ describe('content privacy of stored telemetry', () => {
       usage: { input_tokens: 3, cached: true },
     }
     expect(stored({ ...kept, status_text: 'free words' })).toEqual(kept)
+  })
+
+  it('does not take encoded text for a number', () => {
+    const encoded = '0x63616e617279'
+    const long = '1'.repeat(41)
+    expect(stored({ note: encoded, octal: '0o17', bits: '0b11', long })).toEqual({})
+    expect(stored({ list: [encoded, '7'] })).toEqual({ list: ['7'] })
+    // Inside an error, only recognized names keep text, numbers included.
+    const error = {
+      message: encoded,
+      note: '42',
+      causes: ['42'],
+      code: '-32601',
+      status_code: '504',
+    }
+    expect(stored({ error })).toEqual({
+      error: { ...error, message: '[redacted]', note: '[r', causes: ['[r'] },
+    })
   })
 
   it('keeps declared text that fits its rule, and marks any other value under those names', () => {

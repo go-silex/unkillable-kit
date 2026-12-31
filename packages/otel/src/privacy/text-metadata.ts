@@ -1,3 +1,4 @@
+import { asBoolInt, asNumber } from '../otlp-schemas'
 import { isSensitiveAttributeKey } from '../sanitize'
 import { isContentKey, isErrorTextKey } from './content-keys'
 
@@ -22,6 +23,14 @@ const MAX_VALUE_CHARS = 128
 const MAX_COLUMN_CHARS = 320
 
 const isIdentifier: AcceptText = (text) => /^[A-Za-z0-9][\w.:/@+[\]-]{0,127}$/.test(text)
+
+/** Any spelling of a number or a flag that the column readers accept. */
+const isScalar: AcceptText = (text) =>
+  asNumber(text, -Number.MAX_VALUE, Number.MAX_VALUE) !== null || asBoolInt(text) !== null
+
+/** A flag or a short decimal number; other bases could carry encoded text. */
+export const isPlainScalar: AcceptText = (text) =>
+  isScalar(text) && (asBoolInt(text) !== null || /^[\s\d.e+-]{1,40}$/i.test(text))
 
 const names = (accepts: AcceptText, keys: string): [string, AcceptText][] =>
   keys
@@ -55,8 +64,20 @@ const STANDARD_RULES: ReadonlyMap<string, AcceptText> = new Map([
     exception.type exception.code
     `,
   ),
+  ...names(
+    isScalar,
+    `
+    duration_ms duration.ms cost_usd cost.usd success
+    input_tokens output_tokens cache_read_tokens cache_creation_tokens
+    input_token_count output_token_count cached_token_count
+    status_code http.status_code http.response.status_code
+    `,
+  ),
   // Too generic to trust with a sentence.
-  ...names(isIdentifier, 'type code name class category status kind'),
+  ...names(
+    (text) => isIdentifier(text) || isScalar(text),
+    'type code name class category status kind',
+  ),
 ])
 
 function compileRule(name: string, rule: TextMetadataRule): AcceptText {
