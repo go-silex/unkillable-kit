@@ -14,6 +14,7 @@ import { grantedScope, isUrlClientId, shouldAutoApproveConsent } from './host-po
 import { grantMetadata, normalizeIdentity } from './identity-props'
 import { consentLocale, type ResolvedConsentPresentation } from './presentation'
 import { isProductRegistered } from './product-registered'
+import type { AdmissionOutcome } from './token-admission'
 
 export type AuthorizeEnv = HostedMcpEnv & { OAUTH_PROVIDER: OAuthHelpers }
 
@@ -21,6 +22,10 @@ export type AuthorizeDeps = {
   identityPort: McpIdentityPort
   /** `null` admits: the account is live and `credentialGeneration` is still its current one. */
   accountAdmission: (userId: string, credentialGeneration: number) => Promise<Response | null>
+  /** The App's optional policy, asked only by `completeAs`. */
+  authorizeAdmission?:
+    | ((input: { userId: string; clientId: string }) => Promise<AdmissionOutcome>)
+    | undefined
   apiBaseUrl: string
   consent: ConsentPolicy
   consentPresentation?: ResolvedConsentPresentation
@@ -57,11 +62,23 @@ function redirectError(
 
 async function completeAs(
   env: AuthorizeEnv,
+  deps: AuthorizeDeps,
   request: AuthRequest,
   scope: string[],
   identity: AttestedMcpIdentity,
   headers?: Record<string, string>,
 ): Promise<Response> {
+  // Before the provider call: it writes the new grant, then revokes the one it replaces.
+  const admission = await deps.authorizeAdmission?.({
+    userId: identity.userId,
+    clientId: request.clientId,
+  })
+  if (admission === 'denied') {
+    return redirectError(request, 'access_denied', 'Authorization refused', headers)
+  }
+  if (admission === 'unavailable') {
+    return redirectError(request, 'temporarily_unavailable', 'Service unavailable', headers)
+  }
   let redirectTo: string
   try {
     ;({ redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
@@ -112,7 +129,7 @@ async function handleConsentPost(
   if (String(form.get('consent')) !== 'yes') {
     return redirectError(consent.request, 'access_denied', 'The user denied the request', clear)
   }
-  return completeAs(env, consent.request, consent.scope, consent.identity, clear)
+  return completeAs(env, deps, consent.request, consent.scope, consent.identity, clear)
 }
 
 async function renderConsentPage(
@@ -218,7 +235,7 @@ export async function handleAuthorize(
   if (
     await completesWithoutPage(deps.consent, env, request, oauthRequest.clientId, identity.email)
   ) {
-    return completeAs(env, oauthRequest, scope, identity)
+    return completeAs(env, deps, oauthRequest, scope, identity)
   }
   return renderConsentPage(request, env, oauthRequest, scope, identity, deps.consentPresentation)
 }

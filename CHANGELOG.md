@@ -95,6 +95,14 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - If an HTTP 200 inference response is interrupted, the connector reports `MALFORMED_ANSWER`. An instruction trial stops rather than retrying with unknown token usage.
 - Slack history no longer repeats a reply returned in both the channel and a thread on the same page. Long mentions preserve whole characters and escaped entities at the cutoff.
 
+### MCP
+
+- `@kit/mcp/hosted` adds the optional, deny-only `authorizeAdmission`: an App applies its current
+  policy to a User and client right before a new OAuth grant is created or replaced, with or without
+  a consent page. A refusal or an unavailable answer redirects to the client with a standard error
+  and leaves earlier grants usable. Omitted, nothing changes
+  ([hosted shell](packages/mcp/README.md#hosted-shell), go-silex/unkillable-kit#1167).
+
 ### Product checks
 
 - Moving a file between protected paths no longer hides the source deletion. Local changed-App coverage also considers the original path of a moved file.

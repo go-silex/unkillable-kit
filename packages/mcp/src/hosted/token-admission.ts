@@ -16,11 +16,19 @@ export type GrantAdmission<Env extends HostedMcpEnv> = (
   env: Env,
 ) => Promise<boolean>
 
-export async function runGrantAdmission<Env extends HostedMcpEnv>(
-  admission: GrantAdmission<Env>,
-  input: GrantAdmissionInput,
+/** The App's current policy on a new authorization, which has no OAuth grant ID yet. */
+export type AuthorizeAdmission<Env extends HostedMcpEnv> = (
+  input: Pick<GrantPrincipal, 'userId' | 'clientId'>,
   env: Env,
-): Promise<'allowed' | 'denied' | 'unavailable'> {
+) => Promise<boolean>
+
+export type AdmissionOutcome = 'allowed' | 'denied' | 'unavailable'
+
+export async function runAdmission<Input, Env extends HostedMcpEnv>(
+  admission: (input: Input, env: Env) => Promise<boolean>,
+  input: Input,
+  env: Env,
+): Promise<AdmissionOutcome> {
   try {
     const result = await admission(input, env)
     if (result === true) return 'allowed'
@@ -62,7 +70,7 @@ export function tokenAdmission<Env extends HostedMcpEnv>(
         : { status: 'denied' }
     const status =
       account.status === 'allowed' && admission
-        ? await runGrantAdmission(
+        ? await runAdmission(
             admission,
             { phase: 'token', grantType, ...principal },
             stripOauthHelper(env),

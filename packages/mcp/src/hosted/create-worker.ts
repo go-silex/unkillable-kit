@@ -13,7 +13,7 @@ import {
 import { allowDynamicClientRegistration, isReservedPath, mcpPublicOrigin } from './host-policy'
 import { snapshotPresentation } from './presentation'
 import type { HostedShell } from './shell'
-import type { GrantAdmission } from './token-admission'
+import type { AuthorizeAdmission, GrantAdmission } from './token-admission'
 
 /**
  * A `fetch`-only handler. A co-located product Worker keeps its other handlers
@@ -48,6 +48,12 @@ export type HostedMcpWorkerOptions<
   ) => void
   /** Deny-only admission for an existing OAuth grant. The environment excludes OAUTH_PROVIDER. */
   grantAdmission?: GrantAdmission<Env>
+  /**
+   * Deny-only admission of a new authorization, asked on `/authorize` immediately before the OAuth
+   * grant is created or replaced, with or without a consent page. `false` refuses; throw when the
+   * answer is unknown. The environment excludes OAUTH_PROVIDER.
+   */
+  authorizeAdmission?: AuthorizeAdmission<Env>
   identityPort: IdentitySource<Env>
   /** Passed verbatim to `identityPort.resolve`. */
   apiBaseUrl: (env: Env, request: Request) => string
@@ -88,6 +94,10 @@ export function createHostedMcpWorker<
   if (grantAdmission !== undefined && typeof grantAdmission !== 'function') {
     throw new TypeError('grantAdmission must be a function')
   }
+  const authorizeAdmission = opts.authorizeAdmission
+  if (authorizeAdmission !== undefined && typeof authorizeAdmission !== 'function') {
+    throw new TypeError('authorizeAdmission must be a function')
+  }
   const { app, authorization, register } = opts
   if (Boolean(app) !== Boolean(authorization)) {
     throw new TypeError('app and authorization must be configured together')
@@ -111,6 +121,7 @@ export function createHostedMcpWorker<
   const settings = {
     app,
     authorization,
+    authorizeAdmission,
     consent,
     consentPresentation,
     grantAdmission,
