@@ -149,6 +149,11 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   attributes whose name holds a recognizable credential. A declared `identifier` holds up to 192
   characters instead of 128; list items and fixed values stay at 128
   ([privacy](packages/otel/README.md#privacy)).
+- **Product action:** with an Organization's content capture off, `@kit/otel` no longer names a log
+  event after a `name` attribute whose text it masks, such as a sentence; that event is stored as
+  `log`. If your views, `select` rules or alerts match such a name, send a stable `eventName` or
+  `event.name` instead. Stored rows are not rewritten
+  ([log event names](packages/otel/README.md#log-event-names)).
 
 ### Dependencies
 
