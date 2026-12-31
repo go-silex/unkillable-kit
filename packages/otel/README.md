@@ -237,6 +237,6 @@ createOtelIngestApp({
 })
 ```
 
-Text that does not fit its rule is removed whole. `defineTextMetadata` throws on names that carry content, credentials or error text, on names the Kit already keeps, on more than 64 names, and on invalid rules. `select` rules run later and cannot recover removed text. The guarantee rests on names: a sender that puts a prompt under a recognized name, or in an attribute name, has it stored.
+A value that does not fit its rule becomes the same `[redacted]` marker, so a `select` rule can still tell it from an absent attribute; the marker never fits a declared rule unless you list it. Text under undeclared names leaves no trace. `defineTextMetadata` throws on names that carry content, credentials or error text, on names the Kit already keeps, on more than 64 names, and on invalid rules. `select` rules run later and cannot recover removed text. The guarantee rests on names: a sender that puts a prompt under a recognized name, or in an attribute name, has it stored.
 
 With `captureContent: true`, content attributes are stored too, for new ingestion only. In both modes, credential attributes are dropped, and stored strings have bearer tokens and key assignments redacted. Histogram and summary points keep their sum and count only. See [ADR-0030](../../docs/kit/architecture/adr/0030-otel-otlp-ingestion.md) D3–D5 for the full contract.

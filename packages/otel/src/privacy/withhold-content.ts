@@ -5,14 +5,18 @@ import { type TextMetadata, textRule } from './text-metadata'
 /** Numbers and flags that exporters send as text. */
 const SCALAR_TEXT_RE = /^(?:true|false|[-+]?\d{1,20}(?:\.\d{1,20})?(?:e[-+]?\d{1,3})?)$/i
 
+/** Never longer than what it replaces, so the row stays within its byte cap. */
+const marker = (length: number) => REDACTED.slice(0, Math.max(0, length))
+
 function withholdText(text: string, key: string, inError: boolean, declared?: TextMetadata) {
-  // Never longer than the text, so the row stays within its byte cap.
-  const marker = text.trim() === '' ? text : REDACTED.slice(0, text.length)
-  if (isErrorTextKey(key)) return marker
+  const masked = text.trim() === '' ? text : marker(text.length)
+  if (isErrorTextKey(key)) return masked
   const rule = textRule(key, declared)
   if (rule?.(text)) return text
-  if (inError) return marker
-  return SCALAR_TEXT_RE.test(text) ? text : undefined
+  if (inError) return masked
+  if (SCALAR_TEXT_RE.test(text)) return text
+  // A known name stays present, so `select` rules can tell a bad value from an absent one.
+  return rule ? masked : undefined
 }
 
 /** The stored form of one value, or undefined when nothing of it may be stored. */
@@ -24,6 +28,8 @@ function withholdValue(
 ): unknown {
   if (typeof value === 'string') return withholdText(value, key, inError, declared)
   if (typeof value !== 'object' || value === null) return value
+  // Without the two quotes a string adds.
+  if (declared?.has(key)) return marker(JSON.stringify(value).length - 2)
   const isErrorValue = inError || isErrorTextKey(key)
   if (Array.isArray(value)) {
     // Items have no name of their own: only error markers, numbers, flags and members remain.
@@ -53,7 +59,7 @@ function withholdMembers(
 
 /**
  * With content capture off, the stored form of the attributes a row keeps: text stays only under a
- * recognized or declared metadata name, and error text becomes a marker. It runs after the byte
+ * recognized or declared metadata name that accepts it, and error text becomes a marker. It runs after the byte
  * caps chose the attributes and only makes them smaller, so it never changes which others are kept.
  */
 export function withholdContent(attributesJson: string, declared?: TextMetadata): string {

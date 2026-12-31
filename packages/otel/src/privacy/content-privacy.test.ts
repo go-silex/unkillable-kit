@@ -244,7 +244,7 @@ describe('content privacy of stored telemetry', () => {
     expect(stored({ ...kept, status_text: 'free words' })).toEqual(kept)
   })
 
-  it('keeps declared text that fits its rule, and nothing else under those names', () => {
+  it('keeps declared text that fits its rule, and marks any other value under those names', () => {
     const declared = defineTextMetadata({
       'app.profile': 'identifier',
       'app.mode': ['sync', 'in review'],
@@ -260,12 +260,45 @@ describe('content privacy of stored telemetry', () => {
     }
     expect(stored(fits, declared)).toEqual(fits)
     expect(stored(fits)).toEqual({})
-    for (const text of [TEXT, `{"prompt":"x"}`, '["a"]', 'a, b c', '', 'a\nb', 'x'.repeat(129)]) {
-      const raw = Object.fromEntries(Object.keys(fits).map((key) => [key, text]))
-      expect(stored(raw, declared)).toEqual({})
-      const objects = Object.fromEntries(Object.keys(fits).map((key) => [key, [{ note: text }]]))
-      expect(stored(objects, declared)).toEqual({})
+    const names = Object.keys(fits).filter((key) => key !== 'nested')
+    const all = (value: unknown) => Object.fromEntries(names.map((key) => [key, value]))
+    for (const text of [TEXT, '{"prompt":"x"}', '["a"]', 'a, b c', 'a\nb', 'x'.repeat(129)]) {
+      expect(stored(all(text), declared)).toEqual(all('[redacted]'.slice(0, text.length)))
     }
+    for (const value of [[{ note: TEXT }], { note: TEXT }, [TEXT], { n: 1 }, [], {}, '']) {
+      const marked = JSON.stringify(stored(all(value), declared))
+      expect(Object.keys(JSON.parse(marked))).toEqual(names)
+      expect(marked).not.toContain('canary')
+      expect(marked.length).toBeLessThanOrEqual(JSON.stringify(all(value)).length)
+    }
+    // Absent stays absent.
+    expect(stored({ other: TEXT }, declared)).toEqual({})
+  })
+
+  it('lets a selection rule refuse a declared attribute whose value was not accepted', async () => {
+    const d1 = await createOtelTestDb()
+    const isDigest = (value: unknown) => value === undefined || /^[0-9a-f]{8}$/.test(String(value))
+    const app = createOtelIngestApp({
+      getDb: () => d1,
+      now: () => T0,
+      textMetadata: defineTextMetadata({ 'app.request': 'identifier' }),
+      select: { logs: (row) => isDigest(JSON.parse(row.attributesJson)['app.request']) },
+    })
+    const { plaintextKey } = await createOtelIngestKey(d1, { orgId: ORG_A, name: 'k', nowMs: T0 })
+    const records = [undefined, '0a1b2c3d', 'has two words', 'other'].map((value, i) => ({
+      attributes: [
+        str('event.name', `e${i}`),
+        ...(value === undefined ? [] : [str('app.request', value)]),
+      ],
+    }))
+    const response = await app.request('/v1/logs', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${plaintextKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(logsRequest(records, RESOURCE)),
+    })
+    expect(response.status).toBe(200)
+    const { items } = await listOtelEvents(d1, { orgId: ORG_A })
+    expect(items.map((event) => event.eventName).sort()).toEqual(['e0', 'e1'])
   })
 
   it('refuses declarations that could store content, credentials or error text', () => {
