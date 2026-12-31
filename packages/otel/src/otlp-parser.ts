@@ -15,7 +15,7 @@ import {
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
-import type { TextMetadata } from './privacy/text-metadata'
+import { type TextMetadata, textRule } from './privacy/text-metadata'
 import { withholdContent } from './privacy/withhold-content'
 import type { NewOtelEventRow } from './repos/rows'
 import {
@@ -142,7 +142,7 @@ function traceLinkAttributes(rec: OtlpLogRecord): Record<string, string> {
   return spanId ? { trace_id: traceId, span_id: spanId } : { trace_id: traceId }
 }
 
-/** Explicit event metadata first; the body names the event only when content capture is on. */
+/** Explicit names first; with capture off, `name` only if its rule keeps it, and never the body. */
 function resolveEventName(
   rec: OtlpLogRecord,
   recAttrs: Record<string, unknown>,
@@ -151,7 +151,9 @@ function resolveEventName(
   const explicit = rec.eventName?.trim()
   const eventName =
     explicit && !TRACING_DEFAULT_EVENT_NAME_RE.test(explicit) ? asString(explicit, 256) : null
-  const named = eventName ?? firstString([recAttrs], ['event.name', 'name'], 256)
+  const { name } = recAttrs
+  const isKept = captureContent || (typeof name === 'string' && textRule('name')?.(name))
+  const named = eventName ?? asString(recAttrs['event.name'], 256) ?? asString(isKept && name, 256)
   if (named) return named
   if (!captureContent) return 'log'
   const bodyStr = asString(rec.body?.stringValue, 256)
