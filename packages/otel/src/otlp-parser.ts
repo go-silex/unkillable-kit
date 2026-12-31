@@ -3,6 +3,7 @@ import {
   composeAttributesJson,
   toAttributeFragments,
 } from './attributes-json'
+import { resolveEventName } from './event-name'
 import {
   asBoolInt,
   asNumber,
@@ -15,7 +16,7 @@ import {
   otlpLogsRequestSchema,
   parseUnixNanoToMs,
 } from './otlp-schemas'
-import { type TextMetadata, textRule } from './privacy/text-metadata'
+import type { TextMetadata } from './privacy/text-metadata'
 import { withholdContent } from './privacy/withhold-content'
 import type { NewOtelEventRow } from './repos/rows'
 import {
@@ -69,8 +70,6 @@ export interface ResourceContext {
 const RESOURCE_ATTRIBUTES_BUDGET_BYTES = 2048
 /** Attributes application alerts select and count log records by; kept first on truncation. */
 export const LOG_QUERY_KEYS = ['deployment.environment.name', 'kit.fingerprint', 'kit.runtime']
-const EVENT_NAME_RE = /^[A-Za-z0-9._:/-]+$/
-const TRACING_DEFAULT_EVENT_NAME_RE = /^event [^\r\n]+\.rs:[0-9]+$/
 const MAX_BODY_TEXT_CHARS = 4096
 const MAX_COST_USD = 1_000_000_000
 const MAX_DURATION_MS = 1_000_000_000_000
@@ -142,24 +141,6 @@ function traceLinkAttributes(rec: OtlpLogRecord): Record<string, string> {
   return spanId ? { trace_id: traceId, span_id: spanId } : { trace_id: traceId }
 }
 
-/** Explicit names first; with capture off, `name` only if its rule keeps it, and never the body. */
-function resolveEventName(
-  rec: OtlpLogRecord,
-  recAttrs: Record<string, unknown>,
-  captureContent: boolean,
-): string {
-  const explicit = rec.eventName?.trim()
-  const eventName =
-    explicit && !TRACING_DEFAULT_EVENT_NAME_RE.test(explicit) ? asString(explicit, 256) : null
-  const { name } = recAttrs
-  const isKept = captureContent || (typeof name === 'string' && textRule('name')?.(name))
-  const named = eventName ?? asString(recAttrs['event.name'], 256) ?? asString(isKept && name, 256)
-  if (named) return named
-  if (!captureContent) return 'log'
-  const bodyStr = asString(rec.body?.stringValue, 256)
-  return bodyStr && EVENT_NAME_RE.test(bodyStr) ? bodyStr : 'log'
-}
-
 function resolveBodyText(rec: OtlpLogRecord, eventName: string, captureContent: boolean) {
   if (!captureContent) return null
   const raw = typeof rec.body?.stringValue === 'string' ? rec.body.stringValue.trim() : null
@@ -206,9 +187,9 @@ function toEventRow(
   })
   const resAttrs = resource.attrs
   const toolParams = extractToolParams(recAttrs)
-  const eventName = resolveEventName(rec, recAttrs, options.captureContent)
+  const { stored: eventName, sent } = resolveEventName(rec, recAttrs, options.captureContent)
   const codexCompleted =
-    eventName === 'codex.sse_event' && recAttrs['event.kind'] === 'response.completed'
+    sent === 'codex.sse_event' && recAttrs['event.kind'] === 'response.completed'
 
   return {
     id: `ev_${crypto.randomUUID()}`,
