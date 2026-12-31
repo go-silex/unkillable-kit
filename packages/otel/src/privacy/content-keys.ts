@@ -22,7 +22,6 @@ const CONTENT_KEY_RE = /\.body$|(?:^|\.|(?:^|[._])(?:shell|bash|full)_)command(?
 const ERROR_TEXT_KEY_RE =
   /(?:^|\.)(?:error|exception)$|^stack$|(?:^|[._])(?:(?:error|exception)[._]?(?:message|stack)|stack[._]?trace)$/i
 
-/** Names read as a sign of failure: any that contain `error`, and any status code. */
 const FAILURE_KEY_RE = /error|status_code$/i
 
 /** Content names beyond those `sanitize.ts` drops: no value under them is stored. */
@@ -34,7 +33,10 @@ export function isErrorTextKey(key: string): boolean {
   return ERROR_TEXT_KEY_RE.test(key)
 }
 
-/** Names whose refused value leaves a trace, so that a failure is never read as its absence. */
+/**
+ * Names read as a sign of failure: any that contain `error`, any status code and the error text
+ * names. A name with spaces may be a sentence, so it is not one.
+ */
 export function isFailureKey(key: string): boolean {
-  return FAILURE_KEY_RE.test(key) || isErrorTextKey(key)
+  return !/\s/.test(key) && (FAILURE_KEY_RE.test(key) || isErrorTextKey(key))
 }

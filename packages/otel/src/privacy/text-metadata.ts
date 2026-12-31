@@ -1,5 +1,5 @@
 import { asBoolInt, asNumber } from '../otlp-schemas'
-import { isSensitiveAttributeKey } from '../sanitize'
+import { isSensitiveAttributeKey, redactSensitiveText } from '../sanitize'
 import { isContentKey, isErrorTextKey } from './content-keys'
 
 /** One short token, such as an id, a version or a model name: no spaces, quotes or braces. */
@@ -121,6 +121,7 @@ export function defineTextMetadata(
     const isRefused =
       name !== name.trim() ||
       isSensitiveAttributeKey(name, false) ||
+      redactSensitiveText(name) !== name ||
       isContentKey(name) ||
       isErrorTextKey(name)
     if (isRefused) throw new TypeError(`Text metadata cannot declare "${name}"`)

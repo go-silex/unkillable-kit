@@ -334,6 +334,7 @@ describe('content privacy of stored telemetry', () => {
       'vendor.shell.command',
       'gen_ai.input.messages',
       'api_key',
+      'app.token:count',
       'error',
       'exception.message',
       'stack_trace',

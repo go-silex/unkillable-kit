@@ -1,24 +1,30 @@
-import { REDACTED } from '../sanitize'
+import { REDACTED, redactSensitiveText } from '../sanitize'
 import { isContentKey, isErrorTextKey, isFailureKey } from './content-keys'
 import { isPlainScalar, type TextMetadata, textRule } from './text-metadata'
 
 /** Never longer than what it replaces, so the row stays within its byte cap. */
 const marker = (length: number) => REDACTED.slice(0, Math.max(0, length))
 
-/**
- * Whether a refused value stays visible, as a marker or an empty container, so that readers and
- * `select` rules can tell it from an absent one.
- */
-const leavesTrace = (key: string, declared?: TextMetadata) =>
-  textRule(key, declared) !== undefined || isFailureKey(key)
+const mask = (text: string) => (text.trim() === '' ? text : marker(text.length))
 
 function withholdText(text: string, key: string, inError: boolean, declared?: TextMetadata) {
-  const masked = text.trim() === '' ? text : marker(text.length)
-  if (isErrorTextKey(key)) return masked
-  if (textRule(key, declared)?.(text)) return text
-  if (inError) return masked
+  if (isErrorTextKey(key)) return mask(text)
+  const rule = textRule(key, declared)
+  if (rule?.(text)) return text
+  if (inError) return mask(text)
   if (isPlainScalar(text)) return text
-  return leavesTrace(key, declared) ? masked : undefined
+  // A known name stays present, so `select` rules can tell a bad value from an absent one.
+  return rule ? mask(text) : undefined
+}
+
+/**
+ * What stays of a top-level value that was refused whole, under a recognized or failure name:
+ * readers and `select` rules, which read that level, can then tell it from an absent one.
+ */
+function refusedTrace(value: unknown, key: string, declared?: TextMetadata): unknown {
+  if (!textRule(key, declared) && !isFailureKey(key)) return undefined
+  if (typeof value === 'string') return mask(value)
+  return Array.isArray(value) ? [] : {}
 }
 
 /** The stored form of one value, or undefined when nothing of it may be stored. */
@@ -38,24 +44,25 @@ function withholdValue(
     const items = value
       .map((item) => withholdValue(item, '', isErrorValue, declared))
       .filter((item) => item !== undefined)
-    const isKept = items.length > 0 || value.length === 0 || leavesTrace(key, declared)
-    return isKept ? items : undefined
+    return items.length > 0 || value.length === 0 ? items : undefined
   }
   const entries = Object.entries(value)
   const kept = withholdMembers(entries, isErrorValue, declared)
-  const isKept = entries.length === 0 || Object.keys(kept).length > 0 || leavesTrace(key, declared)
-  return isKept ? kept : undefined
+  return entries.length === 0 || Object.keys(kept).length > 0 ? kept : undefined
 }
 
 function withholdMembers(
   entries: [string, unknown][],
   inError: boolean,
   declared?: TextMetadata,
+  isTopLevel = false,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, entry] of entries) {
-    if (isContentKey(key)) continue
-    const stored = withholdValue(entry, key, inError, declared)
+    // The sanitizer redacts credentials in values only; a name that holds one is dropped here.
+    if (isContentKey(key) || redactSensitiveText(key) !== key) continue
+    let stored = withholdValue(entry, key, inError, declared)
+    if (stored === undefined && isTopLevel) stored = refusedTrace(entry, key, declared)
     if (stored !== undefined) out[key] = stored
   }
   return out
@@ -68,5 +75,5 @@ function withholdMembers(
  */
 export function withholdContent(attributesJson: string, declared?: TextMetadata): string {
   const attributes = JSON.parse(attributesJson) as Record<string, unknown>
-  return JSON.stringify(withholdMembers(Object.entries(attributes), false, declared))
+  return JSON.stringify(withholdMembers(Object.entries(attributes), false, declared, true))
 }

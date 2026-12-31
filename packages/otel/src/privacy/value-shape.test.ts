@@ -10,6 +10,8 @@ import { defineTextMetadata, type TextMetadata } from './text-metadata'
 
 const T0 = Date.UTC(2026, 11, 11, 14, 0, 0)
 const TEXT = 'canary free phrase'
+/** Synthetic credential, in the shape of an ingest key. */
+const SECRET = `otlp_${'0a'.repeat(24)}`
 
 const object = (key: string, members: OtlpKeyValueInput[]): OtlpKeyValueInput => ({
   key,
@@ -52,7 +54,10 @@ describe('shape of refused values with capture off', () => {
       ]
       for (const [attribute, expected] of forms) {
         expect(stored([attribute])).toEqual({ [key]: expected })
-        expect(stored([object('context', [attribute])])).toEqual({ context: { [key]: expected } })
+      }
+      // Below the top level, which readers and rules do not look at, an emptied value is removed.
+      for (const attribute of [object(key, [str('note', TEXT)]), array(key, TEXT)]) {
+        expect(stored([object('context', [attribute])])).toEqual({})
       }
     }
     const { row } = parseLog([array('session.id', TEXT), array('model', TEXT)])
@@ -95,11 +100,16 @@ describe('failure signals with capture off', () => {
   it('keeps the presence of refused text under error and status code names', () => {
     for (const key of ['error_reason', 'lastErrorDetail', 'upstream.status_code', 'status_code']) {
       expect(stored([str(key, '500 Internal')])).toEqual({ [key]: '[redacted]' })
-      expect(stored([object('context', [str(key, TEXT)])])).toEqual({
-        context: { [key]: '[redacted]' },
-      })
       expect(stored([array(key, TEXT)])).toEqual({ [key]: [] })
       expect(stored([str(key, '')])).toEqual({ [key]: '' })
+    }
+    for (const key of ['error_reason', 'upstream.status_code']) {
+      expect(stored([object('context', [str(key, TEXT)])])).toEqual({})
+    }
+    // A name with spaces may be a sentence.
+    for (const key of [`error: ${TEXT}`, `error\t${TEXT}`, `${TEXT} status_code`]) {
+      expect(stored([str(key, TEXT)])).toEqual({})
+      expect(stored([array(key, TEXT)])).toEqual({})
     }
     // A short refused text leaves a shorter marker, never an empty or numeric status.
     for (const key of ['http.response.status_code', 'upstream_status_code', 'error_reason']) {
@@ -125,6 +135,36 @@ describe('failure signals with capture off', () => {
       str('note', TEXT),
     ]
     expect(stored(attributes)).toEqual({ ...texts, ...values })
+  })
+})
+
+describe('credentials in attribute names with capture off', () => {
+  const named = (key: string): OtlpKeyValueInput[] => [
+    str(`export.error.${key}`, TEXT),
+    str(key, '42'),
+    { key: `${key}.count`, value: { intValue: '3' } },
+    object(key, [array('model', TEXT)]),
+    object('context', [{ key, value: { boolValue: true } }]),
+    object('error', [str(key, TEXT), str('code', '504')]),
+  ]
+
+  it('drops the attribute at every depth, on logs, resources and metric points', () => {
+    const options = { orgId: ORG_A, receivedAt: T0, captureContent: false }
+    for (const key of [SECRET, `sk_${'a1'.repeat(10)}`, 'password=hunter']) {
+      const attributes = named(key)
+      const { events } = parseOtlpLogsRequest(logsRequest([{ attributes }], attributes), options)
+      expect(JSON.parse(events[0]?.attributesJson ?? '')).toEqual({ error: { code: '504' } })
+      const { metrics } = parseOtlpMetricsRequest(
+        metricsRequest([{ name: 'calls', gauge: { dataPoints: [{ asInt: '1', attributes }] } }]),
+        options,
+      )
+      expect(JSON.parse(metrics[0]?.attributesJson ?? '')).toEqual({ error: { code: '504' } })
+    }
+  })
+
+  it('leaves capture on unchanged', () => {
+    const attributes = stored([str(SECRET, '42')], { captureContent: true })
+    expect(attributes).toEqual({ [SECRET]: '42' })
   })
 })
 
@@ -167,7 +207,8 @@ describe('declared identifier length', () => {
     )
     const attributes = [
       str('model', JSON.stringify([TEXT])),
-      str('error_reason', TEXT),
+      str('error_reason', '\u20ac'.repeat(40)),
+      str('kit.runtime', '\u20ac'.repeat(100)),
       ...names.map((name) => str(name, 'x'.repeat(192))),
     ]
     const whole = stored(attributes, { textMetadata: declared })
@@ -176,7 +217,7 @@ describe('declared identifier length', () => {
       const at = (captureContent: boolean) =>
         parseLog(attributes, { captureContent, textMetadata: declared, maxAttributesBytes: cap })
       const off = at(false)
-      expect(off.row.attributesJson.length).toBeLessThanOrEqual(cap)
+      expect(new TextEncoder().encode(off.row.attributesJson).length).toBeLessThanOrEqual(cap)
       expect(Object.keys(off.attributes)).toEqual(Object.keys(at(true).attributes))
     }
   })
@@ -203,6 +244,7 @@ describe('selection rules over refused values', () => {
     longRequest: [str('app.request', 'r'.repeat(193))],
     errorReason: [str('error_reason', TEXT)],
     badStatus: [str('upstream.status_code', '500 Internal')],
+    secretName: [str(`export.error.${SECRET}`, TEXT), str('error_reason', TEXT)],
   }
 
   async function ingest(captureContent: boolean) {
@@ -242,7 +284,7 @@ describe('selection rules over refused values', () => {
     expect(off.kept).toEqual(['absent', 'valid'])
     expect(on.kept).toEqual(off.kept)
     expect(Object.keys(off.seen)).toEqual(Object.keys(RECORDS))
-    expect(JSON.stringify(off.seen)).not.toMatch(/canary|Internal/)
+    expect(JSON.stringify(off.seen)).not.toMatch(/canary|Internal|otlp_/)
     expect(JSON.parse(on.seen.objectSession ?? '')).toMatchObject({ 'session.id': { note: TEXT } })
     expect(JSON.parse(on.seen.badStatus ?? '')).toMatchObject({
       'upstream.status_code': '500 Internal',
