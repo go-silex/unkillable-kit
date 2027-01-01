@@ -1,3 +1,7 @@
 {
-  "urlSubstrings": ["Roxabi/roxabi-boilerplate-cf", "go-silex/unkillable-kit"]
+  "urlSubstrings": [
+    "Roxabi/roxabi-boilerplate-cf",
+    "go-silex/unkillable-kit",
+    "unkillablecompanies/unkillable-kit"
+  ]
 }
