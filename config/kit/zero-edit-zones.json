@@ -128,7 +128,8 @@
   "kit_origin_allowlist": [
     "Roxabi/roxabi-boilerplate-cf",
     "go-silex/silex-boilerplate",
-    "go-silex/unkillable-kit"
+    "go-silex/unkillable-kit",
+    "unkillablecompanies/unkillable-kit"
   ],
   "exceptions_file": "config/product/zero-edit-exceptions.json",
   "exceptions_example": "config/kit/zero-edit-exceptions.example.json",

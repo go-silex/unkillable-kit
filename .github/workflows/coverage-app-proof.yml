@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   preflight:
-    if: github.repository == 'go-silex/unkillable-kit' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: github.repository == 'unkillablecompanies/unkillable-kit' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     name: Coverage proof preflight
     runs-on: ubuntu-latest
     timeout-minutes: 5

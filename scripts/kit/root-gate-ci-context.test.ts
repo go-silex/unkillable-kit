@@ -554,7 +554,7 @@ type ProofWorkflow = {
   jobs: Record<'preflight' | 'proof', Job>
 }
 type AppWorkflow = { jobs: Record<'merge', Job> }
-const kitRepository = 'go-silex/unkillable-kit'
+const kitRepository = 'unkillablecompanies/unkillable-kit'
 const checkout = join(import.meta.dirname, '../..')
 
 function readWorkflow<T>(root: string, name: string): T {
