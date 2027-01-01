@@ -622,10 +622,9 @@ Use the same commit when resuming.
 
 - **Open merge:** do not restart. Follow the remaining steps of the script that opened it,
   including the `LICENSE` restore. Never restore an omitted `kit_only` path.
-- **Merge committed:** fix the cause, finish any pending [scan refresh](#product-dependabot-configuration)
-  through normal hooks, then retry from a clean tree at the recorded `upstreamCommit` with
-  `bun run kit-upgrade --ref <full-commit>`. Check `bun run zero-edit` independently on older
-  versions that reported success on ancestry alone.
+- **Merge committed:** do not merge again. Fix the cause, finish any pending
+  [scan refresh](#product-dependabot-configuration) through normal hooks, then run
+  `bun run zero-edit` from a clean tree.
 
 For a new `actions/create-github-app-token` pin, establish `CI_APP_ID` mode
 ([CI App setup](./ci-app-setup.md#trust-and-setup)) before running the merge lines. Verified
