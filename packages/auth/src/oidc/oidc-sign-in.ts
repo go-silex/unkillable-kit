@@ -19,8 +19,17 @@ const trackedClaims = z.object({
   iat: z.number(),
   auth_time: z.unknown().optional(),
 })
-/** In seconds. The table refuses one later than `iat`, such as a value in milliseconds. */
-const authTimeClaim = z.number().int().positive()
+/** Same tolerance as the ID token checks of the client. */
+const CLOCK_TOLERANCE_S = 30
+/**
+ * In seconds, and already past on the App's clock: `iat` comes from the same token, so a future
+ * time or milliseconds in both would pass the table's `auth_time <= issued_at` and move the deadline.
+ */
+const authTimeClaim = z
+  .number()
+  .int()
+  .positive()
+  .refine((time) => time <= Date.now() / 1000 + CLOCK_TOLERANCE_S)
 
 type OidcSignInInput = OidcSubject & { userId: string; claims?: object }
 
@@ -105,7 +114,7 @@ export function oidcSignInPlugin(db: KitRepoDb, mode: OidcSignInMode) {
               : undefined
           if (authTime?.error) {
             throw new Error(
-              "openOidcSession: oidcSignIn: 'tracked-auth-time' needs a verified auth_time claim in seconds; configure the issuer to send one",
+              "openOidcSession: oidcSignIn: 'tracked-auth-time' needs a verified auth_time claim, in seconds and not in the future; configure the issuer to send one",
             )
           }
           // The factory's session hooks stamp the credential generation and refuse a disabled User.

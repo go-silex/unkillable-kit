@@ -326,17 +326,26 @@ describe('authentication lifetime', () => {
   })
 
   it.each([
-    ['missing', undefined],
-    ['a string', String(seconds(TEN))],
-    ['zero', 0],
-    ['fractional', seconds(TEN) - 0.5],
-    ['in milliseconds', TEN],
-    ['later than its token', seconds(TEN) + 1],
-  ])('opens no session when auth_time is %s', async (_name, auth_time) => {
+    ['missing', {}],
+    ['a string', { auth_time: String(seconds(TEN)) }],
+    ['zero', { auth_time: 0 }],
+    ['fractional', { auth_time: seconds(TEN) - 0.5 }],
+    ['in milliseconds', { auth_time: TEN }],
+    ['in milliseconds, like its token', { auth_time: TEN, iat: TEN }],
+    ['later than its token', { auth_time: seconds(TEN) + 1 }],
+    ['in the future, like its token', { auth_time: seconds(TEN) + 31, iat: seconds(TEN) + 31 }],
+  ])('opens no session when auth_time is %s', async (_name, claims) => {
     const one = await anchoredApp()
-    await expect(one.open('s-1', TEN, { auth_time })).rejects.toThrow()
+    await expect(one.open('s-1', TEN, claims)).rejects.toThrow()
     expect(await one.db.get(sql`SELECT count(*) AS n FROM session`)).toEqual({ n: 0 })
     expect(one.onFirstSession).not.toHaveBeenCalled()
+  })
+
+  it('accepts an issuer clock slightly ahead', async () => {
+    const one = await anchoredApp()
+    const ahead = seconds(TEN) + 30
+    const { id } = await one.open('s-1', TEN, { auth_time: ahead, iat: ahead })
+    expect((await checkOidcSession(one.db, id, { ...anchored, now: TEN })).status).toBe('fresh')
   })
 
   it('bounds a session whose logout arrived during admission, until a check ends it', async () => {

@@ -875,8 +875,9 @@ deadline. At the exact deadline the state is `expired`.
   issuer, then uses the App's ordinary sign-in route, which calls `start` without the option. Keep that
   route reachable without an App session; the App decides how to present it.
 - `openOidcSession` throws, and opens no session, when `auth_time` is missing, is not a positive whole
-  number of seconds or is later than the token's `iat`. The Kit provider always sends it. Other issuers
-  may send it only when the client registration asks for it (`require_auth_time`).
+  number of seconds, is later than the token's `iat` or is more than 30 seconds ahead of the App's
+  clock. The Kit provider always sends it. Other issuers may send it only when the client registration
+  asks for it (`require_auth_time`).
 - A session recorded without `auth_time` is `expired` under this limit, without `reauthenticate`: an
   ordinary sign-in is enough to record it.
 - As with the other limits, a route that does not call `checkOidcSession` is not bounded.
@@ -914,11 +915,15 @@ choice of routes and its admission policy.
 The check holds the limit, not a cleanup. Every version that serves requests must therefore enforce
 it, including the one you return to and while two versions overlap:
 
-| Version to return to                                                   | Allowed                        |
-| ---------------------------------------------------------------------- | ------------------------------ |
-| The baseline release or a later one                                    | Yes, at any time               |
-| An earlier one whose own check meets the three conditions below        | Yes; some people sign in again |
-| Any other, such as `'tracked'` without the limit or `oidcSignIn: true` | No                             |
+| Version to return to                                                   | Allowed                                                  |
+| ---------------------------------------------------------------------- | -------------------------------------------------------- |
+| The baseline release or a later one                                    | Yes, if no covered route gets a longer lifetime than now |
+| An earlier one whose own check meets the three conditions below        | Yes, on the same condition; some people sign in again    |
+| Any other, such as `'tracked'` without the limit or `oidcSignIn: true` | No                                                       |
+
+Each version applies its own duration to the recorded time. If you shortened
+`authenticationLifetimeMs` since the version you return to, set the shorter value in it first;
+otherwise a session already `expired` becomes valid again.
 
 An earlier version's own check is safe only if it:
 
