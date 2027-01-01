@@ -8,13 +8,19 @@ import type { BetterAuthLike } from '../better-auth-port'
 import { baSession } from '../better-auth-schema'
 import type { KitRepoDb } from '../repos/db-type'
 import type { OidcSignInResult } from './oidc-client'
-import { oidcSession } from './oidc-session-schema'
+import { oidcSession, oidcSessionWithAuthTime } from './oidc-session-schema'
 
 export type OidcSessionLimits = {
   /** How long one successful validation is relied on. Use a shorter value for privileged work. */
   freshForMs: number
   /** Longest life of the session since sign-in, whatever its validations. */
   absoluteLifetimeMs: number
+  /**
+   * Longest time since the person authenticated at the issuer (`auth_time`), whenever this session
+   * was opened. The stricter of the two lifetimes applies. Requires
+   * `oidcSignIn: 'tracked-auth-time'`; a session without that evidence is `expired`.
+   */
+  authenticationLifetimeMs?: number
   /** Epoch milliseconds. Defaults to `Date.now()`. */
   now?: number
 }
@@ -24,8 +30,11 @@ export type OidcSessionState =
   | { status: 'fresh'; validatedAt: number; freshUntil: number }
   /** Revalidate before relying on the session; it is not ended. */
   | { status: 'stale'; validatedAt: number }
-  /** The absolute lifetime is over: only a new sign-in helps. */
-  | { status: 'expired' }
+  /**
+   * An absolute lifetime is over: only a new sign-in helps. With `reauthenticate`, pass it to
+   * `client.start`: an issuer session still open would answer with the same authentication.
+   */
+  | { status: 'expired'; reauthenticate?: true }
   /** Opened by another sign-in method or before tracking, or already ended. */
   | { status: 'untracked' }
 
@@ -40,17 +49,30 @@ export type OidcLogoutNotice =
 export async function checkOidcSession(
   db: KitRepoDb,
   sessionId: string,
-  { freshForMs, absoluteLifetimeMs, now = Date.now() }: OidcSessionLimits,
+  { freshForMs, absoluteLifetimeMs, authenticationLifetimeMs, now = Date.now() }: OidcSessionLimits,
 ): Promise<OidcSessionState> {
   const [row] = await db
-    .select({ validatedAt: oidcSession.validatedAt, createdAt: baSession.createdAt })
+    .select({
+      validatedAt: oidcSession.validatedAt,
+      createdAt: baSession.createdAt,
+      // Read on request only: an App without the limit may not have the column.
+      ...(authenticationLifetimeMs === undefined
+        ? {}
+        : { authTime: oidcSessionWithAuthTime.authTime }),
+    })
     .from(oidcSession)
     .innerJoin(baSession, eq(baSession.id, oidcSession.sessionId))
     .where(eq(oidcSession.sessionId, sessionId))
     .limit(1)
   if (!row) return { status: 'untracked' }
   // Written so that a limit that is not a number refuses.
-  const expiresAt = row.createdAt.getTime() + absoluteLifetimeMs
+  let expiresAt = row.createdAt.getTime() + absoluteLifetimeMs
+  if (authenticationLifetimeMs !== undefined) {
+    if (row.authTime == null) return { status: 'expired' }
+    const authenticatedUntil = row.authTime * 1000 + authenticationLifetimeMs
+    if (!(now < authenticatedUntil)) return { status: 'expired', reauthenticate: true }
+    expiresAt = Math.min(expiresAt, authenticatedUntil)
+  }
   if (!(now < expiresAt)) return { status: 'expired' }
   const { validatedAt } = row
   const freshUntil = Math.min(validatedAt + freshForMs, expiresAt)

@@ -18,6 +18,7 @@ type Name = keyof typeof ORIGINS
 type AppName = Exclude<Name, 'issuer'>
 const APPS = ['one', 'two'] as const
 const MINUTE = 60_000
+const DAY = 1440 * MINUTE
 const CREDENTIALS = { email: 'user@example.test', password: crypto.randomUUID() }
 const root = dirname(fileURLToPath(import.meta.url))
 
@@ -116,7 +117,10 @@ beforeAll(async () => {
   notices = []
   for (const name of ['issuer', ...APPS] as const) {
     const db = await database(name)
-    const sets = name === 'issuer' ? [] : ['0044_oidc_subjects.sql', '0045_oidc_sessions.sql']
+    const sets =
+      name === 'issuer'
+        ? []
+        : ['0044_oidc_subjects.sql', '0045_oidc_sessions.sql', '0047_oidc_session_auth_time.sql']
     for (const file of [...oidcMigrations(name === 'issuer'), ...sets]) {
       const statements = unstable_splitSqlQuery(readKitSchemaSql(file))
       await db.batch(statements.map((statement) => db.prepare(statement)))
@@ -180,11 +184,21 @@ function browser() {
     },
     signOutAtIssuer: () => postJson('/api/auth/sign-out', {}, header('issuer')),
     cookie: header,
+    /** Submits the issuer's login page that `visit` reached, and returns the App callback. */
+    async signInAtLogin(query: string) {
+      const response = await postJson(
+        '/api/auth/sign-in/email',
+        { ...CREDENTIALS, oauth_query: query },
+        header('issuer'),
+      )
+      store('issuer', response)
+      return new URL(((await response.json()) as { url: string }).url)
+    },
     async visit(app: AppName, path: string, now = Date.now()) {
       let url = `${ORIGINS[app]}${path}`
       for (let hops = 0; hops < 8; hops += 1) {
         const name = byHost(url)
-        if (!name || down.has(name)) return { status: 0, text: 'unreachable', path: url }
+        if (!name || down.has(name)) return { status: 0, text: 'unreachable', path: url, query: '' }
         const response = await call(name, url, {
           headers: {
             cookie: header(name),
@@ -197,10 +211,12 @@ function browser() {
         store(name, response)
         const location = response.headers.get('location')
         if (!location) {
+          const { pathname, search } = new URL(url)
           return {
             status: response.status,
             text: await response.text(),
-            path: new URL(url).pathname,
+            path: pathname,
+            query: search.slice(1),
           }
         }
         url = new URL(location, url).href
@@ -338,4 +354,84 @@ it('keeps old sessions ended after a suspension is lifted, and new ones open', a
     headers: { cookie: old, 'x-test-client': clients.one },
   })
   expect(stale.status).toBe(401)
+})
+
+/** Signs in at the issuer as if it were `days` ago, and returns the deadline in both Apps. */
+async function authenticatedAgo(person: ReturnType<typeof browser>, days: number) {
+  await person.signInAtIssuer()
+  const at = Date.now() - days * DAY
+  const issuer = await database('issuer')
+  await issuer.prepare('UPDATE session SET created_at = ?').bind(at).run()
+  // The claim is in whole seconds.
+  return Math.floor(at / 1000) * 1000 + 30 * DAY
+}
+
+it('gives an App opened on day 29 the one day left, then asks for a new authentication', async () => {
+  const person = browser()
+  const deadline = await authenticatedAgo(person, 29)
+  for (const app of APPS) {
+    expect((await person.visit(app, '/start?returnTo=/app/long')).status).toBe(200)
+    // The page revalidates here, without showing anything.
+    expect(await person.visit(app, '/app/long', deadline - 1)).toMatchObject({
+      status: 200,
+      text: `fresh ${deadline - 1}`,
+      path: '/app/long',
+    })
+  }
+  // The issuer session is still open, yet each visit stops at its login page.
+  for (const app of [...APPS, ...APPS]) {
+    expect((await person.visit(app, '/app/long', deadline)).path).toBe('/login')
+  }
+  const issuer = await database('issuer')
+  expect(await issuer.prepare('SELECT count(*) AS n FROM session').first()).toEqual({ n: 1 })
+  const { query } = await person.visit('one', '/app/long', deadline)
+  const callback = await person.signInAtLogin(query)
+  expect(await person.visit('one', `${callback.pathname}${callback.search}`)).toMatchObject({
+    status: 200,
+    path: '/app/long',
+  })
+  expect((await person.visit('one', '/app/long', deadline)).status).toBe(200)
+})
+
+it('stops at the login page when the authentication is already too old at admission', async () => {
+  const person = browser()
+  await authenticatedAgo(person, 31)
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    expect((await person.visit('one', '/start?returnTo=/app/long')).path).toBe('/login')
+  }
+})
+
+it('lets a person without a password sign out at the issuer, then sign in as usual', async () => {
+  const person = browser()
+  const deadline = await authenticatedAgo(person, 29)
+  await person.visit('one', '/start?returnTo=/app/long')
+  expect((await person.visit('one', '/app/long', deadline)).path).toBe('/login')
+  // Even when the App misses the notice.
+  down.add('one')
+  await person.signOutAtIssuer()
+  await person.signInAtIssuer()
+  // What a passkey or social sign-in leaves: a session without password evidence.
+  const issuer = await database('issuer')
+  await issuer.prepare('DELETE FROM oidc_session_authentication').run()
+  down.clear()
+  expect((await person.visit('one', '/start?returnTo=/app/long')).path).toBe('/app/long')
+  expect((await person.visit('one', '/app/long', deadline)).status).toBe(200)
+})
+
+it('opens no session when the logout arrives during admission', async () => {
+  const person = await signedIn()
+  const started = await call('two', `${ORIGINS.two}/start?returnTo=/app/page`, {
+    headers: { 'x-test-client': clients.two },
+  })
+  const answer = await call('issuer', started.headers.get('location') as string, {
+    headers: { cookie: person.cookie('issuer') },
+  })
+  await person.signOutAtIssuer()
+  await received(2)
+  const callback = await call('two', answer.headers.get('location') as string, {
+    headers: { cookie: cookies(started), 'x-test-client': clients.two },
+  })
+  // The issuer refuses the code of an ended session, so no session opens.
+  expect(callback.status).toBe(403)
+  expect(callback.headers.getSetCookie().join()).not.toContain('session_token')
 })

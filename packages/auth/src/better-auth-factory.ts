@@ -44,7 +44,7 @@ import {
 } from './login-addresses/composition'
 import { type OidcProviderConfig, providerComposition } from './oidc/oidc-config'
 import { registerLogoutD1 } from './oidc/oidc-logout-planning'
-import { oidcSignInPlugin } from './oidc/oidc-sign-in'
+import { type OidcSignInMode, oidcSignInPlugin } from './oidc/oidc-sign-in'
 import { createKitOrganizationPlugin } from './org-plugin'
 import { type PasskeysConfig, passkeysComposition } from './passkeys/passkeys-config'
 import {
@@ -108,8 +108,10 @@ export type CreateBetterAuthOpts = {
    * Lets server code open a session for a bound OpenID subject (ADR-0036). Default false.
    * Requires the `oidc_subjects` schema set. `'tracked'` also records the issuer session behind
    * each one, for revalidation and logout notices (ADR-0037), and requires `oidc_sessions`.
+   * `'tracked-auth-time'` also records when the person authenticated at the issuer, for
+   * `authenticationLifetimeMs`, and requires `oidc_session_auth_time` as well.
    */
-  oidcSignIn?: boolean | 'tracked'
+  oidcSignIn?: false | OidcSignInMode
   /**
    * Verified login addresses (ADR-0031), on only with `enabled: true`: the whole lifecycle at once.
    * Requires `emailPort`, `emailConfig` and the `login_addresses` schema set.
@@ -237,9 +239,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         ...(google ? [googleRedirectOnlyPlugin()] : []),
         ...(addresses?.plugins ?? []),
         ...passkeys.plugins,
-        ...(opts.oidcSignIn === true || opts.oidcSignIn === 'tracked'
-          ? [oidcSignInPlugin(db, opts.oidcSignIn === 'tracked')]
-          : []),
+        ...(opts.oidcSignIn ? [oidcSignInPlugin(db, opts.oidcSignIn)] : []),
         ...(emailPort && emailConfig
           ? [
               magicLink({

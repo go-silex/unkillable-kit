@@ -34,6 +34,8 @@ The opt-in `oidc_subjects` set (0044) adds the empty table that binds OpenID sub
 
 The opt-in `oidc_sessions` set (0045) adds the empty table that tracks sessions opened from an OpenID sign-in. Use it with `oidc_subjects`. See [revalidation](../../packages/auth/README.md#revalidate-sessions-and-receive-logout).
 
+The opt-in `oidc_session_auth_time` set (0047) adds one nullable column to the `oidc_sessions` table, for an App that limits sessions from the time of authentication. Use it with `oidc_sessions`; a sync that only records `oidc_sessions` does not add it. See [adoption](../../packages/auth/README.md#adopt-the-authentication-lifetime).
+
 The opt-in `passkeys` set (0046) adds the empty table that holds WebAuthn credentials of existing Users. See [passkeys](../../packages/auth/README.md#passkeys-opt-in).
 
 The opt-in `login_addresses` set has two modules: 0036 fails on a normalized collision or non-ASCII address, so run its [adoption check](../../packages/auth/README.md#adopt-the-set) first; 0037 creates the empty request table.

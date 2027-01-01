@@ -15,6 +15,7 @@ import { openOidcSession } from './oidc-sign-in'
 
 const ISSUER = 'https://auth.example.test/api/auth'
 const MINUTE = 60_000
+const DAY = 1440 * MINUTE
 
 /** One App of the two-App example. Deployed twice, with its own origin, client, secret and store. */
 export default {
@@ -28,7 +29,7 @@ export default {
       baseURL: env.ORIGIN,
       trustedOrigins: [env.ORIGIN],
       allowPublicSignup: true,
-      oidcSignIn: 'tracked',
+      oidcSignIn: 'tracked-auth-time',
     })
     if (url.pathname.startsWith('/api/auth/')) return auth.handler(request)
 
@@ -76,16 +77,21 @@ export default {
     if (url.pathname === '/start') return client.start(url.searchParams.get('returnTo'))
     if (url.pathname === '/callback') return client.complete(request, afterCallback)
 
-    // Every other route is a page: ordinary work, or privileged work with a shorter limit.
+    // Every other route is a page: ordinary work, privileged work with a shorter limit, or a page
+    // whose sessions may last as long as the authentication.
     const limits: OidcSessionLimits = {
       freshForMs: url.pathname === '/app/privileged' ? MINUTE : 15 * MINUTE,
-      absoluteLifetimeMs: 480 * MINUTE,
+      absoluteLifetimeMs: url.pathname === '/app/long' ? 30 * DAY : 480 * MINUTE,
+      authenticationLifetimeMs: 30 * DAY,
       now: now(),
     }
     const current = await auth.api.getSession({ headers: request.headers })
     if (!current) return new Response('signed out', { status: 401 })
     const state = await checkOidcSession(db, current.session.id, limits)
     if (state.status === 'fresh') return new Response(`fresh ${state.validatedAt}`)
+    if (state.status === 'expired' && state.reauthenticate) {
+      return client.start(url.pathname, { reauthenticate: true })
+    }
     if (state.status !== 'stale') return new Response(state.status, { status: 401 })
     const check = await client.revalidate({
       sessionId: current.session.id,

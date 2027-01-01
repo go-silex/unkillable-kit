@@ -4,6 +4,15 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- An App can limit its tracked OpenID sessions from the time the person authenticated at the issuer,
+  not from its own sign-in: opened on day 29 of 30, it has one day left, and a silent check does not
+  extend it. Opt-in with `oidcSignIn: 'tracked-auth-time'` and `authenticationLifetimeMs`: Apps that
+  use it sync and apply the `oidc_session_auth_time` schema set (`0047_oidc_session_auth_time.sql`)
+  after `oidc_sessions`; others, including those on `'tracked'`, are unchanged. `client.start` accepts
+  `{ reauthenticate: true }` to ask for a new authentication
+  ([adoption and rollback](packages/auth/README.md#limit-sessions-from-the-time-of-authentication),
+  unkillablecompanies/unkillable-kit#1170).
+
 ## unkillable-kit/v0.41.0 — 2027-01-01
 
 ### Auth

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { getManifest, type SchemaFixtures, sqlNames } from './kit-schema-self-test'
 import type { SelfTestSuite } from './self-test'
 
-/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`, `otel_metric_losses`, `oidc_subjects`, `oidc_sessions`, `passkeys`. */
+/** Opt-in sets appended to a fresh default (`core,audit`) Product: `oidc_provider`, `login_addresses`, `instructions`, `otel_traces`, `otel_metric_losses`, `oidc_subjects`, `oidc_sessions`, `oidc_session_auth_time`, `passkeys`. */
 export function testOptInSets(
   suite: SelfTestSuite,
   fx: SchemaFixtures,
@@ -170,6 +170,31 @@ export function testOptInSets(
       db.exec(readFileSync(join(sessions, 'migrations', added[0]!), 'utf8'))
       assert.deepEqual(db.query('SELECT count(*) AS n FROM oidc_session').get(), { n: 0 })
       inventory(sessions, defaultSeed, 'core,audit,oidc_subjects,oidc_sessions')
+    } finally {
+      db.close()
+    }
+  })
+
+  const authTime = copy(defaultApp, 'case2-oidc-session-auth-time')
+  suite.test('2x oidc_session_auth_time upgrades a tracked Product only when selected', () => {
+    const db = new Database(':memory:')
+    const tracked = 'core,audit,oidc_subjects,oidc_sessions'
+    try {
+      seed(authTime, '--modules', tracked)
+      const applied = sqlNames(join(authTime, 'migrations'))
+      for (const file of applied) db.exec(readFileSync(join(authTime, 'migrations', file), 'utf8'))
+      // A routine sync of the recorded sets adds nothing.
+      seed(authTime)
+      assert.deepEqual(sqlNames(join(authTime, 'migrations')), applied)
+      db.exec(`INSERT INTO oidc_session VALUES ('s', 'i', 'u', 'sid', 100, 100000)`)
+      seed(authTime, '--modules', `${tracked},oidc_session_auth_time`)
+      const added = sqlNames(join(authTime, 'migrations')).filter((file) => !applied.includes(file))
+      assert.equal(added.length, 1)
+      db.exec(readFileSync(join(authTime, 'migrations', added[0]!), 'utf8'))
+      assert.deepEqual(db.query('SELECT session_id, auth_time FROM oidc_session').all(), [
+        { session_id: 's', auth_time: null },
+      ])
+      inventory(authTime, defaultSeed, `${tracked},oidc_session_auth_time`)
     } finally {
       db.close()
     }
