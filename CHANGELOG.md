@@ -196,6 +196,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
   drop `commands.worktree_setup` and keep your `worktree.copy` additions. Older checkouts can
   still call the Bash script ([stack map](docs/kit/product-consumer-contract.md#stack-map-devstackyml),
   go-silex/unkillable-kit#308).
+- **Product action:** If your inherited pin lacks `kit_only`, use the incoming upgrader
+  instead of the Product's old command, which would keep Kit-only files
+  ([first adoption](docs/kit/product-consumer-contract.md#starting-from-an-older-pin),
+  go-silex/unkillable-kit#1145).
 - **Product action:** With health targets in `config/product/deploy-verify.json`, the Deploy gate now
   promotes a commit only once every target serves the one already on `deploy/<branch>`. It waits up to
   `timeoutMinutes`, then fails and holds. Check that no build watch path skips a listed Worker, sync

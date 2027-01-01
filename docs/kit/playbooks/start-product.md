@@ -103,8 +103,8 @@ Inherit [`.dev/stack.yml`](../../../.dev/stack.yml), then fill the values below 
 - `frontend` — `frontend.path` as `apps/<product>-web`, or replace the block with [`frontend: null`](https://github.com/Roxabi/roxabi-boilerplate-cf/issues/591) for an API-only Product
 - `release.component`
 
-On `git merge upstream/main`, keep those values (including `frontend: null`) and any
-`worktree.copy` additions; take Kit keys for everything else.
+On [upgrade](../product-consumer-contract.md#pulling-kit-upgrades), keep those values
+(including `frontend: null`) and any `worktree.copy` additions; take Kit keys for everything else.
 
 `landing.mode` is inherited (`merge-on-green`). The [Product rulesets](../ci-app-setup.md#product-upgrades) do not switch it to `native`. `check-stack-contract` rejects any `landing.required_checks` (`merge-on-green.yml` owns the list) and any `bun.*version` key.
 
