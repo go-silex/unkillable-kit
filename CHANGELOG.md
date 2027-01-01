@@ -33,10 +33,10 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 - With the opt-in OpenID provider, discovery, signing-key reads and client-authenticated code
   exchanges no longer spend the sign-in budget of the people behind an address. Exchanges are
   limited per authenticated client, public reads and refused exchanges per address; interactive,
-  session and e-mail limits are unchanged. **Product action:** `auth` is now required in the
-  `throttleBetterAuthRequest` input, with or without the provider. An App that mounts Better Auth
-  without `createBetterAuthHandler` passes the handle that serves the request, or typecheck fails.
-  Others need no change
+  session and e-mail limits are unchanged.
+- **Product action:** `auth` is now required in the `throttleBetterAuthRequest` input, with or
+  without the OpenID provider. An App that mounts Better Auth without `createBetterAuthHandler`
+  passes the handle that serves the request, or typecheck fails. Others need no change
   ([OpenID server requests](docs/kit/auth-abuse-response.md#openid-server-requests),
   go-silex/unkillable-kit#1129).
 - An App can bound how long it relies on a session opened from an OpenID sign-in, revalidate it with
