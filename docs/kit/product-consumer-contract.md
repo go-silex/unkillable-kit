@@ -634,19 +634,25 @@ Use the same commit when resuming.
   - A refused scan commit leaves `.github/dependabot.yml` staged, so `kit-upgrade` asks for a clean
     tree. Fix what the hook or Git reported; never bypass it.
 
+  The generator and `zero-edit` read the App inventory from the index. First set aside every other
+  change, staged, unstaged and untracked, new App manifests included. Leave the scan of a refused
+  commit where it is, and copy any edit of your own to that file outside the checkout before the
+  generator overwrites it.
+
   ```bash
-  git status --short # edits outside the scan are yours
+  git status --short # continue only when it lists nothing, or only the scan
   # For an ssh:// origin, prefix this command with GITHUB_REPOSITORY=<owner>/<repo>.
   bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts
-  git diff HEAD -- .github/dependabot.yml # review: directories are this Product's Apps
+  git diff HEAD -- .github/dependabot.yml # review: directories are Apps committed in HEAD
+  # No diff: skip the add and the commit.
   git add .github/dependabot.yml
   git commit -m 'chore(deps): refresh Product Dependabot scan' -- .github/dependabot.yml
+  git status --short # empty
   bun run zero-edit
   ```
 
-  The commit takes only the scan: other staged and unstaged edits stay, and the pin in
-  `config/product/inheritance.json` does not move. The next `kit-upgrade` needs a clean tree, so
-  commit or set aside those edits yourself, then run `bun run zero-edit` again.
+  The pin in `config/product/inheritance.json` does not move. Only once `zero-edit` passes, restore
+  what you set aside, staged changes as staged.
 
 For a new `actions/create-github-app-token` pin, establish `CI_APP_ID` mode
 ([CI App setup](./ci-app-setup.md#trust-and-setup)) before running the merge lines. Verified
