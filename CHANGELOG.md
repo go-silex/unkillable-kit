@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.41.0 — 2027-01-01
+
 ### Auth
 
 - **Product action:** With `loginAddresses: { enabled: true }`, a password reset now sends mail only
