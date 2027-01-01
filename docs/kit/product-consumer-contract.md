@@ -123,21 +123,9 @@ Every Product omits the maintenance files and root commands named by `kit_only` 
 
 This is not an App omission. There is no Product declaration. Carrying or omitting Apps does not change the set. The inherited Git tip supplies the property; editing the zones file does not. A present `kit_only` path fails the upgrade's final `zero-edit`.
 
-The day-0 generator leaves these paths out. An existing Product whose inherited pin has no `kit_only` property adopts the tip that introduces it by running that tip's own `scripts/kit/kit-upgrade.ts`. Do not delete the files by hand, and do not move `upstreamCommit` to record a deletion the upgrader did not make.
-
-From a clean Product clone, with Lefthook and Git hooks left as inherited:
-
-```bash
-git fetch upstream
-git -C /absolute/path/to/incoming-kit rev-parse HEAD
-git rev-parse upstream/main
-bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
-  /absolute/path/to/incoming-kit/scripts/kit/kit-upgrade.ts --ref <that-full-sha>
-```
-
-The two revisions must be the same full commit. The checkout must be a trusted Kit checkout of that commit, not the Product and not another pin. `--ref` is that commit, so the script reads the cached tip and does not fetch a different one. Do not pass `--no-verify`. The script still refuses an open merge and never pushes.
-
-If the incoming script stops on a new App token pin **before opening the merge**, follow the [App verification procedure](#pulling-kit-upgrades) below. If a merge is already open, resolve it manually using the incoming script's remaining steps; do not restart the script or restore a `kit_only` path. Once the marker records the tip, later upgrades use `bun run kit-upgrade`.
+The generator omits these tools at creation. Each upgrade removes newly listed files and commands
+and refuses conflicting Product edits. For [first adoption](#starting-from-an-older-pin), use the
+incoming upgrader. Never delete files by hand or advance the marker to simulate adoption.
 
 ## Product local database commands
 
@@ -167,7 +155,7 @@ Instead of byte-equality, `bun run stack-contract:check` runs `scripts/kit/check
 | `landing.mode`              | inherited `merge-on-green`; override to `native` only on native branch protection                                                                                                                                                                                                                                                                                                                                         |
 | `landing.required_checks`   | forbidden — `check-stack-contract` rejects any value; `.github/workflows/merge-on-green.yml` owns the list                                                                                                                                                                                                                                                                                                                |
 
-On `git merge upstream/main`, keep `name`, `backend.path`, `frontend.path` or the API-only `frontend: null`, a valid `release.component`, and `worktree.copy` additions. Take Kit keys otherwise. No `bun.*version` keys or `review.roster` `never` entries absent upstream; do not lower `max_agents`.
+On [upgrade](#pulling-kit-upgrades), preserve the Product values above and take Kit keys otherwise. No `bun.*version` keys or `review.roster` `never` entries absent upstream; do not lower `max_agents`.
 
 ## Product release preparation (opt-in)
 
@@ -378,16 +366,13 @@ Kit `ci.yml` therefore:
 }
 ```
 
-`upstreamCommit` = full SHA of the **immediate parent tip actually merged** (e.g. silex tip for a go-silex product — not Roxabi HEAD unless that is the parent).
+`kit-upgrade` records the full SHA of the **immediate parent commit actually merged**.
+When finishing an open Kit merge by hand, check `git rev-parse --verify MERGE_HEAD` against
+the intended parent commit. Put that SHA in `upstreamCommit` and commit the existing marker
+with the merge. A release selected with `--ref` can be behind `upstream/main`.
 
-After every `git merge upstream/main`:
-
-```bash
-mkdir -p config/product
-printf '{\n  "version": 1,\n  "upstreamCommit": "%s"\n}\n' "$(git rev-parse upstream/main)" > config/product/inheritance.json
-```
-
-Commit the file with the merge (or immediately after). Stale marker → false dual-edit failures against an old tip. Move the marker only to a tip of the parent (`upstream/main` after a real merge) — never to a commit of this repo, never delete-and-re-add it: the checker refuses both (`descends from … which introduced config/product/inheritance.json`).
+Never substitute a Product commit or delete and recreate the marker. The history check
+rejects both.
 
 ### Transition to an independent public lineage
 
@@ -487,26 +472,23 @@ Do **not** hardcode product chassis names into kit defaults. Prefer full repo sl
   `deploy/main` directly or via an identical-tree merge. CI listens on both branches;
   do not edit `ci.yml`.
 
-Pull kit updates from `upstream/main` into `main`. For `.dev/stack.yml`, keep the fill scalars and any `worktree.copy` additions; take kit keys for the rest.
+Land [Kit upgrades](#pulling-kit-upgrades) on Product `main`.
 
 ---
 
 ## Day-1 product bootstrap (no kit file edits)
 
-1. Create an **empty** private repo `org/<product>`, not a fork, with merge commits only. `origin` must be its URL.
-2. Inherit the **immediate parent** (Roxabi → HEAD, go-silex → mirror): rename that remote to `upstream` (fetch-only) and push `main` to product `origin`. Commit `config/product/inheritance.json` on day-0 pinning that parent tip ([`start-product.md`](./playbooks/start-product.md)).
-3. `bun install` (prepare wires lefthook only if `core.hooksPath` is unset; its postinstall does not run with `trustedDependencies: []`, see `lefthook.yml`).
-4. Copy env examples → gitignored local files only.
-5. Configure a target-only **kit-ci** App and repository-scoped credentials and authorization variables, or establish verified inactive App mode and use separately authorized manual merge — see [`ci-app-setup.md`](./ci-app-setup.md#trust-and-setup).
-6. Choose Product terms in the root `LICENSE` ([Zones](#zones)); add apps only under
-   `apps/<product>-*`. Stage their manifests, [regenerate the Product scan](#product-dependabot-configuration),
-   and commit it with the Product setup.
-7. If `apps/<product>-api` exists, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield).
+Start with the [day-0 checklist](./playbooks/start-product.md#day-0-checklist). The generator
+sets the fetch-only parent, records the pin and omits the Kit-only tools. Do not reproduce
+those steps with a remote rename and a hand-written marker.
+
+1. For subsequent Apps, stage their manifests and [refresh the Product scan](#product-dependabot-configuration).
+2. If `apps/<product>-api` exists, [sync Kit schema](./kit-schema-sync.md#happy-path-greenfield).
    Fresh sync selects `core,audit` for the Better Auth throttle. Existing manifests retain
    their sets; add `audit` if absent before mounting Better Auth. Last-resort clones:
    `--adopt` immediately. Product domain SQL starts at `1000_`; prefer unique UTC
    `YYYYMMDDHHMM_<slug>.sql` prefixes to avoid parallel-branch collisions.
-8. Enroll each Product App in Root and keep `bun run validate:full` green. Wire Product CI for deployment builds and Product-specific checks (see below).
+3. Enroll each Product App in Root and keep `bun run validate:full` green. Wire Product CI for deployment builds and Product-specific checks (see below).
 
 Product-owned paths (safe for upstream merge):
 
@@ -598,21 +580,22 @@ Do **not** commit live `product-*.yml` into the **kit** repo under `.github/work
 
 ## Pulling kit upgrades
 
-For `main` protection, follow the [Product ruleset upgrade](./ci-app-setup.md#product-upgrades). The local upgrade neither changes GitHub settings nor authorizes activation.
-
-When the inherited pin has no `kit_only` property and the incoming tip does, adopt that tip with the [incoming script](#kit-only-maintenance-tools). Do not start that adoption with `bun run kit-upgrade`. Every later upgrade, and every upgrade whose inherited pin already has `kit_only`, uses:
+From a clean Product clone with `kit_only` in its inherited Kit, run:
 
 ```bash
 bun run kit-upgrade
 ```
 
-The script requires a clean Product clone, refuses an open merge, and never pushes. If it stops after
-the merge commit, fix the cause and rerun the same command; it reports up to date only when the
-checks that follow the commit pass.
+If the inherited policy is absent or unknown, [check the starting pin](#starting-from-an-older-pin)
+**before** running that command. For unrelated Git roots, follow the
+[one-time history join](#transition-to-an-independent-public-lineage) instead.
+
+The script refuses an open merge and never pushes. It does not activate GitHub settings;
+see [Product ruleset upgrade](./ci-app-setup.md#product-upgrades).
 
 1. Fetch `upstream`. Report a `packageManager` move and stop at a new App token pin. If the Product
-   already contains the tip, skip steps 2 and 3 and verify with `zero-edit`; if that fails at the
-   recorded `upstreamCommit`, rerun step 4.
+   already contains the target, run `zero-edit` instead of merging. Only a failure at the recorded
+   `upstreamCommit` triggers a scan refresh and another check. Never refresh against a superseded pin.
 2. Open the merge, prune omitted Apps and `kit_only` paths, drop those root commands, restore the root `LICENSE`, and record the Kit tip.
 3. Stage `bun.lock` and the marker. Frozen-install (`--minimum-release-age 0`), unset
    `LOCK_RANGES_ROOT` and run `lock-ranges:check`; run `lock-provenance:check` with an omission
@@ -621,37 +604,27 @@ checks that follow the commit pass.
 4. Commit as `chore(kit): merge Kit <12-char tip>`, refresh the Product Dependabot scan separately
    if needed, and run `zero-edit`, deliberately refreshing any exceptions that need it.
 
-With omissions, the merge skips rename detection and stops if a rename crosses an omitted prefix.
+With omitted Apps or Kit-only files, the merge skips rename detection and stops on a rename into or out of an omitted path.
 The ignored-file preview requires Git 2.38+ when ignored files exist and stops on a collision.
 Lock conflicts resolve row by row only if no other conflict remains and the Product lock pruned
 omitted-App rows; otherwise resolve by hand.
 
-To take a published release while `upstream/main` already holds later changes, name its tag:
+To preview the cached range, run `bun run kit-upgrade -- --check`. It reports notices, commits,
+Kit merges and the CHANGELOG location without fetching or writing.
 
-```bash
-git fetch upstream
-bun run kit-upgrade --ref unkillable-kit/v0.22.0
-```
+To stop at a particular release, run `git fetch upstream` first, then add `--ref <tag|commit>`
+to the preview or upgrade. Supply an exact local tag or full commit ID. Fetch a missing tag with
+`git fetch upstream tag <tag>`. With `--ref`, the script skips the fetch and refuses a missing
+commit or one outside the cached `upstream/main` before writing anything. It never downgrades.
+Use the same commit when resuming.
 
-`--ref` takes an exact tag name or a full commit ID, and defaults to `upstream/main`. With `--ref`,
-the script skips the fetch in step 1 and reads local refs only, so fetch first. It merges that
-commit and records it as `upstreamCommit`; the other steps are the same. A ref that is missing
-locally, is not a commit or is not reachable from the cached `upstream/main` is refused before any
-write, Git refs and `FETCH_HEAD` included. If your `upstream` remote does not fetch tags, also run
-`git fetch upstream tag <tag>`. A commit the Product already contains is not merged again, and is
-reported as up to date once `zero-edit` passes; `--ref` never downgrades. When you resume by hand,
-use the same commit instead of `upstream/main`.
+### If an upgrade stops
 
-For a conflict, lock-ranges resume, or independent-lineage join, follow the applicable
-lines in the script that opened the merge, including the preview and `LICENSE` restore. On a first
-`kit_only` adoption that script is the incoming checkout's copy. Add
-`--allow-unrelated-histories` for a join. Do not restore a `kit_only` path.
-
-`bun run kit-upgrade -- --check` prints notices and the cached `upstream/main` range (commits,
-Kit merges, CHANGELOG pointer), without fetching or writing. Add `--ref <tag|commit>` for the range
-up to that commit; the tag must already be local. At pins predating the script or its `--ref`
-option, use the manual block at that pin. If commitlint stops an older script, use
-`git commit -m 'chore(kit): merge Kit'`, then refresh the scan and run `zero-edit`.
+- **Open merge:** do not restart. Follow the remaining steps of the script that opened it,
+  including the `LICENSE` restore. Never restore an omitted `kit_only` path.
+- **Merge committed:** do not merge again. Fix the cause, finish any pending
+  [scan refresh](#product-dependabot-configuration) through normal hooks, then run
+  `bun run zero-edit` from a clean tree.
 
 For a new `actions/create-github-app-token` pin, establish `CI_APP_ID` mode
 ([CI App setup](./ci-app-setup.md#trust-and-setup)) before running the merge lines. Verified
@@ -659,13 +632,11 @@ absence permits the separately authorized manual-merge path; a nonempty value re
 installed App's Client ID, valid authorization and a successful mint in a separately authorized
 exercise. A missing key or unknown state stops. Review, local gates and CI still apply.
 
-Only after this verification and authorization, rerun the same upgrader with
-`--app-mode-verified-for <full-commit>` as its only argument. Use the exact Kit commit from
-the stop message, not a tag or branch. On first adoption, keep using the trusted incoming
-script above, replacing `--ref <that-full-sha>` with this argument. This is your attestation
-for that commit, not a remote check or merge authorization. The upgrader uses the cached
-commit, runs the normal collision checks, merges and applies omissions. It does not record
-approval for any later tip.
+Only after this verification and authorization, replace the same upgrader's arguments with
+`--app-mode-verified-for <full-commit>`. Use the exact commit from the stop message, not a tag
+or branch. This attests to that cached commit only; it is not a remote check or merge approval.
+The upgrader still checks collisions and applies omissions. If the installed script lacks this
+option, follow its version's manual procedure after verification.
 
 Resolve renames across omitted prefixes by hand, preserving Product edits. Remove only tracked
 or conflicted entries under omitted prefixes. Drop retired Apps from `config/product/omitted-kit-apps.json`
@@ -703,6 +674,68 @@ taking the Kit lock wholesale may erase or re-resolve Product dependencies.
 
 If the Product build breaks after an upgrade, fix Product code or contribute the fix in Kit first.
 
+### Starting from an older pin
+
+Before crossing any release, follow its CHANGELOG **Product actions** in order. In particular,
+a Product still using [scheduled GitHub alerts](./observability.md#upgrade-from-scheduled-github-alerts)
+must switch senders **before** inheriting their removal.
+
+Read `upstreamCommit` in `config/product/inheritance.json`. Inspect
+`git show <upstreamCommit>:config/kit/zero-edit-zones.json` at that exact commit, not the
+working copy. If the pin is unreadable or not an ancestor of `HEAD`, stop and recover the
+[recorded parent](#product-file-configproductinheritancejson) first.
+
+- **`kit_only` present:** use the [normal upgrade](#pulling-kit-upgrades), even if the old
+  `worktree.setup` still calls Bash.
+- **`kit_only` absent:** use the incoming checkout below. Even `v0.17.0`, which switched the
+  Dependabot refresh to TypeScript, cannot apply the policy. If the Product lacks
+  `scripts/kit/resolve-tree-identity.ts` or `config/kit/bunfig.gates.toml`, first
+  [prepare the old checkout](#preparing-a-bash-only-checkout). The incoming upgrader needs both.
+
+For a direct Kit parent, the checkpoint below contains the policy, the new setup command and
+all eight old entry points alongside their replacements (go-silex/unkillable-kit#308).
+It is a commit on `main`, **not** a published release. With a mirror, use its maintainer's
+equivalent commit on the immediate parent, never a different repository's pin.
+
+From the clean Product root, point `incoming` at a separate, clean, trusted Kit checkout
+of the target. Keep hooks enabled and `upstream` [fetch-only](#git-remotes-every-product-clone).
+The target must be reachable from `upstream/main`, but need not be its latest commit.
+To preview first, add `--check` alongside `--ref`.
+
+```bash
+target=851c0f73c4ba1fced31e2b05057290b2147742bd
+incoming=/absolute/path/to/incoming-kit
+git fetch upstream &&
+  test "$(git -C "$incoming" rev-parse HEAD)" = "$target" &&
+  bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install \
+    "$incoming/scripts/kit/kit-upgrade.ts" --ref "$target"
+```
+
+[If the upgrade stops](#if-an-upgrade-stops), use that incoming script until the merge is
+committed. Keep the Product's [stack values](#stack-map-devstackyml) and take the Kit's
+`worktree.setup`. Verify the result before returning to the normal command:
+
+```bash
+test "$(bun --no-env-file -p 'require("./config/product/inheritance.json").upstreamCommit')" = "$target" &&
+  git merge-base --is-ancestor "$target" HEAD &&
+  bun run zero-edit && bun run stack-contract:check
+```
+
+No starting pin loses support here. Kit maintainers must explicitly approve a minimum pin
+and [verify a published release](https://github.com/go-silex/unkillable-kit/issues/1149)
+before retiring a route. Each Product owner confirms its own migration.
+
+#### Preparing a Bash-only checkout
+
+The `v0.16.0` script takes only `upstream/main` and calls the Node generator **after** merging.
+Instead, run `git fetch upstream tag unkillable-kit/v0.40.0` and verify that
+`git rev-parse 'unkillable-kit/v0.40.0^{commit}'` prints `69c2fd196609e493c6acea9af9048eaaed228536`.
+Use the manual merge instructions from the **pre-merge** checkout with that commit in place of
+`upstream/main`, including the App pin check, `LICENSE` restore, marker, scan refresh and
+`zero-edit`. If commitlint rejects the old message, use `git commit -m 'chore(kit): merge Kit'`.
+This intermediate release supplies the missing files, not `kit_only`. Continue with the incoming
+checkout above.
+
 ---
 
 ## Inherited code-scanning alerts
@@ -739,7 +772,7 @@ numeric `HEAD_AUTH_BOT_USER_ID`. Not for staging-trains. Red on divergence or co
 | Inheriting `.dev/stack.yml` (Roxabi/roxabi-boilerplate-cf#260, Roxabi/roxabi-boilerplate-cf#591)                                                 | `stack-contract:check` goes red until `name`, `backend.path` and `release.component` differ from the inherited file, and `frontend` is either a differing `frontend.path` or the canonical null scalar `frontend: null` (replace the whole block; keep that null on upgrade; no frontend App). The guard compares values, not filesystem existence. On the next `git merge upstream/main`, keep those scalars and any `worktree.copy` additions; take kit keys for the rest — keeping the product file wholesale drops `release.model`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Exception `expires` date passed                                                                                                                  | Gate red until patch removed or exception renewed with new justification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Exception granted or extended on/after `exception_expiry.effective_from` with `expires` more than 90 days out                                    | `OVER CAP <path>`: shorten the `expires` to ≤ grant day + 90 days. Older exceptions stay valid until their own `expires`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `upstreamCommit` points at a commit of the product (or the marker was deleted and re-added at one)                                               | `base … descends from … which introduced config/product/inheritance.json`: re-pin to the parent tip you actually merged (`git rev-parse upstream/main`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `upstreamCommit` points at a Product commit                                                                                                      | Restore the [original marker's history](#product-file-configproductinheritancejson) and record the actual Kit parent of the merge.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Kit adds or removes a workspace under `packages/*`                                                                                               | Run `bun install` before pushing: product CI installs with `--frozen-lockfile` and fails on a lockfile that still lists the old workspace graph. `bun install` does **not** re-check a version the merge kept: that is `lock-ranges:check` (next row)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | A merge keeps a `bun.lock` resolution outside a product range (Roxabi/roxabi-boilerplate-cf#319)                                                 | `bun.lock` is co-owned and merged as text, so it can keep a kit resolution that a product range no longer admits. Bun 1.4.0 does not re-check a locked version whose spec text is unchanged: on a product's inherit merge (`488ffd8`, Roxabi/roxabi-boilerplate-cf#319) plain `bun install`, `--force` and `--frozen-lockfile` all exited 0 and left `bun.lock` byte-identical. `bun run lock-ranges:check` (in the sync block and `validate:full`) names the workspace, dependency, range and version. Repair a product workspace with `bun update <dep>` from it and stage its `package.json` with `bun.lock` (`bun update` rewrites the range); for a Kit workspace, follow [Pulling kit upgrades](#pulling-kit-upgrades) and reconcile the lock without losing or re-resolving Product entries or changing protected manifest ranges. Do not take the Kit lock wholesale.                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Kit bumps `packageManager` (Bun)                                                                                                                 | Workers Builds reads the inherited pin. **Pages only:** set `BUN_VERSION` to the new pin before the merge reaches the branch feeding `deploy/<branch>`; the sync block prints a reminder. On both images, start with the [TypeScript Bun guard](./deploy-cloudflare.md#4b-bun-and-node-versions), then `&& <existing build>` if any. Set `SKIP_DEPENDENCY_INSTALL=1` when the command installs, so it installs after the check. An empty Workers build command runs no check. The Bash shim stays until go-silex/unkillable-kit#308.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -818,8 +851,8 @@ The row above states the marker, the default, and that `isSensitive` is wired be
 
 - [ ] No uncommitted product changes on kit paths
 - [ ] The sync block did not stop on `create-github-app-token`, or [CI App setup](./ci-app-setup.md#trust-and-setup) established verified inactive mode or valid active configuration and a successful mint in a separately authorized exercise
-- [ ] `git merge upstream/main` last time only touched product paths or pure kit updates
-- [ ] `config/product/inheritance.json` updated to new `upstream/main` SHA
+- [ ] The last upgrade changed only Product paths or took Kit updates unchanged
+- [ ] The [inheritance marker](#product-file-configproductinheritancejson) records the Kit commit actually merged
 - [ ] Product apps don’t import from other product apps via kit packages
 - [ ] CI vars/secrets only — no forked workflow diffs
 - [ ] Deny-upstream hook active (kit lefthook; no edited hook file or tracked Lefthook local overlay; GitHub write ACLs are the backstop)
