@@ -167,6 +167,100 @@ describe('content privacy of stored telemetry', () => {
     })
   }
 
+  // Explicit `eventName`, attributes, then the event name stored with capture off and on.
+  const NAMED: [string | null, OtlpKeyValueInput[], string, string][] = [
+    [null, [str('name', TEXT)], 'log', TEXT],
+    // Its first 256 characters alone would pass as a number.
+    [null, [str('name', `${'0'.repeat(256)} canary`)], 'log', '0'.repeat(256)],
+    [null, [str('name', `sk_${'b'.repeat(20)}`)], 'log', '[redacted]'],
+    ['event src/canary.rs:42', [str('name', TEXT)], 'log', TEXT],
+    ['event src/canary.rs:42', [str('name', 'job.done')], 'job.done', 'job.done'],
+    [null, [str('name', 'job.done')], 'job.done', 'job.done'],
+    [null, [str('name', TEXT), str('event.name', 'from attr')], 'from attr', 'from attr'],
+    ['from record', [str('event.name', 'no'), str('name', TEXT)], 'from record', 'from record'],
+    [null, [str('name', ' 12 ')], '12', '12'],
+    [null, [{ key: 'name', value: { boolValue: true } }], 'log', 'body.name'],
+    [null, [], 'log', 'body.name'],
+    // A refused name changes no other column: Codex counters stay.
+    [
+      null,
+      [
+        str('name', ' codex.sse_event '),
+        str('event.kind', 'response.completed'),
+        str('input_token_count', '123'),
+        str('output_token_count', '45'),
+        str('cached_token_count', '67'),
+      ],
+      'log',
+      'codex.sse_event',
+    ],
+  ]
+
+  for (const format of ['json', 'protobuf'] as const) {
+    it(`names ${format} log events from \`name\` only when its rule keeps the text`, async () => {
+      for (const captureContent of [false, true]) {
+        const d1 = await createOtelTestDb()
+        await upsertOtelOrgSettings(d1, { orgId: ORG_A, captureContent, nowMs: T0 })
+        const seen: string[] = []
+        const app = createOtelIngestApp({
+          getDb: () => d1,
+          now: () => T0,
+          select: { logs: (record) => seen.push(record.eventName) > 0 },
+        })
+        const key = await createOtelIngestKey(d1, { orgId: ORG_A, name: 'k', nowMs: T0 })
+        const body =
+          format === 'json'
+            ? JSON.stringify(
+                logsRequest(
+                  NAMED.map(([eventName, attributes]) => ({
+                    eventName,
+                    attributes,
+                    body: { stringValue: 'body.name' },
+                  })),
+                ),
+              )
+            : field(
+                1,
+                field(
+                  2,
+                  concat(
+                    ...NAMED.map(([eventName, attributes]) =>
+                      field(
+                        2,
+                        concat(
+                          field(5, field(1, utf8.encode('body.name'))),
+                          wireAttributes(6, attributes),
+                          field(12, utf8.encode(eventName ?? '')),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+        const response = await app.request('/v1/logs', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${key.plaintextKey}`,
+            'content-type': format === 'json' ? 'application/json' : 'application/x-protobuf',
+          },
+          body,
+        })
+        expect(response.status).toBe(200)
+
+        const expected = NAMED.map(([, , off, on]) => (captureContent ? on : off))
+        expect(seen).toEqual(expected)
+        const { items } = await listOtelEvents(d1, { orgId: ORG_A })
+        expect(items.map((event) => event.eventName).sort()).toEqual([...expected].sort())
+        const { totals } = await getOtelSummary(d1, { orgId: ORG_A, fromMs: T0 - 1, toMs: T0 + 1 })
+        expect(totals).toMatchObject({ inputTokens: 123, outputTokens: 45, cacheReadTokens: 67 })
+        if (captureContent) continue
+        const rows = await d1.prepare('SELECT * FROM otel_events').bind().all()
+        expect(JSON.stringify(rows)).not.toContain('canary')
+        expect(items.filter((event) => event.attributes.name === '[redacted]')).toHaveLength(7)
+      }
+    })
+  }
+
   it('applies the same rules to metric points', async () => {
     const { d1, post } = await ingest('json', false)
     const point = {

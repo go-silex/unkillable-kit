@@ -81,9 +81,17 @@ export async function authorizeUrl(clientId: string): Promise<URL> {
 
 export function fixture(
   admission?: Admission,
-  composition?: Pick<
-    Options,
-    'app' | 'authorization' | 'register' | 'apiKeyBearer' | 'instructions'
+  composition?: Partial<
+    Pick<
+      Options,
+      | 'app'
+      | 'authorization'
+      | 'authorizeAdmission'
+      | 'consent'
+      | 'register'
+      | 'apiKeyBearer'
+      | 'instructions'
+    >
   >,
   user = USER,
 ) {
@@ -112,7 +120,7 @@ export function fixture(
           return user
         },
       })
-      composition?.register(server, call)
+      composition?.register?.(server, call)
     },
     ...(admission !== undefined ? { grantAdmission: admission } : {}),
   }

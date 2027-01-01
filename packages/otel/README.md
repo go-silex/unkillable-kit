@@ -211,8 +211,10 @@ batch with more records than the batch limit returns OTLP partial success for th
 
 A log record's explicit `eventName` takes precedence, except for Rust `tracing` source locations
 of the form `event <path>.rs:<line>`. The parser skips these default names and tries the
-`event.name` and `name` record attributes in that order. Without a name, the record uses `log`
-unless content capture is on and the body is a valid event name.
+`event.name` and `name` record attributes in that order. With content capture off, `name` counts
+only when its whole text passes the [privacy](#privacy) rule for that attribute: a sentence does not
+name the event. Without a name, the record uses `log` unless content capture is on and the body is a
+valid event name.
 
 ## Privacy
 

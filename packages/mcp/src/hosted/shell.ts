@@ -3,7 +3,7 @@ import { createHostedDispatch, type HostedDispatchOptions } from '@kit/auth/host
 import { authorizeHostedPrincipal } from '@kit/auth/snapshot'
 import type { HostedMcpIdentity, McpIdentity } from '../identity'
 import { accountAdmission } from './account-admission'
-import { handleAuthorize } from './authorize'
+import { type AuthorizeDeps, handleAuthorize } from './authorize'
 import type { HostedMcpWorkerOptions } from './create-worker'
 import { HostedEdgeFastMCP } from './edge-tool-annotations'
 import { type ConsentPolicy, type HostedMcpEnv, identityPortFor, stripOauthHelper } from './env'
@@ -21,12 +21,12 @@ import { normalizeIdentity } from './identity-props'
 import { admitKeyLane, isKeyRoute } from './key-lane'
 import type { ResolvedConsentPresentation } from './presentation'
 import { keepRevocations } from './revoked-grants'
-import { type GrantPrincipal, runGrantAdmission, tokenAdmission } from './token-admission'
+import { type GrantPrincipal, runAdmission, tokenAdmission } from './token-admission'
 
 /** What the factory fixed when the worker was created; the rest is read from its options. */
 type HostedShellSettings<Env extends HostedMcpEnv, AppEnv extends { Bindings: Env }> = Pick<
   HostedMcpWorkerOptions<Env, AppEnv>,
-  'app' | 'authorization' | 'grantAdmission' | 'instructions' | 'register'
+  'app' | 'authorization' | 'authorizeAdmission' | 'grantAdmission' | 'instructions' | 'register'
 > & {
   consent: ConsentPolicy
   consentPresentation: ResolvedConsentPresentation | undefined
@@ -124,6 +124,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
   const {
     app,
     authorization,
+    authorizeAdmission,
     apiKeyBearer,
     consent,
     consentPresentation,
@@ -189,7 +190,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
       if (admission.status !== 'allowed') return admissionResponse(admission.status, request)
       const callerEnv = stripOauthHelper(env)
       if (grantAdmission) {
-        const grant = await runGrantAdmission(
+        const grant = await runAdmission(
           grantAdmission,
           { phase: 'request', ...principal },
           callerEnv,
@@ -207,6 +208,9 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
     return serveMcp(lane.request, stripOauthHelper(env), ctx, lane.identity, lane.admission)
   }
 
+  const authorizeAdmissionFor = (env: Env): AuthorizeDeps['authorizeAdmission'] =>
+    authorizeAdmission && ((input) => runAdmission(authorizeAdmission, input, env))
+
   // Only reserved paths reach the provider, so whatever it does not answer itself stays here.
   const defaultHandlerFor = ({ identityPort, apiBaseUrl }: ShellArrival<Env>) => ({
     fetch(request: Request, env: Env) {
@@ -217,6 +221,7 @@ export function createHostedShell<Env extends HostedMcpEnv, AppEnv extends { Bin
         return handleAuthorize(request, env, {
           identityPort: identityPortFor(identityPort, callerEnv),
           accountAdmission: (userId, generation) => accountAdmission(callerEnv, userId, generation),
+          authorizeAdmission: authorizeAdmissionFor(callerEnv),
           apiBaseUrl: apiBaseUrl.call(opts, callerEnv, request),
           consent,
           ...(consentPresentation ? { consentPresentation } : {}),
