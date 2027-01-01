@@ -75,11 +75,11 @@ function trackingAdapter(
   }
 }
 
-/** `true` opens sessions; the other modes also record them (ADR-0037). */
-export type OidcSignInMode = true | 'tracked' | 'tracked-auth-time'
-
-/** Composed by `createBetterAuth` with `oidcSignIn`. */
-export function oidcSignInPlugin(db: KitRepoDb, mode: OidcSignInMode) {
+/**
+ * Composed by `createBetterAuth` with `oidcSignIn`. `tracked` records each session (ADR-0037);
+ * `'tracked-auth-time'` also records when the person authenticated at the issuer.
+ */
+export function oidcSignInPlugin(db: KitRepoDb, tracked: boolean | 'tracked-auth-time') {
   return {
     id: 'kit-oidc-sign-in',
     endpoints: {
@@ -102,14 +102,14 @@ export function oidcSignInPlugin(db: KitRepoDb, mode: OidcSignInMode) {
               ? await ctx.context.internalAdapter.findUserById(userId)
               : null
           if (!user) throw new APIError('UNAUTHORIZED')
-          const issued = mode === true ? undefined : trackedClaims.safeParse(claims)
+          const issued = tracked ? trackedClaims.safeParse(claims) : undefined
           if (issued?.error) {
             throw new Error(
               'openOidcSession: a tracked session needs the verified claims with a sid; the issuer sends one to clients with a back-channel logout URI',
             )
           }
           const authTime =
-            mode === 'tracked-auth-time'
+            tracked === 'tracked-auth-time'
               ? authTimeClaim.safeParse(issued?.data.auth_time)
               : undefined
           if (authTime?.error) {

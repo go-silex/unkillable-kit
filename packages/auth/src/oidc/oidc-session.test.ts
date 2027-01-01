@@ -1,9 +1,12 @@
 /** @vitest-environment node */
 import { readKitSchemaSql } from '@kit/db/kit-schema'
+import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { betterAuth } from 'better-auth/minimal'
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createBetterAuth } from '../better-auth-factory'
+import { type CreateBetterAuthOpts, createBetterAuth } from '../better-auth-factory'
+import { betterAuthDrizzleSchema as schema } from '../better-auth-schema'
 import { disableAccount, enableAccount } from '../repos/account-state'
 import type { KitRepoDb } from '../repos/db-type'
 import { createMemoryD1Binding } from '../repos/memory-d1'
@@ -16,7 +19,7 @@ import {
   type OidcLogoutNotice,
   settleOidcRevalidation,
 } from './oidc-session'
-import { type OidcSignInMode, openOidcSession } from './oidc-sign-in'
+import { oidcSignInPlugin, openOidcSession } from './oidc-sign-in'
 import { cookies } from './oidc-test.fixture'
 
 const MINUTE = 60_000
@@ -53,7 +56,7 @@ async function app({
   database,
 }: {
   provider?: boolean
-  mode?: OidcSignInMode
+  mode?: CreateBetterAuthOpts['oidcSignIn']
   /** Shared by two versions of one App. */
   database?: Awaited<ReturnType<typeof newDatabase>>
 } = {}) {
@@ -258,6 +261,33 @@ it('leaves delegations to an App suspension, not to a logout', async () => {
   expect(await one.read(old.cookie)).toBeUndefined()
   const fresh = await one.open('s-3')
   expect(await one.read(fresh.cookie)).toBe(fresh.id)
+})
+
+it.each([
+  [true, 'fresh', 1],
+  ['tracked-auth-time', 'fresh', 1],
+  [false, 'untracked', 0],
+] as const)('composed directly with %s, answers %s', async (tracked, status, ended) => {
+  const db: KitRepoDb = drizzle(await newDatabase())
+  const auth = betterAuth({
+    baseURL: 'https://app.example.test',
+    secret: crypto.randomUUID(),
+    database: drizzleAdapter(db, { provider: 'sqlite', schema }),
+    plugins: [oidcSignInPlugin(db, tracked)],
+  })
+  const headers = await openOidcSession(auth, new Request('https://app.example.test/cb'), {
+    ...ada,
+    userId: 'u-ada',
+    claims: { sid: 's-1', iat: seconds(TEN), auth_time: seconds(TEN) },
+  })
+  const cookie = cookies({ headers: headers as Headers })
+  const read = async () =>
+    (await auth.api.getSession({ headers: new Headers({ cookie }) }))?.session.id
+  const id = (await read()) as string
+  expect((await checkOidcSession(db, id, { ...limits, now: TEN })).status).toBe(status)
+  const notice = { scope: 'session', issuer, sid: 's-1', issuedAt: seconds(TEN) } as const
+  expect(await endOidcSessions(auth, db, notice)).toBe(ended)
+  expect(await read()).toBe(ended ? undefined : id)
 })
 
 it('opens no session it cannot track', async () => {

@@ -44,7 +44,7 @@ import {
 } from './login-addresses/composition'
 import { type OidcProviderConfig, providerComposition } from './oidc/oidc-config'
 import { registerLogoutD1 } from './oidc/oidc-logout-planning'
-import { type OidcSignInMode, oidcSignInPlugin } from './oidc/oidc-sign-in'
+import { oidcSignInPlugin } from './oidc/oidc-sign-in'
 import { createKitOrganizationPlugin } from './org-plugin'
 import { type PasskeysConfig, passkeysComposition } from './passkeys/passkeys-config'
 import {
@@ -111,7 +111,7 @@ export type CreateBetterAuthOpts = {
    * `'tracked-auth-time'` also records when the person authenticated at the issuer, for
    * `authenticationLifetimeMs`, and requires `oidc_session_auth_time` as well.
    */
-  oidcSignIn?: false | OidcSignInMode
+  oidcSignIn?: boolean | 'tracked' | 'tracked-auth-time'
   /**
    * Verified login addresses (ADR-0031), on only with `enabled: true`: the whole lifecycle at once.
    * Requires `emailPort`, `emailConfig` and the `login_addresses` schema set.
@@ -165,6 +165,8 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
     googleAdmission,
     loginAddresses !== undefined,
   )
+  const trackedSignIn =
+    opts.oidcSignIn === 'tracked-auth-time' ? opts.oidcSignIn : opts.oidcSignIn === 'tracked'
   const auth = onFirstUse((): KitBetterAuth => {
     const db = store()
     const addresses =
@@ -239,7 +241,7 @@ export function createBetterAuth(input: CreateBetterAuthOpts): KitBetterAuth {
         ...(google ? [googleRedirectOnlyPlugin()] : []),
         ...(addresses?.plugins ?? []),
         ...passkeys.plugins,
-        ...(opts.oidcSignIn ? [oidcSignInPlugin(db, opts.oidcSignIn)] : []),
+        ...(opts.oidcSignIn ? [oidcSignInPlugin(db, trackedSignIn)] : []),
         ...(emailPort && emailConfig
           ? [
               magicLink({
