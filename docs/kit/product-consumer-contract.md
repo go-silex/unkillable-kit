@@ -626,6 +626,34 @@ Use the same commit when resuming.
   [scan refresh](#product-dependabot-configuration) through normal hooks, then run
   `bun run zero-edit` from a clean tree.
 
+  Two stops leave that refresh to finish by hand:
+  - `real non-Kit Product repository identity required`: the generator reads the identity from
+    `GITHUB_REPOSITORY`, else from a `git@github.com:` or `https://github.com/` origin, not an
+    `ssh://` one. Check that `git remote get-url origin` names this Product's repository and pass its
+    `<owner>/<repo>` to the generator.
+  - A refused scan commit leaves `.github/dependabot.yml` staged, so `kit-upgrade` asks for a clean
+    tree. Fix what the hook or Git reported; never bypass it.
+
+  The generator and `zero-edit` read the App inventory from the index. First set aside every other
+  change, staged, unstaged and untracked, new App manifests included. Leave the scan of a refused
+  commit where it is, and copy any edit of your own to that file outside the checkout before the
+  generator overwrites it.
+
+  ```bash
+  git status --short # continue only when it lists nothing, or only the scan
+  # For an ssh:// origin, prefix this command with GITHUB_REPOSITORY=<owner>/<repo>.
+  bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/configure-product-dependabot.ts
+  git diff HEAD -- .github/dependabot.yml # review: directories are Apps committed in HEAD
+  # No diff: skip the add and the commit.
+  git add .github/dependabot.yml
+  git commit -m 'chore(deps): refresh Product Dependabot scan' -- .github/dependabot.yml
+  git status --short # empty
+  bun run zero-edit
+  ```
+
+  The pin in `config/product/inheritance.json` does not move. Only once `zero-edit` passes, restore
+  what you set aside, staged changes as staged.
+
 For a new `actions/create-github-app-token` pin, establish `CI_APP_ID` mode
 ([CI App setup](./ci-app-setup.md#trust-and-setup)) before running the merge lines. Verified
 absence permits the separately authorized manual-merge path; a nonempty value requires the
