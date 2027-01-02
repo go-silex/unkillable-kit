@@ -151,16 +151,6 @@ function hookLauncherInventory(): void {
   )
   const stack = readFileSync(join(root, '.dev/stack.yml'), 'utf8')
   assert.ok(stack.includes(`worktree_teardown: ${recipe}worktree-teardown.ts\n`))
-  for (const script of ['ci-install', 'worktree-setup', 'worktree-teardown']) {
-    const shim = readFileSync(join(root, `scripts/kit/${script}.sh`), 'utf8')
-      .trimEnd()
-      .split('\n')
-    assert.equal(shim.length, 3, script)
-    assert.ok(
-      shim[2]?.includes(`--no-install "$root/scripts/kit/${script}.ts" "$@"`),
-      `${script} shim needs --no-install`,
-    )
-  }
 }
 
 function rootJoin(

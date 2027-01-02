@@ -76,17 +76,17 @@ function check(name: string, test: (cwd: string) => void | Promise<void>) {
   return suite.test(name, () => withFixture(test))
 }
 
-type Entry = 'setup' | 'setup-shim' | 'teardown' | 'teardown-shim'
+type Entry = 'setup' | 'teardown'
 
 function launch(cwd: string, entry: Entry, env: Record<string, string>) {
-  const shim = entry.endsWith('-shim')
-  const task = entry.startsWith('setup') ? 'setup' : 'teardown'
-  const engine = shim ? 'bash' : process.execPath
-  const flags = shim ? [] : ['--no-env-file', `--config=${gateConfig}`, '--no-install']
-  const file = join(import.meta.dirname, `worktree-${task}.${shim ? 'sh' : 'ts'}`)
-  const args = [...flags, file, ...(task === 'teardown' ? ['306'] : [])]
+  const args = [
+    '--no-env-file',
+    `--config=${gateConfig}`,
+    '--no-install',
+    join(import.meta.dirname, `worktree-${entry}.ts`),
+    ...(entry === 'teardown' ? ['306'] : []),
+  ]
   return {
-    engine,
     args,
     options: {
       cwd,
@@ -108,8 +108,8 @@ function run(
   env: Record<string, string> = {},
   encoding: 'utf8' | 'buffer' = 'utf8',
 ) {
-  const { engine, args, options } = launch(cwd, entry, env)
-  const child = spawnSync(engine, args, options)
+  const { args, options } = launch(cwd, entry, env)
+  const child = spawnSync(process.execPath, args, options)
   if (child.error) throw child.error
   return {
     status: child.status,
@@ -159,20 +159,17 @@ await check(
 )
 
 await check(
-  'setup and its shim preserve cwd and existing .env, and only linked worktrees clear hooksPath',
+  'setup preserves cwd and existing .env, and only linked worktrees clear hooksPath',
   (cwd) => {
     writeFileSync(join(cwd, '.env.example'), 'EXAMPLE=1\n')
     writeFileSync(join(cwd, '.env'), 'REAL=2\n')
-    for (const entry of ['setup', 'setup-shim'] as const) {
-      assert.deepEqual(run(cwd, entry, { LINKED_DIR: '/other/.git/worktrees/linked' }), {
-        status: 0,
-        stdout: installOutput,
-        stderr: installError,
-      })
-    }
+    assert.deepEqual(run(cwd, 'setup', { LINKED_DIR: '/other/.git/worktrees/linked' }), {
+      status: 0,
+      stdout: installOutput,
+      stderr: installError,
+    })
     assert.equal(contents(cwd, '.env'), 'REAL=2\n')
-    const calls = `${gitProbes}config --unset-all core.hooksPath\n`
-    assert.equal(contents(cwd, 'git.calls'), calls.repeat(2))
+    assert.equal(contents(cwd, 'git.calls'), `${gitProbes}config --unset-all core.hooksPath\n`)
   },
 )
 
@@ -222,11 +219,11 @@ for (const [signal, status, target] of [
     async (cwd) => {
       const temp = join(cwd, 'tmp')
       mkdirSync(temp)
-      const { engine, args, options } = launch(cwd, 'setup', {
+      const { args, options } = launch(cwd, 'setup', {
         TMPDIR: temp,
         WAIT_FOR_SIGNAL: target === 'parent' ? 'quit-parent' : '1',
       })
-      const child = spawn(engine, args, {
+      const child = spawn(process.execPath, args, {
         ...options,
         detached: true,
         stdio: ['ignore', 'pipe', 'ignore'],
@@ -257,7 +254,6 @@ await check('teardown leaves local files, dependencies and Git configuration alo
   mkdirSync(join(cwd, 'node_modules'))
   writeFileSync(join(cwd, 'node_modules/installed'), 'local package\n')
   assert.deepEqual(run(cwd, 'teardown'), { status: 0, stdout: '', stderr: '' })
-  assert.deepEqual(run(cwd, 'teardown-shim'), { status: 0, stdout: '', stderr: '' })
   assert.equal(contents(cwd, '.env'), 'REAL=2\n')
   assert.equal(contents(cwd, 'node_modules/installed'), 'local package\n')
   assert.equal(contents(cwd, 'bun.lock'), 'reviewed\n')

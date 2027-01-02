@@ -4,6 +4,17 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+- **Product action:** [Check the starting pin](docs/kit/product-consumer-contract.md#starting-from-an-older-pin)
+  before upgrading. Older pins need `unkillable-kit/v0.41.0` first. The Bash launchers for
+  CI install, worktree setup and teardown, and schema sync are gone. Use their `.ts` counterparts
+  from the root with `bun --no-env-file --config=config/kit/bunfig.gates.toml --no-install`.
+  Take the inherited `worktree.setup`, keep your `worktree.copy` entries and check your own
+  `commands.worktree_teardown` separately: the stack check does not compare it. The upgrader
+  refreshes the Dependabot header. After a manual merge, [regenerate the scan](docs/kit/product-consumer-contract.md#product-dependabot-configuration)
+  with `configure-product-dependabot.ts` instead of the CommonJS launcher.
+  Replace sourced branch and SHA guards with the [deploy commands](docs/kit/deploy-verify.md#branch-guard).
+  Export any guard inputs set in the script and stop on failure (`|| exit` without `set -e`).
+  The pre-install Bun version reader is unchanged (unkillablecompanies/unkillable-kit#308).
 - An App can limit its tracked OpenID sessions from the time the person authenticated at the issuer,
   not from its own sign-in: opened on day 29 of 30, it has one day left, and a silent check does not
   extend it. Opt-in with `oidcSignIn: 'tracked-auth-time'` and `authenticationLifetimeMs`: Apps that

@@ -47,9 +47,7 @@ bun --no-env-file --config="$ROOT/config/kit/bunfig.gates.toml" "$ROOT/scripts/k
 ```
 
 A build script passes `build` instead of `deploy`. The guard admits only `deploy/main`: a staging
-script keeps its own `deploy/staging` check. The sourced `require-deploy-branch.sh`
-(`require_deploy_branch "$ROOT" deploy`) remains a shim until go-silex/unkillable-kit#308. Neither
-form needs `node_modules`.
+script keeps its own `deploy/staging` check. The command does not need `node_modules`.
 
 ### Version tag
 
@@ -74,9 +72,8 @@ sha="$(bun --no-env-file --config=config/kit/bunfig.gates.toml scripts/kit/cf-bu
 bunx wrangler deploy --env production --tag "$sha"
 ```
 
-The existing `bash scripts/kit/cf-builds/require-deploy-sha.sh` command remains a shim until
-go-silex/unkillable-kit#308. Neither form needs `node_modules`. Use the Kit's pinned Bun; both
-forms refuse Bun older than 1.3.3 because it can load `.env` despite `--no-env-file`.
+The command does not need `node_modules`. Use the Kit's pinned Bun: both guards refuse Bun older
+than 1.3.3 because it can load `.env` despite `--no-env-file`.
 
 ### Routing after a Worker secret change
 

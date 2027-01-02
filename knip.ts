@@ -46,7 +46,6 @@ const config: KnipConfig = {
         'scripts/kit/cf-builds/require-bun-version.ts',
         'scripts/kit/cf-builds/require-deploy-sha.ts',
         'scripts/kit/check-deploy-cf-config.ts',
-        'scripts/kit/configure-product-dependabot.cjs',
         'scripts/kit/configure-product-dependabot.ts',
         'scripts/kit/create-product.ts',
         'scripts/kit/create-product-templates.ts',
