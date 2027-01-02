@@ -11,10 +11,25 @@ import type { BetterAuthLike } from '../better-auth-port'
 import { baSession } from '../better-auth-schema'
 import type { KitRepoDb } from '../repos/db-type'
 import { findOidcUser, type OidcSubject } from '../repos/oidc-bindings'
-import { oidcSession } from './oidc-session-schema'
+import { oidcSession, oidcSessionWithAuthTime } from './oidc-session-schema'
 
 /** The ID token claims a tracked session records; a verified identity carries them. */
-const trackedClaims = z.object({ sid: z.string().min(1), iat: z.number() })
+const trackedClaims = z.object({
+  sid: z.string().min(1),
+  iat: z.number(),
+  auth_time: z.unknown().optional(),
+})
+/** Same tolerance as the ID token checks of the client. */
+const CLOCK_TOLERANCE_S = 30
+/**
+ * In seconds, and already past on the App's clock: `iat` comes from the same token, so a future
+ * time or milliseconds in both would pass the table's `auth_time <= issued_at` and move the deadline.
+ */
+const authTimeClaim = z
+  .number()
+  .int()
+  .positive()
+  .refine((time) => time <= Date.now() / 1000 + CLOCK_TOLERANCE_S)
 
 type OidcSignInInput = OidcSubject & { userId: string; claims?: object }
 
@@ -28,6 +43,7 @@ function trackingAdapter(
   newId: () => string,
   { issuer, subject }: OidcSubject,
   { sid, iat }: z.infer<typeof trackedClaims>,
+  authTime: number | undefined,
 ): DBAdapter {
   return {
     ...adapter,
@@ -40,24 +56,30 @@ function trackingAdapter(
       if (query.model !== 'session') return adapter.create<T, R>(query)
       const session = { ...query.data, id: newId() } as unknown as typeof baSession.$inferInsert &
         Pick<typeof baSession.$inferSelect, 'createdAt'>
+      const tracking = {
+        sessionId: session.id,
+        issuer,
+        subject,
+        sid,
+        issuedAt: iat,
+        validatedAt: session.createdAt.getTime(),
+      }
       const [[created]] = await db.batch([
         db.insert(baSession).values(session).returning(),
-        db.insert(oidcSession).values({
-          sessionId: session.id,
-          issuer,
-          subject,
-          sid,
-          issuedAt: iat,
-          validatedAt: session.createdAt.getTime(),
-        }),
+        authTime === undefined
+          ? db.insert(oidcSession).values(tracking)
+          : db.insert(oidcSessionWithAuthTime).values({ ...tracking, authTime }),
       ])
       return created as R
     },
   }
 }
 
-/** Composed by `createBetterAuth` with `oidcSignIn`; `tracked` records each session (ADR-0037). */
-export function oidcSignInPlugin(db: KitRepoDb, tracked: boolean) {
+/**
+ * Composed by `createBetterAuth` with `oidcSignIn`. `tracked` records each session (ADR-0037);
+ * `'tracked-auth-time'` also records when the person authenticated at the issuer.
+ */
+export function oidcSignInPlugin(db: KitRepoDb, tracked: boolean | 'tracked-auth-time') {
   return {
     id: 'kit-oidc-sign-in',
     endpoints: {
@@ -86,6 +108,15 @@ export function oidcSignInPlugin(db: KitRepoDb, tracked: boolean) {
               'openOidcSession: a tracked session needs the verified claims with a sid; the issuer sends one to clients with a back-channel logout URI',
             )
           }
+          const authTime =
+            tracked === 'tracked-auth-time'
+              ? authTimeClaim.safeParse(issued?.data.auth_time)
+              : undefined
+          if (authTime?.error) {
+            throw new Error(
+              "openOidcSession: oidcSignIn: 'tracked-auth-time' needs a verified auth_time claim, in seconds and not in the future; configure the issuer to send one",
+            )
+          }
           // The factory's session hooks stamp the credential generation and refuse a disabled User.
           const create = () => ctx.context.internalAdapter.createSession(userId)
           const session = issued
@@ -96,6 +127,7 @@ export function oidcSignInPlugin(db: KitRepoDb, tracked: boolean) {
                   () => ctx.context.generateId({ model: 'session' }) || crypto.randomUUID(),
                   subject,
                   issued.data,
+                  authTime?.data,
                 ),
                 create,
               )
@@ -129,7 +161,7 @@ export async function openOidcSession(
   // The portable handle type omits plugin endpoints; the check below proves this one is mounted.
   const api = auth.api as OidcSignInApi
   if (!api.openOidcSession)
-    throw new Error("openOidcSession requires oidcSignIn: true or 'tracked'")
+    throw new Error("openOidcSession requires oidcSignIn: true, 'tracked' or 'tracked-auth-time'")
   try {
     const { headers } = await api.openOidcSession({
       body: { issuer, subject, userId, claims },

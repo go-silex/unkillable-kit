@@ -88,8 +88,11 @@ export type OidcSignInResult = { revalidation?: OidcRevalidation } & (
 )
 
 export type OidcClient = {
-  /** Redirects to the issuer with fresh state, nonce and PKCE verifier. */
-  start: (returnTo?: string | null) => Promise<Response>
+  /**
+   * Redirects to the issuer with fresh state, nonce and PKCE verifier. `reauthenticate` asks the
+   * issuer to authenticate the person again even if its own session is open (`prompt=login`).
+   */
+  start: (returnTo?: string | null, options?: { reauthenticate?: boolean }) => Promise<Response>
   /**
    * Asks the issuer, without any page (`prompt=none`), whether the browser still holds the session
    * behind an App session. The callback goes through `complete`, with `revalidation` set.
@@ -203,7 +206,10 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
   }
 
   /** Rejects with a library error when the issuer cannot be reached. */
-  async function begin(returnTo: string | null | undefined, sessionId?: string) {
+  async function begin(
+    returnTo: string | null | undefined,
+    { sessionId, prompt }: { sessionId?: string; prompt?: 'none' | 'login' },
+  ) {
     const requested = returnTo ? localDestination(returnTo) : undefined
     const requestedAt = now()
     const attempt: Attempt = {
@@ -221,7 +227,7 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
       nonce: attempt.nonce,
       code_challenge: await calculatePKCECodeChallenge(attempt.verifier),
       code_challenge_method: 'S256',
-      ...(sessionId === undefined ? {} : { prompt: 'none' }),
+      ...(prompt ? { prompt } : {}),
     })
     const sealed = await symmetricEncrypt({ key, data: JSON.stringify(attempt) })
     return new Response(null, {
@@ -235,9 +241,9 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
   }
 
   return {
-    async start(returnTo) {
+    async start(returnTo, { reauthenticate } = {}) {
       try {
-        return await begin(returnTo)
+        return await begin(returnTo, reauthenticate ? { prompt: 'login' } : {})
       } catch (error) {
         throw new Error(
           `@kit/auth: OIDC sign-in could not start (${errorCode(error) ?? 'unknown'})`,
@@ -247,7 +253,10 @@ export function createOidcClient(options: OidcClientOptions): OidcClient {
 
     async revalidate({ sessionId, returnTo }) {
       try {
-        return { status: 'redirect', response: await begin(returnTo, sessionId) }
+        return {
+          status: 'redirect',
+          response: await begin(returnTo, { sessionId, prompt: 'none' }),
+        }
       } catch (error) {
         return { status: 'unavailable', code: errorCode(error) }
       }

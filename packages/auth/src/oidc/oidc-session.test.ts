@@ -1,8 +1,12 @@
 /** @vitest-environment node */
+import { readKitSchemaSql } from '@kit/db/kit-schema'
+import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { betterAuth } from 'better-auth/minimal'
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createBetterAuth } from '../better-auth-factory'
+import { type CreateBetterAuthOpts, createBetterAuth } from '../better-auth-factory'
+import { betterAuthDrizzleSchema as schema } from '../better-auth-schema'
 import { disableAccount, enableAccount } from '../repos/account-state'
 import type { KitRepoDb } from '../repos/db-type'
 import { createMemoryD1Binding } from '../repos/memory-d1'
@@ -15,10 +19,11 @@ import {
   type OidcLogoutNotice,
   settleOidcRevalidation,
 } from './oidc-session'
-import { openOidcSession } from './oidc-sign-in'
+import { oidcSignInPlugin, openOidcSession } from './oidc-sign-in'
 import { cookies } from './oidc-test.fixture'
 
 const MINUTE = 60_000
+const DAY = 1440 * MINUTE
 const TEN = Date.UTC(2026, 0, 5, 10)
 const issuer = 'https://auth.example.test/api/auth'
 const ada = { issuer, subject: 'subject-ada' }
@@ -32,7 +37,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function app({ provider = false } = {}) {
+async function newDatabase() {
   const database = createMemoryD1Binding()
   const db: KitRepoDb = drizzle(database)
   await db.run(sql`PRAGMA foreign_keys = ON`)
@@ -42,13 +47,28 @@ async function app({ provider = false } = {}) {
     )
   }
   await bindOidcSubject(db, { ...ada, userId: 'u-ada' })
+  return database
+}
+
+async function app({
+  provider = false,
+  mode = 'tracked',
+  database,
+}: {
+  provider?: boolean
+  mode?: CreateBetterAuthOpts['oidcSignIn']
+  /** Shared by two versions of one App. */
+  database?: Awaited<ReturnType<typeof newDatabase>>
+} = {}) {
+  database ??= await newDatabase()
+  const db: KitRepoDb = drizzle(database)
   const onFirstSession = vi.fn()
   const auth = createBetterAuth({
     database,
     secret: 'test-tracked-app-secret-xxxxxxxxxxxxxxxx',
     baseURL: 'https://app.example.test',
     trustedOrigins: ['https://app.example.test'],
-    oidcSignIn: 'tracked',
+    oidcSignIn: mode,
     onFirstSession,
     ...(provider
       ? { oidcProvider: createOidcProvider({ loginPage: '/login', waitUntil: () => undefined }) }
@@ -61,12 +81,12 @@ async function app({ provider = false } = {}) {
     auth,
     read,
     onFirstSession,
-    async open(sid: string, at = Date.now()) {
+    async open(sid: string, at = Date.now(), claims: object = {}) {
       vi.setSystemTime(at)
       const headers = await openOidcSession(auth, new Request('https://app.example.test/cb'), {
         ...ada,
         userId: 'u-ada',
-        claims: { sid, iat: seconds(at) },
+        claims: { sid, iat: seconds(at), ...claims },
       })
       const cookie = cookies({ headers: headers as Headers })
       return { cookie, id: (await read(cookie)) as string }
@@ -243,6 +263,33 @@ it('leaves delegations to an App suspension, not to a logout', async () => {
   expect(await one.read(fresh.cookie)).toBe(fresh.id)
 })
 
+it.each([
+  [true, 'fresh', 1],
+  ['tracked-auth-time', 'fresh', 1],
+  [false, 'untracked', 0],
+] as const)('composed directly with %s, answers %s', async (tracked, status, ended) => {
+  const db: KitRepoDb = drizzle(await newDatabase())
+  const auth = betterAuth({
+    baseURL: 'https://app.example.test',
+    secret: crypto.randomUUID(),
+    database: drizzleAdapter(db, { provider: 'sqlite', schema }),
+    plugins: [oidcSignInPlugin(db, tracked)],
+  })
+  const headers = await openOidcSession(auth, new Request('https://app.example.test/cb'), {
+    ...ada,
+    userId: 'u-ada',
+    claims: { sid: 's-1', iat: seconds(TEN), auth_time: seconds(TEN) },
+  })
+  const cookie = cookies({ headers: headers as Headers })
+  const read = async () =>
+    (await auth.api.getSession({ headers: new Headers({ cookie }) }))?.session.id
+  const id = (await read()) as string
+  expect((await checkOidcSession(db, id, { ...limits, now: TEN })).status).toBe(status)
+  const notice = { scope: 'session', issuer, sid: 's-1', issuedAt: seconds(TEN) } as const
+  expect(await endOidcSessions(auth, db, notice)).toBe(ended)
+  expect(await read()).toBe(ended ? undefined : id)
+})
+
 it('opens no session it cannot track', async () => {
   const one = await app()
   const open = (claims?: object) =>
@@ -257,4 +304,181 @@ it('opens no session it cannot track', async () => {
   await expect(open({ iat: 1, sid: 's-1' })).rejects.toThrow()
   expect(await one.db.get(sql`SELECT count(*) AS n FROM session`)).toEqual({ n: 0 })
   expect(one.onFirstSession).not.toHaveBeenCalled()
+})
+
+describe('authentication lifetime', () => {
+  const MONTH = { freshForMs: DAY / 2, absoluteLifetimeMs: 30 * DAY }
+  const anchored = { ...MONTH, authenticationLifetimeMs: 30 * DAY }
+  const authenticated = { auth_time: seconds(TEN) }
+  const deadline = TEN + 30 * DAY
+  const day = (days: number) => TEN + days * DAY
+  const anchoredApp = () => app({ mode: 'tracked-auth-time' })
+
+  it('ends in every App at one instant, whenever each opened and whatever its silent checks', async () => {
+    const [one, two] = [await anchoredApp(), await anchoredApp()]
+    const first = await one.open('s-1', day(0), authenticated)
+    const second = await two.open('s-1', day(29), authenticated)
+    const late = 29.75 * 1440
+    for (const [each, { id }] of [
+      [one, first],
+      [two, second],
+    ] as const) {
+      // The answer may even carry a later authentication: a silent check only renews freshness.
+      const answer = verified('s-1', { claims: { sid: 's-1', auth_time: seconds(day(29)) } })
+      expect(await each.settle(id, late, answer)).toBe('confirmed')
+      expect(await checkOidcSession(each.db, id, { ...anchored, now: deadline - 1 })).toEqual({
+        status: 'fresh',
+        validatedAt: day(29.75),
+        freshUntil: deadline,
+      })
+      expect(await checkOidcSession(each.db, id, { ...anchored, now: deadline })).toEqual({
+        status: 'expired',
+        reauthenticate: true,
+      })
+    }
+    // Only a later authentication opens a longer session.
+    const again = await two.open('s-2', deadline, { auth_time: seconds(deadline) })
+    expect((await checkOidcSession(two.db, again.id, { ...anchored, now: deadline })).status).toBe(
+      'fresh',
+    )
+  })
+
+  it('keeps the stricter local limit, and refuses a limit that is not a number', async () => {
+    const one = await anchoredApp()
+    const { id } = await one.open('s-1', TEN, authenticated)
+    const check = (input: object) =>
+      checkOidcSession(one.db, id, { ...anchored, now: TEN + DAY, ...input })
+    expect(await check({ absoluteLifetimeMs: DAY })).toEqual({ status: 'expired' })
+    expect(await check({ now: TEN, absoluteLifetimeMs: DAY / 4 })).toMatchObject({
+      freshUntil: TEN + DAY / 4,
+    })
+    expect((await check({ authenticationLifetimeMs: Number.NaN })).status).toBe('expired')
+  })
+
+  it.each([
+    ['missing', {}],
+    ['a string', { auth_time: String(seconds(TEN)) }],
+    ['zero', { auth_time: 0 }],
+    ['fractional', { auth_time: seconds(TEN) - 0.5 }],
+    ['in milliseconds', { auth_time: TEN }],
+    ['in milliseconds, like its token', { auth_time: TEN, iat: TEN }],
+    ['later than its token', { auth_time: seconds(TEN) + 1 }],
+    ['in the future, like its token', { auth_time: seconds(TEN) + 31, iat: seconds(TEN) + 31 }],
+  ])('opens no session when auth_time is %s', async (_name, claims) => {
+    const one = await anchoredApp()
+    await expect(one.open('s-1', TEN, claims)).rejects.toThrow()
+    expect(await one.db.get(sql`SELECT count(*) AS n FROM session`)).toEqual({ n: 0 })
+    expect(one.onFirstSession).not.toHaveBeenCalled()
+  })
+
+  it('accepts an issuer clock slightly ahead', async () => {
+    const one = await anchoredApp()
+    const ahead = seconds(TEN) + 30
+    const { id } = await one.open('s-1', TEN, { auth_time: ahead, iat: ahead })
+    expect((await checkOidcSession(one.db, id, { ...anchored, now: TEN })).status).toBe('fresh')
+  })
+
+  it('bounds a session whose logout arrived during admission, until a check ends it', async () => {
+    const one = await anchoredApp()
+    expect(await one.end({ scope: 'session', sid: 's-1' })).toBe(0)
+    const { id, cookie } = await one.open('s-1', day(29), authenticated)
+    expect(await checkOidcSession(one.db, id, { ...anchored, now: deadline })).toMatchObject({
+      status: 'expired',
+    })
+    expect(await one.settle(id, 29.1 * 1440, { status: 'failed', code: 'login_required' })).toBe(
+      'ended',
+    )
+    expect(await one.read(cookie)).toBeUndefined()
+  })
+
+  it('upgrades a tracked App, keeping the deadlines it can prove', async () => {
+    const one = await app()
+    await one.db.run(sql`ALTER TABLE oidc_session DROP COLUMN auth_time`)
+    // Without the set, tracking and its check work as before.
+    const [kept, unknown] = [await one.open('s-1', day(20)), await one.open('s-2', day(20))]
+    expect((await checkOidcSession(one.db, kept.id, { ...MONTH, now: day(20) })).status).toBe(
+      'fresh',
+    )
+
+    await one.db.run(sql.raw(readKitSchemaSql('0047_oidc_session_auth_time.sql')))
+    const check = (id: string, now: number) => checkOidcSession(one.db, id, { ...anchored, now })
+    expect(await check(kept.id, day(20))).toEqual({ status: 'expired' })
+    // The App had stored the verified claim of one session itself.
+    await one.db.run(sql`CREATE TABLE app_sign_in (session_id TEXT PRIMARY KEY, auth_time INTEGER)`)
+    await one.db.run(sql`INSERT INTO app_sign_in VALUES (${kept.id}, ${TEN})`)
+    const copy = () =>
+      one.db.run(sql`UPDATE oidc_session SET auth_time = (
+        SELECT a.auth_time FROM app_sign_in a WHERE a.session_id = oidc_session.session_id
+      ) WHERE auth_time IS NULL`)
+    await expect(copy()).rejects.toThrow()
+    await one.db.run(sql`UPDATE app_sign_in SET auth_time = auth_time / 1000`)
+    await copy()
+    // A repeated copy replaces no recorded time.
+    await one.db.run(sql`UPDATE app_sign_in SET auth_time = auth_time + 1`)
+    await copy()
+    expect(await check(kept.id, day(20))).toMatchObject({ status: 'fresh' })
+    expect(await check(kept.id, deadline)).toEqual({ status: 'expired', reauthenticate: true })
+    expect(await check(unknown.id, day(20))).toEqual({ status: 'expired' })
+  })
+
+  it('holds the deadline while versions overlap, whichever one opened the session', async () => {
+    const database = await newDatabase()
+    const [before, baseline, later] = [
+      await app({ database, mode: 'tracked' }),
+      await app({ database, mode: 'tracked-auth-time' }),
+      await app({ database, mode: 'tracked-auth-time' }),
+    ]
+    const check = (id: string, now: number) =>
+      checkOidcSession(baseline.db, id, { ...anchored, now })
+    // The rollback to the baseline has begun and every session was deleted once.
+    await later.open('s-1', day(28), authenticated)
+    await baseline.db.run(sql`DELETE FROM session`)
+
+    // The outgoing version still admits on day 29, and its silent check is answered late.
+    const { id } = await later.open('s-1', day(29), authenticated)
+    expect(await check(id, day(29))).toMatchObject({ status: 'fresh' })
+    expect(await later.settle(id, 30 * 1440 - 1, verified('s-1'))).toBe('confirmed')
+    expect(await check(id, deadline - 1)).toMatchObject({ status: 'fresh', freshUntil: deadline })
+    expect(await check(id, deadline)).toEqual({ status: 'expired', reauthenticate: true })
+    expect(await baseline.settle(id, 30 * 1440, verified('s-1'))).toBe('confirmed')
+    expect(await check(id, deadline)).toEqual({ status: 'expired', reauthenticate: true })
+
+    // A version older than the baseline writes a row without evidence: refused at once, and a
+    // silent check adds none.
+    const old = await before.open('s-2', day(29))
+    expect(await check(old.id, day(29))).toEqual({ status: 'expired' })
+    expect(
+      await baseline.settle(
+        old.id,
+        29 * 1440,
+        verified('s-2', {
+          claims: { sid: 's-2', ...authenticated },
+        }),
+      ),
+    ).toBe('confirmed')
+    expect(await check(old.id, day(29))).toEqual({ status: 'expired' })
+    // That version is no rollback target: its own check knows nothing of the deadline.
+    expect(await checkOidcSession(before.db, id, { ...MONTH, now: deadline })).not.toMatchObject({
+      status: 'expired',
+    })
+  })
+
+  it('leaves the standalone mode untracked, with or without the set', async () => {
+    const one = await app({ mode: true })
+    const { id, cookie } = await one.open('s-1', TEN, { sid: undefined })
+    expect(await checkOidcSession(one.db, id, { ...anchored, now: TEN })).toEqual({
+      status: 'untracked',
+    })
+    await one.db.run(sql`ALTER TABLE oidc_session DROP COLUMN auth_time`)
+    expect(await one.read(cookie)).toBe(id)
+    const again = await one.open('s-2')
+    expect(await one.read(again.cookie)).toBe(again.id)
+  })
+
+  it('opens no session before its set is applied', async () => {
+    const one = await anchoredApp()
+    await one.db.run(sql`ALTER TABLE oidc_session DROP COLUMN auth_time`)
+    await expect(one.open('s-1', TEN, authenticated)).rejects.toThrow()
+    expect(await one.db.get(sql`SELECT count(*) AS n FROM session`)).toEqual({ n: 0 })
+  })
 })

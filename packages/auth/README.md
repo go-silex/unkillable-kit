@@ -649,7 +649,8 @@ app.get('/sign-in/callback', (c) =>
 - `fetch` replaces the global one to reach the issuer, for example through a service binding.
 
 `start` makes a new state, nonce and PKCE verifier each time and rejects with a short error if the
-issuer cannot be reached; handle it like any other App error. `complete` returns the policy's
+issuer cannot be reached; handle it like any other App error. `start(returnTo, { reauthenticate: true })`
+asks the issuer to authenticate the person again even if its session is open. `complete` returns the policy's
 response, made non-cacheable, with the attempt cleared.
 
 ### Outcomes
@@ -825,7 +826,7 @@ missed notice, an outage and a suspension.
 | ----------- | --------------------------------------------------------------- | ---------------------- |
 | `fresh`     | The last successful validation is less than `freshForMs` old    | Continue               |
 | `stale`     | It is not; the session is still open                            | Revalidate             |
-| `expired`   | `absoluteLifetimeMs` has passed since sign-in                   | New sign-in            |
+| `expired`   | An absolute lifetime has passed                                 | New sign-in            |
 | `untracked` | Another sign-in method, a session older than tracking, or ended | The App's own decision |
 
 - Freshness starts at sign-in, then at the moment the App requested the last successful validation.
@@ -839,6 +840,103 @@ missed notice, an outage and a suspension.
   temporarily and keep the session.
 - `revalidate` is a browser navigation. For an API request, answer with an error the page turns into a
   navigation to a route that calls it.
+
+#### Limit sessions from the time of authentication
+
+`absoluteLifetimeMs` counts from the sign-in to this App. An App opened on day 29 of a 30-day issuer
+session would start another 30 days. To count from the moment the person authenticated at the issuer
+instead, add `authenticationLifetimeMs`:
+
+```ts
+const auth = createBetterAuth({ ...options, oidcSignIn: 'tracked-auth-time' })
+
+const DAY = 1440 * MINUTE
+const limits = {
+  freshForMs: 15 * MINUTE,
+  absoluteLifetimeMs: 30 * DAY,
+  authenticationLifetimeMs: 30 * DAY,
+}
+
+// In `requireFresh`, before the other outcomes.
+const state = await checkOidcSession(db, session.id, limits)
+if (state.status === 'expired' && state.reauthenticate) {
+  return client.start(c.req.path, { reauthenticate: true })
+}
+```
+
+`openOidcSession` records the verified `auth_time` claim with the tracked session. The stricter
+lifetime applies: here the App opened on day 29 has one day left, and `freshUntil` never passes that
+deadline. At the exact deadline the state is `expired`.
+
+- A silent check renews freshness only. The recorded time never changes; a new sign-in records its own.
+- `reauthenticate` is set when this lifetime is over. The issuer's session may still be open, and an
+  ordinary `start` would return the same `auth_time` and loop. The Kit provider then accepts
+  [password sign-in only](#openid-provider-opt-in). A person without a password signs out at the
+  issuer, then uses the App's ordinary sign-in route, which calls `start` without the option. Keep that
+  route reachable without an App session; the App decides how to present it.
+- `openOidcSession` throws, and opens no session, when `auth_time` is missing, is not a positive whole
+  number of seconds, is later than the token's `iat` or is more than 30 seconds ahead of the App's
+  clock. The Kit provider always sends it. Other issuers may send it only when the client registration
+  asks for it (`require_auth_time`).
+- A session recorded without `auth_time` is `expired` under this limit, without `reauthenticate`: an
+  ordinary sign-in is enough to record it.
+- As with the other limits, a route that does not call `checkOidcSession` is not bounded.
+
+This replaces an App's own table or column of authentication times or deadlines, the write beside
+`openOidcSession` that fills it, and the comparison on each route. The App keeps the durations, the
+choice of routes and its admission policy.
+
+##### Adopt the authentication lifetime
+
+1. Sync and apply the `oidc_session_auth_time` set with the sets already recorded, which must include
+   `oidc_sessions` ([schema sync](../../docs/kit/kit-schema-sync.md)). It adds one nullable column.
+   The `'tracked'` mode works with or without it.
+2. Deploy a baseline release: `oidcSignIn: 'tracked-auth-time'`, and `authenticationLifetimeMs` in
+   `checkOidcSession` on every route the limit covers, in place of the App's own check. Change nothing
+   else in it. From then on, [roll back](#roll-back-the-authentication-lifetime) only to a version that
+   enforces the limit.
+3. If the App stored the verified `auth_time` of its open sessions, copy it just before that
+   deployment, in seconds, and once more after it. Adapt the names of the App's table:
+
+   ```sql
+   UPDATE oidc_session SET auth_time = (
+     SELECT a.auth_time FROM app_sign_in a WHERE a.session_id = oidc_session.session_id
+   ) WHERE auth_time IS NULL;
+   ```
+
+   If it stored a deadline computed from `auth_time`, subtract the lifetime it used. Never copy a
+   local sign-in time or `iat`: leave the value null, and the person signs in again. The column
+   refuses a value in milliseconds.
+
+4. Remove the App's own write and storage in a later release.
+
+##### Roll back the authentication lifetime
+
+The check holds the limit, not a cleanup. Every version that serves requests must therefore enforce
+it, including the one you return to and while two versions overlap:
+
+| Version to return to                                                   | Allowed                                                  |
+| ---------------------------------------------------------------------- | -------------------------------------------------------- |
+| The baseline release or a later one                                    | Yes, if no covered route gets a longer lifetime than now |
+| An earlier one whose own check meets the three conditions below        | Yes, on the same condition; some people sign in again    |
+| Any other, such as `'tracked'` without the limit or `oidcSignIn: true` | No                                                       |
+
+Each version applies its own duration to the recorded time. If you shortened
+`authenticationLifetimeMs` since the version you return to, set the shorter value in it first;
+otherwise a session already `expired` becomes valid again.
+
+An earlier version's own check is safe only if it:
+
+- finds its record by App session ID, not by User;
+- counts from the verified `auth_time`, not from a local time;
+- refuses a session that has no record, which is how it sees one opened by the newer version.
+
+If its storage was removed, recreate it empty before returning to that version. In the other direction,
+the Kit check finds no `auth_time` on a session the earlier version opened, and answers `expired`.
+
+Deleting sessions does not make another version safe: one opened during or after the deletion would
+run to its local limit. Without an allowed version, fix forward. If that cannot wait, stop both the
+sign-ins and the protected routes until a version that enforces the limit serves every request.
 
 #### Revalidation outcomes
 
@@ -885,7 +983,9 @@ keys cannot be read. If the App throws, the error propagates.
   limits of `endOidcUserSessions`.
 
 Sessions opened before tracking are `untracked`. An App that requires tracking sends them to sign in. To
-roll back, stop calling these functions and return to `oidcSignIn: true`; the table can stay.
+roll back, stop calling these functions and return to `oidcSignIn: true`; the table can stay. An App that
+limits sessions from the time of authentication follows
+[its own rollback](#roll-back-the-authentication-lifetime) instead.
 
 ## Google sign-in (opt-in)
 

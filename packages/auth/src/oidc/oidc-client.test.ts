@@ -396,6 +396,15 @@ describe('revalidation', () => {
     expect(result).not.toHaveProperty('revalidation')
   })
 
+  it('asks for a new authentication only on request', async () => {
+    const start = async (request: { reauthenticate?: boolean }) => {
+      const response = await createOidcClient(options).start('/app/a', request)
+      return new URL(response.headers.get('location') as string).searchParams.get('prompt')
+    }
+    expect(await start({ reauthenticate: true })).toBe('login')
+    expect(await start({ reauthenticate: undefined })).toBeNull()
+  })
+
   it('reports an unreachable issuer instead of throwing', async () => {
     const fetch: OidcClientOptions['fetch'] = async () => new Response(null, { status: 503 })
     const check = await createOidcClient({ ...options, fetch }).revalidate({ sessionId: 's' })
