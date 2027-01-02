@@ -418,14 +418,14 @@ await lifecycleFixtures(import.meta.path, root, 'kit-schema-sync', (tmp, suite, 
     assert.equal(count(dir), 1)
     assert.ok(!existsSync(join(dir, manifestName)))
   })
-  suite.test('38 shim resolves config and script outside the Kit root', () => {
+  suite.test('38 absolute app alias outside the Kit root plans without writing', () => {
     const dir = app('case38')
     const alias = join(tmp, 'absolute app alias')
     symlinkSync(dir, alias)
-    const result = fixtures.invokeShim(alias, ['--modules', 'core', '--check'])
+    const result = invoke(alias, ['--modules', 'core', '--check'])
     assert.equal(result.code, 2, result.stdout)
     assert.match(result.stdout, /write migrations\/0001_kit_init\.sql/)
-    assert.ok(!existsSync(join(dir, manifestName)))
+    assert.deepEqual(treeDigest(dir), [])
   })
   suite.test('39 protected app names require exact policy prefix shape', () => {
     const zones = join(tmp, 'zones39.json')

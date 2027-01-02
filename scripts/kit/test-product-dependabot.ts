@@ -31,7 +31,6 @@ const alternateConfig = '.github/dependabot.yaml'
 const gateConfig = 'config/kit/bunfig.gates.toml'
 const checker = 'scripts/kit/check-zero-edit-zones.ts'
 const generator = 'scripts/kit/configure-product-dependabot.ts'
-const shim = 'scripts/kit/configure-product-dependabot.cjs'
 const renderer = 'scripts/kit/lib/product-dependabot.ts'
 const flags = ['--no-env-file', `--config=${gateConfig}`, '--no-install']
 const kit = 'go-silex/unkillable-kit'
@@ -138,7 +137,6 @@ await lifecycleFixtures(
     )
     copyTree(repo, [
       checker,
-      shim,
       generator,
       renderer,
       gateConfig,
@@ -229,17 +227,13 @@ await lifecycleFixtures(
         git('checkout', '--', marker)
       },
     )
-    suite.test(
-      'legacy Node entry yields the exact canonical Bun generator bytes accepted by the checker',
-      () => {
-        pass(generate())
-        const generated = readFileSync(join(repo, config))
-        write(config, `${git('show', `${base}:${config}`)}\n`)
-        pass(run('node', [shim], { cwd: repo, env: identity(product) }))
-        assert.deepEqual(readFileSync(join(repo, config)), generated)
-        pass(check())
-      },
-    )
+    suite.test('checker accepts the generated scan; regeneration leaves it unchanged', () => {
+      pass(generate())
+      const generated = readFileSync(join(repo, config))
+      pass(check())
+      pass(generate())
+      assert.deepEqual(readFileSync(join(repo, config)), generated)
+    })
     suite.test('omitted manifests stay in inherited ignores', () => {
       branch('omitted-kit-app', () => {
         mergeKitManifest(

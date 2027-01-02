@@ -77,7 +77,6 @@ export interface SchemaFixtures {
   fixtureRoot: string
   git(...args: string[]): Result
   invoke(app: string, args: string[], options?: InvokeOptions): Result
-  invokeShim(app: string, args: string[]): Result
   app(name: string, first?: number, last?: number): string
   copy(src: string, name: string): string
   inventory(app: string, seed: string, sets: string): void
@@ -118,13 +117,6 @@ export function setupSchemaFixtures(root: string, tmp: string, entry: string): S
       },
     )
   }
-  function invokeShim(app: string, args: string[]) {
-    return run('bash', [join(root, 'scripts/kit/kit-schema-sync.sh'), '--app', app, ...args], {
-      cwd: tmp,
-      env,
-      mergeOutput: true,
-    })
-  }
   function app(name: string, first?: number, last?: number) {
     const dir = join(tmp, name)
     const migrations = join(dir, 'migrations')
@@ -160,7 +152,7 @@ export function setupSchemaFixtures(root: string, tmp: string, entry: string): S
     }
     assert.deepEqual(sqlNames(join(app, 'migrations')), [...expected].sort())
   }
-  return { kitSql, sourceRoot, modules, fixtureRoot, git, invoke, invokeShim, app, copy, inventory }
+  return { kitSql, sourceRoot, modules, fixtureRoot, git, invoke, app, copy, inventory }
 }
 
 // Tiny catalogs grow by adding a unique module to a recorded set, keeping old payloads fixed.

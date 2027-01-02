@@ -580,14 +580,13 @@ Do **not** commit live `product-*.yml` into the **kit** repo under `.github/work
 
 ## Pulling kit upgrades
 
-From a clean Product clone with `kit_only` in its inherited Kit, run:
+From a clean Product clone at a [supported starting pin](#starting-from-an-older-pin), run:
 
 ```bash
 bun run kit-upgrade
 ```
 
-If the inherited policy is absent or unknown, [check the starting pin](#starting-from-an-older-pin)
-**before** running that command. For unrelated Git roots, follow the
+For unrelated Git roots, follow the
 [one-time history join](#transition-to-an-independent-public-lineage) instead.
 
 The script refuses an open merge and never pushes. It does not activate GitHub settings;
@@ -713,17 +712,19 @@ Read `upstreamCommit` in `config/product/inheritance.json`. Inspect
 working copy. If the pin is unreadable or not an ancestor of `HEAD`, stop and recover the
 [recorded parent](#product-file-configproductinheritancejson) first.
 
-- **`kit_only` present:** use the [normal upgrade](#pulling-kit-upgrades), even if the old
-  `worktree.setup` still calls Bash.
+Direct upgrades start at `5fa786a3ae0613d2a0497e59e70397b8e7646079` or a compatible
+descendant. From an earlier pin, upgrade to `unkillable-kit/v0.41.0` first. That release
+still includes the old launchers. With a mirror, use the maintainer's equivalent revisions
+on your immediate parent, never another repository's pin.
+
+- **`kit_only` present:** use the [normal upgrade](#pulling-kit-upgrades). For the intermediate
+  step with a direct Kit parent, run `bun run kit-upgrade --ref unkillable-kit/v0.41.0`.
 - **`kit_only` absent:** use the incoming checkout below. Even `v0.17.0`, which switched the
   Dependabot refresh to TypeScript, cannot apply the policy. If the Product lacks
   `scripts/kit/resolve-tree-identity.ts` or `config/kit/bunfig.gates.toml`, first
   [prepare the old checkout](#preparing-a-bash-only-checkout). The incoming upgrader needs both.
 
-For a direct Kit parent, the checkpoint below contains the policy, the new setup command and
-all eight old entry points alongside their replacements (go-silex/unkillable-kit#308).
-It is a commit on `main`, **not** a published release. With a mirror, use its maintainer's
-equivalent commit on the immediate parent, never a different repository's pin.
+For a direct Kit parent, the target below is the commit tagged `unkillable-kit/v0.41.0`.
 
 From the clean Product root, point `incoming` at a separate, clean, trusted Kit checkout
 of the target. Keep hooks enabled and `upstream` [fetch-only](#git-remotes-every-product-clone).
@@ -731,7 +732,7 @@ The target must be reachable from `upstream/main`, but need not be its latest co
 To preview first, add `--check` alongside `--ref`.
 
 ```bash
-target=851c0f73c4ba1fced31e2b05057290b2147742bd
+target=f989315d9396528ce16b91b72f536198c8139e7c
 incoming=/absolute/path/to/incoming-kit
 git fetch upstream &&
   test "$(git -C "$incoming" rev-parse HEAD)" = "$target" &&
@@ -748,10 +749,6 @@ test "$(bun --no-env-file -p 'require("./config/product/inheritance.json").upstr
   git merge-base --is-ancestor "$target" HEAD &&
   bun run zero-edit && bun run stack-contract:check
 ```
-
-No starting pin loses support here. Kit maintainers must explicitly approve a minimum pin
-and [verify a published release](https://github.com/go-silex/unkillable-kit/issues/1149)
-before retiring a route. Each Product owner confirms its own migration.
 
 #### Preparing a Bash-only checkout
 

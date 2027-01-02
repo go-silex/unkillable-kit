@@ -10,7 +10,7 @@ export type CfEntry =
   | 'web-build.ts'
   | 'require-bun-version.ts'
   | 'require-bun-version.sh'
-  | 'require-deploy-sha.sh'
+  | 'require-deploy-branch.ts'
   | 'require-deploy-sha.ts'
 export type CfResult = { code: number; stdout: string; stderr: string }
 
@@ -146,20 +146,24 @@ if (process.env.CF_STUB_CAPTURE_ERROR) {
     return { code: result.status, stdout: result.stdout, stderr: result.stderr }
   }
 
-  function run(entry: CfEntry, overrides: NodeJS.ProcessEnv = {}): CfResult {
+  function run(
+    entry: CfEntry,
+    overrides: NodeJS.ProcessEnv = {},
+    args: readonly string[] = [],
+  ): CfResult {
     const path = join(scripts, entry)
     return entry.endsWith('.sh')
       ? spawn('bash', [path], overrides)
       : spawn(
           process.execPath,
-          ['--no-env-file', `--config=${join(fixture, config)}`, path],
+          ['--no-env-file', `--config=${join(fixture, config)}`, path, ...args],
           overrides,
         )
   }
 
-  // A Product-owned Bash script in the fixture checkout, run the way a deploy command runs it.
-  function runProduct(path: string, args: string[], overrides: NodeJS.ProcessEnv = {}): CfResult {
-    return spawn('bash', [join(fixture, path), ...args], overrides)
+  // A Product-owned Bash script in the fixture checkout, run the way a build command runs it.
+  function runProduct(path: string, overrides: NodeJS.ProcessEnv = {}): CfResult {
+    return spawn('bash', [join(fixture, path)], overrides)
   }
 
   function calls(...expected: string[]): void {
