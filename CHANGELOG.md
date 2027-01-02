@@ -4,6 +4,8 @@ New entries go under `Unreleased`. A release moves them under a `<component>/vX.
 
 ## Unreleased
 
+## unkillable-kit/v0.42.0 — 2027-01-02
+
 - **Product action:** [Check the starting pin](docs/kit/product-consumer-contract.md#starting-from-an-older-pin)
   before upgrading. Older pins need `unkillable-kit/v0.41.0` first. The Bash launchers for
   CI install, worktree setup and teardown, and schema sync are gone. Use their `.ts` counterparts
